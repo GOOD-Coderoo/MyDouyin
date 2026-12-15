@@ -160,9 +160,15 @@ func TestPortableModeFlagToggle(t *testing.T) {
 	portableExecutablePath = func() (string, error) { return fakeExe, nil }
 	portableState.Store(nil)
 
+	// Exercise the default-on build here: go test turns the default off for
+	// other tests, so switch it on for this one and restore it afterwards.
+	origDefaultInTests := portableDefaultInTests
+	portableDefaultInTests = false
+	t.Cleanup(func() { portableDefaultInTests = origDefaultInTests })
+
 	// Portable mode is on by default in this fork, so a fresh copy is already
 	// active; turning it on is still idempotent.
-	if st := initPortablePaths(); portableDefaultOn && !st.active {
+	if st := initPortablePaths(); !portableDefaultActive() || !st.active {
 		t.Fatalf("expected portable mode active by default, got %+v", st)
 	}
 
@@ -182,18 +188,18 @@ func TestPortableModeFlagToggle(t *testing.T) {
 	}
 	// With portable mode on by default, switching it off must stick: the
 	// opt-out file is what keeps it off at the next start.
-	if portableDefaultOn && !onDiskFile(filepath.Join(exeDir, portableOffFlagFileName)) {
+	if !onDiskFile(filepath.Join(exeDir, portableOffFlagFileName)) {
 		t.Fatal("expected portable.off created")
 	}
 	portableState.Store(nil)
-	if st := initPortablePaths(); st.active && portableDefaultOn {
+	if st := initPortablePaths(); st.active {
 		t.Fatalf("portable mode must stay off after opting out, got %+v", st)
 	}
 	// Turning it back on clears the opt-out.
 	if _, err := setPortableModeFlag(true); err != nil {
 		t.Fatalf("re-enable portable mode: %v", err)
 	}
-	if portableDefaultOn && onDiskFile(filepath.Join(exeDir, portableOffFlagFileName)) {
+	if onDiskFile(filepath.Join(exeDir, portableOffFlagFileName)) {
 		t.Fatal("expected portable.off removed")
 	}
 }
@@ -204,6 +210,11 @@ func TestPortableDefaultOnAppliesToFreshCopy(t *testing.T) {
 	if !portableDefaultOn {
 		t.Skip("this build defaults portable mode off")
 	}
+	// go test suppresses the default for other tests; turn it on here.
+	origDefaultInTests := portableDefaultInTests
+	portableDefaultInTests = false
+	t.Cleanup(func() { portableDefaultInTests = origDefaultInTests })
+
 	t.Setenv("HOME", t.TempDir())
 	exeDir := t.TempDir()
 	if resolved, err := filepath.EvalSymlinks(exeDir); err == nil {
