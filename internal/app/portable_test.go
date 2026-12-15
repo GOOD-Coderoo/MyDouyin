@@ -985,6 +985,11 @@ func TestReleaseSanitizesInheritedDevProfileEnv(t *testing.T) {
 	devBuildVersion = func() string { return "0.3.7" }
 	portableState.Store(nil)
 	devProfileState.Store(nil)
+	// This fork turns portable mode on by default; this test is about the
+	// "default" profile mode the app sanitizes to, so opt out first.
+	if portableDefaultOn {
+		writeTestFile(t, filepath.Join(exeDir, portableOffFlagFileName), "portable=0\n")
+	}
 
 	initRuntimePaths()
 
