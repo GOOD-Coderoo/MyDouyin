@@ -4,10 +4,14 @@ name: Upstream Release Watch
 # have yet, without anything deployed anywhere: the check runs on GitHub's
 # schedule and opens an issue with a body you can act on.
 #
-# To get an email, watch this repository (Watch > Custom > Issues) or turn on
-# notifications for issues you are assigned to. GitHub disables a scheduled
-# workflow after 60 days without repository activity; any commit, issue or
-# run resets that, and this file is easy to re-enable if it stops.
+# Email notification comes from one thing only: the issue is assigned to
+# GOOD-Coderoo, which makes GitHub mail the assignee ("Assigned #N to
+# @GOOD-Coderoo"). The body does NOT @mention the same account: doing both
+# sends two mails for one issue at the same second (one Mention, one Assign).
+#
+# GitHub disables a scheduled workflow after 60 days without repository
+# activity; any commit, issue or run resets that, and this file is easy to
+# re-enable if it stops.
 
 on:
   schedule:
@@ -19,6 +23,11 @@ on:
         description: "仅手动测试用：把上游版本强制设为这个 tag（如 v9.9.9），走一遍开 issue 分支"
         required: false
         type: string
+      dry_run:
+        description: "仅手动测试用：只打印 issue 标题与正文，不创建 issue、不发通知"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -65,6 +74,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           UPSTREAM: ${{ steps.cmp.outputs.upstream }}
           MINE: ${{ steps.cmp.outputs.mine }}
+          OVERRIDE_UPSTREAM: ${{ github.event.inputs.override_upstream }}
+          DRY_RUN: ${{ github.event.inputs.dry_run }}
         run: |
           title="上游发布 ${UPSTREAM}，本 fork 还停在 ${MINE}"
           # One issue per upstream tag, so a weekly re-run does not pile up.
@@ -75,11 +86,44 @@ jobs:
             echo "已有 ${UPSTREAM} 的 issue（${existing} 个），跳过"
             exit 0
           fi
-          # Release notes only exist for real upstream tags; the test override
-          # has none, and the API call returns 404, which the || echo handles.
-          body="$(gh api "repos/margbug01/MyDouyin/releases/tags/${UPSTREAM}" --jq .body 2>/dev/null || echo '')"
-          # Email notification without any deployed service: GitHub mails the
-          # repository owner when an issue is assigned to them or @mentions
-          # them. Assign to GOOD-Coderoo and mention them in the body.
-          assignee="GOOD-Coderoo"
-          gh issue create --title "$title" --assignee "$assignee" --body "$(printf '@%s 上游发布了 %s，本 fork 还停在 %s。\n\n---\n\n上游发布：%s（本 fork：%s）\n\n同步步骤：\n\n1. 合并上游：\n   ```\n   git remote add upstream https://github.com/margbug01/MyDouyin.git\n   git fetch upstream --tags\n   git merge upstream/main\n   ```\n2. 合并时保住三处 fork 改动：`mygo.json` 的 `updates.publicKey` 与 `github`、`internal/core/update.go` 的 `releaseBase`、`.github/workflows/release.yml`。\n3. 把 `mygo.json` 的 `version` 改成比上游更高的号，并在 `CHANGELOG.md` 顶部补同号章节（缺章节构建会失败）。\n4. 推 tag 触发构建。\n\n上游更新说明：\n\n%s' "${assignee}" "${UPSTREAM}" "${MINE}" "${UPSTREAM}" "${MINE}" "${body}")"
+          # Release notes only exist for a real upstream tag. In a test run
+          # with override_upstream the API returns 404; never paste that error
+          # JSON into the issue body.
+          notes=""
+          if [ -z "$OVERRIDE_UPSTREAM" ]; then
+            notes="$(gh api "repos/margbug01/MyDouyin/releases/tags/${UPSTREAM}" --jq .body 2>/dev/null || true)"
+          fi
+          if [ -z "$notes" ]; then
+            notes="（此版本没有可从 GitHub 读取的上游更新说明。）"
+          fi
+          body="$(cat <<'EOF'
+          上游发布了 UPSTREAM_PLACEHOLDER，本 fork 还停在 MINE_PLACEHOLDER。
+
+          ---
+
+          上游发布：UPSTREAM_PLACEHOLDER（本 fork：MINE_PLACEHOLDER）
+
+          同步步骤（网页即可完成）：
+
+          1. 在 GitHub 上合并上游 `main`（已包含上游的 `release: MyDouyin X.Y.Z` 提交）：
+             - 没有冲突：在跨 fork 的 PR 页面点 **Merge pull request**；
+             - 有冲突：用 **Resolve conflicts** 或本地 `git merge upstream/main` 解决。
+             - 上游的 release 提交会自动改好 `mygo.json` 的 `version` 和 `CHANGELOG.md` 的 `## X.Y.Z` 章节，合并后无需手改。
+          2. 合并后确认 `mygo.json` 里仍是 fork 自己的值：`updates.publicKey` 为 `ZbcBiIzoInb/a2WFF7t3ev4ii8fDSEPx4Tho+YeKkgc=`，`updates.github` 为 `GOOD-Coderoo/MyDouyin`。
+          3. 到 **Actions → Build Release → Run workflow**（分支选 `main`）触发构建；或创建对应版本的 Release。
+          4. 构建完成后核对新版本的 Release 资产和 `SHA256SUMS`。
+
+          上游更新说明：
+
+          NOTES_PLACEHOLDER
+          EOF
+          )"
+          body="${body//UPSTREAM_PLACEHOLDER/$UPSTREAM}"
+          body="${body//MINE_PLACEHOLDER/$MINE}"
+          body="${body//NOTES_PLACEHOLDER/$notes}"
+          if [ "${DRY_RUN:-false}" = "true" ] || [ -n "$OVERRIDE_UPSTREAM" ]; then
+            printf '===== DRY RUN（不创建 issue、不发通知）=====\n标题：%s\n\n%s\n===== END =====\n' "$title" "$body"
+            exit 0
+          fi
+          # The only notification: assigning mails GOOD-Coderoo once.
+          gh issue create --title "$title" --assignee GOOD-Coderoo --body "$body"
