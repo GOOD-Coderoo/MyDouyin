@@ -28,7 +28,13 @@ import (
 // retried on GitHub (netproxy.WithReleaseMirror).
 
 // releaseBase is where the release files are; tests point it elsewhere.
-var releaseBase = "https://dl.imclawd.tech/mydouyin/"
+//
+// This fork publishes its own releases, with its own Android signing key, so
+// the TV must read SHA256SUMS and its APKs from the fork: an APK signed with
+// another key would not install over this one. GitHub's "latest/download"
+// path serves the newest release's assets under their own names, which is
+// what releaseGet appends, so no redirect of its own is needed here.
+var releaseBase = "https://github.com/GOOD-Coderoo/MyDouyin/releases/latest/download/"
 
 var updateProxy netproxy.Resolver
 
