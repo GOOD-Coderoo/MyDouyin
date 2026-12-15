@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"testing"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -28,6 +29,18 @@ const (
 	// stays off across restarts (#479, #520).
 	portableDefaultOn = true
 )
+
+// portableDefaultInTests keeps the default out of `go test`. A test binary
+// runs from a writable temporary directory, so without this every test that
+// resolves its paths would switch portable mode on and move its data there.
+// Tests of the default set it to false.
+var portableDefaultInTests = true
+
+// portableDefaultActive reports whether this process turns portable mode on
+// by itself.
+func portableDefaultActive() bool {
+	return portableDefaultOn && !(portableDefaultInTests && testing.Testing())
+}
 
 type portableMigrateManifest struct {
 	ConfigDir   string `json:"configDir,omitempty"`
@@ -165,7 +178,7 @@ func initPortablePaths() portablePaths {
 	// portable mode is on unless the user switched it off, so a fresh copy of
 	// the app keeps its data beside itself (portableDefaultOn).
 	enabled := onDiskFile(st.flagPath)
-	if !enabled && portableDefaultOn && !onDiskFile(st.offPath) {
+	if !enabled && portableDefaultActive() && !onDiskFile(st.offPath) {
 		enabled = true
 	}
 	if isReadOnlyInstallDir(anchor) || !enabled {
@@ -883,7 +896,7 @@ func setPortableModeFlag(enable bool) (string, error) {
 	}
 	// With portable mode on by default, switching it off has to be recorded,
 	// or the next start would turn it back on (portable.off).
-	if portableDefaultOn {
+	if portableDefaultActive() {
 		if err := writePortableFileAtomic(st.offPath, []byte("portable=0\n"), 0o644); err != nil {
 			return "无法写入便携模式关闭标记：" + err.Error(), err
 		}
@@ -933,7 +946,7 @@ func (a *app) portableModeRow(c *ui.Context, row func(string, string, func())) {
 	// portable.flag turns the mode on, and in a build with it on by default
 	// only portable.off turns it off (portableDefaultOn).
 	enabled := st.flagPath != "" && onDiskFile(st.flagPath)
-	if !enabled && portableDefaultOn && st.offPath != "" && !onDiskFile(st.offPath) {
+	if !enabled && portableDefaultActive() && st.offPath != "" && !onDiskFile(st.offPath) {
 		enabled = true
 	}
 	curDir, openDir := activePortableDisplayDir(st, enabled)
