@@ -160,6 +160,12 @@ func TestPortableModeFlagToggle(t *testing.T) {
 	portableExecutablePath = func() (string, error) { return fakeExe, nil }
 	portableState.Store(nil)
 
+	// Portable mode is on by default in this fork, so a fresh copy is already
+	// active; turning it on is still idempotent.
+	if st := initPortablePaths(); portableDefaultOn && !st.active {
+		t.Fatalf("expected portable mode active by default, got %+v", st)
+	}
+
 	msg, err := setPortableModeFlag(true)
 	if err != nil {
 		t.Fatalf("enable portable mode: %v (%s)", err, msg)
@@ -173,6 +179,55 @@ func TestPortableModeFlagToggle(t *testing.T) {
 	}
 	if onDiskFile(filepath.Join(exeDir, portableFlagFileName)) {
 		t.Fatal("expected portable.flag removed")
+	}
+	// With portable mode on by default, switching it off must stick: the
+	// opt-out file is what keeps it off at the next start.
+	if portableDefaultOn && !onDiskFile(filepath.Join(exeDir, portableOffFlagFileName)) {
+		t.Fatal("expected portable.off created")
+	}
+	portableState.Store(nil)
+	if st := initPortablePaths(); st.active && portableDefaultOn {
+		t.Fatalf("portable mode must stay off after opting out, got %+v", st)
+	}
+	// Turning it back on clears the opt-out.
+	if _, err := setPortableModeFlag(true); err != nil {
+		t.Fatalf("re-enable portable mode: %v", err)
+	}
+	if portableDefaultOn && onDiskFile(filepath.Join(exeDir, portableOffFlagFileName)) {
+		t.Fatal("expected portable.off removed")
+	}
+}
+
+// TestPortableDefaultOnAppliesToFreshCopy pins the fork's default: a copy of
+// the app with neither flag keeps its data beside itself.
+func TestPortableDefaultOnAppliesToFreshCopy(t *testing.T) {
+	if !portableDefaultOn {
+		t.Skip("this build defaults portable mode off")
+	}
+	t.Setenv("HOME", t.TempDir())
+	exeDir := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(exeDir); err == nil {
+		exeDir = resolved
+	}
+	fakeExe := filepath.Join(exeDir, "MyDouyin")
+	if err := os.WriteFile(fakeExe, []byte("bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origExe := portableExecutablePath
+	origState := portableState.Load()
+	t.Cleanup(func() {
+		portableExecutablePath = origExe
+		portableState.Store(origState)
+	})
+	portableExecutablePath = func() (string, error) { return fakeExe, nil }
+	portableState.Store(nil)
+
+	st := initPortablePaths()
+	if !st.active {
+		t.Fatalf("expected portable mode active without any flag, got %+v", st)
+	}
+	if got, want := st.dataDir, filepath.Join(exeDir, portableDataDirName); got != want {
+		t.Fatalf("portable data dir = %q, want %q", got, want)
 	}
 }
 
@@ -332,13 +387,20 @@ func TestDevProfileDetectionAndPortablePrecedence(t *testing.T) {
 	portableExecutablePath = func() (string, error) { return fakeExe, nil }
 	portableSetMygoPath = func(mygo.PathName, string) {}
 
-	// Packaged production release uses normal Douyin config directory.
+	// Packaged production release uses normal Douyin config directory, unless
+	// portable mode is on by default: then a copy beside itself keeps its
+	// data there, so the test opts out first to pin the default layout.
 	devBuildIsDev = func() bool { return false }
 	devBuildVersion = func() string { return "0.3.4" }
 	portableState.Store(nil)
 	devProfileState.Store(nil)
 	if isDevBuild() {
 		t.Fatal("packaged release 0.3.4 should not be detected as dev build")
+	}
+	if portableDefaultOn {
+		if err := os.WriteFile(filepath.Join(exeDir, portableOffFlagFileName), []byte("portable=0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	initRuntimePaths()
 	if got, want := settingsFile(), filepath.Join(baseConfig, "Douyin", "settings.json"); got != want {
@@ -367,6 +429,10 @@ func TestDevProfileDetectionAndPortablePrecedence(t *testing.T) {
 
 	// Portable mode takes precedence over dev profile isolation when portable.flag is present.
 	if err := os.WriteFile(filepath.Join(exeDir, portableFlagFileName), []byte("portable=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The opt-out written above must not win over the flag.
+	if err := os.Remove(filepath.Join(exeDir, portableOffFlagFileName)); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	portableState.Store(nil)
@@ -778,6 +844,13 @@ func TestPortableModeRowDisplaysDataDirAndOpensFolder(t *testing.T) {
 	portableGetMygoPath = func(mygo.PathName) (string, error) { return "", os.ErrNotExist }
 	portableState.Store(nil)
 	devProfileState.Store(nil)
+
+	// This fork turns portable mode on by default. The row's first frame must
+	// still be about the default data directory, so opt out before the app
+	// resolves its paths and turn the mode on through the switch afterwards.
+	if portableDefaultOn {
+		writeTestFile(t, filepath.Join(exeDir, portableOffFlagFileName), "portable=0\n")
+	}
 
 	var opened []string
 	portableOpenPath = func(path string) error {
