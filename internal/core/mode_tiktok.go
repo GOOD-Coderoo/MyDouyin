@@ -267,6 +267,7 @@ func (m *ttMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 	} else {
 		err = playVOD(ctx, scope, &s, v, req.Quality, m.e.settings.Get().PreferredQuality, media.StreamOptions{Headers: m.c.MediaHeaders(v), Client: m.c.MediaClient()})
 		s.Subtitles = m.subtitles(scope, v)
+		resumeShort(m.e, ModeTikTok, &s)
 	}
 	if err != nil {
 		return PlaySession{}, m.err(err)

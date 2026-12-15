@@ -132,7 +132,7 @@ mkdir -p data && chown 10001:10001 data && docker compose up -d --build
 
 - **同进程双屏独立副窗口**：按 `T` 开启分屏，点击 **弹出独立窗口** 可在单进程内将副屏视频或 `MyLive` 网格迁出到第二块显示器独立缩放与全屏（支持 CLI `--new-window [模式]`），关闭或点 **收回分屏** 无损迁回且不互踢登录态。
 - **隐身模式、置顶与后台省电**：播放栏眼睛按钮或全局热键开启隐身模式，鼠标移出即完全透明、点击穿透并自动暂停播放；`⌘⇧T` / `Ctrl+Shift+T` 随时置顶；Windows 最小化或缩到托盘 2 秒后停止视频纹理硬解，后台 GPU 解码占用降至 `0%`。
-- **响度均衡与全局 AI 字幕**：内置跨流响度均衡与全局默认倍速；支持接入本机 `whisper-server` 或 OpenAI 兼容语音转写接口生成实时双语 AI 字幕。
+- **响度均衡与全局 AI 字幕**：内置跨流响度均衡与全局默认倍速；支持接入本机 `whisper-server` 或 OpenAI 兼容语音转写接口。Windows x64 还可直接下载 Whisper 识别模型与 Qwen 翻译模型生成离线字幕，支持可选 Vulkan GPU 加速，详见[本地 AI 字幕设置](guides/global-and-shortcuts.md#本地-ai-字幕windows-x64)。
 - **完整快捷键、CLI 与诊断**：支持自定义全部播放与各模式快捷键（应用内按 `?` 查看），支持 CLI 唤起与无焦点后台控播（`mydouyin toggle / pause / next / prev / mute`），并在「设置 → 更新」提供一键复制诊断信息（含 HDR 状态、叠加层 DLL 与进程资源计数）。
 
 查看完整快捷键总表、CLI 命令、Windows 兼容渲染模式、数据存储路径与常见问题：[全局功能、快捷键与 FAQ 指南](guides/global-and-shortcuts.md)。

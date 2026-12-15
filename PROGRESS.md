@@ -1,5 +1,12 @@
 # PROGRESS
 
+## Windows 开系统代理后 B 站无法播放（2026-12-15，#772）
+
+- Media Foundation 报 `0xc00d0035`（NS_E_SERVER_NOT_FOUND，网络源连不上本地回环代理）时，AVC 的 DASH 点播和 MP4 改走已有的 Source Reader 兜底：Go 下载整段写成本地文件，MF 只读文件、不再联网。红果的重试判定 `hgSourceReaderError` 同样收下这个错误码。
+- 引擎已经报错的播放器不再被无画面计时器判成卡住：之前最后一档失败 20 秒后会记一条 `player stall`，并把界面上的 MF 错误换成「no picture for 20 s」。
+- `MF server not found` 日志补上 `media_requests`，下次能直接看出 MF 有没有请求过分片。
+- **已知局限**：没有在真机 Windows + Sparkle 上复现或验证，当时 MSI 离线。MF 的 HLS 网络源明明设了「回环不走代理」的定位器，为什么还是连不上本地代理，仍然只是推断（与 #258 同类），没有抓到 MF 把分片请求发到了哪里。兜底要先下完整段才出画面，受 45 秒和 512 MiB 限制，长视频或慢网会超时，之后再换下一档清晰度。HEVC 的 DASH 候选不走兜底（`sourceReaderCandidate` 只收 AVC），会先失败一次再换到 AVC 候选。
+
 ## iOS 评论数、听抖音、片库搜索与按平台分组的热搜（2026-12-14）
 
 - 短视频右侧栏的评论数取自内核播放会话里的 `commentCount`，会话到达后连同点赞数一起刷新；没有评论数的平台（TikTok、红果等）仍显示「评论」。
@@ -36,6 +43,12 @@
 - 只加载含 `classes.dex` 的只读 JAR。下载上限 32 MiB，归档展开和磁盘缓存上限各 96 MiB。单次调用最多等待 15 秒，失败按 JAR、类、站点和扩展参数组合记忆一分钟。片源页和搜索结果分别标出「本机可解析」与「必须伴侣」。
 - 第三方代码使用应用自身权限，只应启用可信订阅。超时和取消可停止等待并请求中断，不能强制结束忽略中断的代码。需要 JVM、额外原生库或 Spider 专用代理转发的源仍需伴侣。
 - Android TV API 31 ARM64 模拟器上，用 D8 编译测试 Spider，实测默认关闭不取 JAR、打开后片库和混合搜索返回结果、纯 JVM 源提示伴侣、冷启动保留开关并复用只读文件、关闭后恢复原提示。R8 映射保留三个 CatVod 宿主类名。未实测 Android TV 11 真机、Android 14 及以上的 ART、第三方订阅或真实桌面配对。
+
+## MyTV 本机 T3 的入口（2026-12-15，#747）
+
+- 本机解析关闭且没有可用桌面引擎时，解码器会丢掉全部 type-3 站点，报错只能让人配对电脑。现在丢掉时另记其中含 Java 类名和 JAR 的站点数。片库、搜索和按片名找片报错时，若这些站点能由本机 DEX 引擎运行，错误码改为 `need_local_t3`（动作仍是 companion）。Android 报错页和搜索分区直接给「本机解析 T3」，开启后重试，同时保留「连接桌面伴侣」。iOS 把它当 need_companion。仅含 Python / JS 的订阅仍只提示伴侣。
+- 引擎没改。`;md5;` 后缀、站点自己的 jar 覆盖全局 spider、插件自带 Init 都已支持。仍需伴侣的情况：Spider 播放地址走 `proxy://` 或本机 `/proxy`（需要宿主调用 `proxyLocal` 转发），drpy / Python 脚本源，以及依赖宿主提供的 CatVod 辅助类（如 `com.github.catvod.net.OkHttp`）的 JAR。最后一种这里只提供了 `Spider`、`SpiderDebug`、`Init`，没有用真实第三方 JAR 核对过缺哪些类。
+- 用 Go 测试（模拟订阅和桥）与 Robolectric 验证。未在真机、真实订阅或 iOS 上运行。
 
 ## 抖音私信发送（2026-12-13，#638）
 

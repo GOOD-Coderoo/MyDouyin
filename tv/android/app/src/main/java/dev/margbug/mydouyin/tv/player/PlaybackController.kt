@@ -35,6 +35,7 @@ import dev.margbug.mydouyin.tv.core.CoreJson
 import dev.margbug.mydouyin.tv.core.DanmakuItem
 import dev.margbug.mydouyin.tv.core.DanmakuMode
 import dev.margbug.mydouyin.tv.core.DanmakuPage
+import dev.margbug.mydouyin.tv.core.Episode
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlayRequest
@@ -53,6 +54,22 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+
+/** [this] with the episodes whose ids are in [ids] marked played through (#773). */
+internal fun List<Episode>.withWatched(ids: Set<String>): List<Episode> =
+    if (none { !it.watched && it.id in ids }) this
+    else map { if (!it.watched && it.id in ids) it.copy(watched = true) else it }
+
+internal val PlaySession.watchedEpisodeIds: Set<String>
+    get() = episodes.filter { it.watched }.mapTo(HashSet()) { it.id }
+
+/**
+ * [this], resolved after [previous] of the same series, keeping the episodes [previous] saw played
+ * through: a prefetched next episode was resolved before its predecessor ended (#773).
+ */
+internal fun PlaySession.keepingWatchedFrom(previous: PlaySession?): PlaySession =
+    if (previous == null || previous.source != source || previous.id != id) this
+    else copy(episodes = episodes.withWatched(previous.watchedEpisodeIds))
 
 internal val PlaySession?.needsAmlogicHevcWorkaround: Boolean
     get() = this != null && source == Mode.HONGGUO && legacyAmlogic &&
@@ -90,6 +107,11 @@ class PlaybackController(
     private val clockMs: () -> Long = { SystemClock.uptimeMillis() },
     /** The notification's 上一个 (-1) / 下一个 (+1) during background video: the owner steps the feed or episodes. */
     private val onSkip: (Int) -> Unit = {},
+    /**
+     * An on-demand stream failed to decode again after a rebuild: return true if the owner switched
+     * to a quality the device can decode (#763).
+     */
+    private val onVodDecodeFailure: () -> Boolean = { false },
 ) {
     var player: ExoPlayer? by mutableStateOf(null)
         private set
@@ -318,7 +340,7 @@ class PlaybackController(
         val sameHongguoDrama = sameItem && session.source == Mode.HONGGUO
         if (!sameEpisode && !sameHongguoDrama) manualLandscape = null
         measuredAspect = null
-        this.session = session
+        this.session = session.keepingWatchedFrom(previous)
         this.request = request
         if (origin != null && origin.source == session.source && origin.id == session.id) this.origin = origin
         else if (this.origin?.id != session.id) this.origin = null
@@ -383,9 +405,16 @@ class PlaybackController(
     private var recoveredSessionId: String? = null
 
     private fun onVodCodecOrFreezeError(s: PlaySession, reason: String): Boolean {
-        if (player == null || s.isLive || s.source == Mode.XIMALAYA || recoveredSessionId == s.sessionId) return false
-        recoveredSessionId = s.sessionId
-        return rebuildPlayer(s, "codec_recovery $reason")
+        if (player == null || s.isLive || s.source == Mode.XIMALAYA) return false
+        if (recoveredSessionId != s.sessionId) {
+            recoveredSessionId = s.sessionId
+            return rebuildPlayer(s, "codec_recovery $reason")
+        }
+        // Media3 already tried every decoder for this format, so the rebuild failing too means the
+        // stream is beyond this device, as 1080P High@5.1 AVC on old Amlogic boxes (#763).
+        if (!onVodDecodeFailure()) return false
+        diagnostics.record("quality_fallback $reason")
+        return true
     }
 
     /** Releases the player and its codecs and starts [s] again where it stopped. */
@@ -945,6 +974,7 @@ class PlaybackController(
                 if (!s.isLive && settings().skipIntroOutro && s.skipOutroSec > 0 && dur > 0 &&
                     p.currentPosition >= dur - s.skipOutroSec * 1000L
                 ) fireEnded()
+                if (!s.isLive && dur > 0 && p.currentPosition >= dur - EPISODE_TAIL_MS) markEpisodeWatched()
                 if (++ticks % 15 == 0 && p.isPlaying) reportProgress()
             }
         }
@@ -953,9 +983,21 @@ class PlaybackController(
     private fun fireEnded() {
         if (endedFired) return
         endedFired = true
+        markEpisodeWatched()
         reportProgress(finished = true, flush = true)
         onEnded()
         syncAudioService()
+    }
+
+    /**
+     * Shows the episode playing as played through in 选集 at once (#773). Only 红果 counts
+     * episodes watched; core records the same from the progress reports.
+     */
+    internal fun markEpisodeWatched() {
+        val s = session ?: return
+        if (s.source != Mode.HONGGUO) return
+        val ep = s.episodes.firstOrNull { it.index == s.currentEpisodeIndex } ?: return
+        if (!ep.watched) session = s.copy(episodes = s.episodes.withWatched(setOf(ep.id)))
     }
 
     private fun reportProgress(finished: Boolean = false, flush: Boolean = false) {
@@ -1000,6 +1042,8 @@ class PlaybackController(
         const val BOOST_SPEED = 2f
         const val FIRST_FRAME_POLL_MS = 100L
         const val FIRST_FRAME_FALLBACK_ADVANCE_MS = 150L
+        /** How near its end an episode counts as played through, as core's hg.EpisodeTail (#745). */
+        const val EPISODE_TAIL_MS = 5_000L
         const val LOW_RAM_TARGET_BUFFER_BYTES = 16 * 1024 * 1024
         const val DEFAULT_TARGET_BUFFER_BYTES = 32 * 1024 * 1024
         const val MAX_BEHIND_LIVE_WINDOW_RECOVERIES = 3

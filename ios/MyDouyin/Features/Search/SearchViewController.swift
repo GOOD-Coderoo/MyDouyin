@@ -605,7 +605,7 @@ final class SearchViewController: UIViewController {
         switch code {
         case "need_login": return .login
         case "need_proxy": return .proxy
-        case "need_companion": return .companion
+        case "need_companion", "need_local_t3": return .companion
         default: return .retry
         }
     }

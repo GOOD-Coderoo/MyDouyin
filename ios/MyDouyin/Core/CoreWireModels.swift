@@ -740,7 +740,8 @@ struct CoreSettings: Codable, Sendable, Hashable {
     @Lenient var tvboxUseProxy: Bool = false
     @Lenient var tvboxLocalT3: Bool = false
     @Lenient var skipLive: Bool = false
-    @Lenient var hideDouyinPicks: Bool = false
+    /// Douyin tabs left out of its top bar, by channel id (#753).
+    @Lenient var hiddenDouyinChannels: [String] = []
     @Lenient var autoNext: Bool = true
     @Lenient var danmaku: Bool = true
     @Lenient var danmakuDensity: Double = 1

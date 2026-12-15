@@ -443,7 +443,7 @@ final class AppStore {
         do {
             let saved = try await coreClient.saveSettings(wanted)
             applyCoreSettings(saved)
-            if saved.hideDouyinPicks != base.hideDouyinPicks {
+            if saved.hiddenDouyinChannels != base.hiddenDouyinChannels {
                 _ = try? await loadChannels(for: .douyin)
                 NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self)
             }
