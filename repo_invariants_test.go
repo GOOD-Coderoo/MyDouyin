@@ -24,6 +24,7 @@ type mygoConfig struct {
 	} `json:"macos"`
 	Updates struct {
 		URL    string `json:"url"`
+		GitHub string `json:"github"`
 		Deltas int    `json:"deltas"`
 		S3     struct {
 			Bucket string `json:"bucket"`
@@ -54,8 +55,17 @@ func TestReleaseConfigInvariants(t *testing.T) {
 	if cfg.Updates.Deltas != 1 {
 		t.Errorf("mygo.json updates.deltas = %d, want 1 (avoid fetching many historical full archives)", cfg.Updates.Deltas)
 	}
-	if cfg.Updates.URL == "" || cfg.Updates.S3.Bucket == "" || cfg.Updates.S3.Prefix == "" {
-		t.Fatalf("mygo.json missing R2 update settings: %+v", cfg.Updates)
+	// This fork publishes to its own GitHub Releases (updates.github), not to
+	// the author's R2 bucket: the update source is either a GitHub repository
+	// or the R2 URL with its bucket and prefix. An R2 source still has to
+	// match the publish script defaults below.
+	usesR2 := cfg.Updates.URL != ""
+	if usesR2 {
+		if cfg.Updates.S3.Bucket == "" || cfg.Updates.S3.Prefix == "" {
+			t.Fatalf("mygo.json missing R2 update settings: %+v", cfg.Updates)
+		}
+	} else if cfg.Updates.GitHub == "" {
+		t.Fatalf("mygo.json updates has neither url nor github: %+v", cfg.Updates)
 	}
 
 	pubRaw, err := os.ReadFile(filepath.Join("scripts", "publish-release.sh"))
@@ -63,15 +73,17 @@ func TestReleaseConfigInvariants(t *testing.T) {
 		t.Fatalf("read scripts/publish-release.sh: %v", err)
 	}
 	pub := string(pubRaw)
-	checks := map[string]string{
-		"R2_BUCKET":     cfg.Updates.S3.Bucket,
-		"R2_PREFIX":     cfg.Updates.S3.Prefix,
-		"R2_PUBLIC_URL": cfg.Updates.URL,
-	}
-	for envKey, want := range checks {
-		wantAssign := "${" + envKey + ":-" + want + "}"
-		if !strings.Contains(pub, wantAssign) {
-			t.Errorf("scripts/publish-release.sh default for %s drifted from mygo.json (want %q)", envKey, wantAssign)
+	if usesR2 {
+		checks := map[string]string{
+			"R2_BUCKET":     cfg.Updates.S3.Bucket,
+			"R2_PREFIX":     cfg.Updates.S3.Prefix,
+			"R2_PUBLIC_URL": cfg.Updates.URL,
+		}
+		for envKey, want := range checks {
+			wantAssign := "${" + envKey + ":-" + want + "}"
+			if !strings.Contains(pub, wantAssign) {
+				t.Errorf("scripts/publish-release.sh default for %s drifted from mygo.json (want %q)", envKey, wantAssign)
+			}
 		}
 	}
 
