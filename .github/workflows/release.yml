@@ -1,0 +1,200 @@
+name: Build Release
+
+# Builds the Windows desktop app on Linux (Go cross-compiles, NSIS makes the
+# installer) and the Android TV APKs on Linux (Go core via the NDK, Gradle for
+# the app), then publishes every file to one GitHub Release tagged with the
+# version in mygo.json. The files are what the app updates from: the desktop
+# reads update-<target>.json from the latest release, the TV reads SHA256SUMS.
+#
+# Signing keys are not in the repository:
+#   MYGO_UPDATER_PRIVATE_KEY  Ed25519 key from `mygo keygen`, base64. Without
+#                             it the build still produces the exe and the APK,
+#                             but no signed update archive and no
+#                             update-<target>.json, so in-app updates break.
+#   ANDROID_KEYSTORE_BASE64   the release keystore, base64, and
+#   ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD.
+#                             Without them the APKs come out unsigned and
+#                             scripts/build-android-tv.sh refuses to publish.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: "1.27.3"
+
+jobs:
+  windows:
+    name: Windows (amd64, arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      # mygo build makes the -setup-<version>-<arch>.exe with makensis, which
+      # it downloads itself on Windows only; elsewhere it must be installed.
+      - name: Install NSIS
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends nsis
+
+      - name: Build
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          # build.noindex keeps a handful of old releases and refuses a dirty
+          # tree, so build straight out with mygo and skip the retention.
+          go tool mygo build \
+            -platform windows/amd64,windows/arm64 \
+            -o out \
+            -skip-dmg
+
+      - name: Checksums
+        run: |
+          cd out
+          find . -maxdepth 2 -type f \( -name '*.exe' -o -name '*.tar.gz' -o -name '*.json' -o -name 'install.ps1' \) -printf '%P\n' | sort > /tmp/names.txt
+          : > SHA256SUMS
+          while IFS= read -r f; do
+            sha256sum "$f" >> SHA256SUMS
+          done < /tmp/names.txt
+          # Keep the release layout flat: the updater and install.ps1 fetch
+          # files by bare name from the latest release.
+          mkdir -p flat
+          while IFS= read -r f; do
+            cp "$f" "flat/$(basename "$f")"
+          done < /tmp/names.txt
+          cd flat && sha256sum * > SHA256SUMS && cat SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/flat
+          if-no-files-found: error
+
+  android:
+    name: Android TV (arm64-v8a, armeabi-v7a)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      # build-android-tv-core.sh finds the NDK under $ANDROID_HOME/ndk and
+      # links the Go c-shared core against the newest one it finds.
+      - name: Install Android NDK
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SM" ] || SM="$(find "$SDK/cmdline-tools" -name sdkmanager -type f | head -n1)"
+          yes | "$SM" --licenses >/dev/null 2>&1 || true
+          "$SM" "ndk;27.2.12479018" "platforms;android-37.2" "build-tools;36.0.0"
+          echo "NDK_HOME=$SDK/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Restore signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is not set: the APKs would be unsigned and cannot be published"
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > tv/android/mydouyin-tv.p12
+          # build.gradle.kts reads this file from the Gradle root (tv/android),
+          # keyed by exactly these property names.
+          {
+            echo "storeFile=mydouyin-tv.p12"
+            echo "storePassword=${STORE_PASSWORD}"
+            echo "keyAlias=${KEY_ALIAS}"
+            echo "keyPassword=${KEY_PASSWORD}"
+          } > tv/android/keystore.properties
+
+      - name: Build APKs
+        run: ./scripts/build-android-tv.sh release
+
+      - name: Collect APKs
+        run: |
+          mkdir -p out
+          for apk in tv/android/app/build/outputs/apk/release/*.apk; do
+            base="$(basename "$apk")"
+            # app-arm64-v8a-release.apk -> mydouyin-tv-<version>-arm64-v8a.apk,
+            # the name SHA256SUMS and pickTVAsset in internal/core/update.go
+            # look for.
+            abi="${base#app-}"; abi="${abi%-release.apk}"
+            ver="$(python3 -c 'import json;print(json.load(open("mygo.json"))["version"])')"
+            cp "$apk" "out/mydouyin-tv-${ver}-${abi}.apk"
+          done
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: out
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Merge and checksum
+        run: |
+          mkdir -p release
+          find dist -type f \( -name '*.exe' -o -name '*.apk' -o -name 'update-*.json' -o -name 'install.ps1' \) -exec cp {} release/ \;
+          cd release
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+          ls -la
+
+      - name: Read version
+        id: ver
+        run: echo "version=$(python3 -c 'import json;print(json.load(open("mygo.json"))["version"])')" >> "$GITHUB_OUTPUT"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: MyDouyin v${{ steps.ver.outputs.version }}
+          files: release/*
+          fail_on_unmatched_files: false
+          body: |
+            fork 版本，功能与上游同步。
+
+            - Windows：`mydouyin-setup-*.exe`（安装版）或 `mydouyin-*-windows-*.tar.gz`（免安装）
+            - Android TV：`mydouyin-tv-*-arm64-v8a.apk` / `armeabi-v7a.apk` / `universal.apk`
+
+            Android 安装包使用本仓库自己的签名密钥，与上游版本不能互相覆盖，首次安装请先卸载上游版本。
