@@ -14,6 +14,11 @@ on:
     # 09:00 and 21:00 in Asia/Shanghai.
     - cron: "0 1,13 * * *"
   workflow_dispatch:
+    inputs:
+      override_upstream:
+        description: "仅手动测试用：把上游版本强制设为这个 tag（如 v9.9.9），走一遍开 issue 分支"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -29,8 +34,13 @@ jobs:
         id: cmp
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OVERRIDE_UPSTREAM: ${{ github.event.inputs.override_upstream }}
         run: |
           upstream="$(gh api repos/margbug01/MyDouyin/releases/latest --jq .tag_name 2>/dev/null || true)"
+          if [ -n "$OVERRIDE_UPSTREAM" ]; then
+            upstream="$OVERRIDE_UPSTREAM"
+            echo "使用测试输入的上游版本：$upstream"
+          fi
           mine="$(python3 -c 'import json;print("v"+json.load(open("mygo.json"))["version"])')"
           echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
           echo "mine=$mine" >> "$GITHUB_OUTPUT"
@@ -58,9 +68,14 @@ jobs:
         run: |
           title="上游发布 ${UPSTREAM}，本 fork 还停在 ${MINE}"
           # One issue per upstream tag, so a weekly re-run does not pile up.
-          if gh issue list --state all --search "${UPSTREAM} in:title" --json number --jq 'length' | grep -qv '^0$'; then
-            echo "已有 ${UPSTREAM} 的 issue，跳过"
+          # gh issue list --search matches the title; count the results and
+          # compare as a number (an empty list gives 0).
+          existing="$(gh issue list --state all --search "${UPSTREAM} in:title" --json number --jq 'length' 2>/dev/null || echo 0)"
+          if [ "${existing:-0}" != "0" ]; then
+            echo "已有 ${UPSTREAM} 的 issue（${existing} 个），跳过"
             exit 0
           fi
+          # Release notes only exist for real upstream tags; the test override
+          # has none, and the API call returns 404, which the || echo handles.
           body="$(gh api "repos/margbug01/MyDouyin/releases/tags/${UPSTREAM}" --jq .body 2>/dev/null || echo '')"
           gh issue create --title "$title" --body "$(printf '%s\n\n---\n\n上游发布：%s（本 fork：%s）\n\n同步步骤：\n\n1. 合并上游：\n   ```\n   git remote add upstream https://github.com/margbug01/MyDouyin.git\n   git fetch upstream --tags\n   git merge upstream/main\n   ```\n2. 合并时保住三处 fork 改动：`mygo.json` 的 `updates.publicKey` 与 `github`、`internal/core/update.go` 的 `releaseBase`、`.github/workflows/release.yml`。\n3. 把 `mygo.json` 的 `version` 改成比上游更高的号，并在 `CHANGELOG.md` 顶部补同号章节（缺章节构建会失败）。\n4. 推 tag 触发构建。\n\n上游更新说明：\n\n%s' "${UPSTREAM}" "${MINE}" "${body}")"
