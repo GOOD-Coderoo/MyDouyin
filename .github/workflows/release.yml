@@ -175,7 +175,10 @@ jobs:
       - name: Merge and checksum
         run: |
           mkdir -p release
-          find dist -type f \( -name '*.exe' -o -name '*.apk' -o -name 'update-*.json' -o -name 'install.ps1' \) -exec cp {} release/ \;
+          # The update manifests point at the .tar.gz archives and at nothing
+          # else: copy every file the two build jobs produced, then checksum
+          # the set that goes into the release.
+          find dist -type f \( -name '*.exe' -o -name '*.apk' -o -name '*.tar.gz' -o -name 'update-*.json' -o -name 'install.ps1' \) -exec cp {} release/ \;
           cd release
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
