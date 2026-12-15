@@ -8,4 +8,5 @@ func init() {
 	enText["当前便携数据目录：%s"] = "Portable data folder: %s"
 	enText["当前数据目录：%s（重启后恢复默认数据目录）"] = "Current data folder: %s (default data folder will be restored after restart)"
 	enText["已开启便携数据模式并迁移现有数据，重启 MyDouyin 后生效"] = "Portable data mode enabled and existing data migrated; restart MyDouyin to take effect"
+	enText["无法写入便携模式关闭标记：%s"] = "Cannot write the portable mode opt-out marker: %s"
 }
