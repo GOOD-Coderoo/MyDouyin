@@ -17,9 +17,16 @@ import (
 
 const (
 	portableFlagFileName    = "portable.flag"
+	portableOffFlagFileName = "portable.off"
 	portableDataDirName     = "data"
 	portableMigrateFileName = ".portable-migrate.json"
 	devProfileDirName       = "Douyin-dev"
+
+	// portableDefaultOn makes portable data mode the default of this fork: a
+	// copy of the app keeps its settings and cache beside itself unless the
+	// user turns the mode off, which writes portable.off so that the switch
+	// stays off across restarts (#479, #520).
+	portableDefaultOn = true
 )
 
 type portableMigrateManifest struct {
@@ -32,6 +39,7 @@ type portablePaths struct {
 	active     bool
 	anchorDir  string
 	flagPath   string
+	offPath    string
 	dataDir    string
 	configRoot string
 	cacheRoot  string
@@ -150,9 +158,17 @@ func initPortablePaths() portablePaths {
 	st := portablePaths{
 		anchorDir: anchor,
 		flagPath:  filepath.Join(anchor, portableFlagFileName),
+		offPath:   filepath.Join(anchor, portableOffFlagFileName),
 		dataDir:   filepath.Join(anchor, portableDataDirName),
 	}
-	if isReadOnlyInstallDir(anchor) || !onDiskFile(st.flagPath) {
+	// The flag turns portable mode on, portable.off turns the default off:
+	// portable mode is on unless the user switched it off, so a fresh copy of
+	// the app keeps its data beside itself (portableDefaultOn).
+	enabled := onDiskFile(st.flagPath)
+	if !enabled && portableDefaultOn && !onDiskFile(st.offPath) {
+		enabled = true
+	}
+	if isReadOnlyInstallDir(anchor) || !enabled {
 		portableState.Store(&st)
 		return st
 	}
@@ -356,6 +372,7 @@ func currentPortablePaths() portablePaths {
 	return portablePaths{
 		anchorDir: anchor,
 		flagPath:  filepath.Join(anchor, portableFlagFileName),
+		offPath:   filepath.Join(anchor, portableOffFlagFileName),
 		dataDir:   filepath.Join(anchor, portableDataDirName),
 	}
 }
@@ -853,6 +870,9 @@ func setPortableModeFlag(enable bool) (string, error) {
 		if err := writePortableFileAtomic(st.flagPath, []byte("portable=1\n"), 0o644); err != nil {
 			return "无法写入便携模式标记：" + err.Error(), err
 		}
+		// Turning it on clears the opt-out, so the default-on build keeps it
+		// on across restarts even after it was switched off once.
+		_ = os.Remove(st.offPath)
 		if copied > 0 || !m.empty() {
 			return "已开启便携数据模式并迁移现有数据，重启 MyDouyin 后生效", nil
 		}
@@ -860,6 +880,13 @@ func setPortableModeFlag(enable bool) (string, error) {
 	}
 	if err := os.Remove(st.flagPath); err != nil && !os.IsNotExist(err) {
 		return "无法关闭便携模式：" + err.Error(), err
+	}
+	// With portable mode on by default, switching it off has to be recorded,
+	// or the next start would turn it back on (portable.off).
+	if portableDefaultOn {
+		if err := writePortableFileAtomic(st.offPath, []byte("portable=0\n"), 0o644); err != nil {
+			return "无法写入便携模式关闭标记：" + err.Error(), err
+		}
 	}
 	_ = os.Remove(markerPath)
 	return "已关闭便携数据模式，重启 MyDouyin 后恢复默认数据目录", nil
@@ -903,7 +930,12 @@ func activePortableDisplayDir(st portablePaths, enabled bool) (displayDir, openD
 // portableModeRow renders the 便携数据模式 row in 设置 (#479, #520).
 func (a *app) portableModeRow(c *ui.Context, row func(string, string, func())) {
 	st := currentPortablePaths()
+	// portable.flag turns the mode on, and in a build with it on by default
+	// only portable.off turns it off (portableDefaultOn).
 	enabled := st.flagPath != "" && onDiskFile(st.flagPath)
+	if !enabled && portableDefaultOn && st.offPath != "" && !onDiskFile(st.offPath) {
+		enabled = true
+	}
 	curDir, openDir := activePortableDisplayDir(st, enabled)
 	sub := "开启后在程序目录创建 data 文件夹存放配置与缓存，重启生效"
 	switch {
