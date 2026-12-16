@@ -1,4 +1,5 @@
 name: Build Release
+run-name: "Build Release${{ inputs.version && format(' v{0}', inputs.version) || (github.ref_type == 'tag' && format(' {0}', github.ref_name)) || '' }}"
 
 # Builds the Windows desktop app on Linux (Go cross-compiles, NSIS makes the
 # installer) and the Android TV APKs on Linux (Go core via the NDK, Gradle for
@@ -18,10 +19,13 @@ name: Build Release
 
 on:
   workflow_dispatch:
-  # fork 定制：push main 时只有 mygo.json 的 version 发生变化才会构建发布；保留版本 tag 和手动触发。
+    inputs:
+      version:
+        description: "版本号（不带 v，例如 0.3.19）；仅用于运行标题，自动触发时会自动填入，留空则标题为 Build Release"
+        required: false
+        type: string
+  # fork 定制：push main 的自动发布改由 Release Auto Trigger 检查版本号后带 version 触发本工作流，使运行标题能带版本号；保留版本 tag 和手动触发。
   push:
-    branches:
-      - main
     tags:
       - "v*"
 
@@ -30,54 +34,15 @@ permissions:
 
 concurrency:
   group: build-release-${{ github.ref }}
-  # 新提交不再取消进行中的发布；若版本没变，新 run 会在版本检查阶段直接跳过。
+  # 新提交不再取消进行中的发布。
   cancel-in-progress: false
 
 env:
   GO_VERSION: "1.27.3"
 
 jobs:
-  version_check:
-    name: Check mygo.json version change
-    runs-on: ubuntu-latest
-    outputs:
-      build: ${{ steps.compare.outputs.build }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Compare mygo.json version with the previous main commit
-        id: compare
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-          BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          if [ "$EVENT_NAME" != "push" ] || [ "$REF" != "refs/heads/main" ]; then
-            echo "Non-main-push trigger ($EVENT_NAME on $REF): build."
-            echo "build=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          current="$(python3 -c 'import json; print(json.load(open("mygo.json")).get("version", ""))')"
-          previous=""
-          if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            previous="$(git show "${BEFORE_SHA}:mygo.json" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version", ""))' 2>/dev/null || true)"
-          fi
-          echo "mygo.json version: previous=${previous:-<none>} current=${current:-<none>}"
-          if [ -n "$current" ] && [ "$current" != "$previous" ]; then
-            echo "Version changed: build and publish."
-            echo "build=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Version unchanged: skip build and publish."
-            echo "build=false" >> "$GITHUB_OUTPUT"
-          fi
-
   windows:
     name: Windows (amd64, arm64)
-    needs: version_check
-    if: needs.version_check.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -129,8 +94,6 @@ jobs:
 
   android:
     name: Android TV (arm64-v8a, armeabi-v7a)
-    needs: version_check
-    if: needs.version_check.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -208,8 +171,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [version_check, windows, android]
-    if: needs.version_check.outputs.build == 'true'
+    needs: [windows, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

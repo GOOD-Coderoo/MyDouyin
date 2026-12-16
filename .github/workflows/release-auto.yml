@@ -1,0 +1,45 @@
+name: Auto Release Trigger
+
+# fork 定制：只在 push main 且 mygo.json 有改动时运行。
+# 对比 mygo.json 的 version，变化后带版本号通过 workflow_dispatch 触发 Build Release；
+# Build Release 的运行标题在创建时就可以带上版本号（run-name 无法读取仓库文件）。
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - mygo.json
+
+permissions:
+  contents: read
+  actions: write
+
+run-name: "Release Auto Trigger"
+
+jobs:
+  trigger:
+    name: Check version and trigger Build Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Dispatch Build Release if version changed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BEFORE_SHA: ${{ github.event.before }}
+          REPO: ${{ github.repository }}
+        run: |
+          current="$(python3 -c 'import json; print(json.load(open("mygo.json")).get("version", ""))')"
+          previous=""
+          if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            previous="$(git show "${BEFORE_SHA}:mygo.json" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version", ""))' 2>/dev/null || true)"
+          fi
+          echo "mygo.json version: previous=${previous:-<none>} current=${current:-<none>}"
+          if [ -z "$current" ] || [ "$current" = "$previous" ]; then
+            echo "Version unchanged: skip Build Release."
+            exit 0
+          fi
+          echo "Version changed -> dispatch Build Release v${current}"
+          gh workflow run release.yml --repo "$REPO" --ref main -f "version=${current}"
