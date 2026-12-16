@@ -15,8 +15,8 @@ name: Upstream Release Watch
 
 on:
   schedule:
-    # Hourly at :17 (UTC). Offset from the top of the hour: GitHub drops or delays schedules at the start of an hour, and a fork's scheduled workflows are off by default until the workflow is enabled in the Actions tab.
-    - cron: "17 * * * *"
+    # TEST: every 5 minutes (UTC), temporary to check schedule. Offset from the top of the hour: GitHub drops or delays schedules at the start of an hour, and a fork's scheduled workflows are off by default until the workflow is enabled in the Actions tab.
+    - cron: "*/5 * * * *"
   workflow_dispatch:
     inputs:
       override_upstream:
