@@ -78,6 +78,9 @@ func (a *app) hgView(c *ui.Context) {
 		})
 		a.renderDockBackToTop(c)
 	})
+	if hp := h.player; hp != nil && hp.reservation != nil {
+		a.hgReservationDialog(c, hp)
+	}
 	a.hgShareDialog(c, h)
 }
 
@@ -711,21 +714,6 @@ type hgTrackVersion struct {
 	fqSignedIn     bool
 }
 
-type hgWaterfallSlabKey struct {
-	version     hgTrackVersion
-	tab         int
-	filter      int
-	cols        int
-	colW        int
-	dense       bool
-	expandedRev uint64
-	count       int
-}
-
-type hgWaterfallSlab struct {
-	buckets [][]int
-}
-
 // hgTrackCache holds 追剧's merged lists, each split under its pills and folded
 // into multi-season series groups (#509).
 type hgTrackCache struct {
@@ -739,10 +727,6 @@ type hgTrackCache struct {
 	resv                [3][]hgReservation
 	resvGroups          [3][]hgSeasonGroup[hgReservation]
 	unread              int
-	trackWFKey          hgWaterfallSlabKey
-	trackWFSlabs        []hgWaterfallSlab
-	resWFKey            hgWaterfallSlabKey
-	resWFSlabs          []hgWaterfallSlab
 }
 
 // hgSplitPills draws 全部 / A / B pills, names, each with its count of split;
@@ -1136,6 +1120,36 @@ func (a *app) hgInfoDrawerBody(c *ui.Context, h *hgApp, hp *hgPlayer) {
 	})
 }
 
+func (a *app) hgReservationButton(c *ui.Context, key string, s hg.Series, season string) {
+	localRes := a.hgLocalReserved(s.ID)
+	cloudRes := a.hgCloudReserved(s.ID)
+	reserved := localRes || cloudRes
+	busy := a.hg.auth.reserveBusy[s.ID]
+	label := "预约上线提醒"
+	switch {
+	case busy:
+		label = "预约中…"
+	case localRes:
+		label = "已预约"
+	case cloudRes:
+		label = "已预约 · 开启本机提醒"
+	}
+	rb := ui.ButtonBase(c.Key(key)).Height(38).PaddingX(20).Gap(8).Radius(10).
+		AlignItems(ui.Center).FocusRing(false).Label(tl(label)).Disabled(busy)
+	if reserved {
+		rb.Background(pal.accent.Alpha(0.12)).Border(1, pal.accent.Alpha(0.4))
+	} else {
+		rb.Background(onOff(rb.Hovered(), pal.accent.Alpha(0.9), pal.accent))
+	}
+	rb.Children(func() {
+		ui.Icon(c, onOff(reserved, iconCheck, iconBell)).Size(14, 14).TextColor(onOff(reserved, pal.accent, white))
+		ui.Text(c, tl(label)).FontSize(13.5).FontWeight(700).TextColor(onOff(reserved, pal.accent, white)).SingleLine()
+	})
+	if rb.Clicked() {
+		a.hgToggleReservation(s, season)
+	}
+}
+
 func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 	s := p.series
 	var (
@@ -1148,7 +1162,7 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 	}
 	fav = hgIsFavorited(h, p.seriesID)
 
-	ui.Scroll(c.Key("hg-detail-scroll:"+p.seriesID)).Grow(1).Padding(8, 24+barGutter, 28, 24).Gap(20).Children(func() {
+	ui.Scroll(c.Key("hg-detail-scroll:"+p.seriesID)).TrackScroll(&p.detailScroll.ScrollState).Grow(1).Padding(8, 24+barGutter, 28, 24).Gap(20).Children(func() {
 		if p.err.Kind != hg.ErrKindNone {
 			a.hgErrorBanner(c, "detail:"+p.seriesID, p.err, func() {
 				a.hgLoadDetail(p)
@@ -1221,33 +1235,7 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 				// Primary CTA + Favorite toggle
 				ui.Row(c.Key("hg-detail-actions")).Wrap().Gap(10).Margin(6, 0, 0, 0).AlignItems(ui.Center).Children(func() {
 					if s.IsUpcoming() && len(p.episodes) == 0 {
-						localRes := a.hgLocalReserved(p.seriesID)
-						cloudRes := a.hgCloudReserved(p.seriesID)
-						reserved := localRes || cloudRes
-						busy := h.auth.reserveBusy[p.seriesID]
-						label := "预约上线提醒"
-						switch {
-						case busy:
-							label = "预约中…"
-						case localRes:
-							label = "已预约"
-						case cloudRes:
-							label = "已预约 · 开启本机提醒"
-						}
-						rb := ui.ButtonBase(c.Key("hg-detail-reserve")).Height(38).PaddingX(20).Gap(8).Radius(10).
-							AlignItems(ui.Center).FocusRing(false).Label(tl(label)).Disabled(busy)
-						if reserved {
-							rb.Background(pal.accent.Alpha(0.12)).Border(1, pal.accent.Alpha(0.4))
-						} else {
-							rb.Background(onOff(rb.Hovered(), pal.accent.Alpha(0.9), pal.accent))
-						}
-						rb.Children(func() {
-							ui.Icon(c, onOff(reserved, iconCheck, iconBell)).Size(14, 14).TextColor(onOff(reserved, pal.accent, white))
-							ui.Text(c, tl(label)).FontSize(13.5).FontWeight(700).TextColor(onOff(reserved, pal.accent, white)).SingleLine()
-						})
-						if rb.Clicked() {
-							a.hgToggleReservation(p.series, hgCurrentSeason(p.seasons, p.seriesID))
-						}
+						a.hgReservationButton(c, "hg-detail-reserve", s, hgCurrentSeason(p.seasons, p.seriesID))
 					} else {
 						resumeIdx := 0
 						playLabel := "开始播放"

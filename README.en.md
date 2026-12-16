@@ -108,7 +108,7 @@ irm https://dl.imclawd.tech/mydouyin/install.ps1 | iex
 curl -fsSL https://dl.imclawd.tech/mydouyin/install.sh | sh
 ```
 
-  Offline system TTS on Linux (for MyFanqie read-aloud) requires installing [Piper](https://github.com/rhasspy/piper) and a Chinese voice model (`.onnx`).
+  Offline system TTS on Linux (for MyFanqie read-aloud) requires installing [Piper](https://github.com/rhasspy/piper) and a Chinese voice model (`.onnx`). System tray features (resident tray icon, close/minimize to tray, boss key) require `libayatana-appindicator3` (or `libappindicator3`); without it the app still runs, but tray hiding is disabled (under Wayland, compositors do not report window minimize events, so "minimize to tray" requires X11/XWayland or using "close to tray" instead).
 
 ### 2. Android Phone, Tablet, and Android TV
 

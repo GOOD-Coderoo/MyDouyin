@@ -336,6 +336,7 @@ type PlaySession struct {
 	AuthorID            string            `json:"authorId,omitempty"`
 	AuthorAvatar        string            `json:"authorAvatar,omitempty"`
 	Cover               string            `json:"cover"`
+	Description         string            `json:"description,omitempty"` // the uploader's description (Bili videos)
 	IsLive              bool              `json:"isLive"`
 	IsVertical          bool              `json:"isVertical"`
 	AspectRatio         float64           `json:"aspectRatio"`

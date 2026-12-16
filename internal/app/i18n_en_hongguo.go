@@ -32,6 +32,10 @@ var enTextHongguo = map[string]string{
 	"一键安装":   "Install",
 	"打开微软商店": "Open Microsoft Store",
 	// hg_comments.go
+	"评论服务请求失败（HTTP %d）": "Comment request failed (HTTP %d)",
+	"评论服务返回的数据格式异常":     "The comment service returned an invalid response",
+	"评论服务拒绝了请求（错误码 %d）": "The comment service rejected the request (error %d)",
+
 	"评论加载失败，请重试": "Comments failed to load. Please retry",
 	"回复加载失败":     "Replies failed to load",
 	"本集评论":       "Episode comments",
@@ -108,7 +112,9 @@ var enTextHongguo = map[string]string{
 	"暂无可播放剧集":            "No playable episodes",
 	"第%d集":               "Episode %d",
 	"已加载 %d 条":           "%d loaded",
-	"已加载 %d / %s 条":      "%d / %s loaded",
+	"共 %s 条 · 已获取 %d 条":  "%s total · %d loaded",
+	"暂未获取到可显示的弹幕":        "No danmaku available to display right now",
+	"弹幕加载失败，请重试":         "Couldn't load danmaku. Please retry",
 	"关闭屏幕弹幕":             "Hide on-screen danmaku",
 	"开启屏幕弹幕":             "Show on-screen danmaku",
 	"屏幕弹幕 开":             "On-screen danmaku: on",

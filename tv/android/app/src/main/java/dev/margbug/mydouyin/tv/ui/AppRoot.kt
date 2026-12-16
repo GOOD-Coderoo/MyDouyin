@@ -217,6 +217,7 @@ private fun ReadyRoot(vm: AppViewModel, onExit: () -> Unit) {
         }
     }
     WebLoginDialog(vm)
+    VerifyDialog(vm)
     DiagnosticsDialog(vm)
     if (sleepExpired) {
         SleepExpiredOverlay(
@@ -657,6 +658,7 @@ private fun ModalFrame(title: String, onClose: () -> Unit, content: @Composable 
 @Composable
 private fun AccountModal(vm: AppViewModel) {
     val mode = vm.accountMode
+    val isTv = LocalIsTv.current
     ModalFrame(vm.modeInfo(mode).label, vm::closeModal) {
         val saved = vm.savedAccounts
         if (saved.isEmpty()) {
@@ -678,7 +680,7 @@ private fun AccountModal(vm: AppViewModel) {
                 PillButton("移除", { vm.removeAccount(mode, a) })
             }
         }
-        PillButton("添加账号", { vm.startLogin(mode) }, leading = "+")
+        PillButton("添加账号", { vm.addAccount(mode, preferWeb = !isTv) }, leading = "+")
     }
 }
 
