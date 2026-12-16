@@ -1,17 +1,7 @@
 name: Companion Docker Image
 
 on:
-  # fork 定制：同步上游只会 push main，不再自动构建镜像；保留版本 tag 和手动触发。
-  push:
-    tags:
-      - "v*"
-    paths:
-      - "Dockerfile"
-      - "docker-compose.yml"
-      - "go.mod"
-      - "go.sum"
-      - "cmd/mydouyin-companion/**"
-      - "internal/**"
+  # fork 定制：仅保留手动触发；push main 和 v* tag 均不自动构建镜像。
   workflow_dispatch:
 
 permissions:

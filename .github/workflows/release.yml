@@ -18,7 +18,7 @@ name: Build Release
 
 on:
   workflow_dispatch:
-  # fork 定制：push main（含同步上游后的合并提交）自动构建并发布；保留版本 tag 触发。
+  # fork 定制：push main 时只有 mygo.json 的 version 发生变化才会构建发布；保留版本 tag 和手动触发。
   push:
     branches:
       - main
@@ -30,14 +30,54 @@ permissions:
 
 concurrency:
   group: build-release-${{ github.ref }}
-  cancel-in-progress: true
+  # 新提交不再取消进行中的发布；若版本没变，新 run 会在版本检查阶段直接跳过。
+  cancel-in-progress: false
 
 env:
   GO_VERSION: "1.27.3"
 
 jobs:
+  version_check:
+    name: Check mygo.json version change
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.compare.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compare mygo.json version with the previous main commit
+        id: compare
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" != "push" ] || [ "$REF" != "refs/heads/main" ]; then
+            echo "Non-main-push trigger ($EVENT_NAME on $REF): build."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          current="$(python3 -c 'import json; print(json.load(open("mygo.json")).get("version", ""))')"
+          previous=""
+          if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            previous="$(git show "${BEFORE_SHA}:mygo.json" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version", ""))' 2>/dev/null || true)"
+          fi
+          echo "mygo.json version: previous=${previous:-<none>} current=${current:-<none>}"
+          if [ -n "$current" ] && [ "$current" != "$previous" ]; then
+            echo "Version changed: build and publish."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Version unchanged: skip build and publish."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+
   windows:
     name: Windows (amd64, arm64)
+    needs: version_check
+    if: needs.version_check.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -89,6 +129,8 @@ jobs:
 
   android:
     name: Android TV (arm64-v8a, armeabi-v7a)
+    needs: version_check
+    if: needs.version_check.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -166,7 +208,8 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [windows, android]
+    needs: [version_check, windows, android]
+    if: needs.version_check.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
