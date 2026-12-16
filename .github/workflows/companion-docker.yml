@@ -1,9 +1,8 @@
 name: Companion Docker Image
 
 on:
+  # fork 定制：同步上游只会 push main，不再自动构建镜像；保留版本 tag 和手动触发。
   push:
-    branches:
-      - main
     tags:
       - "v*"
     paths:

@@ -18,7 +18,10 @@ name: Build Release
 
 on:
   workflow_dispatch:
+  # fork 定制：push main（含同步上游后的合并提交）自动构建并发布；保留版本 tag 触发。
   push:
+    branches:
+      - main
     tags:
       - "v*"
 
