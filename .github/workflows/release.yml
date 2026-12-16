@@ -196,16 +196,43 @@ jobs:
         id: ver
         run: echo "version=$(python3 -c 'import json;print(json.load(open("mygo.json"))["version"])')" >> "$GITHUB_OUTPUT"
 
+      - name: Build release notes from CHANGELOG
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+
+          version = os.environ["VERSION"]
+          changelog = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = re.compile(
+              rf"^##[ \t]+v?{re.escape(version)}[ \t]*$(.*?)(?=^##[ \t]+|\Z)",
+              re.MULTILINE | re.DOTALL,
+          )
+          match = pattern.search(changelog)
+          notes = match.group(1).strip() if match else ""
+          if not notes:
+              raise SystemExit(
+                  f"CHANGELOG.md 中找不到 {version} 章节或章节为空，无法生成版本说明"
+              )
+
+          footer = (
+              "\n\n---\n\n"
+              "**本 fork 的安装包说明**\n\n"
+              "- 更新内容与上游同版本一致，取自同步的 `CHANGELOG.md`。\n"
+              "- Windows：`mydouyin-setup-*.exe`（安装版）或 `mydouyin-*-windows-*.tar.gz`（免安装）\n"
+              "- Android TV：`mydouyin-tv-*-arm64-v8a.apk` / `armeabi-v7a.apk` / `universal.apk`\n\n"
+              "Android 安装包使用本仓库自己的签名密钥，与上游版本不能互相覆盖，首次安装请先卸载上游版本。\n"
+          )
+          pathlib.Path("release-notes.md").write_text(notes + footer, encoding="utf-8")
+          PY
+
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.version }}
           name: MyDouyin v${{ steps.ver.outputs.version }}
+          body_path: release-notes.md
           files: release/*
           fail_on_unmatched_files: false
-          body: |
-            fork 版本，功能与上游同步。
-
-            - Windows：`mydouyin-setup-*.exe`（安装版）或 `mydouyin-*-windows-*.tar.gz`（免安装）
-            - Android TV：`mydouyin-tv-*-arm64-v8a.apk` / `armeabi-v7a.apk` / `universal.apk`
-
-            Android 安装包使用本仓库自己的签名密钥，与上游版本不能互相覆盖，首次安装请先卸载上游版本。
