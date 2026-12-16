@@ -8,9 +8,11 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -40,6 +42,11 @@ func run(ctx context.Context) error {
 	if _, err := netproxy.Parse(proxy); err != nil {
 		return errors.New("invalid MYDOUYIN_PROXY: expected an HTTP(S) or SOCKS5 URL")
 	}
+	password := os.Getenv("MYDOUYIN_WEB_PASSWORD")
+	if password == "" && !loopbackOnly(addr) && os.Getenv("MYDOUYIN_WEB_ALLOW_NO_PASSWORD") != "1" {
+		return fmt.Errorf("MYDOUYIN_WEB_ADDR=%s accepts other devices, so MYDOUYIN_WEB_PASSWORD must be set "+
+			"(请设置访问口令；仅本机使用时改为 127.0.0.1:8080，已有反代鉴权时可设 MYDOUYIN_WEB_ALLOW_NO_PASSWORD=1)", addr)
+	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
@@ -52,7 +59,6 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("start core: %w", err)
 	}
 	defer engine.Close()
-	password := os.Getenv("MYDOUYIN_WEB_PASSWORD")
 	if password == "" {
 		log.Print("未设置 MYDOUYIN_WEB_PASSWORD，所有可访问此端口的设备都能使用账号和修改设置。请仅在可信内网使用。")
 	}
@@ -76,4 +82,18 @@ func run(ctx context.Context) error {
 		}
 		return nil
 	}
+}
+
+// loopbackOnly reports whether addr accepts connections from this machine
+// only. An empty host listens on every interface.
+func loopbackOnly(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Unmap().IsLoopback()
 }

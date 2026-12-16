@@ -140,7 +140,11 @@ class MainActivity : ComponentActivity() {
                 AppRoot(vm)
             }
         }
-        lifecycleScope.launch { vm.exitRequests.collect { finish() } }
+        lifecycleScope.launch {
+            vm.exitRequests.collect { reason ->
+                if (reason == AppViewModel.ExitReason.SLEEP) finishAndRemoveTask() else finish()
+            }
+        }
         lifecycleScope.launch {
             vm.injectKeys.collect { name ->
                 val code = PHONE_KEYS[name] ?: return@collect

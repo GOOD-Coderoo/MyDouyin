@@ -194,6 +194,7 @@ func (a *app) biliView(c *ui.Context) {
 					a.biliPlayerView(c, b, b.top())
 				}
 			})
+			a.biliDock(c, b, winH) // at the left edge (#890)
 			a.biliDownloadPickerDialog(c)
 			return
 		}
@@ -241,7 +242,8 @@ func (a *app) biliView(c *ui.Context) {
 			// full-width top bar floats above and auto-hides during playback.
 			ui.Column(c.Key("bili-main-body")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Children(renderMainBody)
 
-			wantTopBar := a.biliWantImmTopBar(c, root, b)
+			wantTopBar := b.revealSearch || a.biliWantImmTopBar(c, root, b)
+			b.revealSearch = false
 			topWrap := ui.Column(c.Key("bili-imm-topbar")).Absolute().Top(0).Left(0).Right(0).
 				Height(topBarHeight).ZIndex(30)
 			alpha := topWrap.AnimateTo("bili-imm-topbar-alpha", onOff(wantTopBar, float32(1), float32(0)), ui.Animation{Duration: 200 * time.Millisecond})
