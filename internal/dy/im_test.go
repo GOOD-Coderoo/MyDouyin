@@ -134,7 +134,7 @@ func TestPlayURLQualities(t *testing.T) {
 	}
 }
 
-func TestPlayURLSupports4KAnd2K(t *testing.T) {
+func TestPlayURLSupports8K4KAnd2K(t *testing.T) {
 	type gear = struct {
 		Name   string `json:"gear_name"`
 		H265   int    `json:"is_h265"`
@@ -145,6 +145,7 @@ func TestPlayURLSupports4KAnd2K(t *testing.T) {
 		return gear{Name: name, Format: format, H265: h265, Addr: addr{URLs: []string{"https://x/aweme/v1/play/?" + name + "_" + format}, W: w, H: h, Size: size}}
 	}
 	gears := []gear{
+		g("uhd_8k", "mp4", 1, 4320, 7680, 981),
 		g("ame_bvc1_adapt_lower_4_1", "mp4", 1, 4096, 2048, 624),
 		g("ame_bvc1_adapt_lowest_4_1", "mp4", 1, 4096, 2048, 418),
 		g("ame_bvc1_adapt_lowest_4_1", "dash", 1, 4096, 2048, 391),
@@ -161,8 +162,8 @@ func TestPlayURLSupports4KAnd2K(t *testing.T) {
 		hevc bool
 		want []quality
 	}{
-		{true, []quality{{"4K", 418}, {"2K", 266}, {"1080P", 221}, {"720P", 175}, {"540P", 116}}},
-		// No HEVC decoder (Windows without the extension): 4K and 2K exist
+		{true, []quality{{"8K", 981}, {"4K", 418}, {"2K", 266}, {"1080P", 221}, {"720P", 175}, {"540P", 116}}},
+		// No HEVC decoder (Windows without the extension): 8K, 4K and 2K exist
 		// only as HEVC, so they are not offered at all (#127).
 		{false, []quality{{"1080P", 221}, {"720P", 175}, {"540P", 116}}},
 	} {

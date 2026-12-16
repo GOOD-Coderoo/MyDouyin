@@ -719,8 +719,9 @@ type hgTrackVersion struct {
 type hgTrackCache struct {
 	initialized         bool
 	watch, reservations hgTrackVersion
-	favs, recent        [3][]hgTrackEntry
-	favGroups           [3][]hgSeasonGroup[hgTrackEntry]
+	favs                [4][]hgTrackEntry
+	recent              [3][]hgTrackEntry
+	favGroups           [4][]hgSeasonGroup[hgTrackEntry]
 	recentGroups        [3][]hgSeasonGroup[hgTrackEntry]
 	favHasFanqie        bool
 	favSourceCounts     [3]int
@@ -729,11 +730,10 @@ type hgTrackCache struct {
 	unread              int
 }
 
-// hgSplitPills draws 全部 / A / B pills, names, each with its count of split;
-// it returns the pill now picked, picked or the one just clicked.
-func hgSplitPills[T any](a *app, c *ui.Context, key string, names [3]string, split [3][]T, picked int) int {
-	for i, name := range names {
-		if a.hgPill(c, fmt.Sprintf("%s:%d", key, i), fmt.Sprintf("%s (%d)", name, len(split[i])), i == picked) {
+// hgSplitPills draws the available filters with their counts.
+func hgSplitPills[T any](a *app, c *ui.Context, key string, names []string, split [][]T, picked int) int {
+	for i, items := range split {
+		if a.hgPill(c, fmt.Sprintf("%s:%d", key, i), fmt.Sprintf("%s (%d)", names[i], len(items)), i == picked) {
 			picked = i
 		}
 	}
@@ -766,13 +766,6 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 			allFavs[i].EpisodeCount = max(e.EpisodeCount, s.LatestEpisodes)
 			allFavs[i].update = s.badge()
 		}
-		// Grouping uses the first member as its open target. Prefer an updated season.
-		slices.SortStableFunc(allFavs, func(x, y hgTrackEntry) int {
-			if (x.update == "") == (y.update == "") {
-				return 0
-			}
-			return onOff(x.update != "", -1, 1)
-		})
 		var counts [3]int
 		counts[hgFavSourceAll] = len(allFavs)
 		for _, e := range allFavs {
@@ -790,10 +783,21 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 			watch.fqSourceFilter = hgFavSourceAll
 		}
 		filteredFavs := hgFilterFavoritesBySource(allFavs, h.trackSourceFilter)
-		cache.favs, cache.recent = hgSplitWatched(filteredFavs), hgSplitWatched(hgMergedHistory(h))
-		for i := range 3 {
-			cache.favGroups[i] = hgGroupTrackEntries(cache.favs[i])
-			cache.recentGroups[i] = hgGroupTrackEntries(cache.recent[i])
+		watched := hgSplitWatched(filteredFavs)
+		copy(cache.favs[:], watched[:])
+		var updated []hgTrackEntry
+		for _, e := range filteredFavs {
+			if e.update != "" {
+				updated = append(updated, e)
+			}
+		}
+		cache.favs[hgTrackUpdated] = updated
+		for i, entries := range cache.favs {
+			cache.favGroups[i] = hgGroupTrackEntries(entries)
+		}
+		cache.recent = hgSplitWatched(hgMergedHistory(h))
+		for i, entries := range cache.recent {
+			cache.recentGroups[i] = hgGroupTrackEntries(entries)
 		}
 		cache.watch = watch
 	}
@@ -883,12 +887,15 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 		return
 	}
 
-	split := cache.favs
-	groupSplit := cache.favGroups
+	split := cache.favs[:]
+	groupSplit := cache.favGroups[:]
 	emptyText := "还没有追剧收藏，在剧集详情页点击「追剧」即可加入"
 	if tab == 1 {
-		split = cache.recent
-		groupSplit = cache.recentGroups
+		if h.trackFilter == hgTrackUpdated {
+			h.trackFilter = 0
+		}
+		split = cache.recent[:]
+		groupSplit = cache.recentGroups[:]
 		emptyText = "暂无观看历史"
 	}
 	showSource := tab == 0 && cache.favHasFanqie
@@ -923,7 +930,9 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 			}
 		})
 	}
-	if len(split[0]) > 0 {
+	if h.trackFilter == hgTrackUpdated && len(split[0]) > 0 {
+		emptyText = "暂无追剧更新"
+	} else if len(split[0]) > 0 {
 		emptyText = onOff(h.trackFilter == 1, "没有未看完的剧集", "还没有看完的剧集")
 	} else if au.signedIn && (au.favLoading || au.histLoading) {
 		emptyText = "正在同步红果账号…"

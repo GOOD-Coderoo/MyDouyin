@@ -131,6 +131,7 @@ export async function openItem(root, item, signal) {
     if (active) list.scrollTop = active.offsetTop - list.clientHeight / 2
   }
   showChoices(detail.routes || [], route?.episodes || [], index, patch => play(patch))
+  if (source === 'hongguo') return play({})
   return play({}, detail.resumePositionSec || item.progressSec || undefined)
 }
 
@@ -168,6 +169,7 @@ function trackProgress(video, session, card, episodeIndex, episode, signal) {
   }
   const timer = setInterval(() => report(false), 10000)
   video.addEventListener('pause', () => report(true), { signal })
+  if (source === 'hongguo') video.addEventListener('seeked', () => report(true), { signal })
   document.addEventListener('visibilitychange', () => { if (document.hidden) report(true) }, { signal })
   signal.addEventListener('abort', () => {
     clearInterval(timer)

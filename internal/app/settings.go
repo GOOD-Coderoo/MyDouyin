@@ -58,6 +58,7 @@ type settings struct {
 	LiveQuality           string        `json:"liveQuality,omitempty"`      // "" or 智能 for live default
 	Volume                float64       `json:"volume"`
 	PlaybackSpeed         float64       `json:"playbackSpeed"`
+	DouyinDoubleClick     dyDoubleClick `json:"douyinDoubleClick,omitempty"`
 	DouyinDefaultSpeed    float64       `json:"douyinDefaultSpeed,omitempty"` // 抖音全局默认倍速 (#576); 0 = 记住上次
 	BiliAudioQuality      string        `json:"biliAudioQuality,omitempty"`
 	BiliDefaultSpeed      float64       `json:"biliDefaultSpeed,omitempty"` // B 站全局默认倍速 (#576); 0 = 记住上次
@@ -142,6 +143,7 @@ type settings struct {
 	BiliWatchLayout       string `json:"biliWatchLayout,omitempty"` // MyBili watch page layout: "" (classic wide) or "immersive"
 	BiliWindowMode        string `json:"biliWindowMode,omitempty"`  // MyBili window mode: "" (single window) or "multi" (independent video windows, #541)
 	BiliFocusMainOnReturn bool   `json:"biliFocusMainOnReturn,omitempty"`
+	BiliNoHoverPreview    bool   `json:"biliNoHoverPreview,omitempty"`
 	LiveWindowSize        [2]int `json:"liveWindowSize,omitzero"`
 	BiliWindowSize        [2]int `json:"biliWindowSize,omitzero"`   // last normal video window size in DIPs
 	BiliRightClick        string `json:"biliRightClick,omitempty"`  // a right click on the picture: a biliRightAction, "" for none (#361)
@@ -252,6 +254,7 @@ func (s settings) equal(other settings) bool {
 		s.LiveQuality == other.LiveQuality &&
 		s.Volume == other.Volume &&
 		s.PlaybackSpeed == other.PlaybackSpeed &&
+		s.DouyinDoubleClick == other.DouyinDoubleClick &&
 		s.DouyinDefaultSpeed == other.DouyinDefaultSpeed &&
 		s.BiliDefaultSpeed == other.BiliDefaultSpeed &&
 		s.BiliAudioQuality == other.BiliAudioQuality &&
@@ -331,6 +334,7 @@ func (s settings) equal(other settings) bool {
 		s.BiliWatchLayout == other.BiliWatchLayout &&
 		normalizeBiliWindowMode(s.BiliWindowMode) == normalizeBiliWindowMode(other.BiliWindowMode) &&
 		s.BiliFocusMainOnReturn == other.BiliFocusMainOnReturn &&
+		s.BiliNoHoverPreview == other.BiliNoHoverPreview &&
 		s.LiveWindowSize == other.LiveWindowSize &&
 		s.BiliWindowSize == other.BiliWindowSize &&
 		s.BiliSponsor == other.BiliSponsor &&
@@ -711,6 +715,10 @@ func (a *app) loadSettings(file string) {
 			a.pluginSpeeds[k] = cs
 		}
 	}
+	a.douyinDoubleClick = s.DouyinDoubleClick
+	if a.douyinDoubleClick < doubleLike || a.douyinDoubleClick > doubleNone {
+		a.douyinDoubleClick = doubleLike
+	}
 	a.defaultSpeeds = [modeCount]float64{}
 	if s.DouyinDefaultSpeed > 0 && !math.IsNaN(s.DouyinDefaultSpeed) && !math.IsInf(s.DouyinDefaultSpeed, 0) {
 		a.defaultSpeeds[modeDouyin] = clampSpeed(s.DouyinDefaultSpeed)
@@ -775,6 +783,7 @@ func (a *app) loadSettings(file string) {
 	a.biliWatchLayout = normalizeBiliWatchLayout(s.BiliWatchLayout)
 	a.settingsSave.biliWindowMode = normalizeBiliWindowMode(s.BiliWindowMode)
 	a.settingsSave.biliFocusMainOnReturn = s.BiliFocusMainOnReturn
+	a.settingsSave.biliNoHoverPreview = s.BiliNoHoverPreview
 	a.settingsSave.liveWindowSize = s.LiveWindowSize
 	a.settingsSave.biliWindowSize = s.BiliWindowSize
 	a.sponsor.on, a.sponsor.server, a.sponsor.policy = s.BiliSponsor, s.BiliSponsorServer, loadSponsorPolicy(s.BiliSponsorPolicy)
@@ -910,6 +919,7 @@ func (a *app) current() settings {
 		LiveQuality:           a.liveQuality,
 		Volume:                a.volume,
 		PlaybackSpeed:         playbackSpeed,
+		DouyinDoubleClick:     a.douyinDoubleClick,
 		DouyinDefaultSpeed:    a.defaultSpeedOf(modeDouyin),
 		BiliDefaultSpeed:      a.defaultSpeedOf(modeBili),
 		BiliAudioQuality:      bili.NormalizeAudioTier(a.biliAudioQuality),
@@ -994,6 +1004,7 @@ func (a *app) current() settings {
 		BiliWatchLayout:       normalizeBiliWatchLayout(a.biliWatchLayout),
 		BiliWindowMode:        a.biliWindowModeValue(),
 		BiliFocusMainOnReturn: a.settingsSave.biliFocusMainOnReturn,
+		BiliNoHoverPreview:    a.settingsSave.biliNoHoverPreview,
 		LiveWindowSize:        a.settingsSave.liveWindowSize,
 		BiliWindowSize:        a.settingsSave.biliWindowSize,
 
@@ -1047,6 +1058,7 @@ type settingsWriter struct {
 	// Bilibili video window mode persisted across restarts (#541).
 	biliWindowMode        string
 	biliFocusMainOnReturn bool
+	biliNoHoverPreview    bool
 	liveWindowSize        [2]int
 	biliWindowSize        [2]int
 }
@@ -1231,9 +1243,6 @@ func writeSettingsWithUnknown(path string, s *settings, extra map[string]json.Ra
 	}
 	return nil
 }
-
-// qualityChoices are the settings dialog's definitions, Douyin's pick first.
-var qualityChoices = []string{"智能", "4K", "2K", "1080P", "720P", "540P"}
 
 // liveQualityChoices are 聚合直播's default quality choices in settings.
 var liveQualityChoices = []string{"智能", "原画", "蓝光", "超清", "高清"}
@@ -2040,6 +2049,24 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					a.setSkipAds(on)
 				}
 			})
+			qualityRow := func(key, title, label, cur string, choices []string, set func(string)) {
+				s.row(title, "所选档位不可用时优先选择较低档位，播放栏显示实际档位", func() {
+					if cur == "" {
+						cur = "智能"
+					}
+					if trSelect(c.Key(key), &cur, choices).Width(140).Label(tl(label)).Changed() {
+						set(cur)
+					}
+				})
+			}
+			qualityRow("douyinQuality", "视频清晰度", "视频清晰度选择", a.quality, qualityChoices, a.setQuality)
+			qualityRow("douyinLiveQuality", "直播清晰度", "直播清晰度选择", a.liveQuality, dyLiveQualityChoices, a.setLiveQuality)
+			s.row("双击视频画面", "仅影响鼠标左键，双击空格仍为点赞", func() {
+				labels := []string{doubleLike: "点赞", doubleFullscreen: "全屏", doublePlayPause: "播放/暂停", doubleNone: "无"}
+				s.seg("douyinDoubleClick", "双击视频画面", labels[a.douyinDoubleClick], labels, func(v string) {
+					a.douyinDoubleClick = dyDoubleClick(slices.Index(labels, v))
+				})
+			})
 			s.row("关注默认排序", "打开关注页时默认使用的视频排序方式", func() {
 				cur := onOff(a.followLatest, "最新发布", "综合排序")
 				s.seg("followLatest", "关注默认排序选择", cur, []string{"综合排序", "最新发布"}, func(v string) {
@@ -2212,6 +2239,15 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 			})
 			s.row("动态卡片密度", "控制 B 站关注动态页每行卡片列数（默认 4 列）", func() {
 				density("dynamic", "biliDynamicGridDensity", "动态卡片密度选择")
+			})
+			s.row("视频卡片悬停预览", "鼠标停在封面上时静音播放视频片段", func() {
+				on := !a.settingsSave.biliNoHoverPreview
+				if ui.Switch(c.Key("biliHoverPreview"), &on).Label(tl("视频卡片悬停预览开关")).Changed() {
+					a.settingsSave.biliNoHoverPreview = !on
+					if !on && a.bili != nil {
+						a.bili.stopPreview()
+					}
+				}
 			})
 			for i, what := range [2]struct{ key, title, note string }{
 				{"biliRightClick", "B 站画面右键单击", "在 B 站视频画面上按一下鼠标右键"},

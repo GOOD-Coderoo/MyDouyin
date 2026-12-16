@@ -460,6 +460,7 @@ func (a *app) ensureBili() *biliApp {
 // keeping the player page on the stack so returning resumes cleanly.
 func (a *app) biliSuspend() {
 	if a.bili != nil {
+		a.bili.stopPreview()
 		a.biliCloseLogin()
 		a.bili.accountOpen = false
 		if a.bili.player != nil {

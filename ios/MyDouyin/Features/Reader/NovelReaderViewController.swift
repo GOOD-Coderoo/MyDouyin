@@ -1,4 +1,3 @@
-import AVFoundation
 import UIKit
 
 @MainActor
@@ -61,7 +60,7 @@ final class NovelReaderViewController: UIViewController {
     private var toc: [EpisodeItem] = []
     private var loadToken = 0
     private var isChapterLoading = false
-    private let tts = NativeTTSPlayer()
+    private let tts: FanqieAudioPlayer
     private var spokenParagraph: Int?
     /// Whether TTS should go on reading once the next chapter has loaded.
     private var continueTTSAfterLoad = false
@@ -78,6 +77,7 @@ final class NovelReaderViewController: UIViewController {
     init(book: MediaCard, chapterIndex: Int, store: AppStore) {
         self.book = book
         self.store = store
+        self.tts = FanqieAudioPlayer(client: store.coreClient)
         self.currentChapterIndex = max(0, chapterIndex)
         self.chapterData = store.coreRepository == nil
             ? store.repository.chapter(for: book, chapterIndex: max(0, chapterIndex))
@@ -114,7 +114,15 @@ final class NovelReaderViewController: UIViewController {
 
         tts.onParagraphChanged = { [weak self] index in self?.highlightSpokenParagraph(index) }
         tts.onChapterFinished = { [weak self] in self?.ttsFinishedChapter() }
-        if usesCore { openInitialChapter() }
+        tts.onStateChanged = { [weak self] in self?.syncTTSUI() }
+        tts.onNotice = { [weak self] message in
+            guard let self else { return }
+            ToastPresenter.show(message, in: self)
+        }
+        if usesCore {
+            openInitialChapter()
+            tts.loadTones(bookId: book.id)
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -134,7 +142,7 @@ final class NovelReaderViewController: UIViewController {
         super.viewWillDisappear(animated)
         stopAutoTurnTimer()
         saveProgress()
-        if isBeingDismissed { tts.stop() }
+        if isBeingDismissed || isMovingFromParent { tts.stop() }
     }
 
     // MARK: - Layout Setup
@@ -231,6 +239,7 @@ final class NovelReaderViewController: UIViewController {
         topTitleLabel.text = book.title
 
         configureTopIcon(ttsButton, symbol: "headphones", action: #selector(didTapTTS))
+        ttsButton.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(didLongPressTTS(_:))))
         configureTopIcon(bookmarkButton, symbol: "bookmark", action: #selector(didTapBookmark))
 
         row.addArrangedSubview(backButton)
@@ -245,7 +254,8 @@ final class NovelReaderViewController: UIViewController {
         ttsBanner.translatesAutoresizingMaskIntoConstraints = false
         ttsBannerLabel.font = Theme.Font.tabularMeta(size: 12, weight: .semibold)
         ttsBannerLabel.textColor = .white
-        ttsBannerLabel.text = ttsBannerText
+        ttsBannerLabel.lineBreakMode = .byTruncatingTail
+        ttsBannerLabel.text = ""
         ttsBanner.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(didTapTTSBanner)))
         ttsBannerLabel.translatesAutoresizingMaskIntoConstraints = false
         ttsBanner.addSubview(ttsBannerLabel)
@@ -264,6 +274,7 @@ final class NovelReaderViewController: UIViewController {
 
             ttsBanner.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 54),
             ttsBanner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            ttsBanner.widthAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.widthAnchor, constant: -24),
             ttsBannerLabel.topAnchor.constraint(equalTo: ttsBanner.topAnchor, constant: 6),
             ttsBannerLabel.bottomAnchor.constraint(equalTo: ttsBanner.bottomAnchor, constant: -6),
             ttsBannerLabel.leadingAnchor.constraint(equalTo: ttsBanner.leadingAnchor, constant: 14),
@@ -692,16 +703,18 @@ final class NovelReaderViewController: UIViewController {
                 self.finishLoading()
                 self.chapterData = chapter
                 self.currentChapterIndex = chapter.chapterIndex
+                self.tts.loadTones(bookId: chapter.bookId.isEmpty ? bookId : chapter.bookId)
                 self.renderChapter(at: itemId.isEmpty ? .paragraph(chapter.resumeParagraph) : landing, turn: turn)
                 self.saveProgress()
                 if self.continueTTSAfterLoad {
                     self.continueTTSAfterLoad = false
-                    self.tts.speak(self.chapterData.paragraphs, from: 0)
+                    self.startTTS(fromParagraph: 0)
                 }
             } catch {
                 guard let self, token == self.loadToken else { return }
                 self.finishLoading()
                 self.continueTTSAfterLoad = false
+                self.syncTTSUI()
                 ToastPresenter.show("章节加载失败：\(PlaybackEngine.message(for: error))", in: self)
             }
         }
@@ -756,24 +769,47 @@ final class NovelReaderViewController: UIViewController {
         let turn = PageTurn(forward: true, vertical: false)
         if usesCore {
             continueTTSAfterLoad = true
+            syncTTSUI()
             loadChapter(itemId: chapterData.nextItemId, turn: turn)
         } else {
             transitionToChapter(currentChapterIndex + 1, turn: turn)
-            tts.speak(chapterData.paragraphs, from: 0)
+            startTTS(fromParagraph: 0)
         }
+    }
+
+    private func startTTS(fromParagraph paragraph: Int) {
+        let bookId = chapterData.bookId.isEmpty ? book.id : chapterData.bookId
+        tts.start(
+            bookId: bookId,
+            itemId: chapterData.itemId,
+            paragraphs: chapterData.paragraphs,
+            fromParagraph: paragraph
+        )
     }
 
     private func setTTSActive(_ active: Bool) {
         isTTSActive = active
-        ttsBanner.isHidden = !active
-        ttsButton.tintColor = active ? accentColor : Theme.readerColors(for: paperTheme).ink
         if active {
-            tts.speak(chapterData.paragraphs, from: visibleParagraph)
+            startTTS(fromParagraph: visibleParagraph)
         } else {
-            tts.stop()
             continueTTSAfterLoad = false
+            tts.stop()
             spokenParagraph = nil
             renderParagraphHighlight()
+        }
+        syncTTSUI()
+    }
+
+    private func syncTTSUI() {
+        let active = tts.isActive || continueTTSAfterLoad
+        isTTSActive = active
+        ttsBanner.isHidden = !active
+        ttsButton.tintColor = active ? accentColor : Theme.readerColors(for: paperTheme).ink
+        let text = tts.bannerText
+        if !text.isEmpty {
+            ttsBannerLabel.text = text
+        } else if continueTTSAfterLoad {
+            ttsBannerLabel.text = "♪ 正在加载下一章…"
         }
     }
 
@@ -915,23 +951,17 @@ final class NovelReaderViewController: UIViewController {
         dismiss(animated: true)
     }
 
-    private static let ttsSpeeds: [Float] = [1.0, 1.25, 1.5, 0.8]
-    private var ttsSpeedIndex = 0
-
-    private var ttsBannerText: String {
-        let speed = Self.ttsSpeeds[ttsSpeedIndex]
-        return "♪ 番茄听书中 · \(speed == 1 ? "1.0" : String(format: "%.2g", speed))x · 点此变速"
+    @objc private func didTapTTSBanner() {
+        presentTTSMenu(sourceView: ttsBanner)
     }
 
-    /// Cycles the reading speed; AVSpeech's default rate is 1.0x.
-    @objc private func didTapTTSBanner() {
-        ttsSpeedIndex = (ttsSpeedIndex + 1) % Self.ttsSpeeds.count
-        tts.setRate(AVSpeechUtteranceDefaultSpeechRate * Self.ttsSpeeds[ttsSpeedIndex])
-        ttsBannerLabel.text = ttsBannerText
+    @objc private func didLongPressTTS(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        presentTTSMenu(sourceView: ttsButton)
     }
 
     @objc private func didTapTTS() {
-        if isTTSActive, tts.isPaused {
+        if tts.isActive, tts.isPaused {
             tts.resume()
             ToastPresenter.show("继续朗读", in: self)
             return
@@ -940,8 +970,115 @@ final class NovelReaderViewController: UIViewController {
             ToastPresenter.show("本章没有可朗读的正文", in: self)
             return
         }
-        setTTSActive(!isTTSActive)
-        ToastPresenter.show(isTTSActive ? "已开启番茄听书朗读" : "已停止听书朗读", in: self)
+        let willStart = !isTTSActive
+        setTTSActive(willStart)
+        ToastPresenter.show(willStart ? "已开启番茄听书朗读" : "已停止听书朗读", in: self)
+    }
+
+    private func presentTTSMenu(sourceView: UIView) {
+        if usesCore, tts.tones.isEmpty {
+            let bookId = chapterData.bookId.isEmpty ? book.id : chapterData.bookId
+            tts.loadTones(bookId: bookId)
+        }
+        let summary = tts.bannerText.isEmpty
+            ? "当前音色：\(tts.activeToneLabel) · \(FanqieAudioPlayer.formatSpeed(tts.speed))"
+            : tts.bannerText
+        let sheet = UIAlertController(title: "番茄听书", message: summary, preferredStyle: .actionSheet)
+
+        if tts.isActive {
+            let toggleTitle = tts.isPaused ? "继续朗读" : "暂停朗读"
+            sheet.addAction(UIAlertAction(title: toggleTitle, style: .default) { [weak self] _ in
+                guard let self else { return }
+                if self.tts.isPaused { self.tts.resume() } else { self.tts.pause() }
+            })
+            sheet.addAction(UIAlertAction(title: "上一段", style: .default) { [weak self] _ in
+                self?.tts.stepParagraph(-1)
+            })
+            sheet.addAction(UIAlertAction(title: "下一段", style: .default) { [weak self] _ in
+                self?.tts.stepParagraph(1)
+            })
+        } else if !chapterData.paragraphs.isEmpty {
+            sheet.addAction(UIAlertAction(title: "开始朗读", style: .default) { [weak self] _ in
+                self?.setTTSActive(true)
+            })
+        }
+
+        if usesCore {
+            let toneLabel = tts.provider == .official ? tts.activeToneLabel : "系统离线语音"
+            sheet.addAction(UIAlertAction(title: "官方音色 · \(toneLabel)", style: .default) { [weak self] _ in
+                self?.presentTTSTonePicker(sourceView: sourceView)
+            })
+
+            let streamMark = tts.preferStreamTTS ? "✓ " : ""
+            sheet.addAction(UIAlertAction(title: "\(streamMark)逐句流式合成（需登录）", style: .default) { [weak self] _ in
+                guard let self else { return }
+                let next = !self.tts.preferStreamTTS
+                self.tts.setPreferStreamTTS(next)
+                ToastPresenter.show(next ? "已开启逐句流式合成" : "已切换为整章官方朗读", in: self)
+            })
+
+            let switchTitle = tts.provider == .official ? "切换为系统离线语音" : "切换为官方智能朗读"
+            sheet.addAction(UIAlertAction(title: switchTitle, style: .default) { [weak self] _ in
+                guard let self else { return }
+                let next: FanqieTTSProvider = self.tts.provider == .official ? .system : .official
+                self.tts.setProvider(next)
+                ToastPresenter.show(next == .official ? "已切换为官方智能朗读" : "已切换为系统离线语音", in: self)
+            })
+        }
+
+        sheet.addAction(UIAlertAction(title: "语速 · \(FanqieAudioPlayer.formatSpeed(tts.speed))", style: .default) { [weak self] _ in
+            self?.presentTTSSpeedPicker(sourceView: sourceView)
+        })
+
+        if isTTSActive {
+            sheet.addAction(UIAlertAction(title: "停止朗读", style: .destructive) { [weak self] _ in
+                guard let self else { return }
+                self.setTTSActive(false)
+                ToastPresenter.show("已停止听书朗读", in: self)
+            })
+        }
+
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        configurePopover(sheet, sourceView: sourceView)
+        present(sheet, animated: true)
+    }
+
+    private func presentTTSTonePicker(sourceView: UIView) {
+        let sheet = UIAlertController(title: "选择官方音色", message: nil, preferredStyle: .actionSheet)
+        for tone in tts.availableTones {
+            let isCurrent = tts.provider == .official && tone.id == tts.toneId
+            let mark = isCurrent ? "✓ " : ""
+            let badge = tone.badge.isEmpty ? "" : " · \(tone.badge)"
+            sheet.addAction(UIAlertAction(title: "\(mark)\(tone.displayLabel)\(badge)", style: .default) { [weak self] _ in
+                guard let self else { return }
+                self.tts.selectTone(tone.id)
+                ToastPresenter.show("已选择音色：\(tone.displayLabel)", in: self)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        configurePopover(sheet, sourceView: sourceView)
+        present(sheet, animated: true)
+    }
+
+    private func presentTTSSpeedPicker(sourceView: UIView) {
+        let sheet = UIAlertController(title: "朗读语速", message: nil, preferredStyle: .actionSheet)
+        for preset in FanqieAudioPlayer.speedPresets {
+            let isCurrent = abs(tts.speed - preset) < 0.01
+            let title = "\(isCurrent ? "✓ " : "")\(FanqieAudioPlayer.formatSpeed(preset))"
+            sheet.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+                self?.tts.setSpeed(preset)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        configurePopover(sheet, sourceView: sourceView)
+        present(sheet, animated: true)
+    }
+
+    private func configurePopover(_ controller: UIAlertController, sourceView: UIView) {
+        if let popover = controller.popoverPresentationController {
+            popover.sourceView = sourceView
+            popover.sourceRect = sourceView.bounds
+        }
     }
 
     @objc private func didTapBookmark() {

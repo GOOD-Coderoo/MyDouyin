@@ -40,6 +40,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -87,9 +88,21 @@ import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
 import dev.margbug.mydouyin.tv.remote.RemoteKey
+import dev.margbug.mydouyin.tv.ui.designsystem.PhoneFrostedToast
+import dev.margbug.mydouyin.tv.ui.designsystem.PhoneSwipeBackContainer
+import dev.margbug.mydouyin.tv.ui.phone.LocalPhoneSheetHost
+import dev.margbug.mydouyin.tv.ui.phone.PhoneAccountSheet
+import dev.margbug.mydouyin.tv.ui.phone.PhoneSheetHost
+import dev.margbug.mydouyin.tv.ui.phone.PhoneBrowseScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneDockBottomClearance
+import dev.margbug.mydouyin.tv.ui.phone.EmbeddedPhoneShortFeed
+import dev.margbug.mydouyin.tv.ui.phone.PhoneLibraryScreen
+import dev.margbug.mydouyin.tv.ui.phone.PhoneLoginSheet
+import dev.margbug.mydouyin.tv.ui.phone.PhoneRemoteSheet
 import dev.margbug.mydouyin.tv.ui.phone.PhoneModeDeckSheet
+import dev.margbug.mydouyin.tv.ui.phone.PhoneSearchScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneShell
+import dev.margbug.mydouyin.tv.ui.phone.TabletSidebarShell
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.MyDouyinTvTheme
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
@@ -104,13 +117,23 @@ import kotlinx.coroutines.withContext
 fun AppRoot(vm: AppViewModel, onExit: () -> Unit = vm::exitForSleep) {
     val isTv = LocalIsTv.current
     val darkTheme = vm.themeMode.isDark(isSystemInDarkTheme())
+    SideEffect { vm.setTouchRouting(!isTv) }
     MyDouyinTvTheme(
         accent = accentOf(vm.mode, vm.modeInfo(), darkTheme),
         darkTheme = darkTheme,
         onAccent = onAccentInkOf(vm.mode, darkTheme),
     ) {
-        CompositionLocalProvider(LocalImageLoader provides vm.imageLoader, LocalCoverUrl provides vm::coverUrl) {
-            Box(Modifier.fillMaxSize().background(TvColors.ground)) {
+        // The touch form factor is decided once for the whole window, above every layer and overlay
+        // ([touchLayoutFor]): a phone stays a phone in landscape.
+        BoxWithConstraints(Modifier.fillMaxSize().background(TvColors.ground)) {
+            val touchLayout = touchLayoutFor(maxWidth, maxHeight)
+            val compactTouch = !isTv && touchLayout == TouchLayout.Phone
+            CompositionLocalProvider(
+                LocalImageLoader provides vm.imageLoader,
+                LocalCoverUrl provides vm::coverUrl,
+                LocalTouchLayout provides touchLayout,
+                LocalCompactTouch provides compactTouch,
+            ) {
                 when (val core = vm.core) {
                     CoreUi.Starting -> StatusMessage("正在启动 MyDouyin 内核…", Modifier.align(Alignment.Center))
                     is CoreUi.Missing -> CoreProblem(
@@ -122,10 +145,11 @@ fun AppRoot(vm: AppViewModel, onExit: () -> Unit = vm::exitForSleep) {
                     is CoreUi.Crashed -> CoreProblem("内核上次启动时崩溃了", core.report, vm::startCore, log = true)
                     CoreUi.Ready -> ReadyRoot(vm, onExit)
                 }
+                val overDock = compactTouch && vm.remote is RemoteState.Browse && !(vm.immersiveBrowseChrome && vm.page == Page.FEED)
                 ToastHost(
                     vm.toast,
                     Modifier.align(Alignment.BottomCenter).then(if (isTv) Modifier else Modifier.safeDrawingPadding()),
-                    bottomExtra = if (!isTv && vm.remote is RemoteState.Browse) PhoneDockBottomClearance - 16.dp else 0.dp,
+                    bottomExtra = if (overDock) PhoneDockBottomClearance - 16.dp else 0.dp,
                 )
             }
         }
@@ -195,22 +219,37 @@ private fun ReadyRoot(vm: AppViewModel, onExit: () -> Unit) {
 
     val webLoginOpen = vm.webLogin != null
     val browseVisible = base is RemoteState.Browse || base is RemoteState.ModePicker
+    val sheetHost = remember { PhoneSheetHost() }
     if (browseVisible) {
         holder.SaveableStateProvider("browse") {
-            BrowseLayout(vm, railFocus, contentFocus, blocked = remote !is RemoteState.Browse || sleepExpired || webLoginOpen)
+            CompositionLocalProvider(LocalPhoneSheetHost provides sheetHost) {
+                BrowseLayout(vm, railFocus, contentFocus, blocked = remote !is RemoteState.Browse || sleepExpired || webLoginOpen)
+            }
         }
+        // Sheets opened from the tab screens, above the phone dock.
+        val sheet = sheetHost.sheet
+        if (!isTv && sheet != null) sheet()
     }
     if (remote is RemoteState.ModePicker) ModePickerOverlay(vm)
-    if (base == RemoteState.DetailSheet) holder.SaveableStateProvider("detail") { DetailScreen(vm, blocked = remote is RemoteState.Modal || sleepExpired || webLoginOpen) }
-    if (base == RemoteState.CreatorSheet) holder.SaveableStateProvider("creator") { CreatorScreen(vm, blocked = remote is RemoteState.Modal || sleepExpired || webLoginOpen) }
+    val pageBlocked = remote is RemoteState.Modal || sleepExpired || webLoginOpen
+    // Swiping a page back reveals the tabs under it when it is the only page on the stack.
+    val browseUnderlay: @Composable () -> Unit = {
+        holder.SaveableStateProvider("browse") { BrowseLayout(vm, railFocus, contentFocus, blocked = true) }
+    }
+    if (base == RemoteState.DetailSheet) holder.SaveableStateProvider("detail") {
+        SwipeBackPage(vm, enabled = !pageBlocked, underlay = browseUnderlay) { DetailScreen(vm, blocked = pageBlocked) }
+    }
+    if (base == RemoteState.CreatorSheet) holder.SaveableStateProvider("creator") {
+        SwipeBackPage(vm, enabled = !pageBlocked, underlay = browseUnderlay) { CreatorScreen(vm, blocked = pageBlocked) }
+    }
     if (base is RemoteState.LongPlayer) MyDouyinTvTheme(LocalAccent.current, darkTheme = true) { LongPlayerScreen(vm, base) }
     if (base is RemoteState.ShortFeed) MyDouyinTvTheme(LocalAccent.current, darkTheme = true) { ShortFeedScreen(vm, base) }
     if (base is RemoteState.Reader) ReaderScreen(vm, base)
     if (remote is RemoteState.Modal) {
         when (remote.kind) {
-            ModalKind.PHONE_REMOTE -> PhoneRemoteModal(vm)
-            ModalKind.LOGIN -> LoginModal(vm)
-            ModalKind.LOGOUT -> AccountModal(vm)
+            ModalKind.PHONE_REMOTE -> if (isTv) PhoneRemoteModal(vm) else PhoneRemoteSheet(vm)
+            ModalKind.LOGIN -> if (isTv) LoginModal(vm) else PhoneLoginSheet(vm)
+            ModalKind.LOGOUT -> if (isTv) AccountModal(vm) else PhoneAccountSheet(vm)
             ModalKind.SLEEP_TIMER -> SleepTimerModal(vm)
             ModalKind.CONTEXT_MENU -> ContextMenuModal(vm, remote.returnTo)
             ModalKind.DYNAMIC_POST -> DynamicPostModal(vm)
@@ -227,20 +266,24 @@ private fun ReadyRoot(vm: AppViewModel, onExit: () -> Unit) {
     }
 }
 
+/** On a phone, a pushed page follows a left-edge swipe back; [underlay] shows beneath it when it is the last page. */
+@Composable
+private fun SwipeBackPage(vm: AppViewModel, enabled: Boolean, underlay: @Composable () -> Unit, content: @Composable () -> Unit) {
+    if (!LocalCompactTouch.current) return content()
+    PhoneSwipeBackContainer(
+        onBack = { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) },
+        enabled = enabled,
+        underlay = if (vm.phoneNav.depth <= 1) underlay else null,
+        content = content,
+    )
+}
+
 @Composable
 private fun BrowseLayout(vm: AppViewModel, railFocus: FocusRequester, contentFocus: FocusRequester, blocked: Boolean) {
     if (!LocalIsTv.current) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            if (maxWidth < CompactTouchWidth) {
-                PhoneShell(vm) { ContentPane(vm) }
-            } else {
-                Row(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    Rail(vm, railFocus, contentFocus)
-                    Box(Modifier.weight(1f).fillMaxSize().padding(start = 8.dp, end = 12.dp, top = 8.dp)) {
-                        ContentPane(vm)
-                    }
-                }
-            }
+        when (LocalTouchLayout.current) {
+            TouchLayout.Phone -> PhoneShell(vm) { ContentPane(vm) }
+            TouchLayout.Tablet -> TabletSidebarShell(vm) { ContentPane(vm) }
         }
         return
     }
@@ -293,6 +336,15 @@ private fun BrowseLayout(vm: AppViewModel, railFocus: FocusRequester, contentFoc
 @Composable
 private fun ContentPane(vm: AppViewModel) {
     val feedHolder = rememberSaveableStateHolder()
+    // Phones and tablets never fall back to the TV panes.
+    if (!LocalIsTv.current) when (vm.page) {
+        Page.FEED -> return feedHolder.SaveableStateProvider("${vm.mode.id}/${vm.channelId}") {
+            PhoneBrowseScreen(vm, embeddedShortFeed = { mode, cards -> EmbeddedPhoneShortFeed(vm, mode, cards) })
+        }
+        Page.SEARCH -> return PhoneSearchScreen(vm)
+        Page.HISTORY -> return PhoneLibraryScreen(vm)
+        else -> Unit
+    }
     when (vm.page) {
         Page.SEARCH -> SearchPane(vm)
         Page.HISTORY -> HistoryPane(vm)
@@ -318,7 +370,6 @@ private fun ContentPane(vm: AppViewModel) {
 internal val MODE_PICKER_CARD_WIDTH = 148.dp
 internal val MODE_PICKER_CARD_HEIGHT = 124.dp
 internal val MODE_PICKER_SUB_PILL_HEIGHT_TV = 32.dp
-internal val MODE_PICKER_SUB_PILL_HEIGHT_TOUCH = 36.dp
 internal val MODE_PICKER_SUB_PILL_GAP = 6.dp
 internal val MODE_PICKER_H_SPACING = 16.dp
 internal val MODE_PICKER_V_SPACING = 14.dp
@@ -362,35 +413,28 @@ private fun modeStatusText(info: ModeInfo): String = when {
 
 @Composable
 private fun ModePickerOverlay(vm: AppViewModel) {
-    val isTv = LocalIsTv.current
-    if (!isTv) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            if (maxWidth < CompactTouchWidth) {
-                PhoneModeDeckSheet(vm) { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
-                return@BoxWithConstraints
-            }
-            WideModePickerOverlay(vm, isTv = false)
-        }
+    // Phones and tablets (either orientation) get the mode deck sheet; only TV keeps the focus grid.
+    if (!LocalIsTv.current) {
+        PhoneModeDeckSheet(vm) { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
         return
     }
-    WideModePickerOverlay(vm, isTv = true)
+    TvModePickerOverlay(vm)
 }
 
 @Composable
-private fun WideModePickerOverlay(vm: AppViewModel, isTv: Boolean) {
+private fun TvModePickerOverlay(vm: AppViewModel) {
     val groups = ModeGroup.visibleGroups(vm.hiddenModes, vm.modes)
     val requesters = remember(groups) { groups.associateWith { FocusRequester() } }
     val targetGroup = modePickerInitialFocusGroup(groups, vm.mode, vm.modes)
     val targetFocus = targetGroup?.let { requesters[it] }
     val fallbackFocus = groups.firstOrNull()?.let { requesters[it] }
-    val subPillHeight = if (isTv) MODE_PICKER_SUB_PILL_HEIGHT_TV else MODE_PICKER_SUB_PILL_HEIGHT_TOUCH
     fun pick(m: Mode) {
         vm.chooseMode(m)
         vm.intent(UiIntent.ModeChosen)
     }
     OverlayFrame(TvColors.ground.copy(alpha = if (TvColors.isDark) 0.90f else 0.95f), { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }) {
         BoxWithConstraints(contentAlignment = Alignment.Center) {
-            val padH = if (isTv) 8.dp else 4.dp
+            val padH = 8.dp
             val rows = modePickerGroupRows(groups, maxWidth - padH * 2)
             Column(
                 modifier = Modifier
@@ -421,7 +465,7 @@ private fun WideModePickerOverlay(vm: AppViewModel, isTv: Boolean) {
                                     vm = vm,
                                     group = group,
                                     requester = requesters.getValue(group),
-                                    subPillHeight = subPillHeight,
+                                    subPillHeight = MODE_PICKER_SUB_PILL_HEIGHT_TV,
                                     onPick = ::pick,
                                 )
                             }
@@ -431,7 +475,7 @@ private fun WideModePickerOverlay(vm: AppViewModel, isTv: Boolean) {
             }
         }
     }
-    if (isTv) LaunchedEffect(targetGroup) {
+    LaunchedEffect(targetGroup) {
         if (targetFocus != null) {
             repeat(3) {
                 withFrameNanos { }
@@ -903,13 +947,15 @@ private fun LoginModal(vm: AppViewModel) {
 
 @Composable
 private fun ToastHost(toast: ToastUi?, modifier: Modifier, bottomExtra: Dp = 0.dp) {
+    val isTv = LocalIsTv.current
     AnimatedVisibility(
         toast != null,
-        modifier.padding(bottom = (if (LocalIsTv.current) 48.dp else 16.dp) + bottomExtra),
+        modifier.padding(bottom = (if (isTv) 48.dp else 16.dp) + bottomExtra),
         enter = fadeIn(),
         exit = fadeOut(),
     ) {
         val t = toast ?: return@AnimatedVisibility
+        if (!isTv) return@AnimatedVisibility PhoneFrostedToast(t.message, t.level, Modifier.padding(horizontal = 24.dp))
         Text(
             t.message,
             style = MaterialTheme.typography.bodyMedium,

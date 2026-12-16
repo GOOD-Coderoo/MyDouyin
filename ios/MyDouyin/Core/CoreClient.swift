@@ -290,6 +290,22 @@ final class CoreClient: Sendable {
         try await send("POST", ["fanqie", "progress"], body: progress)
     }
 
+    func fanqieAudioTones(book: String) async throws -> CoreFanqieAudioTones {
+        try await get(["fanqie", "audio", "tones"], query: ["book": book])
+    }
+
+    func fanqieAudioPlay(book: String, item: String, tone: Int64 = 0) async throws -> CoreFanqieAudioPlay {
+        var query = ["book": book, "item": item]
+        if tone > 0 {
+            query["tone"] = String(tone)
+        }
+        return try await get(["fanqie", "audio", "play"], query: query)
+    }
+
+    func fanqieAudioStream(_ request: CoreFanqieAudioStreamRequest) async throws -> CoreFanqieAudioStream {
+        try await send("POST", ["fanqie", "audio", "stream"], body: request)
+    }
+
     func deleteHongguoReservation(itemId: String, seriesId: String, online: Bool) async throws {
         try await send("DELETE", ["hongguo", "reservations"], query: [
             "itemId": itemId, "seriesId": seriesId, "online": online ? "true" : "false",

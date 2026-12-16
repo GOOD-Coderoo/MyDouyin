@@ -503,7 +503,7 @@ func (a *app) hgReservationsView(c *ui.Context, h *hgApp, split [3][]hgReservati
 	}
 	ui.Row(c.Key("hg-res-head")).Padding(4, 24+barGutter, 4, 24).Gap(8).AlignItems(ui.Center).Children(func() {
 		if len(split[0]) > 0 {
-			if f := hgSplitPills(a, c, "hg-res-filter", hgResPills, split, h.resFilter); f != h.resFilter {
+			if f := hgSplitPills(a, c, "hg-res-filter", hgResPills, split[:], h.resFilter); f != h.resFilter {
 				h.resFilter = f
 				h.resList = ui.ListState{}
 				h.resWaterfallList = ui.ListState{}
