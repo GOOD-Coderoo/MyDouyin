@@ -1,14 +1,17 @@
 name: Auto Release Trigger
 
-# fork 定制：只在 push main 且 mygo.json 有改动时运行。
-# 对比 mygo.json 的 version，变化后带版本号通过 workflow_dispatch 触发 Build Release；
-# Build Release 的运行标题在创建时就可以带上版本号（run-name 无法读取仓库文件）。
+# fork 定制：push main 且 mygo.json 或 mobile-version.txt 有改动时运行。
+# 分别对比两条版本线的版本号；哪一条变了，就带版本号 workflow_dispatch 触发哪一条的构建。
+# - 桌面端：mygo.json 的 version 变化 → release.yml（v* 标签，latest）
+# - Android TV：mobile-version.txt 变化 → release-mobile.yml（mobile-v* 与 mobile-latest）
+# 合并上游后版本号变化同样会触发，无需手动运行。
 on:
   push:
     branches:
       - main
     paths:
       - mygo.json
+      - mobile-version.txt
 
 permissions:
   contents: read
@@ -18,28 +21,62 @@ run-name: "Release Auto Trigger"
 
 jobs:
   trigger:
-    name: Check version and trigger Build Release
+    name: Check versions and dispatch builds
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Dispatch Build Release if version changed
+      - name: Dispatch desktop and Android TV builds when a track version changed
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BEFORE_SHA: ${{ github.event.before }}
           REPO: ${{ github.repository }}
         run: |
-          current="$(python3 -c 'import json; print(json.load(open("mygo.json")).get("version", ""))')"
-          previous=""
-          if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            previous="$(git show "${BEFORE_SHA}:mygo.json" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version", ""))' 2>/dev/null || true)"
+          set -u
+
+          previous_commit_available=0
+          if [ -n "${BEFORE_SHA}" ] && [ "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            previous_commit_available=1
           fi
-          echo "mygo.json version: previous=${previous:-<none>} current=${current:-<none>}"
-          if [ -z "$current" ] || [ "$current" = "$previous" ]; then
-            echo "Version unchanged: skip Build Release."
-            exit 0
+
+          current_desktop="$(python3 -c 'import json; print(json.load(open("mygo.json")).get("version", ""))')"
+          previous_desktop=""
+          current_mobile="$(tr -d '[:space:]' < mobile-version.txt 2>/dev/null || true)"
+          previous_mobile=""
+          if [ "${previous_commit_available}" -eq 1 ]; then
+            previous_desktop="$(git show "${BEFORE_SHA}:mygo.json" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version", ""))' 2>/dev/null || true)"
+            previous_mobile="$(git show "${BEFORE_SHA}:mobile-version.txt" 2>/dev/null | tr -d '[:space:]' || true)"
           fi
-          echo "Version changed -> dispatch Build Release v${current}"
-          gh workflow run release.yml --repo "$REPO" --ref main -f "version=${current}"
+
+          echo "desktop mygo.json version: previous=${previous_desktop:-<none>} current=${current_desktop:-<none>}"
+          echo "Android TV mobile-version.txt: previous=${previous_mobile:-<none>} current=${current_mobile:-<none>}"
+
+          failed=0
+
+          if [ -z "${current_desktop}" ]; then
+            echo "::warning::mygo.json has no version; skip desktop build."
+          elif [ "${current_desktop}" = "${previous_desktop}" ]; then
+            echo "Desktop version unchanged: skip Build Desktop Release."
+          else
+            echo "Desktop version changed -> dispatch Build Desktop Release v${current_desktop}"
+            if ! gh workflow run release.yml --repo "${REPO}" --ref main -f "version=${current_desktop}"; then
+              echo "::error::Failed to dispatch release.yml for desktop v${current_desktop}"
+              failed=1
+            fi
+          fi
+
+          if [ -z "${current_mobile}" ]; then
+            echo "::warning::mobile-version.txt is missing or empty; skip Android TV build."
+          elif [ "${current_mobile}" = "${previous_mobile}" ]; then
+            echo "Android TV version unchanged: skip Build Android TV Release."
+          else
+            echo "Android TV version changed -> dispatch Build Android TV Release v${current_mobile}"
+            if ! gh workflow run release-mobile.yml --repo "${REPO}" --ref main -f "version=${current_mobile}"; then
+              echo "::error::Failed to dispatch release-mobile.yml for Android TV v${current_mobile}"
+              failed=1
+            fi
+          fi
+
+          exit "${failed}"

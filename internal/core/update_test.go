@@ -231,12 +231,11 @@ func TestUpdateCheckFallsBackToGitHubWhenPrimaryR2Stalls(t *testing.T) {
 				<-req.Context().Done()
 				return nil, req.Context().Err()
 			}
-			// This fork publishes releases under its own repository, and
-			// releaseBase already points the TV at GitHub's latest/download
-			// path, so the mock answers on that path as well as the old
-			// mirror path the upstream test used.
-			rest := strings.TrimPrefix(req.URL.Path, "/margbug01/MyDouyin/releases/latest/download/")
-			rest = strings.TrimPrefix(rest, "/GOOD-Coderoo/MyDouyin/releases/latest/download/")
+			// This fork publishes Android TV releases under its own
+			// repository's rolling mobile-latest tag, so the mock answers on
+			// that path as well as the old mirror path the upstream test used.
+			rest := strings.TrimPrefix(req.URL.Path, "/margbug01/MyDouyin/releases/download/mobile-latest/")
+			rest = strings.TrimPrefix(rest, "/GOOD-Coderoo/MyDouyin/releases/download/mobile-latest/")
 			switch rest {
 			case "SHA256SUMS":
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(sums.String())), Request: req}, nil

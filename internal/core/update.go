@@ -30,11 +30,12 @@ import (
 // releaseBase is where the release files are; tests point it elsewhere.
 //
 // This fork publishes its own releases, with its own Android signing key, so
-// the TV must read SHA256SUMS and its APKs from the fork: an APK signed with
-// another key would not install over this one. GitHub's "latest/download"
-// path serves the newest release's assets under their own names, which is
-// what releaseGet appends, so no redirect of its own is needed here.
-var releaseBase = "https://github.com/GOOD-Coderoo/MyDouyin/releases/latest/download/"
+// the TV must read mobile-latest.json, SHA256SUMS and its APKs from the
+// fork's rolling mobile-latest release: an APK signed with another key would
+// not install over this one. That release is separate from the desktop
+// latest release, so it is addressed by its tag rather than "latest".
+// releaseGet appends the bare asset name to this base.
+var releaseBase = "https://github.com/GOOD-Coderoo/MyDouyin/releases/download/mobile-latest/"
 
 var updateProxy netproxy.Resolver
 

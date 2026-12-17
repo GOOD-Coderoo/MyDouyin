@@ -1,0 +1,263 @@
+name: Build Android TV Release
+run-name: "Build Android TV Release${{ inputs.version && format(' v{0}', inputs.version) || (github.ref_type == 'tag' && format(' {0}', github.ref_name)) || '' }}"
+
+# fork 定制：Android TV 独立版本线与发布通道。
+# 版本取自 mobile-version.txt；发布 mobile-v<version>（不可变版本标签）与
+# mobile-latest（滚动更新标签），两者都带 APK、SHA256SUMS 与 mobile-latest.json，
+# 且不占用仓库的 latest release（latest 始终属于 Windows 桌面端）。
+# 只构建 Android TV 的三个标准 APK，不构建 iOS 或 Android 5.1 API 22 包。
+#
+# Builds the Android TV APKs on Linux (Go core via the NDK, Gradle for the
+# app), then publishes them to GitHub Releases.
+#
+# Signing keys are not in the repository:
+#   ANDROID_KEYSTORE_BASE64   the release keystore, base64, and
+#   ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD.
+#                             Without them the APKs come out unsigned and
+#                             scripts/build-android-tv.sh refuses to publish.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Android TV 版本号（不带 v，例如 0.4.1）；仅用于运行标题与校验，自动触发时会自动填入，留空则读取 mobile-version.txt"
+        required: false
+        type: string
+  # fork 定制：自动发布由 Release Auto Trigger 在 mobile-version.txt 变化时触发；保留移动版本 tag 的手动触发。
+  push:
+    tags:
+      - "mobile-v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-android-tv-release-${{ github.ref }}
+  # 新版本不取消进行中的发布，避免滚动更新停在半途。
+  cancel-in-progress: false
+
+env:
+  GO_VERSION: "1.27.3"
+
+jobs:
+  android:
+    name: Android TV (arm64-v8a, armeabi-v7a, universal)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      # build-android-tv-core.sh finds the NDK under $ANDROID_HOME/ndk and
+      # links the Go c-shared core against the newest one it finds.
+      - name: Install Android NDK
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SM" ] || SM="$(find "$SDK/cmdline-tools" -name sdkmanager -type f | head -n1)"
+          yes | "$SM" --licenses >/dev/null 2>&1 || true
+          "$SM" "ndk;27.2.12479018" "platforms;android-37.2" "build-tools;36.0.0"
+          echo "NDK_HOME=$SDK/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Restore signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is not set: the APKs would be unsigned and cannot be published"
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > tv/android/mydouyin-tv.p12
+          # build.gradle.kts reads this file from the Gradle root (tv/android),
+          # keyed by exactly these property names.
+          {
+            echo "storeFile=mydouyin-tv.p12"
+            echo "storePassword=${STORE_PASSWORD}"
+            echo "keyAlias=${KEY_ALIAS}"
+            echo "keyPassword=${KEY_PASSWORD}"
+          } > tv/android/keystore.properties
+
+      - name: Build APKs
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          # Gradle reads mobile-version.txt by default, so the APK versionName
+          # and the mydouyin-tv-<version>-<abi>.apk file names both use the
+          # mobile track version (not desktop mygo.json).
+          ./scripts/build-android-tv.sh release --release-dir out
+          ls -la out/android-tv
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-tv
+          path: out/android-tv/*.apk
+          if-no-files-found: error
+
+  release:
+    name: Publish Android TV GitHub Releases
+    needs: [android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-tv
+          path: dist
+
+      - name: Resolve mobile version
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version="$(tr -d '[:space:]' < mobile-version.txt)"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::mobile-version.txt 的内容不是 x.y.z 版本号：${version}"
+            exit 1
+          fi
+          if [ -n "${INPUT_VERSION}" ] && [ "${INPUT_VERSION}" != "${version}" ]; then
+            echo "::error::传入的版本 ${INPUT_VERSION} 与 mobile-version.txt 的 ${version} 不一致"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Stage APKs
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          find dist -type f -name '*.apk' -exec cp {} release/ \;
+          ls -la release
+
+      - name: Generate mobile-latest.json, SHA256SUMS and release notes
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import re
+
+          version = os.environ["VERSION"]
+          release = pathlib.Path("release")
+          expected = [
+              f"mydouyin-tv-{version}-arm64-v8a.apk",
+              f"mydouyin-tv-{version}-armeabi-v7a.apk",
+              f"mydouyin-tv-{version}-universal.apk",
+          ]
+          actual = sorted(p.name for p in release.glob("*.apk"))
+          missing = [name for name in expected if name not in actual]
+          extra = [name for name in actual if name not in expected]
+          if missing or extra:
+              raise SystemExit(
+                  f"Android TV APK 集合与预期不符：缺少 {missing}，多出 {extra}；预期 {expected}"
+              )
+
+          assets = {}
+          for name in expected:
+              path = release / name
+              h = hashlib.sha256()
+              with path.open("rb") as fh:
+                  for chunk in iter(lambda: fh.read(1 << 20), b""):
+                      h.update(chunk)
+              assets[name] = {"sha256": h.hexdigest()}
+
+          changelog = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          notes = ""
+          for pattern in (
+              rf"^##[ \t]+\[?mobile-v?{re.escape(version)}\]?(?=[ \t\r\n]|$)[^\n]*\n(.*?)(?=^##[ \t]+|\Z)",
+              rf"^##[ \t]+\[?v?{re.escape(version)}\]?(?=[ \t\r\n]|$)[^\n]*\n(.*?)(?=^##[ \t]+|\Z)",
+          ):
+              match = re.search(pattern, changelog, re.MULTILINE | re.DOTALL)
+              if match:
+                  notes = match.group(1).strip()
+                  break
+          if not notes:
+              raise SystemExit(
+                  f"CHANGELOG.md 中找不到移动端 mobile-{version}（或 mobile-v{version}）章节或章节为空，无法生成版本说明"
+              )
+
+          manifest = {
+              "version": version,
+              "notes": notes,
+              "assets": assets,
+          }
+          (release / "mobile-latest.json").write_text(
+              json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          (release / "SHA256SUMS").write_text(
+              "".join(f"{entry['sha256']}  {name}\n" for name, entry in sorted(assets.items())),
+              encoding="utf-8",
+          )
+
+          header = (
+              "> [!TIP]\n"
+              f"> **Android TV 安装包速查**：不确定架构请直接下载 `mydouyin-tv-{version}-universal.apk`（Android 6.0+）；"
+              "确认架构可选更小的 `arm64-v8a`（64 位）或 `armeabi-v7a`（32 位）。\n"
+              "> 找 **Windows 桌面端**？**[点此前往桌面端最新版](https://github.com/GOOD-Coderoo/MyDouyin/releases/latest)**\n\n"
+          )
+          footer = (
+              "\n\n---\n\n"
+              "**本 fork 的 Android TV 安装包说明**\n\n"
+              f"- 这是 Android TV 独立版本线 `mobile-v{version}`，版本号取自 `mobile-version.txt`，"
+              "更新内容取自同步的 `CHANGELOG.md` 移动端章节。\n"
+              f"- Android TV：`mydouyin-tv-{version}-arm64-v8a.apk` / `mydouyin-tv-{version}-armeabi-v7a.apk` / `mydouyin-tv-{version}-universal.apk`\n"
+              "- 本 fork 只提供 Android TV 构建，不包含 iOS 或 Android 5.1 API 22 安装包。\n"
+              "- 安装包使用本仓库自己的签名密钥，与上游版本不能互相覆盖，首次安装请先卸载上游版本。\n"
+              "- 自更新清单：`mobile-latest.json`；滚动更新发布标签：`mobile-latest`。\n"
+          )
+          pathlib.Path("mobile-release-notes.md").write_text(
+              header + notes + footer,
+              encoding="utf-8",
+          )
+          pathlib.Path("mobile-latest-notes.md").write_text(
+              header
+              + f"本标签是 Android TV 最新版的滚动发布镜像，对应当前版本 `mobile-v{version}`。\n\n"
+              + notes
+              + footer,
+              encoding="utf-8",
+          )
+          print(f"version={version} assets={len(assets)}")
+          for name, entry in assets.items():
+              print(f"  {entry['sha256']}  {name}")
+          PY
+
+      - name: Publish versioned Android TV release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: mobile-v${{ steps.ver.outputs.version }}
+          name: MyDouyin Android TV v${{ steps.ver.outputs.version }}
+          body_path: mobile-release-notes.md
+          files: release/*
+          fail_on_unmatched_files: true
+          make_latest: false
+
+      - name: Update rolling mobile-latest release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: mobile-latest
+          name: MyDouyin Android TV Latest (v${{ steps.ver.outputs.version }})
+          body_path: mobile-latest-notes.md
+          files: release/*
+          fail_on_unmatched_files: true
+          make_latest: false
+          overwrite_files: true
