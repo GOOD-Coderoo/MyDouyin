@@ -2466,6 +2466,14 @@ func (a *app) rrDrawer(c *ui.Context, r *rrApp, rp *rrPlayer, width float32) {
 				{rrPlayerTabDanmaku, "dm", dmLbl},
 				{rrPlayerTabRecommend, "rec", "推荐"},
 			}
+			if a.subPanel.sidebar {
+				tabs = append(tabs, struct {
+					idx        int
+					key, label string
+				}{subPanelTab, "subs", "字幕"})
+			} else if rp.drawerTab == subPanelTab {
+				rp.drawerTab = rrPlayerTabComments
+			}
 			ui.Row(c.Key("rr-drawer-tabs")).Height(42).PaddingX(14).Gap(16).AlignItems(ui.Center).Children(func() {
 				for _, tb := range tabs {
 					if a.rrUnderlineTab(c, "rr-dtab:"+tb.key, tb.label, rp.drawerTab == tb.idx) {
@@ -2498,6 +2506,8 @@ func (a *app) rrDrawer(c *ui.Context, r *rrApp, rp *rrPlayer, width float32) {
 				a.rrDanmakuDrawerBody(c, rp)
 			case rrPlayerTabRecommend:
 				a.rrRecommendDrawerBody(c, r, rp)
+			case subPanelTab:
+				a.subtitlePanel(c, "rr-subs")
 			default:
 				a.rrCommentsDrawerBody(c, r, rp)
 			}

@@ -679,6 +679,7 @@ func (a *app) hgOpenPlayer(series hg.Series, episodes []hg.Episode, epIndex int)
 	a.hgCheckAuth()
 	a.hgReleasePlayer()
 	h.seenTrackUpdate(series.ID, series.EpisodeCount)
+	hgSettleRelease(h, &series)
 
 	var seasons []hg.Season
 	var (
@@ -880,6 +881,9 @@ func (a *app) hgFetchPlayerEpisodes(hp *hgPlayer) {
 			h.setPlayerEpisodes(hp, eps)
 			if len(eps) == 0 {
 				hp.errInfo = hg.ErrorInfo{}
+				if hgWatched(h, id) {
+					hp.listErr = hgEpisodesMissing
+				}
 				return
 			}
 			idx := 0
@@ -906,7 +910,7 @@ func (h *hgApp) setPlayerEpisodes(hp *hgPlayer, eps []hg.Episode) {
 		if hp.series.IsUpcoming() || hp.series.ReleaseStatus == hg.ReleaseUnknown {
 			hp.series.ReleaseStatus = hg.ReleaseReleased
 		}
-	} else if hp.series.ReleaseStatus == hg.ReleaseUnknown {
+	} else if hp.series.ReleaseStatus == hg.ReleaseUnknown && !hgWatched(h, hp.series.ID) {
 		hp.series.ReleaseStatus = hg.ReleaseUpcoming
 	}
 	if top := h.top(); top != nil && top.kind == hgPagePlayer {
@@ -1196,6 +1200,18 @@ func (a *app) hgPlayerSwitchSeason(sn hg.Season, fromStart bool, eps []hg.Episod
 	}
 }
 
+// hgLeavePlayerPage stops the drama on top and takes its page away for one
+// opened in its place. 刷剧's goes with the stack, so that Back from what
+// opens comes back to 刷剧 on the same drama (hgPop).
+func (a *app) hgLeavePlayerPage() {
+	if hp := a.hg.player; hp != nil && hp.feed {
+		a.hgStopPlayer()
+		a.hg.discardStack()
+		return
+	}
+	a.hgPop()
+}
+
 // hgPlayerSwitchSeries jumps directly from the player drawer's 简介 tab to
 // another adaptation or related work without backing out (#423). Upcoming
 // adaptations open their detail page so the user can view or reserve them.
@@ -1205,12 +1221,7 @@ func (a *app) hgPlayerSwitchSeries(target hg.Series) {
 		return
 	}
 	if target.IsUpcoming() {
-		if h.player.feed {
-			a.hgStopPlayer()
-			h.discardStack()
-		} else {
-			a.hgPop()
-		}
+		a.hgLeavePlayerPage()
 		a.hgOpenDetail(target)
 		return
 	}
@@ -3231,6 +3242,14 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 				{idx: hgDrawerTabComments, key: "comments", label: cmLabel},
 				{idx: hgDrawerTabDanmaku, key: "danmaku", label: dmLabel},
 			}
+			if a.subPanel.sidebar {
+				tabs = append(tabs, struct {
+					idx        int
+					key, label string
+				}{subPanelTab, "subs", "字幕"})
+			} else if hp.drawerTab == subPanelTab {
+				hp.drawerTab = hgDrawerTabEpisodes
+			}
 			for _, tb := range tabs {
 				on := hp.drawerTab == tb.idx
 				b := ui.ButtonBase(c.Key("hg-dtab:" + tb.key)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(tl(tb.label))
@@ -3277,6 +3296,9 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 			return
 		case hgDrawerTabDanmaku:
 			a.hgDanmakuDrawerBody(c, hp)
+			return
+		case subPanelTab:
+			a.subtitlePanel(c, "hg-subs")
 			return
 		}
 

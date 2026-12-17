@@ -27,6 +27,7 @@ import (
 	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/atomicfile"
 	"douyin/internal/bili"
 	"douyin/internal/dy"
 	"douyin/internal/fq"
@@ -38,6 +39,7 @@ import (
 	"douyin/internal/rr"
 	"douyin/internal/tiktok"
 	"douyin/internal/tvbox"
+	"douyin/internal/weread"
 	"douyin/internal/xm"
 	"douyin/internal/yt"
 )
@@ -228,6 +230,7 @@ type page struct {
 	idx          int
 	fetching     bool
 	emptyBatches int  // consecutive upstream batches emptied by what the page skips
+	skipRun      int  // videos skipped in a row, across batches: dyMaxSkipRun of them stop auto-fetching (#908)
 	gen          int  // counts refreshes: a page fetched before one is dropped
 	done         bool // next returned its last page
 	msg          string
@@ -322,9 +325,10 @@ func (h *stageHUD) want(now time.Time, px, py float32, over, pinned, clear bool)
 	return false, 0
 }
 
-// setClear switches 清屏 (#247): hides captions, rail, and danmaku, and drops
-// the idle controls timer so enabling it via J or settings immediately leaves
-// only the video (while hovering the bottom bar or pausing still shows it).
+// setClear switches 清屏 (#247): hides captions, rail, and danmaku (unless
+// kept there, clearDanmaku, #902), and drops the idle controls timer so
+// enabling it via J or settings immediately leaves only the video (while
+// hovering the bottom bar or pausing still shows it).
 func (a *app) setClear(on bool) {
 	a.clear = on
 	if on {
@@ -404,8 +408,12 @@ type app struct {
 	relations      relationDialog // the 关注 / 粉丝 lists, opened from the counts (orbit.go)
 
 	pickPrev     pickPreview // which of 精选's covers plays, and how (#210)
+	pickLayout   pickLayout  // 精选's first card big, by the window, or as the others (#906)
 	searchSingle bool        // Douyin search layout for this session
 	searchInline *slot       // the one result playing inside the list
+
+	gridPreview gridPreview    // whether 精选's covers preview at rest, on hover or never (#913)
+	dyPreview   dyCoverPreview // the cover a right click opens large (#917)
 
 	picks, feed  *page                    // the roots: 精选's covers, 推荐's videos one by one
 	home         *page                    // 引力场: centered search with orbiting covers
@@ -499,6 +507,7 @@ type app struct {
 	blurPip        bool               // 小窗 opened as the app was left, closed as it comes back
 	skipLive       bool               // 跳过直播: skip live rooms in mixed feeds (not 直播 tab)
 	skipAds        bool               // 跳过广告带货: skip Douyin's ads in 推荐 (#183)
+	dyf            dyFilterState      // how far 跳过广告带货 goes, and 推荐流过滤与屏蔽 (#908, #909; dy_filter.go)
 	quietLikes     bool               // 点赞不计入通知红点: the bell counts no likes (#766)
 	hideDouyinHot  bool               // 隐藏抖音热搜: no 热搜 under the search box (#753)
 	loudnessNorm   bool               // 音量均衡: level every stream's loudness
@@ -523,6 +532,7 @@ type app struct {
 	volume          float64 // 0 to 1
 	muted           bool
 	clear           bool // 清屏: the video alone, without its text, rail or bullet comments
+	clearDanmaku    bool // 清屏时保留弹幕: Douyin's bullet comments keep flying in 清屏 (#902)
 	keepOverlay     bool // 沉浸播放 off: Douyin's bar, caption and rail stay while it plays (#143)
 	revealOnSwitch  bool // 切换视频时显示文案: in 沉浸播放 a switch shows the caption and bar until they idle out again (#765)
 	keepIdleCaption bool // 空闲时保留标题: in 沉浸播放 keep a single unshaded author + title line after controls hide (#795)
@@ -550,6 +560,7 @@ type app struct {
 	scaleOpen      bool
 	dyScale        dyScaleMode
 	zoomState      dyZoomState
+	zoomSlot       *slot        // the short video zoomState last showed over (#933)
 	volumeRect     ui.Rect      // the volume slider's box as laid out last, so the speaker and it hover as one
 	volumeHeld     bool         // the volume slider pressed: it stays open while the drag strays
 	pip            *mygo.Window // 小窗, which shows the current video over other windows
@@ -741,6 +752,8 @@ type app struct {
 	hubLast        hub.Item   // the item recorded last, which a relaunch for an update opens again (#131)
 
 	mode                appMode
+	modeMemory          map[appMode]modeMemory
+	reopeningPaused     bool
 	brandMenuOpen       bool
 	brandMenuDown       bool
 	brandMenuHover      [modeGroupCount]bool
@@ -757,6 +770,7 @@ type app struct {
 	dragTrack           modeDragTrack // a mode dragged out of the menu or the dock, to go beside (split_drag.go)
 	hg                  *hgApp
 	bili                *biliApp
+	biliCDN             biliCDNSettings
 	biliAudioQuality    string
 	pgcQuery            bili.PGCIndexQuery
 	pgcFilterOpen       bool
@@ -765,6 +779,7 @@ type app struct {
 	rr                  *rrApp
 	tv                  *tvApp
 	fq                  *fqApp
+	wr                  *wrApp
 	ml                  *liveApp
 	xm                  *xmApp
 	activePluginID      string
@@ -804,6 +819,7 @@ type app struct {
 	subtitleLang         string
 	subtitleOpen         bool
 	aiSub                aiSubState
+	subPanel             subPanel
 	fetchSubtitle        func(string) ([]tiktok.SubtitleCue, error)
 	translateCues        func([]tiktok.SubtitleCue, string) ([]tiktok.SubtitleCue, error)
 	translateText        func(string, string) (string, error)
@@ -849,10 +865,13 @@ type app struct {
 	newLiveService       func(livehub.Config, *livehub.Hub) liveService
 	openLiveStream       func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	newXMService         func(xm.Config) xm.Service
+	newWRClient          func(opts weread.Options) (*weread.Client, error) // test hook for lazy MyWXRead client creation
 	openXMAudio          func(ctx context.Context, rawURL string, opts media.StreamOptions) (xmAudioPlayer, error)
 	openPluginStream     func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	fqFontSize           int    // default 18 (13..32)
 	fqLineHeightPct      int    // default 175 (130..240 -> 1.30..2.40)
+	trFontSize           int    // generic text reader font size (13..32), shares fq's defaults
+	trLineHeightPc       int    // generic text reader line-height percent (130..240)
 	fqPageWidth          int    // default 760 (520..1200)
 	fqPaperTheme         string // "", "follow", "paper", "sepia", "green", "night"
 	fqReaderFont         string
@@ -887,6 +906,8 @@ type app struct {
 
 	feedSeen   map[string][]string        // per account session, the IDs 推荐 showed (feed_seen.go); nil until read
 	noticeSeen map[string]noticeSeenEntry // per account sec_uid, last viewed notice watermark (notice_seen.go); nil until read
+
+	diskWriters map[string]*atomicfile.Writer // by file, the writers of saveInBackground (disk_writers.go)
 }
 
 // notes is the notifications, loaded a page at a time.
@@ -2530,7 +2551,9 @@ func mergeDanmakuSegment(existing []dy.Danmaku, from, to time.Duration, incoming
 // the file beside it, a download's saved ones.
 func (a *app) loadDanmaku(s *slot, at time.Duration) {
 	flightDur := a.dmVideoFlight()
-	s.pruneDanmaku(at, flightDur)
+	// The canvas still needs the previous flight's lanes to rescale them
+	// on the first paint after a boost ends.
+	s.pruneDanmaku(at, max(flightDur, s.dm.flight))
 	if !s.dmLoading { // Skip windows missed while hidden, keeping comments still in flight.
 		if next := max(0, at-flightDur) / (32 * time.Second) * (32 * time.Second); next > s.dmTo {
 			s.dmFrom, s.dmTo = next, next
@@ -2606,6 +2629,7 @@ type sheet struct {
 	auto      autoPager
 	rows      []commentRow
 	focus     *commentFocus
+	findBar   *commentFind
 
 	threads map[string]*thread       // the replies of comments, by comment ID, once asked for
 	liking  map[string]bool          // the comments, by ID, whose like is on its way
@@ -2632,19 +2656,21 @@ const (
 	sheetTabMix
 	sheetTabAuthor
 	sheetTabRelated
+	sheetTabSubtitles // 字幕, with 启用侧栏字幕列表 on (#920)
 )
 
 // sheetTabs are the tabs' labels, and what each says with no videos.
 var sheetTabs = [...]struct{ label, empty string }{
-	sheetTabComments: {"评论", ""},
-	sheetTabMix:      {"合集", "合集里还没有视频"},
-	sheetTabAuthor:   {"TA的作品", "还没有作品"},
-	sheetTabRelated:  {"相关推荐", "没有相关推荐"},
+	sheetTabComments:  {"评论", ""},
+	sheetTabMix:       {"合集", "合集里还没有视频"},
+	sheetTabAuthor:    {"TA的作品", "还没有作品"},
+	sheetTabRelated:   {"相关推荐", "没有相关推荐"},
+	sheetTabSubtitles: {"字幕", ""},
 }
 
 // sheetTabOrder is where each tab shows beside the video. TA的作品 leads,
 // left of 评论; the enum stays as it is so its values keep their meaning.
-var sheetTabOrder = []sheetTab{sheetTabAuthor, sheetTabComments, sheetTabMix, sheetTabRelated}
+var sheetTabOrder = []sheetTab{sheetTabAuthor, sheetTabComments, sheetTabMix, sheetTabRelated, sheetTabSubtitles}
 
 // tabShows reports whether tab t has a place beside v.
 func (a *app) tabShows(t sheetTab, v dy.Video) bool {
@@ -2658,6 +2684,8 @@ func (a *app) tabShows(t sheetTab, v dy.Video) bool {
 		return v.AuthorID != ""
 	case sheetTabRelated:
 		return !a.isTikTok()
+	case sheetTabSubtitles:
+		return a.subPanel.sidebar && v.Live == nil
 	}
 	return true
 }
@@ -2837,6 +2865,7 @@ func (a *app) showSheetTab(sh *sheet, t sheetTab) {
 	if !a.tabShows(t, sh.v) {
 		t = sheetTabComments
 	}
+	sh.findBar = nil
 	sh.tab, sh.fading, sh.draft.emojiOpen = t, false, false
 	sh.draft.closeMention()
 	if t == sheetTabComments {
@@ -2846,7 +2875,7 @@ func (a *app) showSheetTab(sh *sheet, t sheetTab) {
 		if a.signedIn && !a.isTikTok() {
 			a.web.warm()
 		}
-	} else if f := sh.feed(t); len(f.items) == 0 && f.page == nil {
+	} else if f := sh.feed(t); f != nil && len(f.items) == 0 && f.page == nil {
 		a.moreFeed(sh, t)
 	}
 	// TA的作品 shown beside the video finds it there at once, as 正在播放
@@ -3416,7 +3445,7 @@ func (a *app) moreComments(sh *sheet) {
 			before := len(sh.items)
 			sh.items = appendCommentPage(sh.items, cs)
 			// EndReached won't fire again for the same row count.
-			if !sh.done && len(sh.items) == before {
+			if !sh.done && len(sh.items) == before && sh.findBar == nil {
 				a.moreComments(sh)
 			}
 		})
@@ -3582,6 +3611,10 @@ func (a *app) escape() {
 		a.xmEscape()
 		return
 	}
+	if a.mode == modeWeread {
+		a.wrEscape()
+		return
+	}
 	if a.mode.isPlugin() {
 		a.pluginEscape()
 		return
@@ -3606,6 +3639,10 @@ func (a *app) escape() {
 	if a.sheet != nil && (a.sheet.draft.emojiOpen || a.sheet.draft.mention.open) {
 		a.sheet.draft.emojiOpen = false
 		a.sheet.draft.dismissMention()
+		return
+	}
+	if a.sheet != nil && a.sheet.findBar != nil {
+		a.sheet.findBar = nil
 		return
 	}
 	if a.theater { // out of 网页全屏 or full screen first
@@ -3681,15 +3718,16 @@ func (a *app) skipsLive(p *page) bool {
 }
 
 // skipsAds reports whether Douyin's ads should be filtered out of p: 推荐's
-// list, and a page playing over it. An author's videos, a search's and a
-// video opened by itself show what they are.
+// list, 精选's when asked to (#909), and a page playing over one. An
+// author's videos, a search's and a video opened by itself show what they are.
 func (a *app) skipsAds(p *page) bool {
-	return a.skipAds && p != nil && a.feed != nil && (p == a.feed || p.from == a.feed)
+	return a.skipAds && (a.inFeed(p) || a.dyf.rules.AdsInPicks && a.inPicks(p))
 }
 
 // skips reports whether p leaves v out of its list.
 func (a *app) skips(p *page, v dy.Video) bool {
-	return (v.Live != nil && a.skipsLive(p)) || (v.Ad && a.skipsAds(p))
+	skip, _ := a.shouldFilterDouyinVideo(p, v)
+	return skip
 }
 
 // filters reports whether p leaves anything out, which can empty a batch:
@@ -3948,11 +3986,13 @@ func (a *app) more(p *page) {
 					existing[id] = true
 				}
 			}
-			added, skipped := 0, 0
+			added, skipped, ruled := 0, 0, false
 			var shown []string
 			for _, v := range vs {
-				if a.skips(p, v) {
+				if skip, why := a.shouldFilterDouyinVideo(p, v); skip {
 					skipped++
+					p.skipRun++
+					ruled = ruled || (why != dySkipLive && why != dySkipAd)
 					continue
 				}
 				if v.ID != "" && existing[v.ID] {
@@ -3976,6 +4016,7 @@ func (a *app) more(p *page) {
 				}
 				p.list = append(p.list, s)
 				added++
+				p.skipRun = 0
 			}
 			if len(shown) > 0 {
 				a.keepShownInFeed(shown)
@@ -3998,6 +4039,9 @@ func (a *app) more(p *page) {
 			}
 			if added == 0 && !p.done && a.filters(p) && p.emptyBatches < maxEmptySkipBatches {
 				p.emptyBatches++
+				if p.skipRun >= dyMaxSkipRun {
+					p.emptyBatches = maxEmptySkipBatches
+				}
 				if p.emptyBatches == maxEmptySkipBatches {
 					what := "看过的视频"
 					switch {
@@ -4008,6 +4052,10 @@ func (a *app) more(p *page) {
 						what = "直播"
 					}
 					p.msg = "接连几批都是" + what + "，已先停下。再点一次左侧栏可刷新"
+					if ruled {
+						p.msg = "连续过滤条数过多，已暂停自动跳过，请检查推荐流过滤规则"
+						a.toast = p.msg
+					}
 				}
 				if p.emptyBatches < maxEmptySkipBatches && (c == p || (c != nil && c.from == p) || (c != nil && a.isHome(c) && p == a.orbitSourcePage(a.orbit.source))) {
 					a.more(p)
@@ -4296,6 +4344,7 @@ func (a *app) empty(p *page) {
 	p.verifyHold = false
 	p.verified = false
 	p.emptyBatches = 0
+	p.skipRun = 0
 	for _, s := range p.list {
 		a.release(s)
 	}
@@ -6191,6 +6240,7 @@ func (a *app) shutdownBeforeDestroy() {
 	if err := a.flushSettings(); err != nil {
 		log.Printf("settings: flush on close: %v", err)
 	}
+	a.flushDiskWriters()
 	a.unregisterGlobalKeys()
 	a.destroyTray()
 	a.syncNowPlaying() // quitting: the media keys go back to other apps
@@ -6231,6 +6281,7 @@ func (a *app) shutdownBeforeDestroy() {
 	a.fqClose()
 	a.liveClose()
 	a.xmClose()
+	a.wrClose()
 	a.pluginsClose()
 	a.stopCompanion()
 	if a.win != nil && shutdownPlayback != nil {
@@ -6376,8 +6427,8 @@ func Run() error {
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     tl(a.windowTitle()),
 			Hidden:    os.Getenv("DY_LIVE_WRITE") != "",
-			Width:     1280,
-			Height:    820,
+			Width:     launchWinW,
+			Height:    launchWinH,
 			MinWidth:  minWinW,
 			MinHeight: minWinH,
 			StateKey:  "main",
@@ -6393,6 +6444,7 @@ func Run() error {
 			}),
 		})
 		a.restoreLaunchWindow(runtime.GOOS)
+		a.healWindowBounds(runtime.GOOS)
 		// Restore local account state after a.win exists so Bilibili's image
 		// cache initializes with releasePixels enabled.
 		a.restoreLocalAccounts()
@@ -6445,7 +6497,9 @@ func Run() error {
 		a.win.OnClosed(a.shutdownBeforeDestroy)
 		a.win.OnLeaveFullScreen(func() {
 			a.syncAlwaysOnTop()
+			a.healWindowBoundsLater()
 		})
+		a.win.OnUnmaximize(a.healWindowBoundsLater)
 		switch a.mode {
 		case modeHongguo:
 			a.ensureHG()
@@ -6472,6 +6526,9 @@ func Run() error {
 		case modeXimalaya:
 			a.ensureXM()
 			a.xmEnsureActiveLoaded()
+		case modeWeread:
+			a.ensureWR()
+			a.wrEnsureActiveLoaded()
 		case modeTikTok: // from Douyin's state, which it puts aside
 			a.mode = modeDouyin
 			a.switchMode(modeTikTok)

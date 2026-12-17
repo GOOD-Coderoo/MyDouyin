@@ -2298,7 +2298,12 @@ func (a *app) ytDrawer(c *ui.Context, y *ytApp, yp *ytPlayer, width float32) {
 			cmLbl = "评论 " + yp.comments.total
 		}
 		tabs = append(tabs, tabSpec{ytDrawerTabComments, "cm", cmLbl}, tabSpec{ytDrawerTabRelated, "rel", "相关推荐"})
-		ui.Row(c.Key("yt-drawer-tabs")).Height(42).PaddingX(14).Gap(onOff[float32](hasQueue, 10, 18)).AlignItems(ui.Center).Children(func() {
+		if a.subPanel.sidebar {
+			tabs = append(tabs, tabSpec{subPanelTab, "subs", "字幕"})
+		} else if yp.drawerTab == subPanelTab {
+			yp.drawerTab = ytDrawerTabComments
+		}
+		ui.Row(c.Key("yt-drawer-tabs")).Height(42).PaddingX(14).Gap(onOff[float32](hasQueue || a.subPanel.sidebar, 10, 18)).AlignItems(ui.Center).Children(func() {
 			for _, tb := range tabs {
 				if a.biliUnderlineTab(c, "yt-dtab:"+tb.key, tb.label, yp.drawerTab == tb.idx) {
 					yp.drawerTab = tb.idx
@@ -2336,6 +2341,8 @@ func (a *app) ytDrawer(c *ui.Context, y *ytApp, yp *ytPlayer, width float32) {
 			a.ytDrawerComments(c, y, yp)
 		case ytDrawerTabChapters:
 			a.ytDrawerChapters(c, yp, width)
+		case subPanelTab:
+			a.subtitlePanel(c, "yt-subs")
 		default:
 			a.ytDrawerVideos(c, y, yp, width)
 		}

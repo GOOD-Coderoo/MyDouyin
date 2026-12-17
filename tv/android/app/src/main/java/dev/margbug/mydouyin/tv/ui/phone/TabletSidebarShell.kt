@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -90,9 +91,11 @@ internal fun TabletSidebarShell(vm: AppViewModel, content: @Composable () -> Uni
         Row(Modifier.fillMaxSize()) {
             AnimatedVisibility(visible = !fullScreen && !vm.tabletSidebarCollapsed) { TabletSidebar(vm) }
             Box(
+                // The feed must not draw under the translucent sidebar (#898).
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .clipToBounds()
                     .then(
                         if (fullScreen) Modifier
                         else Modifier.statusBarsPadding().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 8.dp),

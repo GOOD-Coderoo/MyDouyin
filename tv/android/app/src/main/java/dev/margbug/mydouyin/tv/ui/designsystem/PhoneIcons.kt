@@ -315,11 +315,13 @@ object PhoneIcons {
 
     val Comment: ImageVector by lazy {
         strokeIcon("Comment") {
+            // The short arc runs under the bubble to the tail and the long one over the top: swapped,
+            // the bubble swung below its box onto the rail's 评论 label like a headset (#898).
             moveTo(21f, 11.5f)
-            arcTo(8.5f, 8.5f, 0f, true, true, 7.2f, 18.2f)
+            arcTo(8.5f, 8.5f, 0f, false, true, 7.2f, 18.2f)
             lineTo(3f, 20f)
             lineTo(4.7f, 15.8f)
-            arcTo(8.5f, 8.5f, 0f, false, true, 21f, 11.5f)
+            arcTo(8.5f, 8.5f, 0f, true, true, 21f, 11.5f)
             close()
         }
     }

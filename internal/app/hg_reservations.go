@@ -439,7 +439,7 @@ func (a *app) hgOpenReleaseNotice(id string) bool {
 	if !ok || seriesID == "" {
 		return false
 	}
-	a.switchMode(modeHongguo)
+	a.switchMainMode(modeHongguo)
 	h := a.ensureHG()
 	seed := hg.Series{ID: seriesID}
 	if e, ok := h.res.Get(seriesID); ok {
@@ -613,7 +613,11 @@ func (a *app) hgReservationsView(c *ui.Context, h *hgApp, split [3][]hgReservati
 				}
 			}
 		}
-		a.hgListCard(c, h, "res", s, title, it.Playable, meta, time.Time{}, actions)
+		var open func()
+		if it.Playable {
+			open = func() { a.hgOpenDetail(s) }
+		}
+		a.hgListCard(c, h, "res", s, title, open, meta, time.Time{}, actions)
 	}).Grow(1).Padding(4, 0, 12, 0)
 }
 

@@ -67,6 +67,7 @@ const (
 	actSpeedReset
 	actLike
 	actComments
+	actCommentFind
 	actCollect
 	actAuthor
 	actFollow
@@ -79,6 +80,8 @@ const (
 	actRecommend
 	actRotateVideo
 	actResetRotation
+	actMirrorH
+	actMirrorV
 	actHGNextDrama
 	actHGFavorite
 	actHGEpisodes
@@ -210,15 +213,24 @@ var keyActions = [actCount]keyAction{
 			a.indicate("图文不支持弹幕", "")
 			return
 		}
-		a.toggleDanmaku(a.shortMode())
+		a.toggleStageDanmaku(a.shortMode())
 		if s.v.Live != nil {
 			s.clearDanmaku()
 		}
-		a.toast = onOff(a.dmHidden(a.shortMode()), "已关闭弹幕", "已开启弹幕")
+		a.toast = onOff(a.dmShows(a.shortMode()), "已开启弹幕", "已关闭弹幕")
 	}},
 
-	actRotateVideo:   {"rotateVideo", scopePlayer, "顺时针旋转画面 90°", key1(ui.KeyR), func(a *app, _ *slot) { a.videoRotation.rotate(false) }},
-	actResetRotation: {"resetRotation", scopePlayer, "画面回正", []keyCombo{{ui.Shift, ui.KeyR}}, func(a *app, _ *slot) { a.videoRotation.rotate(true) }},
+	actRotateVideo: {"rotateVideo", scopePlayer, "顺时针旋转画面 90°", key1(ui.KeyR), func(a *app, _ *slot) {
+		a.videoRotation.change(func(o *orientation) { o.turn(1) })
+	}},
+	actResetRotation: {"resetRotation", scopePlayer, "画面回正", []keyCombo{{ui.Shift, ui.KeyR}}, func(a *app, _ *slot) { a.videoRotation.change((*orientation).reset) }},
+	// Unbound: R and Shift+R are rotation's, and single letters are taken (#923).
+	actMirrorH: {"mirrorVideoH", scopePlayer, "水平镜像翻转", nil, func(a *app, _ *slot) {
+		a.videoRotation.change(func(o *orientation) { o.mirror(true) })
+	}},
+	actMirrorV: {"mirrorVideoV", scopePlayer, "垂直镜像翻转", nil, func(a *app, _ *slot) {
+		a.videoRotation.change(func(o *orientation) { o.mirror(false) })
+	}},
 
 	actHGComments:  {"hgComments", scopeHG, "打开/关闭评论", key1(ui.KeyX), func(a *app, _ *slot) { a.hgToggleComments(a.hg.player) }},
 	actHGNextDrama: {"hgNextDrama", scopeHG, "换一部（刷剧里的下一部，别处进入刷剧）", key1(ui.KeyN), func(a *app, _ *slot) { a.hgNextDrama() }},
@@ -257,6 +269,7 @@ var keyActions = [actCount]keyAction{
 	actFQComments:    {"fq_comments", scopeFanqie, "打开/收起评论面板", key1(ui.KeyC), nil},
 	actFQParaBubbles: {"fq_para_bubbles", scopeFanqie, "开启/关闭段评气泡", []keyCombo{{ui.Shift, ui.KeyC}}, nil},
 
+	actCommentFind: {"commentFind", scopeDouyinOnly, "评论区查找", []keyCombo{{ui.Alt, ui.KeyD}}, nil},
 	actFocusSearch: {"focusSearch", scopeSearch, "聚焦搜索栏", []keyCombo{{ui.Cmd, ui.KeyF}}, nil},
 	actCycleMode:   {"cycleMode", scopeWindow, "循环切换模式", key1(ui.KeyM), nil},
 	actSplit:       {"split", scopeWindow, "分屏：打开；主栏在播长视频时固定到分屏，否则退出分屏", key1(ui.KeyT), nil},
@@ -320,14 +333,15 @@ var keyGroups = []struct {
 	{"播放", []fixedKey{
 		{"↑ / ↓  或  W / S", "上一个/下一个（红果：上一集/下一集，刷剧里换一部或换一集）"},
 		{"?", "快捷键列表"},
-	}, []keyActionID{actPlayPause, actSeekBack, actSeekForward, actSeekStart, actClear, actFullscreen, actTheater, actVolumeUp, actVolumeDown, actSpeedUp, actSpeedDown, actSpeedReset, actRotateVideo, actResetRotation}},
+		{onOff(runtime.GOOS == "darwin", "⌘ + 滚轮", "Ctrl + 滚轮"), "缩放画面（抖音与直播），放大后左键拖动画面"},
+	}, []keyActionID{actPlayPause, actSeekBack, actSeekForward, actSeekStart, actClear, actFullscreen, actTheater, actVolumeUp, actVolumeDown, actSpeedUp, actSpeedDown, actSpeedReset, actRotateVideo, actResetRotation, actMirrorH, actMirrorV}},
 	{"窗口", []fixedKey{
 		{onOff(runtime.GOOS == "darwin", "⌘1 / ⌘2 / ⌘3 / ⌘4 / ⌘5 / ⌘6", "Ctrl + 1 / 2 / 3 / 4 / 5 / 6"), "切换短视频 / 红果短剧 / 视频社区 / 影视剧集 / 聚合直播 / 阅读听书（同组再按切换子频道）"},
 		{pinKeyName, "窗口置顶"},
 		{seeThroughKeyName, "置顶窗口和小窗更不透明 / 更透明（会先置顶）"},
 		{zoomKeyName, "放大 / 缩小 / 还原界面"},
 	}, []keyActionID{actCycleMode, actFocusSearch, actSplit, actBoss, actStealth, actGlobalPlay}},
-	{"抖音 / TikTok", nil, []keyActionID{actLike, actComments, actCollect, actAuthor, actFollow, actLater, actDownload, actAutoNext, actDanmaku, actNotInterested, actRecommend}},
+	{"抖音 / TikTok", nil, []keyActionID{actLike, actComments, actCommentFind, actCollect, actAuthor, actFollow, actLater, actDownload, actAutoNext, actDanmaku, actNotInterested, actRecommend}},
 	{"本地视频", nil, []keyActionID{actLocalCategory, actLocalTrash}},
 	{"红果短剧", nil, []keyActionID{actHGComments, actHGNextDrama, actHGFavorite, actHGEpisodes, actHGSeason, actHGDownload}},
 	{"哔哩哔哩", []fixedKey{{"F5", "刷新首页、动态等当前列表或搜索结果"}}, []keyActionID{
@@ -516,7 +530,7 @@ func resolveKeys(overrides map[string]string) (b keyBindings) {
 	for _, id := range []keyActionID{
 		actSeekStart, actNotInterested, actRecommend, actRotateVideo, actResetRotation,
 		actHGNextDrama, actHGFavorite, actHGEpisodes, actHGSeason,
-		actFocusSearch, actCycleMode, actDownload, actLocalCategory, actLocalTrash, actSplit, actHGDownload,
+		actFocusSearch, actCommentFind, actCycleMode, actDownload, actLocalCategory, actLocalTrash, actSplit, actHGDownload,
 		actBiliFullscreen, actBiliTheater, actBiliLike, actBiliTriple,
 		actBiliCoin, actBiliFav, actBiliDanmaku, actBiliMute,
 		actBiliLater, actBiliFollow, actBiliPrev, actBiliNext, actBiliBack,
@@ -697,6 +711,9 @@ func (a *app) searchKeys(c *ui.Context, textFocused bool) {
 			return // The reader owns actFQFind.
 		}
 	}
+	if !zoomed && mode == modeDouyin {
+		a.commentFindKeys(c, textFocused)
+	}
 	for _, k := range a.bound(actFocusSearch).combos {
 		if textFocused && k.mods&(ui.Ctrl|ui.Alt|ui.Super) == 0 {
 			continue
@@ -738,6 +755,8 @@ func (a *app) focusSearch(c *ui.Context, mode appMode) {
 		box = &a.ml.inputBox
 	case modeXimalaya:
 		box = &a.xm.searchBox
+	case modeWeread:
+		box = &a.wr.searchBox
 	default:
 		p := a.activePlugin()
 		if p == nil || !p.hasCap(plugin.CapSearch) && !p.hasCap(plugin.CapAISearch) {
@@ -963,11 +982,11 @@ var pipActs = map[keyActionID]bool{
 // for: the sound is a cell's, R reloads a stream, a live stream has no speed.
 var liveOwnActs = map[keyActionID]bool{
 	actVolumeUp: true, actVolumeDown: true, actSpeedUp: true, actSpeedDown: true, actSpeedReset: true,
-	actRotateVideo: true, actResetRotation: true,
+	actRotateVideo: true, actResetRotation: true, actMirrorH: true, actMirrorV: true,
 }
 
 var xmVideoOnlyActs = map[keyActionID]bool{
-	actClear: true, actFullscreen: true, actTheater: true, actRotateVideo: true, actResetRotation: true,
+	actClear: true, actFullscreen: true, actTheater: true, actRotateVideo: true, actResetRotation: true, actMirrorH: true, actMirrorV: true,
 }
 
 // playerKeys registers the keys of the player showing unless blocked, as by
@@ -1062,7 +1081,7 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 			active = a.canMarkNotInterested(s)
 		case actRecommend:
 			active = a.canRecommend(s)
-		case actRotateVideo, actResetRotation:
+		case actRotateVideo, actResetRotation, actMirrorH, actMirrorV:
 			active = a.videoRotation.player != nil
 		case actLocalCategory, actLocalTrash:
 			active = false // over a local video alone, below
