@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Android TV 版本号（不带 v，例如 0.4.1）；仅用于运行标题与校验，自动触发时会自动填入，留空则读取 mobile-version.txt"
+        description: "Android TV 版本号（不带 v，例如 0.4.3）；仅用于运行标题，实际版本始终读取 mobile-version.txt；自动触发时会自动填入，留空则标题不带版本"
         required: false
         type: string
   # fork 定制：自动发布由 Release Auto Trigger 在 mobile-version.txt 变化时触发；保留移动版本 tag 的手动触发。
@@ -133,8 +133,7 @@ jobs:
             exit 1
           fi
           if [ -n "${INPUT_VERSION}" ] && [ "${INPUT_VERSION}" != "${version}" ]; then
-            echo "::error::传入的版本 ${INPUT_VERSION} 与 mobile-version.txt 的 ${version} 不一致"
-            exit 1
+            echo "::warning::传入的标题版本 ${INPUT_VERSION} 与 mobile-version.txt 的 ${version} 不一致；标题可能不准确，实际发布仍以 mobile-version.txt 的 ${version} 为准"
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 

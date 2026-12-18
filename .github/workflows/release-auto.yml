@@ -5,6 +5,7 @@ name: Auto Release Trigger
 # - 桌面端：mygo.json 的 version 变化 → release.yml（v* 标签，latest）
 # - Android TV：mobile-version.txt 变化 → release-mobile.yml（mobile-v* 与 mobile-latest）
 # 合并上游后版本号变化同样会触发，无需手动运行。
+# 也可以在 Actions 页面手动运行本工作流补触发：track=both 重建两条线，desktop 只派发桌面端，mobile 只派发 Android TV。
 on:
   push:
     branches:
@@ -12,6 +13,17 @@ on:
     paths:
       - mygo.json
       - mobile-version.txt
+  workflow_dispatch:
+    inputs:
+      track:
+        description: "手动补触发哪条版本线（不影响 push 时的版本对比）"
+        required: true
+        default: both
+        type: choice
+        options:
+          - both
+          - desktop
+          - mobile
 
 permissions:
   contents: read
@@ -33,6 +45,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BEFORE_SHA: ${{ github.event.before }}
           REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TRACK: ${{ inputs.track }}
         run: |
           set -u
 
@@ -52,6 +66,16 @@ jobs:
 
           echo "desktop mygo.json version: previous=${previous_desktop:-<none>} current=${current_desktop:-<none>}"
           echo "Android TV mobile-version.txt: previous=${previous_mobile:-<none>} current=${current_mobile:-<none>}"
+
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            # Manual catch-up: ignore the previous-commit comparison for the selected track(s).
+            case "${INPUT_TRACK:-both}" in
+              desktop) previous_desktop="__manual__"; previous_mobile="${current_mobile}" ;;
+              mobile) previous_desktop="${current_desktop}"; previous_mobile="__manual__" ;;
+              *) previous_desktop="__manual__"; previous_mobile="__manual__" ;;
+            esac
+            echo "Manual dispatch track=${INPUT_TRACK:-both}: selected tracks dispatch regardless of previous version."
+          fi
 
           failed=0
 
