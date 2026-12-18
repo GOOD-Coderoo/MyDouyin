@@ -52,12 +52,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
@@ -82,6 +84,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import dev.margbug.mydouyin.tv.LocalPipController
 import dev.margbug.mydouyin.tv.core.Chapter
 import dev.margbug.mydouyin.tv.core.TapToPause
 import dev.margbug.mydouyin.tv.core.VideoScaleMode
@@ -291,6 +294,7 @@ internal fun TouchPlayerHeader(
     autoLandscape: Boolean = true,
     orientationPref: TouchScreenOrientation = TouchScreenOrientation.AUTO,
     onFullScreen: (() -> Unit)? = null,
+    onPip: (() -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     val activity = LocalActivity.current
@@ -299,7 +303,7 @@ internal fun TouchPlayerHeader(
     TouchPlayerOrientation(pb, autoLandscape, orientationPref)
     val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
     if (!visible) {
-        if (shouldShowTouchStatusBarScrim(landscape)) {
+        if (shouldShowTouchStatusBarScrim(landscape) && LocalPipController.current?.inPip != true) {
             Box(
                 modifier.fillMaxWidth()
                     .testTag(TOUCH_STATUS_BAR_SCRIM_TAG)
@@ -331,6 +335,7 @@ internal fun TouchPlayerHeader(
                 color = Color.White, maxLines = 1, modifier = Modifier.testTag(PLAYER_STATUS_TAG),
             )
         }
+        if (onPip != null && !multiWindow) PipButton(onPip)
         if (multiWindow) {
             // A floating window cannot turn: 全屏 fills it with the picture instead (#969).
             onFullScreen?.let { HeaderChip("全屏", it) }
@@ -343,6 +348,21 @@ internal fun TouchPlayerHeader(
 }
 
 internal const val PLAYER_STATUS_TAG = "player_status"
+
+/** A rounded window with a smaller one in its corner, the platform's picture-in-picture glyph. */
+@Composable
+internal fun PipButton(onClick: () -> Unit) {
+    Box(
+        Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onClick).semantics { contentDescription = "画中画" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(20.dp)) {
+            val stroke = 1.8.dp.toPx()
+            drawRoundRect(Color.White, topLeft = Offset(stroke / 2, size.height * 0.15f), size = Size(size.width - stroke, size.height * 0.7f), cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(stroke))
+            drawRoundRect(Color.White, topLeft = Offset(size.width * 0.5f, size.height * 0.48f), size = Size(size.width * 0.36f, size.height * 0.26f), cornerRadius = CornerRadius(1.5.dp.toPx()))
+        }
+    }
+}
 
 /** "21:05 · 电量 85%", or 充电中 while charging; the clock alone when the battery is unknown. */
 internal fun playerStatusText(s: DeviceStatus): String = buildString {
@@ -634,18 +654,30 @@ internal fun stageSeekTarget(startMs: Long, durationMs: Long, width: Int, dx: Fl
 
 private data class SeekPreview(val startMs: Long, val targetMs: Long, val durationMs: Long)
 
+/** Which quarter of the phone feed's stage a sideways drag starts in decides what it does (#987). */
+internal enum class SidewaysZone { TOP, MIDDLE, BOTTOM }
+
+internal fun sidewaysZone(y: Float, height: Float): SidewaysZone = when {
+    y < height * 0.25f -> SidewaysZone.TOP
+    y > height * 0.75f -> SidewaysZone.BOTTOM
+    else -> SidewaysZone.MIDDLE
+}
+
+/** How far a sideways swipe above the bottom quarter must travel before it counts. */
+private val SidewaysSwipe = 56.dp
+
 /** What a tap or a double tap on a phone player's picture does (#868). */
 internal enum class StageTap { PLAY_PAUSE, TOGGLE_CONTROLS, LIKE, SEEK, NONE }
 
 /**
- * The short feed: the [TapToPause] tap plays or pauses and the other one shows or hides the controls, except that
- * under single-tap pause a double tap likes where liking exists. Live never pauses in the feed, so its tap shows
- * or hides the controls and its double tap likes.
+ * The short feed: a video with likes taps as Douyin's, whichever [TapToPause] is set: the tap plays or pauses
+ * and the double tap likes (#988). Elsewhere the [TapToPause] tap plays or pauses and the other one shows or hides
+ * the controls. Live never pauses in the feed, so its tap shows or hides the controls and its double tap likes.
  */
 internal fun shortFeedTap(double: Boolean, mode: TapToPause, live: Boolean, canLike: Boolean): StageTap = when {
     live -> if (double) StageTap.LIKE else StageTap.TOGGLE_CONTROLS
+    canLike -> if (double) StageTap.LIKE else StageTap.PLAY_PAUSE
     (mode == TapToPause.SINGLE) != double -> StageTap.PLAY_PAUSE
-    double && canLike -> StageTap.LIKE
     else -> StageTap.TOGGLE_CONTROLS
 }
 
@@ -677,9 +709,16 @@ internal fun TouchStageGestures(
     stepsFrom: (Offset) -> Boolean = { true },
     /** The vertical feed's stage, moved by a vertical drag (#792). */
     slide: ShortSlide? = null,
+    /**
+     * The phone feed's sideways swipes (#987): a horizontal drag from the bottom quarter still seeks, one from
+     * above it gets this on release past [SidewaysSwipe] with its zone and whether it went leftward. Null seeks
+     * from anywhere.
+     */
+    onSideways: ((zone: SidewaysZone, leftward: Boolean) -> Unit)? = null,
     content: @Composable () -> Unit = {},
 ) {
     val sessionId = pb.session?.sessionId
+    val sideways by rememberUpdatedState(onSideways)
     val tap by rememberUpdatedState(onTap)
     val accepts by rememberUpdatedState(acceptsDown)
     val stepsAt by rememberUpdatedState(stepsFrom)
@@ -705,6 +744,17 @@ internal fun TouchStageGestures(
                 }
                 val dir = if (released) swipeStep(dy, 40.dp.toPx()) else null
                 if (slide != null) slide.release(dir, step) else dir?.let(step)
+                return@awaitEachGesture
+            }
+            val swipe = sideways
+            val zone = sidewaysZone(down.position.y, size.height.toFloat())
+            if (swipe != null && zone != SidewaysZone.BOTTOM) {
+                var dx = delta.x
+                val released = drag(first.id) {
+                    dx = it.position.x - down.position.x
+                    it.consume()
+                }
+                if (released && abs(dx) >= SidewaysSwipe.toPx()) swipe(zone, dx < 0)
                 return@awaitEachGesture
             }
             if (live || pb.switching || pb.session?.isLive != false) return@awaitEachGesture

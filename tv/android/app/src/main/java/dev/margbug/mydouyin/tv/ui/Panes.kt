@@ -1341,7 +1341,7 @@ internal fun modeSupportsAccount(mode: Mode, info: ModeInfo? = null): Boolean {
     if (mode == Mode.TVBOX) return false
     if (info?.isPlugin == true || mode !in Mode.entries) {
         val caps = info?.capabilities.orEmpty()
-        return caps.isEmpty() || caps.any { it.equals("cookie_auth", ignoreCase = true) || it.equals("qr_auth", ignoreCase = true) }
+        return caps.isEmpty() || caps.any { it.equals(CAP_COOKIE_AUTH, ignoreCase = true) || it.equals(CAP_QR_LOGIN, ignoreCase = true) }
     }
     return true
 }

@@ -3084,13 +3084,13 @@ func (a *app) tvSpeedMenu(c *ui.Context, tp *tvPlayer) {
 }
 
 func (a *app) tvVolumeButton(c *ui.Context, tp *tvPlayer) {
-	btn := iconButton(c.Key("tv-volume"), onOff(a.muted || a.volume == 0, iconMuted, iconVolume), 17, white, "音量")
+	btn := iconButton(c.Key("tv-volume"), onOff(a.muted || a.volume == 0, iconMuted, iconVolume), 17, white, "音量").HandleInput(a.volumeWheel(a.nudgeVolume))
 	if btn.Clicked() {
 		open := !tp.volumeOpen
 		a.tvCloseMenus(tp)
 		tp.volumeOpen = open
 	}
-	barMenu(c, "tv-volume-menu", btn, &tp.volumeOpen, 48, func() {
+	a.volumeMenu(c, "tv-volume-menu", btn, &tp.volumeOpen, a.nudgeVolume, func() {
 		if v, ok := a.volumeControl(c, "tv-volume", "音量大小", a.loudness(), new(bool)); ok {
 			a.setVolume(v, false)
 		}
@@ -3101,7 +3101,7 @@ func (a *app) tvVolumeButton(c *ui.Context, tp *tvPlayer) {
 			}
 			a.setVolume(a.volume, !a.muted)
 		}
-	})
+	}, nil)
 }
 
 // --- Right drawer ---

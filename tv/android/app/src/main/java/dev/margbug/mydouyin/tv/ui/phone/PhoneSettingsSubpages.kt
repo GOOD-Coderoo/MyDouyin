@@ -275,7 +275,7 @@ internal fun mobileDataQualityPicker(vm: AppViewModel): SettingsPicker = Setting
 
 internal fun tapToPausePicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
     title = "暂停手势",
-    message = "调整播放画面点击时的暂停方式",
+    message = "调整播放画面点击时的暂停方式。抖音等能点赞的短视频始终单击暂停、双击点赞",
     options = TapToPause.entries.map { mode -> PickerOption(mode.name, mode.label) },
     selected = vm.settings.tapToPause.name,
     onSelect = { name ->
@@ -289,6 +289,14 @@ internal fun youtubeQualityPicker(vm: AppViewModel): SettingsPicker = SettingsPi
     options = YOUTUBE_QUALITIES.map { q -> PickerOption(q.toString(), youtubeQualityLabel(q)) },
     selected = vm.settings.youtubeQuality.toString(),
     onSelect = { key -> key.toIntOrNull()?.let { q -> vm.updateSettings { it.copy(youtubeQuality = q) } } },
+)
+
+internal fun douyinGridAspectPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
+    title = "推荐网格卡片比例",
+    message = "抖音「推荐」多视频网格的卡片形状",
+    options = DouyinGridAspect.entries.map { PickerOption(it.key, it.label) },
+    selected = vm.douyinGridAspect.key,
+    onSelect = { key -> vm.updateDouyinGridAspect(DouyinGridAspect.of(key)) },
 )
 
 internal fun danmakuLinesPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
@@ -871,6 +879,30 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                             vm.douyinRecommendGrid,
                             subtitle = "关闭时为单视频沉浸流",
                         ) { on -> if (on != vm.douyinRecommendGrid) vm.toggleDouyinRecommendGrid() }
+                    }
+                    add {
+                        SettingsValueRow(
+                            PhoneIcons.Maximize,
+                            "推荐网格卡片比例",
+                            vm.douyinGridAspect.label,
+                            subtitle = "横屏时封面居中裁切，不拉伸",
+                        ) { openPicker(douyinGridAspectPicker(vm)) }
+                    }
+                    add {
+                        SettingsSwitchRow(
+                            PhoneIcons.EyeOff,
+                            "推荐过滤直播",
+                            vm.douyinRecommendHidesLive,
+                            subtitle = "「推荐」只留视频和图文，「直播」栏目照常显示直播间",
+                        ) { on -> vm.updateDouyinRecommendHidesLive(on) }
+                    }
+                    add {
+                        SettingsSwitchRow(
+                            PhoneIcons.Comment,
+                            "评论区左右滑手势",
+                            vm.commentSwipeGestures,
+                            subtitle = "右滑退出评论区，左滑进入作者主页",
+                        ) { on -> vm.updateCommentSwipeGestures(on) }
                     }
                     vm.douyinChannelCatalog.forEach { tab ->
                         add {

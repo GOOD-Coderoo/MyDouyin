@@ -364,11 +364,34 @@ func (c *Client) authBrowseFeed(ctx context.Context, browseID, continuation stri
 	if err != nil {
 		return FeedPage{}, err
 	}
+	if browseID == BrowseSubs {
+		dropRankedShelves(doc)
+	}
 	items, cont := collectVideosAndContinuation(doc)
 	if browseID == BrowseSubs {
 		items = slices.DeleteFunc(items, func(v Video) bool { return v.PlaylistID != "" })
 	}
 	return FeedPage{Items: items, Continuation: cont, HasMore: cont != ""}, nil
+}
+
+// dropRankedShelves takes the TV subscriptions page's 最相关 shelf out of
+// node. It ranks days-old uploads that the newest-first rows below it also
+// carry, so left in it buries the newest uploads under older ones. Those rows
+// have no header and the Shorts shelf names its type.
+func dropRankedShelves(node any) {
+	switch x := node.(type) {
+	case map[string]any:
+		if sh := asMap(x["shelfRenderer"]); sh != nil && sh["headerRenderer"] != nil && sh["tvhtml5ShelfRendererType"] == nil {
+			delete(x, "shelfRenderer")
+		}
+		for _, v := range x {
+			dropRankedShelves(v)
+		}
+	case []any:
+		for _, v := range x {
+			dropRankedShelves(v)
+		}
+	}
 }
 
 func (c *Client) Subscriptions(ctx context.Context, continuation string) (FeedPage, error) {
@@ -1123,33 +1146,6 @@ func (c *Client) SetSubscribed(ctx context.Context, channelID string, subscribe 
 	}
 	_, err := c.postAuthInnerTube(ctx, ep, map[string]any{
 		"channelIds": []string{channelID},
-	})
-	return err
-}
-
-func (c *Client) AddToWatchLater(ctx context.Context, videoID string) error {
-	if !c.HasSession() {
-		return ErrNeedLogin
-	}
-	_, err := c.postAuthInnerTube(ctx, "browse/edit_playlist", map[string]any{
-		"playlistId": "WL",
-		"actions": []map[string]any{
-			{"addedVideoId": videoID, "action": "ACTION_ADD_VIDEO"},
-		},
-	})
-	return err
-}
-
-// RemoveFromWatchLater takes videoID off 稍后观看 (#758).
-func (c *Client) RemoveFromWatchLater(ctx context.Context, videoID string) error {
-	if !c.HasSession() {
-		return ErrNeedLogin
-	}
-	_, err := c.postAuthInnerTube(ctx, "browse/edit_playlist", map[string]any{
-		"playlistId": "WL",
-		"actions": []map[string]any{
-			{"removedVideoId": videoID, "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID"},
-		},
 	})
 	return err
 }

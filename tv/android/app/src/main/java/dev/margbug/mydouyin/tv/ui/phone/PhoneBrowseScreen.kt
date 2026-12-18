@@ -1,6 +1,7 @@
 package dev.margbug.mydouyin.tv.ui.phone
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +53,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -333,8 +335,8 @@ private fun ChannelBody(
         tab.kind == ChannelKind.DISK -> PhoneDiskBrowser(vm)
         tab.kind == ChannelKind.LIVE && vm.mode == Mode.TVBOX -> PhoneTvboxLive(vm)
         immersive && embeddedShortFeed != null -> {
-            val items = vm.feeds[vm.feedKey(vm.mode, tab.id)]?.load?.valueOrNull?.items.orEmpty()
-            embeddedShortFeed(vm.mode, items)
+            val key = vm.feedKey(vm.mode, tab.id)
+            embeddedShortFeed(vm.mode, vm.shownCards(key, vm.feeds[key]?.load?.valueOrNull?.items.orEmpty()))
         }
         else -> EditorialFeed(vm, tab)
     }
@@ -356,7 +358,7 @@ private fun EditorialFeed(vm: AppViewModel, tab: ChannelTab) {
         is Load.Failed -> return ErrorPane(vm, load.error) { vm.reloadFeed() }
         is Load.Ready -> Unit
     }
-    val page = load.value
+    val page = load.value.let { it.copy(items = vm.shownCards(key, it.items)) }
     if (firstPageCount == 0) firstPageCount = page.items.size
     val mode = vm.mode
     val sections = remember(page, firstPageCount, vm.hongguoList, mode, tab) {
@@ -416,14 +418,17 @@ private fun EditorialFeed(vm: AppViewModel, tab: ChannelTab) {
                     }
                     is PhoneBrowseSection.Grid -> {
                         item(key = "grid-head:$index") { GridHeader(vm, section) }
+                        val douyinGrid = vm.showsDouyinRecommendGrid(tab.id)
+                        val aspect = if (douyinGrid) vm.douyinGridAspect else DouyinGridAspect.PORTRAIT
                         val columns = when {
                             mode == Mode.YOUTUBE && section.style == PhoneCardStyle.LANDSCAPE && vm.youtubeList -> 1
+                            douyinGrid && section.style == PhoneCardStyle.SHORT_VIDEO -> douyinGridColumns(aspect, contentWidth)
                             // Douyin 推荐's grid keeps title, author, likes and duration legible on a phone (#936).
-                            vm.showsDouyinRecommendGrid(tab.id) && contentWidth < CompactTouchWidth -> 2
+                            douyinGrid && contentWidth < CompactTouchWidth -> 2
                             section.style == PhoneCardStyle.SHORT_VIDEO && contentWidth < CompactTouchWidth -> if (vm.shortCoversLarge) 2 else 3
                             else -> phoneGridColumns(section.style, contentWidth)
                         }
-                        phoneCardRows(vm, "grid:$index", section.style, section.items, columns, open, longPress)
+                        phoneCardRows(vm, "grid:$index", section.style, section.items, columns, open, aspect.ratio, longPress)
                     }
                 }
                 if (index == 0 && heroFirst) filters()
@@ -650,6 +655,27 @@ internal fun DouyinRecommendViewToggle(vm: AppViewModel) {
         borderColor = tokens.hairline,
         tint = tokens.textPrimary,
     )
+    if (grid) DouyinGridAspectChip(vm)
+}
+
+/** The grid's card shape beside its view toggle (#990): shows the current ratio, a tap moves to the next. */
+@Composable
+private fun DouyinGridAspectChip(vm: AppViewModel) {
+    val tokens = MyDouyinColors.current
+    val aspect = vm.douyinGridAspect
+    Box(
+        modifier = Modifier
+            .height(34.dp)
+            .clip(CircleShape)
+            .background(tokens.surface)
+            .border(1.dp, tokens.hairline, CircleShape)
+            .semantics { contentDescription = "卡片比例 ${aspect.label}，点按切换到 ${aspect.next.label}" }
+            .clickable(role = Role.Button) { vm.updateDouyinGridAspect(aspect.next) }
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        PhoneText(aspect.key, style = PhoneTypography.meta.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
+    }
 }
 
 /** What a long press on a phone card offers (iOS browse context menu plus the TV menu's extras). */

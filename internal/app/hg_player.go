@@ -3143,15 +3143,14 @@ func (a *app) hgVolumeButton(c *ui.Context, hp *hgPlayer) {
 	if a.muted || a.volume == 0 {
 		icon = iconMuted
 	}
-	wheel := a.volumeWheel(a.nudgeVolume)
-	b := iconButton(c.Key("hg-volume"), icon, 17, white, "音量").HandleInput(wheel)
+	b := iconButton(c.Key("hg-volume"), icon, 17, white, "音量").HandleInput(a.volumeWheel(a.nudgeVolume))
 	if b.Clicked() {
 		hp.volumeOpen = !hp.volumeOpen
 		if hp.volumeOpen {
 			hp.qualityOpen, hp.speedOpen, hp.subtitleOpen, hp.dmSettingsOpen = false, false, false, false
 		}
 	}
-	barMenu(c, "hg-volume-menu", b, &hp.volumeOpen, 48, func() {
+	a.volumeMenu(c, "hg-volume-menu", b, &hp.volumeOpen, a.nudgeVolume, func() {
 		if v, ok := a.volumeControl(c, "hg-volume", "音量大小", a.loudness(), new(bool)); ok {
 			a.setVolume(v, false)
 		}
@@ -3162,7 +3161,7 @@ func (a *app) hgVolumeButton(c *ui.Context, hp *hgPlayer) {
 			}
 			a.setVolume(a.volume, !a.muted)
 		}
-	}).HandleInput(wheel)
+	}, nil)
 }
 
 func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {

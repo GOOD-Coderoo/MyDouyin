@@ -216,6 +216,14 @@ class CoreClient(
     suspend fun reportProgress(report: ProgressReport) { post<ProgressReport, Unit>(v1("play", "progress"), report) }
     suspend fun interact(request: InteractRequest): PlayActions = post(v1("play", "interact"), request)
 
+    /** The folders video [id] can be collected into in [mode], each saying whether it holds it (#758). */
+    suspend fun collectFolders(mode: Mode, id: String): List<CollectFolder> =
+        get<CollectFoldersResponse>(v1("modes", mode.id, "folders").addQueryParameter("id", id)).folders
+
+    /** Makes a folder in [mode], holding [request]'s video when it names one (#758). */
+    suspend fun createCollectFolder(mode: Mode, request: CollectFolderCreate): CollectFolder =
+        post(v1("modes", mode.id, "folders"), request)
+
     /** Fetches one danmaku segment; [endpoint] is the session's relative or absolute endpoint. */
     suspend fun danmaku(endpoint: String, segment: Int): List<DanmakuItem> {
         val url = resolve(endpoint).newBuilder().setQueryParameter("seg", segment.toString())

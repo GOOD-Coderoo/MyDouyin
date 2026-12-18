@@ -36,6 +36,13 @@ type ytWatchLater interface {
 	RemoveFromWatchLater(ctx context.Context, videoID string) error
 }
 
+// ytPlaylists is the account's own playlists, YouTube's collect folders.
+type ytPlaylists interface {
+	Playlists(ctx context.Context, videoID string) ([]yt.OwnPlaylist, error)
+	SetInPlaylist(ctx context.Context, playlistID, videoID string, in bool) error
+	CreatePlaylist(ctx context.Context, title string, private bool, videoID string) (yt.OwnPlaylist, error)
+}
+
 const ytTimeout = 25 * time.Second
 
 // ytMode is MyYouTube: yt's InnerTube client, signing through ytSigner.
@@ -599,9 +606,7 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 	if !ws.IsLive {
 		pos, duration := m.progress(id, d.DurationSec, d.WatchedPercent)
 		s.DurationSec = duration
-		if pos > 5 && (duration <= 0 || duration-pos > max(5, duration/20)) {
-			s.ResumePositionSec = pos
-		}
+		s.ResumePositionSec = resumeSec(pos, duration)
 		for i, ch := range d.Chapters {
 			end := d.DurationSec
 			if i+1 < len(d.Chapters) {
@@ -865,8 +870,14 @@ func (m *ytMode) Interact(ctx context.Context, in Interaction) (PlayActions, err
 		}
 		err = m.svc.SetSubscribed(ctx, ch, in.On)
 		act.Followed = in.On
-	case "collect": // 稍后观看
-		if in.On {
+	case "collect": // 稍后观看, or the playlist FolderID names
+		if in.FolderID != "" && in.FolderID != yt.WatchLaterID {
+			pl, ok := m.svc.(ytPlaylists)
+			if !ok {
+				return PlayActions{}, ErrUnsupported("YouTube 暂不能收藏到播放列表")
+			}
+			err = pl.SetInPlaylist(ctx, in.FolderID, in.ID, in.On)
+		} else if in.On {
 			err = m.svc.AddToWatchLater(ctx, in.ID)
 		} else if wl, ok := m.svc.(ytWatchLater); ok {
 			err = wl.RemoveFromWatchLater(ctx, in.ID)
@@ -881,6 +892,47 @@ func (m *ytMode) Interact(ctx context.Context, in Interaction) (PlayActions, err
 		return PlayActions{}, m.err(err)
 	}
 	return act, nil
+}
+
+// CollectFolders is 稍后观看 and the account's playlists, each saying
+// whether it holds video id.
+func (m *ytMode) CollectFolders(ctx context.Context, id string) ([]CollectFolder, error) {
+	pl, ok := m.svc.(ytPlaylists)
+	if !ok {
+		return nil, ErrUnsupported("YouTube 暂不能收藏到播放列表")
+	}
+	if !m.svc.HasSession() {
+		return nil, ErrNeedLogin("登录 YouTube 后选择播放列表")
+	}
+	ctx, cancel := context.WithTimeout(ctx, ytTimeout)
+	defer cancel()
+	lists, err := pl.Playlists(ctx, id)
+	if err != nil {
+		return nil, m.err(err)
+	}
+	out := make([]CollectFolder, len(lists))
+	for i, l := range lists {
+		out[i] = CollectFolder{ID: l.ID, Title: l.Title, Private: l.Private, Contains: l.Contains}
+	}
+	return out, nil
+}
+
+// CreateCollectFolder makes a playlist, holding req.ID when it names a video.
+func (m *ytMode) CreateCollectFolder(ctx context.Context, req CollectFolderCreate) (CollectFolder, error) {
+	pl, ok := m.svc.(ytPlaylists)
+	if !ok {
+		return CollectFolder{}, ErrUnsupported("YouTube 暂不能新建播放列表")
+	}
+	if !m.svc.HasSession() {
+		return CollectFolder{}, ErrNeedLogin("登录 YouTube 后新建播放列表")
+	}
+	ctx, cancel := context.WithTimeout(ctx, ytTimeout)
+	defer cancel()
+	l, err := pl.CreatePlaylist(ctx, req.Title, req.Private, req.ID)
+	if err != nil {
+		return CollectFolder{}, m.err(err)
+	}
+	return CollectFolder{ID: l.ID, Title: l.Title, Private: l.Private, Contains: l.Contains}, nil
 }
 
 func (m *ytMode) Auth(context.Context) AuthState {

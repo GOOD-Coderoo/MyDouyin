@@ -64,6 +64,7 @@ type ModeInfo struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 	IconURL      string   `json:"iconUrl,omitempty"`
 	IsPlugin     bool     `json:"isPlugin,omitempty"`
+	Layout       string   `json:"layout,omitempty"` // plugin.Manifest.Layout, e.g. "waterfall"
 }
 
 // Aspect is a card's shape.
@@ -434,6 +435,8 @@ type Interaction struct {
 	AuthorID string `json:"authorId"`
 	Action   string `json:"action"` // like collect follow coin triple dislike
 	On       bool   `json:"on"`
+	// FolderID names the CollectFolder a collect goes to; "" is the mode's default.
+	FolderID string `json:"folderId,omitempty"`
 }
 
 type DanmakuItem struct {

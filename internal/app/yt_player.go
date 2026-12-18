@@ -1926,7 +1926,7 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 
 			// Volume button.
 			volIcon := onOff(a.muted || a.volume <= 0.01, iconMuted, iconVolume)
-			if iconButton(c.Key("yt-vol-btn"), volIcon, 17, white, "音量").Clicked() {
+			if iconButton(c.Key("yt-vol-btn"), volIcon, 17, white, "音量").HandleInput(a.volumeWheel(a.nudgeVolume)).Clicked() {
 				yp.volumeOpen = !yp.volumeOpen
 				yp.audioOpen, yp.qualityOpen, yp.speedOpen, yp.subtitleOpen = false, false, false, false
 			}
@@ -2136,7 +2136,8 @@ func (a *app) ytStagePopovers(c *ui.Context, yp *ytPlayer) bool {
 	}
 	if yp.volumeOpen {
 		pop := ui.Column(c.Key("yt-vol-pop")).Absolute().Right(52).Bottom(62).Width(144).Padding(10).Gap(8).Radius(10).
-			Background(ui.RGBA(20, 22, 28, 0.94)).Border(1, ui.RGBA(255, 255, 255, 0.12)).ZIndex(24)
+			Background(ui.RGBA(20, 22, 28, 0.94)).Border(1, ui.RGBA(255, 255, 255, 0.12)).ZIndex(24).
+			HandleInput(a.volumePanelWheel(a.nudgeVolume))
 		if pop.Hovered() {
 			hovered = true
 		}

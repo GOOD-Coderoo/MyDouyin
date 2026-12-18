@@ -711,10 +711,6 @@ var (
 	hgResPills   = []string{"全部", "待上线", "已上线"}
 )
 
-func hgSplitWatched(entries []hgTrackEntry) [3][]hgTrackEntry {
-	return hgSplit(entries, func(e hgTrackEntry) bool { return hgSeriesDone(e.WatchEntry) })
-}
-
 func hgSortTrack(out []hgTrackEntry) {
 	slices.SortStableFunc(out, func(x, y hgTrackEntry) int { return y.UpdatedAt.Compare(x.UpdatedAt) })
 }

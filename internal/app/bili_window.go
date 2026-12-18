@@ -756,7 +756,7 @@ func (bw *biliWindow) setClear(on bool) {
 }
 
 func (bw *biliWindow) sound() (float64, bool) {
-	if bw.muted || bw.volume <= 0 {
+	if bw.muted || bw.volume <= 0 || bw.app.globalMute {
 		return 0, true
 	}
 	return bw.volume, false
@@ -1019,7 +1019,7 @@ func (bw *biliWindow) pictureInput(bp *biliPlayer) func(ui.InputEvent) bool {
 			}
 			return true
 		}
-		if d, ok := wheelVolume(ev); ok {
+		if d, ok := bw.app.wheelVolume(ev); ok {
 			bw.nudgeVolume(d)
 			return true
 		}
@@ -1189,6 +1189,7 @@ func (bw *biliWindow) registerShortcuts(c *ui.Context, root ui.Element, blocked 
 	})
 
 	a.volumeKeys(c, true, bw.nudgeVolume)
+	a.appMuteKeys(c)
 
 	bindOnce(actSpeedUp, func() { bw.nudgeSpeed(1) })
 	bindOnce(actSpeedDown, func() { bw.nudgeSpeed(-1) })

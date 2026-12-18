@@ -271,6 +271,7 @@ private fun ReadyRoot(vm: AppViewModel) {
             ModalKind.SLEEP_TIMER -> SleepTimerModal(vm)
             ModalKind.CONTEXT_MENU -> ContextMenuModal(vm, remote.returnTo)
             ModalKind.DYNAMIC_POST -> DynamicPostModal(vm)
+            ModalKind.COLLECT_FOLDERS -> CollectFoldersModal(vm)
         }
     }
     WebLoginDialog(vm)

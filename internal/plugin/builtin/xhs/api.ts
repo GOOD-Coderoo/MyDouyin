@@ -117,7 +117,21 @@ function setCookieKV(name: string, value: string, targetUrl: string): void {
   host.importCookie(`${name}=${value}`, targetUrl);
 }
 
-function parseSetCookie(headers: Headers, url: string): void {
+// 响应体里的 session（activate 访客 / 扫码登录）。服务端已用 Set-Cookie 写过同值就不动；
+// 否则每个业务域都换成它，连同 .xiaohongshu.com 上的旧 web_session 一起替掉。
+function setWebSession(session: string): void {
+  if (!session) return;
+  const sent = (host.getCookieHeader(apiBase(EDITH)) || "").split(";")
+    .map((s) => s.trim()).filter((s) => s.startsWith("web_session="));
+  if (sent.length > 0 && sent.every((s) => s === "web_session=" + session)) return;
+  for (const target of [EDITH, SO, WWW, AS]) {
+    setCookieKV("web_session", session, apiBase(target));
+  }
+}
+
+// 宿主 cookie jar 已按 Set-Cookie 的 Domain/Expires 记下响应 cookie；这里只同步 kv，
+// 不再另存一份 host-only 副本（两份作用域不同的同名 cookie 会一起发出）。
+function parseSetCookie(headers: Headers): void {
   // Headers.getSetCookie 存在时使用；退化用 get("set-cookie") 按逗号拆（损失精度但可用）
   let list: string[] = [];
   const anyHeaders = headers as unknown as { getSetCookie?: () => string[] };
@@ -138,7 +152,6 @@ function parseSetCookie(headers: Headers, url: string): void {
     const name = pair.slice(0, i).trim();
     const value = pair.slice(i + 1).trim();
     if (!name) continue;
-    setCookieKV(name, value, url);
     if (name === "gid") kvSet(K_GID, value);
     if (name === "loadts") {
       // 不回写：loadts 是页面加载时刻，不用 set-cookie 覆盖会话值
@@ -391,7 +404,7 @@ async function rawFetch(
     body,
     redirect: "follow",
   });
-  parseSetCookie(resp.headers, url);
+  parseSetCookie(resp.headers);
   const text = await resp.text();
   return { status: resp.status, text, headers: resp.headers };
 }
@@ -761,11 +774,7 @@ async function anonymousActivate(): Promise<void> {
   }).catch(() => null);
   if (!res || !res.json || !res.json.success) return;
   const data = res.json.data || {};
-  const visitorSession = String(data.session || "");
-  if (visitorSession) {
-    setCookieKV("web_session", visitorSession, apiBase(EDITH));
-    setCookieKV("web_session", visitorSession, apiBase(WWW));
-  }
+  setWebSession(String(data.session || ""));
   const enc = String(data.ssk || "");
   if (!enc) return;
   const blob = b64StdDecode(enc);
@@ -1151,9 +1160,7 @@ export async function qrFinalize(qrId: string, code: string): Promise<boolean> {
   const info = d.login_info || {};
   const session = String(info.session || "");
   if (session) {
-    for (const target of [EDITH, SO, WWW, AS]) {
-      setCookieKV("web_session", session, apiBase(target));
-    }
+    setWebSession(session);
     kvSet("__session_authenticated", "true");
   } else if (!visitorSession) {
     return false;

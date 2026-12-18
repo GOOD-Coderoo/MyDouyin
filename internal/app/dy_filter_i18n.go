@@ -44,6 +44,21 @@ func init() {
 		"关闭以上全部规则并清空屏蔽词与作者":   "Turn off all the rules above and clear blocked keywords and creators",
 		"全部清空":  "Clear all",
 		"移除 %s": "Remove %s",
+		// #1006: numbers typed beside the presets.
+		"跳过点赞少于此数的视频，可直接输入任意数，0 或留空为不限": "Skip videos with fewer likes than this. Type any number; 0 or empty means any",
+		"跳过短于此长度的视频，图文不受影响；可直接输入秒数":     "Skip videos shorter than this. Photo posts are not affected. Type any number of seconds",
+		"跳过长于此长度的视频；可直接输入秒数，不能短于最短时长":   "Skip videos longer than this. Type any number of seconds, no shorter than the shortest length",
+		"自定义点赞数下限":   "Custom minimum likes",
+		"自定义最短时长（秒）": "Custom shortest length (seconds)",
+		"自定义最长时长（秒）": "Custom longest length (seconds)",
+		"赞":          "likes",
+		"秒":          "s",
+		"条":          "videos",
+		"连续过滤暂停上限":   "Pause after filtering in a row",
+		"连续过滤这么多条后暂停自动续拉，可设 10–100 条，默认 30": "Stop loading more on its own after this many videos in a row are filtered. 10–100, 30 by default",
+		"连续过滤暂停上限条数":                  "Videos filtered in a row before pausing",
+		"连续过滤暂停上限为 10–100 条，已设为 %d 条": "The pause after filtering in a row is 10–100 videos, so it is set to %d",
+		"最短时长不能长于最长时长":                "The shortest length can't be longer than the longest",
 	}
 	for zh, en := range entries {
 		if _, exists := enText[zh]; !exists {

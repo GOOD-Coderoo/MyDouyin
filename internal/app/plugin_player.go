@@ -190,7 +190,8 @@ type pluginPlayer struct {
 	dmErr     string
 	dmGen     int
 
-	lastSaveWall time.Time
+	lastSaveWall  time.Time
+	preloadedNext bool
 }
 
 type pluginAudioPlayer struct {
@@ -297,6 +298,27 @@ func (a *app) openPluginResolvedStream(
 		return openStreamPlayers(ctx, rawURL, opts, native, true)
 	}
 	return a.openHGStreamDefault(ctx, rawURL, opts, native)
+}
+
+// Retry mirrors of this quality before switching to another menu entry.
+func (a *app) openPluginLine(ctx context.Context, line plugin.LineOption, live, audio bool, opts media.StreamOptions, native bool) (players, string, error) {
+	pl, err := a.openPluginResolvedStream(ctx, line.URL, line.URLKind, live, audio, opts, native)
+	if err == nil {
+		return pl, line.URL, nil
+	}
+	for _, backup := range line.BackupURLs[:min(2, len(line.BackupURLs))] {
+		if ctx.Err() != nil {
+			break
+		}
+		if backup = strings.TrimSpace(backup); backup == "" || backup == line.URL {
+			continue
+		}
+		pl, err = a.openPluginResolvedStream(ctx, backup, line.URLKind, live, audio, opts, native)
+		if err == nil {
+			return pl, backup, nil
+		}
+	}
+	return players{}, line.URL, err
 }
 
 func pluginSecDuration(sec float64) time.Duration {
@@ -1473,7 +1495,14 @@ func (a *app) pluginResolveAndPlay(p *pluginApp, pl *pluginPlayer, episodeToken,
 					Client:    mc,
 					FilterAds: !stream.IsLiveStream() && !isAudioCard,
 				}
-				mediaPlayers, err = a.openPluginResolvedStream(ctx, stream.StreamURL, stream.URLKind, stream.IsLiveStream(), isAudioCard, opts, native)
+				primary := plugin.LineOption{URL: stream.StreamURL, URLKind: stream.URLKind}
+				for _, line := range stream.Lines {
+					if line.URL == primary.URL {
+						primary.BackupURLs = line.BackupURLs
+						break
+					}
+				}
+				mediaPlayers, stream.StreamURL, err = a.openPluginLine(ctx, primary, stream.IsLiveStream(), isAudioCard, opts, native)
 				if err != nil && ctx.Err() == nil && len(stream.Lines) > 0 {
 					a.post(func() {
 						if a.pluginAlive(p) && p.player == pl && pl.loadGen == gen {
@@ -1523,15 +1552,15 @@ func (a *app) pluginResolveAndPlay(p *pluginApp, pl *pluginPlayer, episodeToken,
 							}
 							attempts++
 						}
-						candKind := pluginFirstNonEmpty(cand.URLKind, stream.URLKind)
+						cand.URLKind = pluginFirstNonEmpty(cand.URLKind, stream.URLKind)
 						candLive := stream.IsLiveStream() || cand.IsLiveStream()
 						candOpts := opts
 						candOpts.FilterAds = !candLive && !isAudioCard
-						candPl, cerr := a.openPluginResolvedStream(ctx, cand.URL, candKind, candLive, isAudioCard, candOpts, native)
+						candPl, openedURL, cerr := a.openPluginLine(ctx, cand, candLive, isAudioCard, candOpts, native)
 						if cerr == nil {
 							mediaPlayers = candPl
 							err = nil
-							stream.StreamURL = cand.URL
+							stream.StreamURL = openedURL
 							if cand.URLKind != "" {
 								stream.URLKind = cand.URLKind
 							}
@@ -1580,7 +1609,7 @@ func (a *app) pluginResolveAndPlay(p *pluginApp, pl *pluginPlayer, episodeToken,
 				pl.wantProviderID = stream.ProviderID
 			}
 			for _, ln := range pl.lines {
-				if pluginIsLineActive(pl, ln) {
+				if pluginIsLineActive(pl, ln) && len(ln.BackupURLs) == 0 {
 					pl.cacheResolvedLine(pluginLineKey(ln), plugin.LineOption{
 						ID:         ln.ID,
 						ProviderID: stream.ProviderID,
@@ -1678,6 +1707,7 @@ func (a *app) pluginSelectLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 	native := a.win != nil && media.NativeAvailable
 	isAudioCard := pl.isAudioCard()
 	wasLive := pl.isLive()
+	streamKind := pl.stream.URLKind
 	inst := p.inst
 	var mc *http.Client
 	if inst != nil {
@@ -1792,13 +1822,14 @@ func (a *app) pluginSelectLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 
 		var mediaPlayers players
 		rawURL := strings.TrimSpace(targetLine.URL)
-		targetKind := pluginFirstNonEmpty(targetLine.URLKind, pl.stream.URLKind)
+		targetLine.URLKind = pluginFirstNonEmpty(targetLine.URLKind, streamKind)
 		targetLive := wasLive || targetLine.IsLiveStream()
 		if err == nil {
 			if rawURL == "" {
 				err = errors.New("未解析到有效视频流地址")
 			} else {
-				mediaPlayers, err = a.openPluginResolvedStream(ctx, rawURL, targetKind, targetLive, isAudioCard, media.StreamOptions{Headers: headers, Client: mc, FilterAds: !targetLive && !isAudioCard}, native)
+				targetLine.URL = rawURL
+				mediaPlayers, rawURL, err = a.openPluginLine(ctx, targetLine, targetLive, isAudioCard, media.StreamOptions{Headers: headers, Client: mc, FilterAds: !targetLive && !isAudioCard}, native)
 			}
 		}
 
@@ -2066,6 +2097,17 @@ func (a *app) pluginTick(p *pluginApp, pl *pluginPlayer, at, dur time.Duration) 
 		return
 	}
 	if verr := pl.pl.vp.Err(); verr != nil && !errors.Is(verr, io.EOF) && !pl.loading {
+		if !pl.autoRetried {
+			// A CDN can also fail after the player has opened the primary.
+			for _, l := range pl.lines {
+				if l.URL == pl.stream.StreamURL && len(l.BackupURLs) > 0 {
+					l.URL, l.BackupURLs = l.BackupURLs[0], l.BackupURLs[1:]
+					a.pluginSelectLine(p, pl, l)
+					pl.autoRetried = true
+					return
+				}
+			}
+		}
 		if !pl.autoRetried && len(pl.lines) > 1 {
 			for _, l := range pl.lines {
 				if !pluginIsLineActive(pl, l) && !pl.failedLines[pluginLineKey(l)] {
@@ -2098,6 +2140,9 @@ func (a *app) pluginTick(p *pluginApp, pl *pluginPlayer, at, dur time.Duration) 
 		}
 		a.pluginFinish(p, pl)
 		return
+	}
+	if p.id == "xhs" && !pl.preloadedNext && at >= time.Second && !pl.loading && pl.pl.vp.Playing() {
+		a.pluginPreloadNextNote(p, pl)
 	}
 	pl.lastAt = at
 	pl.resume = at
@@ -3278,7 +3323,7 @@ func (a *app) pluginVolumeButton(c *ui.Context, p *pluginApp, pl *pluginPlayer) 
 	if a.muted || a.volume == 0 {
 		icon = iconMuted
 	}
-	btn := iconButton(c.Key(prefix+"-volume"), icon, 17, white, "音量")
+	btn := iconButton(c.Key(prefix+"-volume"), icon, 17, white, "音量").HandleInput(a.volumeWheel(a.nudgeVolume))
 	if btn.Clicked() {
 		pl.volumeOpen = !pl.volumeOpen
 		if pl.volumeOpen {
@@ -3286,9 +3331,9 @@ func (a *app) pluginVolumeButton(c *ui.Context, p *pluginApp, pl *pluginPlayer) 
 			pl.skip.open = false
 		}
 	}
-	barMenu(c, prefix+"-volume-menu", btn, &pl.volumeOpen, 48, func() {
+	a.volumeMenu(c, prefix+"-volume-menu", btn, &pl.volumeOpen, a.nudgeVolume, func() {
 		if v, ok := a.volumeControl(c, prefix+"-volume", "音量大小", a.loudness(), new(bool)); ok {
 			a.setVolume(v, false)
 		}
-	})
+	}, nil)
 }

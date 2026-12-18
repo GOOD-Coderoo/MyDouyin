@@ -254,6 +254,9 @@ internal fun PhoneSettingsScreen(vm: AppViewModel) {
     picker?.let { PhoneOptionPickerSheet(it, onDismiss = { picker = null }) }
 }
 
+/** The update card follows the page header. */
+private const val UPDATE_CARD_INDEX = 1
+
 @Composable
 private fun SettingsMainList(
     vm: AppViewModel,
@@ -277,6 +280,13 @@ private fun SettingsMainList(
     val coreSummary = coreBridgeSummary(vm.core, vm.client?.endpoint?.apiBaseUrl, maintenance.health, maintenance.probed)
     fun set(transform: (dev.margbug.mydouyin.tv.core.TvSettings) -> dev.margbug.mydouyin.tv.core.TvSettings) = vm.updateSettings(transform)
 
+    // 检查更新 sits at the bottom of the page and the release it finds shows at the top: bring the card with
+    // the notes and 下载并安装 into view, or only the row's 发现新版本 is on screen (#945).
+    val release = vm.update.release
+    LaunchedEffect(release) {
+        if (release != null) listState.animateScrollToItem(UPDATE_CARD_INDEX)
+    }
+
     LazyColumn(
         state = listState,
         // The viewport stops above the dock so no row a user can see sits under it.
@@ -295,7 +305,7 @@ private fun SettingsMainList(
             }
         }
 
-        vm.update.release?.let { release ->
+        if (release != null) {
             item(key = "update-card") { PhoneUpdateCard(vm = vm, u = vm.update, release = release) }
         }
 

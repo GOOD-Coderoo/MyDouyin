@@ -522,7 +522,31 @@ data class InteractRequest(
     val action: InteractAction,
     val on: Boolean = true,
     val authorId: String = "",
+    /** The [CollectFolder] a collect goes to; null is the mode's default (YouTube: 稍后观看). */
+    val folderId: String? = null,
 )
+
+/** YouTube's 稍后观看 playlist ID (yt.WatchLaterID), the folder a collect without one goes to. */
+const val WATCH_LATER_FOLDER = "WL"
+
+/**
+ * A folder a video can be collected into, such as one of YouTube's playlists (#758): GET
+ * /modes/{mode}/folders?id= lists them for a video, [contains] saying whether each holds it.
+ */
+@Serializable
+data class CollectFolder(
+    val id: String,
+    val title: String = "",
+    val private: Boolean = false,
+    val contains: Boolean = false,
+)
+
+@Serializable
+data class CollectFoldersResponse(val folders: List<CollectFolder> = emptyList())
+
+/** POST /modes/{mode}/folders: a new folder named [title], holding video [id] when one is given. */
+@Serializable
+data class CollectFolderCreate(val title: String, val private: Boolean = false, val id: String = "")
 
 @Serializable
 data class Comment(

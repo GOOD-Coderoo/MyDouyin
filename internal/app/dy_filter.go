@@ -1,9 +1,11 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,9 +14,14 @@ import (
 	"douyin/internal/dy"
 )
 
-// dyMaxSkipRun is how many videos in a row 推荐's filters may leave out
-// before it stops fetching more on its own (#908).
-const dyMaxSkipRun = 30
+// How many videos in a row 推荐's filters may leave out before it stops
+// fetching more on its own (#908): 连续过滤暂停上限, set within its bounds
+// in 设置 (#1006).
+const (
+	dyDefaultSkipCap = 30
+	dyMinSkipCap     = 10
+	dyMaxSkipCap     = 100
+)
 
 // Why shouldFilterDouyinVideo leaves a video out.
 const (
@@ -35,6 +42,7 @@ type dyFilter struct {
 	MinLikes       int               `json:"minLikes,omitempty"`
 	MinSeconds     int               `json:"minSeconds,omitempty"`
 	MaxSeconds     int               `json:"maxSeconds,omitempty"`
+	SkipCap        int               `json:"skipCap,omitempty"`  // 连续过滤暂停上限, 0 for dyDefaultSkipCap (#1006)
 	Keywords       []string          `json:"keywords,omitempty"` // matched in the caption, its #话题 included, ignoring case
 	BlockedAuthors []dyBlockedAuthor `json:"blockedAuthors,omitempty"`
 }
@@ -52,12 +60,44 @@ type dyFilterState struct {
 	draft string // the keyword being written
 	box   ui.Handle
 	open  bool // 推荐流过滤与屏蔽 unfolded
+
+	likes, minLen, maxLen, skipCap dyNumField // the numbers typed beside the presets (#1006)
 }
 
 func (f dyFilter) equal(o dyFilter) bool {
 	return f.Commerce == o.Commerce && f.AdsInPicks == o.AdsInPicks && f.MinLikes == o.MinLikes &&
-		f.MinSeconds == o.MinSeconds && f.MaxSeconds == o.MaxSeconds &&
+		f.MinSeconds == o.MinSeconds && f.MaxSeconds == o.MaxSeconds && f.SkipCap == o.SkipCap &&
 		slices.Equal(f.Keywords, o.Keywords) && slices.Equal(f.BlockedAuthors, o.BlockedAuthors)
+}
+
+// skipCap is 连续过滤暂停上限: how many videos in a row the rules may leave
+// out of 推荐 before it stops fetching on its own.
+func (f dyFilter) skipCap() int {
+	if f.SkipCap == 0 {
+		return dyDefaultSkipCap
+	}
+	return min(max(f.SkipCap, dyMinSkipCap), dyMaxSkipCap)
+}
+
+// cleared is f with 全部清空 pressed: no rule, the pause at its default,
+// the ad filter as it was.
+func (f dyFilter) cleared() dyFilter {
+	return dyFilter{Commerce: f.Commerce, AdsInPicks: f.AdsInPicks}
+}
+
+// normalized is f as read from settings.json, edited by hand or not: no
+// negative number, the pause within its bounds, and no shortest length
+// past the longest, which would leave every video out and pause 推荐; the
+// longest then goes.
+func (f dyFilter) normalized() dyFilter {
+	f.MinLikes, f.MinSeconds, f.MaxSeconds = max(f.MinLikes, 0), max(f.MinSeconds, 0), max(f.MaxSeconds, 0)
+	if f.SkipCap != 0 {
+		f.SkipCap = f.skipCap()
+	}
+	if f.MaxSeconds > 0 && f.MinSeconds > f.MaxSeconds {
+		f.MaxSeconds = 0
+	}
+	return f
 }
 
 // ruleCount is how many of 推荐流过滤与屏蔽's rules are on.
@@ -137,6 +177,34 @@ func (a *app) setDyFilter(f dyFilter) {
 	a.pruneSkipped()
 }
 
+// setDyLengths takes minS and maxS seconds as the shortest and longest
+// lengths, 0 for no bound, unless the shortest is longer than the longest:
+// no video would pass, and 推荐 would skip on to its pause. The rules then
+// stay as they were and a toast says why.
+func (a *app) setDyLengths(minS, maxS int) {
+	if maxS > 0 && minS > maxS {
+		a.toast = "最短时长不能长于最长时长"
+		return
+	}
+	f := a.dyf.rules
+	f.MinSeconds, f.MaxSeconds = minS, maxS
+	a.setDyFilter(f)
+}
+
+// setDySkipCap takes n as 连续过滤暂停上限, 0 for its default; a number past
+// its bounds takes the nearest one, which a toast names.
+func (a *app) setDySkipCap(n int) {
+	f := a.dyf.rules
+	f.SkipCap = n
+	if n != 0 {
+		f.SkipCap = f.skipCap()
+		if f.SkipCap != n {
+			a.toast = fmt.Sprintf("连续过滤暂停上限为 10–100 条，已设为 %d 条", f.SkipCap)
+		}
+	}
+	a.setDyFilter(f)
+}
+
 func (a *app) dyBlockAuthor(v dy.Video) {
 	a.moreOpen = false
 	if v.AuthorID == "" && v.AuthorUID == "" {
@@ -212,14 +280,29 @@ func (a *app) dyFilterSettings(s *settingsUI) {
 		pill = fmt.Sprintf("已开启 %d 项", n)
 	}
 	s.disclosure("dyFilter", "推荐流过滤与屏蔽", "按点赞、时长、关键词与作者过滤推荐，仅保存在本机", pill, pill != "", &a.dyf.open, func() {
-		s.row("点赞数下限", "跳过点赞少于此数的视频", func() {
-			dyPresetSeg(s, "dyMinLikes", "点赞数下限选择", dyLikesPresets, f.MinLikes, func(n int) { f.MinLikes = n; a.setDyFilter(f) })
+		likes := func(n int) { f.MinLikes = n; a.setDyFilter(f) }
+		minLen := func(n int) { a.setDyLengths(n, f.MaxSeconds) }
+		maxLen := func(n int) { a.setDyLengths(f.MinSeconds, n) }
+		s.row("点赞数下限", "跳过点赞少于此数的视频，可直接输入任意数，0 或留空为不限", func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				dyPresetSeg(s, "dyMinLikes", "点赞数下限选择", dyLikesPresets, f.MinLikes, likes)
+				dyNumInput(c, "dyMinLikesN", "自定义点赞数下限", "不限", "赞", &a.dyf.likes, f.MinLikes, likes)
+			})
 		})
-		s.row("最短时长", "跳过短于此长度的视频，图文不受影响", func() {
-			dyPresetSeg(s, "dyMinLen", "最短时长选择", dyMinLenPresets, f.MinSeconds, func(n int) { f.MinSeconds = n; a.setDyFilter(f) })
+		s.row("最短时长", "跳过短于此长度的视频，图文不受影响；可直接输入秒数", func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				dyPresetSeg(s, "dyMinLen", "最短时长选择", dyMinLenPresets, f.MinSeconds, minLen)
+				dyNumInput(c, "dyMinLenN", "自定义最短时长（秒）", "不限", "秒", &a.dyf.minLen, f.MinSeconds, minLen)
+			})
 		})
-		s.row("最长时长", "跳过长于此长度的视频", func() {
-			dyPresetSeg(s, "dyMaxLen", "最长时长选择", dyMaxLenPresets, f.MaxSeconds, func(n int) { f.MaxSeconds = n; a.setDyFilter(f) })
+		s.row("最长时长", "跳过长于此长度的视频；可直接输入秒数，不能短于最短时长", func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				dyPresetSeg(s, "dyMaxLen", "最长时长选择", dyMaxLenPresets, f.MaxSeconds, maxLen)
+				dyNumInput(c, "dyMaxLenN", "自定义最长时长（秒）", "不限", "秒", &a.dyf.maxLen, f.MaxSeconds, maxLen)
+			})
+		})
+		s.row("连续过滤暂停上限", "连续过滤这么多条后暂停自动续拉，可设 10–100 条，默认 30", func() {
+			dyNumInput(c, "dySkipCapN", "连续过滤暂停上限条数", "30", "条", &a.dyf.skipCap, f.skipCap(), a.setDySkipCap)
 		})
 		s.row("屏蔽关键词", "标题或 #话题 含这些词的视频不出现，不区分大小写", func() {
 			ui.Row(c.Key("dyKeyword-wrap")).Width(210).Height(32).PaddingX(10).Radius(8).AlignItems(ui.Center).
@@ -246,10 +329,53 @@ func (a *app) dyFilterSettings(s *settingsUI) {
 			a.setDyFilter(f)
 		})
 		s.row("清空推荐流过滤规则", "关闭以上全部规则并清空屏蔽词与作者", func() {
-			if ui.Button(c.Key("dyClearFilter"), tl("全部清空")).Disabled(f.ruleCount() == 0).Clicked() {
-				a.setDyFilter(dyFilter{Commerce: f.Commerce, AdsInPicks: f.AdsInPicks})
+			if ui.Button(c.Key("dyClearFilter"), tl("全部清空")).Disabled(f.equal(f.cleared())).Clicked() {
+				a.setDyFilter(f.cleared())
 			}
 		})
+	})
+}
+
+// dyNumField is a number typed in 设置 beside its presets (#1006): its
+// text follows the rule until something is typed, which Enter or leaving
+// the field takes, so that a number half typed filters nothing.
+type dyNumField struct {
+	text  string
+	box   ui.Handle
+	typed bool
+}
+
+// dyNumInput is fld, showing cur (empty for 0, which placeholder names)
+// with unit after it. A whole number typed goes to take, empty as 0; any
+// other text goes back to cur.
+func dyNumInput(c *ui.Context, key, label, placeholder, unit string, fld *dyNumField, cur int, take func(int)) {
+	if !fld.typed {
+		fld.text = ""
+		if cur > 0 {
+			fld.text = strconv.Itoa(cur)
+		}
+	}
+	commit := func() {
+		fld.typed = false
+		text := strings.TrimSpace(fld.text)
+		n, err := strconv.Atoi(cmp.Or(text, "0"))
+		if err == nil && n >= 0 && n != cur {
+			take(n)
+		}
+	}
+	if fld.typed && !c.Focused(fld.box) { // left the field
+		commit()
+	}
+	ui.Row(c.Key(key+"-wrap")).Width(96).Height(32).PaddingX(10).Gap(4).Radius(8).AlignItems(ui.Center).
+		Background(pal.searchTint).Border(1, onOff(c.Focused(fld.box), pal.focusBorder, pal.searchBorder)).Children(func() {
+		in := ui.TextInputBase(c.Key(key), &fld.text).Bind(&fld.box).Grow(1).MinWidth(0).Placeholder(tl(placeholder)).FontSize(12.5).Label(tl(label))
+		if in.Changed() {
+			fld.typed = true
+		}
+		if in.Submitted() {
+			commit()
+		}
+		ui.Text(c, tl(unit)).FontSize(12).TextColor(pal.muted).SingleLine()
 	})
 }
 

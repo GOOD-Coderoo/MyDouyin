@@ -2367,7 +2367,7 @@ func (a *app) rrVolumeButton(c *ui.Context, rp *rrPlayer) {
 	if a.muted || a.volume == 0 {
 		icon = iconMuted
 	}
-	btn := iconButton(c.Key("rr-volume"), icon, 17, white, "音量")
+	btn := iconButton(c.Key("rr-volume"), icon, 17, white, "音量").HandleInput(a.volumeWheel(a.nudgeVolume))
 	if btn.Clicked() {
 		rp.volumeOpen = !rp.volumeOpen
 		if rp.volumeOpen {
@@ -2375,7 +2375,7 @@ func (a *app) rrVolumeButton(c *ui.Context, rp *rrPlayer) {
 			rp.skip.open = false
 		}
 	}
-	barMenu(c, "rr-volume-menu", btn, &rp.volumeOpen, 48, func() {
+	a.volumeMenu(c, "rr-volume-menu", btn, &rp.volumeOpen, a.nudgeVolume, func() {
 		if v, ok := a.volumeControl(c, "rr-volume", "音量大小", a.loudness(), new(bool)); ok {
 			a.setVolume(v, false)
 		}
@@ -2386,7 +2386,7 @@ func (a *app) rrVolumeButton(c *ui.Context, rp *rrPlayer) {
 			}
 			a.setVolume(a.volume, !a.muted)
 		}
-	})
+	}, nil)
 }
 
 // --- Right Drawer (4 Tabs: 选集 / 评论 / 弹幕 / 推荐) ---

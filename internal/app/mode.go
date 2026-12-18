@@ -1630,6 +1630,9 @@ func (a *app) brandSwitcher(c *ui.Context) {
 			ui.Text(c, tl(a.windowTitle())).FontSize(16).FontWeight(700).TextColor(pal.text).SingleLine()
 			ui.Icon(c, iconChevronDown).Size(13, 13).TextColor(onOff(a.brandMenuOpen || b.Hovered(), pal.text, pal.muted))
 		})
+		if a.keyHint.shown {
+			keyBadgeText(c, b, "modes", modeKeysName)
+		}
 		if b.Hovered() && !a.brandMenuOpen && len(sibs) > 0 {
 			a.brandHoverAt = now
 			showSibs = true

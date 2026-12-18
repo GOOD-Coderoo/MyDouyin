@@ -760,9 +760,9 @@ private fun LazyListScope.phoneSearchResultItems(
                     }
                 }
             }
-            preview -> phoneCardRows(vm, "phone-sec-preview:$secKey", style, section.items.take(3), 1, open, longPress)
+            preview -> phoneCardRows(vm, "phone-sec-preview:$secKey", style, section.items.take(3), 1, open, onLongClick = longPress)
             section.phoneRenderAsGrid(singleMode) -> {
-                phoneCardRows(vm, "phone-sec-grid:$secKey", style, section.items, phoneGridColumns(style, contentWidth), open, longPress)
+                phoneCardRows(vm, "phone-sec-grid:$secKey", style, section.items, phoneGridColumns(style, contentWidth), open, onLongClick = longPress)
                 if (section.error.isEmpty() && (section.nextCursor.isNotEmpty() || loadingMore)) item(key = "phone-sec-more:$secKey") {
                     Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
                         if (loadingMore) {
@@ -968,7 +968,7 @@ private fun PhoneSectionErrorCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = if (verify) "请在抖音网页完成验证，点「完成登录」后重试。" else section.error,
+                text = if (verify) "请在抖音网页完成验证，点「已完成验证」后重试。" else section.error,
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                 color = tokens.textSecondary,
             )

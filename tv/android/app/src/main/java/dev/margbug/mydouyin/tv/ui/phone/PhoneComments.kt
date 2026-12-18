@@ -285,10 +285,15 @@ internal fun PhoneCommentsSheet(
     controller: CommentsController,
     core: CoreClient?,
     onVerify: ((Mode, VerifyChallenge, () -> Unit) -> Unit)? = null,
+    swipe: CommentSwipe? = null,
     onDismiss: () -> Unit,
 ) {
     PhoneBottomSheet(onDismiss = onDismiss, detent = 0.68f, containerColor = overVideoSheetColor()) {
-        CommentsPanel(controller, core, onClose = { dismiss() }, inlineMode = false, onVerify = onVerify, modifier = Modifier.weight(1f))
+        val sheet = this
+        val gestures = if (swipe == null) Modifier else Modifier.commentSwipe(swipe.onOpenAuthor != null) { toAuthor ->
+            if (toAuthor) sheet.dismiss { swipe.onOpenAuthor?.invoke() } else sheet.dismiss()
+        }
+        CommentsPanel(controller, core, onClose = { dismiss() }, inlineMode = false, onVerify = onVerify, modifier = Modifier.weight(1f).then(gestures))
     }
 }
 

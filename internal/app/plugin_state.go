@@ -650,6 +650,8 @@ type pluginApp struct {
 	heroQuery string // the reader home's centered search field
 	heroBox   ui.Handle
 
+	preloadingNote      bool
+	noteRetryAfter      time.Time
 	preferredProviderID string
 	player              *pluginPlayer
 }

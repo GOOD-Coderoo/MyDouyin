@@ -1067,7 +1067,8 @@ class PlaybackController(
         if (!ep.watched) session = s.copy(episodes = s.episodes.withWatched(setOf(ep.id)))
     }
 
-    internal var hongguoReport: Job? = null
+    /** The last progress report sent; each waits for the one before, so they land in order. */
+    internal var lastReport: Job? = null
         private set
 
     private fun reportProgress(finished: Boolean = false, flush: Boolean = false) {
@@ -1105,12 +1106,11 @@ class PlaybackController(
             card = card,
         )
         // Keep a periodic report from landing after a later seek, switch or close.
-        val previous = if (s.source == Mode.HONGGUO) hongguoReport else null
-        val saved = scope.launch {
+        val previous = lastReport
+        lastReport = scope.launch {
             previous?.join()
             runCatching { c.reportProgress(report) }.onFailure { Log.w("Playback", "progress report failed: ${it.message}") }
         }
-        if (s.source == Mode.HONGGUO) hongguoReport = saved
     }
 
     companion object {

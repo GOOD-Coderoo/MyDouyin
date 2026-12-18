@@ -3159,7 +3159,7 @@ func (a *app) biliVolumeButton(c *ui.Context, bp *biliPlayer) {
 			bp.qualityOpen, bp.speedOpen, bp.dmSettingsOpen, bp.subtitleOpen, bp.chaptersOpen, bp.coinOpen = false, false, false, false, false, false
 		}
 	}
-	barMenu(c, "bili-volume-menu", btn, &bp.volumeOpen, 48, func() {
+	a.volumeMenu(c, "bili-volume-menu", btn, &bp.volumeOpen, nudge, func() {
 		if v, ok := a.volumeControl(c, "bili-volume", "音量大小", onOff(muted, 0, vol), new(bool)); ok {
 			a.biliSetVolumeFor(bp, v, false)
 		}
@@ -3171,7 +3171,7 @@ func (a *app) biliVolumeButton(c *ui.Context, bp *biliPlayer) {
 			}
 			a.biliSetVolumeFor(bp, nextVol, !muted)
 		}
-	})
+	}, nil)
 }
 
 // --- Right Sidebar (Classic UP/Bangumi Card or Immersive Integrated Meta + Tabs) ---
@@ -3367,7 +3367,7 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float3
 	}
 	drawer.Background(pal.raised).Border(1, pal.cardBorder).Children(func() {
 		if !a.commentsBelow {
-			sideResizer(c, "bili-drawer-resizer", "侧栏宽度分隔条", &a.biliDrawerW, &a.biliDrawerDrag, sideW)
+			sideResizer(c, "bili-drawer-resizer", "侧栏宽度分隔条", &a.biliDrawerW, &a.biliDrawerDrag, sideW, false)
 		}
 		if !immersive {
 			a.biliClassicDrawerHead(c, b, bp)
