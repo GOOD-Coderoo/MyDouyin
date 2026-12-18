@@ -20,22 +20,47 @@ func threeColLeftWidth(want, room, videoW float32) (float32, bool) {
 	return min(max(want, commentsMinW), most), true
 }
 
-// portrait reports whether s shows taller than wide. A picture not sized
-// yet counts as one, as 抖音's mostly are.
+// portrait reports whether s shows taller than wide: as its player decoded
+// it, else as Douyin sized it. A picture of no known size yet is not, so that
+// a landscape video does not open three columns before its first frame (#1039).
 func (s *slot) portrait() bool {
 	if s.vp != nil {
 		if w, h := s.vp.Size(); w > 0 && h > 0 {
 			return h > w
 		}
 	}
-	return true
+	return s.v.W > 0 && s.v.H > s.v.W
 }
 
 // threeColumns reports how wide the left column is beside p's video in a
 // room winW×winH, the comments rightW wide at the right, and whether the
 // three columns show. Showing, the comments are open, on 评论 or TA的作品,
-// and the left column has 相关推荐 or 合集.
+// and the left column has 相关推荐 or 合集. Folding away, it closes the
+// comments it opened itself, the user not having touched them since (#1039).
 func (a *app) threeColumns(p *page, winW, winH, rightW float32) (float32, bool) {
+	left, ok := a.threeColLayout(p, winW, winH, rightW)
+	if a.sheet == nil {
+		a.threeColOpened = false
+	}
+	if !ok {
+		if a.threeColOpened {
+			a.sheet, a.threeColOpened = nil, false
+		}
+		return 0, false
+	}
+	if a.sheet == nil {
+		a.comments(p.list[p.idx])
+		a.threeColOpened = true
+	}
+	if t := a.sheet.tab; t == sheetTabMix || t == sheetTabRelated {
+		a.threeColLeft = t
+		a.showSheetTab(a.sheet, sheetTabComments)
+	}
+	return left, true
+}
+
+// threeColLayout is threeColumns' answer, leaving the comments as they are.
+func (a *app) threeColLayout(p *page, winW, winH, rightW float32) (float32, bool) {
 	if !a.threeCol || a.mode != modeDouyin || !p.plays() || p.idx >= len(p.list) ||
 		a.theater || a.clear || a.commentsBelow || a.split.on && !a.split.detached || a.notes != nil || a.dms != nil {
 		return 0, false
@@ -48,18 +73,7 @@ func (a *app) threeColumns(p *page, winW, winH, rightW float32) (float32, bool) 
 	// column and the stage share, the picture filling the stage's height.
 	room := winW - a.pageLeft() - 16 - 2*16 - rightW
 	videoW := (winH - topBarHeight - 16) * 9 / 16
-	left, ok := threeColLeftWidth(onOff(a.threeColLeftW > 0, a.threeColLeftW, sideW(winW)), room, videoW)
-	if !ok {
-		return 0, false
-	}
-	if a.sheet == nil {
-		a.comments(s)
-	}
-	if t := a.sheet.tab; t == sheetTabMix || t == sheetTabRelated {
-		a.threeColLeft = t
-		a.showSheetTab(a.sheet, sheetTabComments)
-	}
-	return left, true
+	return threeColLeftWidth(onOff(a.threeColLeftW > 0, a.threeColLeftW, sideW(winW)), room, videoW)
 }
 
 // threeColTab takes a press of 合集 or 相关推荐, which the left column shows

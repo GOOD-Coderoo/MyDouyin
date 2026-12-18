@@ -19,6 +19,12 @@ import (
 )
 
 func TestPluginXHSPlaybackMirrorsAndNoteSteps(t *testing.T) {
+	// Note IDs as the site writes them; the server answers with the short name.
+	ids := map[string]string{"a": "6b240001000000000000000a", "b": "6b240001000000000000000b", "c": "6b240001000000000000000c"}
+	names := map[string]string{}
+	for n, id := range ids {
+		names[id] = n
+	}
 	var mu sync.Mutex
 	var feeds, opened []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -34,6 +40,7 @@ func TestPluginXHSPlaybackMirrorsAndNoteSteps(t *testing.T) {
 			t.Error(err)
 			return
 		}
+		req.ID = names[req.ID]
 		mu.Lock()
 		feeds = append(feeds, req.ID)
 		mu.Unlock()
@@ -76,7 +83,7 @@ func TestPluginXHSPlaybackMirrorsAndNoteSteps(t *testing.T) {
 		vp.SetMuted(true)
 		return players{vp: vp}, nil
 	}
-	p.wf.seq = &pluginCardList{items: []plugin.CatalogCard{{ID: "xhs:a"}, {ID: "xhs:b"}, {ID: "xhs:c", ContentKind: plugin.ContentKindGallery}}}
+	p.wf.seq = &pluginCardList{items: []plugin.CatalogCard{{ID: "xhs:" + ids["a"]}, {ID: "xhs:" + ids["b"]}, {ID: "xhs:" + ids["c"], ContentKind: plugin.ContentKindGallery}}}
 	waitVideo := func(url string) {
 		t.Helper()
 		drainPostedUntil(t, a, 5*time.Second, func() bool {
@@ -105,7 +112,7 @@ func TestPluginXHSPlaybackMirrorsAndNoteSteps(t *testing.T) {
 	if !slices.Equal(beforeStep, []string{"a", "b"}) {
 		t.Fatalf("open and preload requests: %v", beforeStep)
 	}
-	a.pluginNoteStep(p, "xhs:a", 1)
+	a.pluginNoteStep(p, "xhs:"+ids["a"], 1)
 	waitVideo("https://bad/b/720")
 	vp := p.player.pl.vp.(*fakePluginClockVideo)
 	vp.mu.Lock()
@@ -117,7 +124,7 @@ func TestPluginXHSPlaybackMirrorsAndNoteSteps(t *testing.T) {
 	if p.preloadingNote {
 		t.Fatal("preloaded a gallery")
 	}
-	a.pluginNoteStep(p, "xhs:b", -1)
+	a.pluginNoteStep(p, "xhs:"+ids["b"], -1)
 	waitVideo("https://ok/a/720")
 	mu.Lock()
 	defer mu.Unlock()

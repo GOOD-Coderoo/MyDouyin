@@ -116,6 +116,8 @@ class PlaybackController(
      * names none.
      */
     private val onVodDecodeFailure: (failedLines: Int?) -> Boolean = { false },
+    /** YouTube 空降助手 (#758): whether playing into a sponsor, intro or outro SponsorBlock marked skips it. */
+    private val youtubeSponsorBlock: () -> Boolean = { false },
 ) {
     var player: ExoPlayer? by mutableStateOf(null)
         private set
@@ -154,6 +156,21 @@ class PlaybackController(
         private set
     val videoAspect: Float get() = measuredAspect ?: placeholderAspect
     internal var manualLandscape by mutableStateOf<Boolean?>(null)
+    /** 锁定横屏 (#1021): a turn to landscape by hand outlives the swipe to the next video, until 竖屏 or the player closes. */
+    internal var landscapeLocked by mutableStateOf(false)
+        private set
+
+    /** Turns the touch player by hand; leaving landscape also lifts [landscapeLocked]. */
+    internal fun turnLandscape(on: Boolean) {
+        manualLandscape = on
+        if (!on) landscapeLocked = false
+    }
+
+    /** Holds landscape across videos, or lets the next one choose again. */
+    internal fun lockLandscape(on: Boolean) {
+        landscapeLocked = on
+        if (on) manualLandscape = true
+    }
     var cues: CueTrack? by mutableStateOf(null)
         private set
     var subtitleId: String? by mutableStateOf(null)
@@ -162,6 +179,9 @@ class PlaybackController(
     val danmaku = DanmakuScheduler()
     /** The live room's newest chat lines (at most [MAX_LIVE_CHAT]) for the phone player's 弹幕 tab. */
     var liveChatItems by mutableStateOf<List<DanmakuItem>>(emptyList())
+        private set
+    /** The VOD danmaku fetched so far, for the short feed's 弹幕 tab (#1019). */
+    var vodDanmaku by mutableStateOf(VodDanmaku())
         private set
     /** Texts of live comments sent here, whose echo from the room is left out once (#864). */
     private val liveEchoes = ArrayDeque<String>()
@@ -213,6 +233,8 @@ class PlaybackController(
         }
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (!switching && !playWhenReady) isPlaying = false
+            // The end of an episode with the next one queued behind it ([queueNext]).
+            if (!switching && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) fireEnded()
             syncAudioService()
         }
         override fun onPlaybackStateChanged(state: Int) {
@@ -245,6 +267,7 @@ class PlaybackController(
         closeLive()
         closeCoreSession()
         danmaku.clear()
+        vodDanmaku = VodDanmaku()
         liveChatItems = emptyList()
         liveEchoes.clear()
         loadedSegments.clear()
@@ -258,13 +281,15 @@ class PlaybackController(
         resetLiveRecovery()
         placeholderAspect = targetCard?.let { expectedAspectFor(it) } ?: videoAspect
         // A queued card can repeat the same video ID. Restore orientation before it resolves.
-        if (targetCard != null && session?.isDouyinShortVideo == true) manualLandscape = null
+        if (targetCard != null && session?.isDouyinShortVideo == true && !landscapeLocked) manualLandscape = null
         measuredAspect = null
         player?.let { p ->
             p.playWhenReady = false
             p.stop()
             p.clearMediaItems()
+            p.pauseAtEndOfMediaItems = false
         }
+        queuedSessionId = null
         isPlaying = false
         if (!keepAudioService) stopAudioService()
     }
@@ -291,6 +316,7 @@ class PlaybackController(
         firstFrameJob = null
         closeLive()
         danmaku.clear()
+        vodDanmaku = VodDanmaku()
         loadedSegments.clear()
         switching = true
         preserveSeriesFrame = true
@@ -360,8 +386,12 @@ class PlaybackController(
             speedOverride = null
             boosted = false
         }
+        if (!sameItem) {
+            sponsorDone.clear()
+            sponsorSkip = null
+        }
         val sameHongguoDrama = sameItem && session.source == Mode.HONGGUO
-        if (!sameEpisode && !sameHongguoDrama) manualLandscape = null
+        if (!sameEpisode && !sameHongguoDrama && !landscapeLocked) manualLandscape = null
         measuredAspect = null
         this.session = session.keepingWatchedFrom(previous)
         this.request = request
@@ -397,9 +427,11 @@ class PlaybackController(
         AudioPlaybackService.detach(serviceBridge)
         player?.release()
         player = null
+        queuedSessionId = null
         session = null
         measuredAspect = null
         manualLandscape = null
+        landscapeLocked = false
         request = null
         origin = null
         switching = false
@@ -413,6 +445,7 @@ class PlaybackController(
         error = null
         cues = null
         danmaku.clear()
+        vodDanmaku = VodDanmaku()
         liveChatItems = emptyList()
         liveEchoes.clear()
         speedOverride = null
@@ -449,6 +482,18 @@ class PlaybackController(
         return true
     }
 
+    /**
+     * The decoder took a stream at a size it does not declare and garbles it rather than failing,
+     * as a 1080×1920 Douyin video on a Sony BRAVIA's MTK AVC decoder (#1030): step down at once, as
+     * for a stream beyond every decoder, to the finest quality below it.
+     */
+    internal fun onDecoderSizeUnsupported(decoderName: String, format: Format) {
+        val s = session ?: return
+        if (switching) return
+        diagnostics.record("decoder_size_unsupported $decoderName ${format.width}×${format.height}")
+        onVodCodecOrFreezeError(s, "DECODER_SIZE_UNSUPPORTED", format, beyondDevice = true)
+    }
+
     /** Releases the player and its codecs and starts [s] again where it stopped. */
     private fun rebuildPlayer(s: PlaySession, event: String, play: Boolean? = null): Boolean {
         val p = player ?: return false
@@ -460,9 +505,13 @@ class PlaybackController(
             resumeAtMs = p.currentPosition.coerceAtLeast(0)
             resumePlaying = play ?: p.playWhenReady
             diagnostics.record("$event @${resumeAtMs}ms")
+            // A rebuild while the next episode of the series loads keeps the series' frame state: the
+            // stage stays dark with its loading pill instead of flashing the series poster (#1028).
+            val seriesFrame = preserveSeriesFrame
             releaseForRebuild(p)
             player = null
             resume()
+            preserveSeriesFrame = seriesFrame
         }
         return true
     }
@@ -863,15 +912,55 @@ class PlaybackController(
             .also {
                 it.addListener(listener)
                 diagnostics.attach(it)
+                it.addAnalyticsListener(DecoderSizeWatch(::onDecoderSizeUnsupported))
                 it.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                 player = it
+                queuedSessionId = null
             }
+    }
+
+    /** The core session of the episode loaded behind the one playing ([queueNext]), if any. */
+    private var queuedSessionId: String? = null
+
+    /**
+     * Loads [next], the episode auto-play goes on to, behind the one playing (#1028). The player
+     * buffers it before this one ends and pauses at the end instead of moving on; [open] on [next]
+     * then plays it from that buffer on the same player. Opening it the usual way started its stream
+     * from nothing at the end of each episode, holding its first frame for seconds on a TV.
+     */
+    fun queueNext(next: PlaySession) {
+        val p = player ?: return
+        val s = session ?: return
+        if (switching || s.isLive || next.source != s.source || next.id != s.id || next.sessionId == s.sessionId) return
+        if (queuedSessionId == next.sessionId) return
+        dropQueued()
+        p.addMediaSource(mediaSource(next))
+        p.pauseAtEndOfMediaItems = true
+        queuedSessionId = next.sessionId
+    }
+
+    /** Takes the queued episode out of the player, or only the one of [sessionId] when it is given. */
+    fun dropQueued(sessionId: String? = null) {
+        val queued = queuedSessionId ?: return
+        if (sessionId != null && sessionId != queued) return
+        queuedSessionId = null
+        val p = player ?: return
+        p.pauseAtEndOfMediaItems = false
+        if (p.mediaItemCount > p.currentMediaItemIndex + 1) p.removeMediaItems(p.currentMediaItemIndex + 1, p.mediaItemCount)
     }
 
     private fun prepare(p: ExoPlayer, s: PlaySession) {
         syncAudioGain(s, settings())
         applyBackgroundState(p, s)
-        if (s.isLive) p.setMediaSource(mediaSource(s)) else p.setMediaSource(mediaSource(s), resumeAtMs)
+        val queued = queuedSessionId == s.sessionId && p.mediaItemCount > p.currentMediaItemIndex + 1
+        queuedSessionId = null
+        p.pauseAtEndOfMediaItems = false
+        if (queued) {
+            // Into what the player has buffered of it already; the episode that ended goes.
+            val next = p.currentMediaItemIndex + 1
+            p.seekTo(next, resumeAtMs)
+            p.removeMediaItems(0, next)
+        } else if (s.isLive) p.setMediaSource(mediaSource(s)) else p.setMediaSource(mediaSource(s), resumeAtMs)
         p.setPlaybackSpeed(rate)
         p.playWhenReady = resumePlaying
         p.prepare()
@@ -881,6 +970,7 @@ class PlaybackController(
 
     private fun loadOverlays(s: PlaySession) {
         danmaku.clear()
+        vodDanmaku = VodDanmaku()
         liveChatItems = emptyList()
         liveEchoes.clear()
         loadedSegments.clear()
@@ -908,12 +998,19 @@ class PlaybackController(
         val seg = (positionMs / SEGMENT_MS).toInt()
         for (i in seg..seg + 1) {
             if (!loadedSegments.add(i)) continue
+            vodDanmaku = vodDanmaku.of(s.sessionId).let { it.copy(pending = it.pending + i) }
             scope.launch {
-                val items = runCatching { client()?.danmaku(s.danmaku.endpoint, i) }.getOrNull() ?: run {
+                val items = runCatching { client()?.danmaku(s.danmaku.endpoint, i) }.getOrNull()
+                val current = vodDanmaku.takeIf { it.sessionId == s.sessionId }
+                if (current != null) vodDanmaku = current.copy(pending = current.pending - i)
+                if (items == null) {
                     loadedSegments.remove(i)
                     return@launch
                 }
-                if (session?.sessionId == s.sessionId) danmaku.add(items)
+                if (session?.sessionId == s.sessionId) {
+                    danmaku.add(items)
+                    vodDanmaku = vodDanmaku.of(s.sessionId).copy(items = danmaku.loaded())
+                }
             }
         }
     }
@@ -1036,6 +1133,7 @@ class PlaybackController(
                         continue
                     }
                 }
+                sponsorTick(p.currentPosition)
                 // Skip the outro: treat reaching it like the end.
                 val dur = durationMs()
                 if (!s.isLive && settings().skipIntroOutro && s.skipOutroSec > 0 && dur > 0 &&
@@ -1047,12 +1145,44 @@ class PlaybackController(
         }
     }
 
+    /** The skip just made by 空降助手, offering 撤销 for [SPONSOR_UNDO_MS]; null when none is. */
+    var sponsorSkip: SponsorSkip? by mutableStateOf(null)
+        private set
+
+    /** The segments of this video skipped already, or gone back into by 撤销: each skips once. */
+    private val sponsorDone = mutableSetOf<String>()
+
+    /**
+     * Skips the SponsorBlock segment [positionMs] has played into, when 空降助手 is on, and lets the
+     * 撤销 offer lapse; the position it seeks to, or null.
+     */
+    internal fun sponsorTick(positionMs: Long): Long? {
+        sponsorSkip?.let { if (clockMs() - it.atMs > SPONSOR_UNDO_MS) sponsorSkip = null }
+        val s = session ?: return null
+        if (s.isLive || s.source != Mode.YOUTUBE || switching || !youtubeSponsorBlock()) return null
+        val seg = s.skipSegments.skipAt(positionMs, sponsorDone) ?: return null
+        sponsorDone += seg.id
+        val to = (seg.endSec * 1000).toLong()
+        sponsorSkip = SponsorSkip(SponsorCategory.of(seg.category)?.label ?: seg.category, positionMs, clockMs())
+        seekTo(to)
+        return to
+    }
+
+    /** 撤销: back to where the last skip left, which stays done. */
+    fun undoSponsorSkip() {
+        val skip = sponsorSkip ?: return
+        sponsorSkip = null
+        seekTo(skip.backMs)
+    }
+
     private fun fireEnded() {
         if (endedFired) return
         endedFired = true
         markEpisodeWatched()
         reportProgress(finished = true, flush = true)
         onEnded()
+        // Not going on to the queued episode (the sleep timer, 自动连播 off): play must not reach it.
+        dropQueued()
         syncAudioService()
     }
 

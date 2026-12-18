@@ -7,7 +7,7 @@ import {
   EDITH, SO, WWW, UA, IMAGE_REFERER,
   signedRequest, ensureSession, authStatus as apiAuthStatus,
   importCookie as apiImportCookie, logoutSession, currentA1, ApiError,
-  qrCreate, qrUserinfo, qrFinalize, debugProbe,
+  qrCreate, qrUserinfo, qrFinalize, debugProbe, notePageCard,
 } from "./api";
 import {
   Bytes, utf8, randBytes, bytesToHex, x25519PublicKey,
@@ -351,10 +351,18 @@ function imageTraceToken(rawURL: string): string {
   return last.includes(".") || last.length > 8 ? last : "";
 }
 
+// 打不开的列表条目（2026-12-18 实测）：推荐流和频道每隔几页混进一批 8 篇 ID 中段是 00000002 的
+// 笔记（正常的是 00000000），带着它们自己的 xsec_token 也是 /feed 回 461、网页跳「账号异常」
+// （300011），24 篇全是；搜索结果里还夹着 UUID 或纯数字 ID 的非笔记条目。点开前者还会让账号
+// 被当成异常，所以列表里不显示，详情也不去请求。
+function openableNoteID(id: string): boolean {
+  return /^[0-9a-f]{24}$/.test(id) && id.slice(8, 16) !== "00000002";
+}
+
 function noteToCard(idRaw: unknown, item: any, fromDetail = false): CatalogCard | null {
   if (!item || typeof item !== "object") return null;
   const noteID = trimStr(item.id || item.note_id || idRaw);
-  if (!noteID) return null;
+  if (!noteID || !fromDetail && !openableNoteID(noteID)) return null;
   const xsec = trimStr(item.xsec_token);
   const nc = item.note_card || item.noteCard || item;
   const type = trimStr(nc.type || item.model_type); // video | normal
@@ -512,7 +520,8 @@ function searchBody(q: BrowseQuery): Record<string, unknown> {
   return {
     keyword: q.query || "",
     page,
-    page_size: Math.min(50, Math.max(10, q.limit || 20)),
+    // 只认网页同款的 20：宿主按 24 一页要，服务端回 0 条且 has_more=false（2026-12-18 实测）。
+    page_size: 20,
     search_id: searchID(),
     sort,
     note_type: noteType,
@@ -756,6 +765,7 @@ async function fetchNoteCard(noteID: string, xsecToken?: string, playback = fals
   // 先查列表或详情。未命中才等同笔记的在途请求，拿到加载权时再查一次。
   const hit = cachedNote(noteID, playback) || cachedNote(noteID, playback, true);
   if (hit) return hit;
+  if (!openableNoteID(noteID)) throw new Error("xhs: 这条笔记打不开（不是正常的笔记地址）");
   const epoch = kvGet(NOTE_EPOCH);
   const body: Record<string, unknown> = {
     source_note_id: noteID,
@@ -764,10 +774,20 @@ async function fetchNoteCard(noteID: string, xsecToken?: string, playback = fals
     xsec_source: "pc_search",
   };
   if (xsecToken) body.xsec_token = xsecToken;
-  const data = await signedJSON("POST", "/api/sns/web/v1/feed", { data: body })
-    .catch((e) => { throw mapErr(e); });
-  const item = Array.isArray(data?.items) ? data.items[0] : null;
-  const nc = item?.note_card || item || null;
+  let nc: any = null;
+  try {
+    const data = await signedJSON("POST", "/api/sns/web/v1/feed", { data: body });
+    const item = Array.isArray(data?.items) ? data.items[0] : null;
+    nc = item?.note_card || item || null;
+  } catch (e) {
+    if (e instanceof ApiError && e.verify) {
+      nc = await notePageCard(noteID, xsecToken).catch((pe) => {
+        if (pe instanceof ApiError && pe.code === -510) throw pe;
+        return null;
+      });
+    }
+    if (!nc) throw mapErr(e);
+  }
   if (nc) cacheNote(noteID, nc, epoch);
   return nc;
 }

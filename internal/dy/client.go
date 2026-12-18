@@ -2978,10 +2978,33 @@ type noticeUser struct {
 type noticeComment struct {
 	CID       flexID `json:"cid"`
 	CommentID flexID `json:"comment_id"`
-	ReplyID   flexID `json:"reply_id"`
-	VideoID   flexID `json:"aweme_id"`
-	Text      string
-	User      noticeUser
+	// A reply's top-level comment, "0" for a top-level comment; a reply to
+	// a reply names the reply it answers in reply_to_reply_id, which is not
+	// its thread.
+	ReplyID  flexID `json:"reply_id"`
+	ParentID flexID `json:"parent_id"`
+	VideoID  flexID `json:"aweme_id"`
+	Text     string
+	User     noticeUser
+}
+
+// noticeThread is the top-level comment whose thread holds comment id of
+// video, cm as the notice gives it; "" where it is a top-level comment.
+// Douyin's web notices name the thread in level1_comment, in the comment's
+// reply_id, or only in parent_id (#867), which is the video for a
+// top-level comment; failing those, in the comment it replies to.
+func noticeThread(video, id string, cm, root, reply noticeComment, parent flexID) string {
+	notVideo := func(p flexID) flexID {
+		if string(p) == video {
+			return ""
+		}
+		return p
+	}
+	thread := noticeID(root.CID, root.CommentID, cm.ReplyID, notVideo(parent), notVideo(cm.ParentID), reply.ReplyID, reply.CID, reply.CommentID)
+	if thread == id {
+		return ""
+	}
+	return thread
 }
 
 func noticeID(ids ...flexID) string {
@@ -3021,7 +3044,11 @@ func (c *Client) notices(markRead bool) Pager[Notice] {
 					Type    int          `json:"digg_type"` // 1 a video, 3 a comment
 					From    []noticeUser `json:"from_user"`
 					Comment noticeComment
-					Aweme   struct {
+					// A liked reply's thread, as a comment notice names it (#1031).
+					Root     noticeComment `json:"level1_comment"`
+					Reply    noticeComment `json:"reply_comment"`
+					ParentID flexID        `json:"parent_id"`
+					Aweme    struct {
 						ID   flexID `json:"aweme_id"`
 						Desc string
 					}
@@ -3078,7 +3105,7 @@ func (c *Client) notices(markRead bool) Pager[Notice] {
 					n.Action, n.Text = "赞了你的评论", cm.Text
 					n.VideoID = noticeID(x.VideoID, cm.VideoID, x.Digg.Aweme.ID)
 					n.CommentID = noticeID(cm.CID, cm.CommentID, x.CommentID)
-					n.RootCommentID = noticeID(cm.ReplyID)
+					n.RootCommentID = noticeThread(n.VideoID, n.CommentID, cm, x.Digg.Root, x.Digg.Reply, x.Digg.ParentID)
 				}
 			case 31:
 				n.Kind = NoticeComment
@@ -3086,14 +3113,7 @@ func (c *Client) notices(markRead bool) Pager[Notice] {
 				n.User, n.Text = cm.User.user(), cm.Text
 				n.VideoID = noticeID(x.VideoID, cm.VideoID, x.Comment.Aweme.ID, root.VideoID, reply.VideoID)
 				n.CommentID = noticeID(cm.CID, cm.CommentID, x.Comment.CommentID, x.CommentID)
-				parent := x.Comment.ParentID
-				if string(parent) == n.VideoID {
-					parent = ""
-				}
-				n.RootCommentID = noticeID(root.CID, root.CommentID, cm.ReplyID, parent, reply.ReplyID, reply.CID, reply.CommentID)
-				if n.RootCommentID == n.CommentID {
-					n.RootCommentID = ""
-				}
+				n.RootCommentID = noticeThread(n.VideoID, n.CommentID, cm, root, reply, x.Comment.ParentID)
 				n.Action = "评论了你的作品"
 				if x.Comment.Type == 2 || n.RootCommentID != "" {
 					n.Action = "回复了你的评论"

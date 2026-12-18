@@ -24,19 +24,24 @@ func newLiveFeed995(t *testing.T, autoNext bool, setup func(*app, *page)) (*app,
 	return a, tt, p
 }
 
-// With 连播 on, a live room met in 推荐 counts down, saying so, and the feed
-// goes on to the next video when the wait is up, with no input (#995).
+// With 连播 on, a live room met in 推荐 counts down 10 seconds, saying so,
+// and the feed goes on to the next video when the wait is up, with no input
+// (#995). 5 seconds left too little time to choose to stay (#1020).
 func TestLiveRoomAutoNextSkips995(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []appMode{modeDouyin, modeTikTok} {
 		t.Run(mode.String(), func(t *testing.T) {
 			a, tt, p := newLiveFeed995(t, true, func(a *app, _ *page) { a.mode = mode })
-			if !tt.HasText("5 秒后跳过直播间…") {
-				t.Fatalf("no countdown over the live room: %q", tt.Texts())
+			if !tt.HasText("10 秒后跳过直播间…") {
+				t.Fatalf("no 10 s countdown over the live room: %q", tt.Texts())
 			}
-			run(a, tt, liveSkipWait-time.Second+100*time.Millisecond)
+			run(a, tt, 5*time.Second+100*time.Millisecond)
+			if p.idx != 0 || !tt.HasText("5 秒后跳过直播间…") {
+				t.Fatalf("5.1 s in: at %d, texts %q, want the room still counting down", p.idx, tt.Texts())
+			}
+			run(a, tt, 4*time.Second)
 			if p.idx != 0 || !tt.HasText("1 秒后跳过直播间…") {
-				t.Fatalf("4.1 s in: at %d, texts %q, want the room counting its last second", p.idx, tt.Texts())
+				t.Fatalf("9.1 s in: at %d, texts %q, want the room counting its last second", p.idx, tt.Texts())
 			}
 			run(a, tt, time.Second)
 			if p.idx != 1 {

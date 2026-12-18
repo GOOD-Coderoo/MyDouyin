@@ -592,6 +592,12 @@ func parseTileRenderer(m map[string]any) (Video, bool) {
 	}
 	hdr := asMap(getPath(m, "header", "tileHeaderRenderer"))
 	v.Title = title
+	for _, item := range asSlice(getPath(m, "onLongPressCommand", "showMenuCommand", "menu", "menuRenderer", "items")) {
+		if tok := asString(getPath(item, "menuServiceItemRenderer", "serviceEndpoint", "feedbackEndpoint", "feedbackToken")); tok != "" {
+			v.FeedbackToken = tok
+			break
+		}
+	}
 	v.Cover = normalizeThumb(v.ID, bestThumbnail(getPath(hdr, "thumbnail")))
 	parseThumbnailOverlays(&v, hdr["thumbnailOverlays"])
 

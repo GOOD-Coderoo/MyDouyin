@@ -340,9 +340,7 @@ internal fun TouchPlayerHeader(
             // A floating window cannot turn: 全屏 fills it with the picture instead (#969).
             onFullScreen?.let { HeaderChip("全屏", it) }
         } else if (activity != null) {
-            HeaderChip(if (landscape) "竖屏" else "横屏") {
-                pb.manualLandscape = !landscape
-            }
+            HeaderChip(if (landscape) "竖屏" else "横屏") { pb.turnLandscape(!landscape) }
         }
     }
 }

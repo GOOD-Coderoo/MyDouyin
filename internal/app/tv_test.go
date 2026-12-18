@@ -3210,7 +3210,7 @@ func tvOpenSettings(t *testing.T, a *app, tt *ui.Tester) {
 // is on screen, then clicks it.
 func tvClickScrolled(t *testing.T, a *app, tt *ui.Tester, label string) {
 	t.Helper()
-	for range 40 {
+	for range 60 {
 		err := tt.Click(label)
 		if err == nil {
 			return

@@ -8,8 +8,9 @@ import (
 )
 
 // liveSkipWait is how long 连播 waits over a live room met in a short-video
-// feed before going on (#995): a stream has no end to go on from.
-const liveSkipWait = 5 * time.Second
+// feed before going on (#995): a stream has no end to go on from. 10
+// seconds leave time to decide to stay (#1020).
+const liveSkipWait = 10 * time.Second
 
 // liveSkip is 连播's wait over the live room shown, counted from the move
 // that showed it. kept is the viewer taking to the room: pausing, entering

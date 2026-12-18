@@ -191,7 +191,7 @@ func TestTVBoxLocalT3ToggleAndMixedSites(t *testing.T) {
 	add("/slow")
 	limited, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	section = c.searchMode(limited, ModeTVBox, "电影", "")
+	section = c.searchMode(limited, ModeTVBox, "电影", "", nil)
 	if len(section.Items) != 1 || section.Items[0].ID != "good::1" || strings.Join(section.SkippedType3, ",") != "坏站,慢站" {
 		t.Fatalf("slow site suppressed good hits: %+v", section)
 	}

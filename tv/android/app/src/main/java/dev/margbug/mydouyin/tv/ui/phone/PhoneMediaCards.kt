@@ -798,7 +798,8 @@ internal fun PhoneSectionHeader(
 
 /**
  * Feed filters folded to one row (iOS `FilterChipBar`): the 「筛选 · N」 toggle and the first group;
- * expanded, every group gets its own row.
+ * expanded, every group gets its own row. Not [collapsible], every group always has its row and there
+ * is no toggle (YouTube's few short groups, #758).
  */
 @Composable
 internal fun FilterChipBar(
@@ -806,6 +807,7 @@ internal fun FilterChipBar(
     filter: Map<String, String>,
     expanded: Boolean,
     onToggle: () -> Unit,
+    collapsible: Boolean = true,
     onSelect: (String, String) -> Unit,
 ) {
     if (groups.isEmpty()) return
@@ -814,10 +816,10 @@ internal fun FilterChipBar(
         !v.isNullOrEmpty() && v != "-1" && v != g.options.firstOrNull()?.value
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        val shown = if (expanded) groups else groups.take(1)
+        val shown = if (expanded || !collapsible) groups else groups.take(1)
         shown.forEachIndexed { index, group ->
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (index == 0 && groups.size > 1) {
+                if (collapsible && index == 0 && groups.size > 1) {
                     item(key = "toggle") {
                         PhoneChip(
                             label = when {

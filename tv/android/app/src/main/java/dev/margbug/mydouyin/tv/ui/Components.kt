@@ -97,6 +97,7 @@ import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
 import dev.margbug.mydouyin.tv.ui.theme.accentOf
+import kotlinx.coroutines.delay
 
 val LocalIsTv = staticCompositionLocalOf { true }
 
@@ -723,4 +724,30 @@ fun formatTime(sec: Long): String {
     val m = (s % 3600) / 60
     val ss = s % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, ss) else "%02d:%02d".format(m, ss)
+}
+
+/**
+ * An irreversible action asked for twice (#758: 清空 YouTube 观看记录): the first tap arms it and [content]
+ * shows [armedLabel]; a second within a few seconds runs [action], and otherwise it disarms.
+ */
+@Composable
+internal fun ConfirmTwice(
+    label: String,
+    armedLabel: String,
+    action: () -> Unit,
+    content: @Composable (label: String, armed: Boolean, tap: () -> Unit) -> Unit,
+) {
+    var armed by remember { mutableStateOf(false) }
+    LaunchedEffect(armed) {
+        if (armed) {
+            delay(4_000)
+            armed = false
+        }
+    }
+    content(if (armed) armedLabel else label, armed) {
+        if (armed) {
+            armed = false
+            action()
+        } else armed = true
+    }
 }

@@ -2457,26 +2457,34 @@ func (a *app) rrDrawer(c *ui.Context, r *rrApp, rp *rrPlayer, width float32) {
 			} else if rp.drawerTab == subPanelTab {
 				rp.drawerTab = rrPlayerTabComments
 			}
+			pick := func(idx int) {
+				rp.drawerTab = idx
+				switch idx {
+				case rrPlayerTabComments:
+					if rp.comments != nil && !rp.comments.loaded && !rp.comments.loading {
+						a.rrLoadComments(rp.comments, false)
+					}
+				case rrPlayerTabDanmaku:
+					if !rp.dmLoaded && !rp.dmLoading {
+						if sid := rp.currentEpisodeSID(); sid != "" {
+							a.rrLoadDanmaku(rp, sid)
+						}
+					}
+				case rrPlayerTabRecommend:
+					if !rp.recLoaded && !rp.recLoading {
+						a.rrLoadRecommend(rp)
+					}
+				}
+			}
+			ids := make([]int, len(tabs))
+			for i, tb := range tabs {
+				ids[i] = tb.idx
+			}
+			panelTabKeys(a, c, ids, rp.drawerTab, pick)
 			ui.Row(c.Key("rr-drawer-tabs")).Height(42).PaddingX(14).Gap(16).AlignItems(ui.Center).Children(func() {
 				for _, tb := range tabs {
 					if a.rrUnderlineTab(c, "rr-dtab:"+tb.key, tb.label, rp.drawerTab == tb.idx) {
-						rp.drawerTab = tb.idx
-						switch tb.idx {
-						case rrPlayerTabComments:
-							if rp.comments != nil && !rp.comments.loaded && !rp.comments.loading {
-								a.rrLoadComments(rp.comments, false)
-							}
-						case rrPlayerTabDanmaku:
-							if !rp.dmLoaded && !rp.dmLoading {
-								if sid := rp.currentEpisodeSID(); sid != "" {
-									a.rrLoadDanmaku(rp, sid)
-								}
-							}
-						case rrPlayerTabRecommend:
-							if !rp.recLoaded && !rp.recLoading {
-								a.rrLoadRecommend(rp)
-							}
-						}
+						pick(tb.idx)
 					}
 				}
 			})
@@ -2968,6 +2976,7 @@ func (a *app) rrDanmakuDrawerBody(c *ui.Context, rp *rrPlayer) {
 		}
 		return fmt.Sprintf("%d:%d", row, d.At.Milliseconds())
 	}
+	a.scrollables.addList(&rp.dmList)
 	ui.List(c.Key("rr-dm-list"), &rp.dmList, len(rp.danmaku), func(row int) {
 		d := rp.danmaku[row]
 		near := at > 0 && d.At >= at-2*time.Second && d.At <= at+3*time.Second

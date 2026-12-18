@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -66,6 +68,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
@@ -73,6 +76,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -82,6 +86,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewModelScope
 import dev.margbug.mydouyin.tv.LocalPipController
 import dev.margbug.mydouyin.tv.core.DanmakuItem
+import dev.margbug.mydouyin.tv.core.DanmakuMode
 import dev.margbug.mydouyin.tv.core.DownloadRequest
 import dev.margbug.mydouyin.tv.core.InteractAction
 import dev.margbug.mydouyin.tv.core.MediaCard
@@ -103,6 +108,7 @@ import dev.margbug.mydouyin.tv.player.SHORT_SLIDE_NEIGHBOR_TAG
 import dev.margbug.mydouyin.tv.player.ShortSlide
 import dev.margbug.mydouyin.tv.player.SidewaysZone
 import dev.margbug.mydouyin.tv.player.TouchPlayerHeader
+import dev.margbug.mydouyin.tv.player.TouchPlayerOrientation
 import dev.margbug.mydouyin.tv.player.TouchPlayerSurface
 import dev.margbug.mydouyin.tv.player.StageTap
 import dev.margbug.mydouyin.tv.player.TouchStageGestures
@@ -122,6 +128,7 @@ import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.Cover
 import dev.margbug.mydouyin.tv.ui.LocalCoverUrl
+import dev.margbug.mydouyin.tv.ui.LocalInMultiWindow
 import dev.margbug.mydouyin.tv.ui.LocalTouchLayout
 import dev.margbug.mydouyin.tv.ui.Load
 import dev.margbug.mydouyin.tv.ui.ShortDrawerTab
@@ -218,6 +225,11 @@ internal fun EmbeddedPhoneShortFeed(vm: AppViewModel, mode: Mode, cards: List<Me
     var phase by remember(feedKey) { mutableStateOf(ShortPhase.FEED_PLAYING) }
     var drawerTab by remember(feedKey) { mutableStateOf(ShortDrawerTab.COMMENTS) }
     val playing = vm.embeddedFeedKey == feedKey && vm.playbackQueue?.feedKey == feedKey
+    // Douyin 推荐 turns for its 横屏 pill, or with 横屏视频自动横屏播放 for a wide video; never in a shared window (#1021, #969).
+    if (mode == Mode.DOUYIN && onTop) {
+        val auto = vm.douyinAutoLandscape && playing && vm.playback.session?.isDouyinShortVideo == true
+        TouchPlayerOrientation(vm.playback, autoLandscape = auto, orientationPref = vm.touchOrientation)
+    }
     val refreshing = vm.feeds[feedKey]?.load is Load.Loading
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (!playing) {
@@ -315,8 +327,15 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
     var fullScreen by rememberSaveable { mutableStateOf(false) }
     val fullScreenButton = host.embedded && LocalTouchLayout.current == TouchLayout.Tablet
     BackHandler(enabled = fullScreen) { fullScreen = false }
+    // A phone turns Douyin with 横屏 / 竖屏: the full-screen feed in its header, 推荐 with its own pill (#1021).
+    // Turned, 推荐 fills the screen and back turns it upright again.
+    val canTurn = !fullScreenButton && !LocalInMultiWindow.current && LocalActivity.current != null &&
+        (session?.source ?: card?.source) == Mode.DOUYIN
+    val landscapeNow = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val turned = host.embedded && canTurn && landscapeNow
+    BackHandler(enabled = turned) { pb.turnLandscape(false) }
     // In the embedded feed, clean screen also hides the shell's header and the tablet sidebar (#866).
-    val hideShell = host.embedded && (clean || hidden || fullScreen)
+    val hideShell = host.embedded && (clean || hidden || fullScreen || turned)
     DisposableEffect(hideShell) {
         vm.cleanScreenChromeHidden = hideShell
         onDispose { vm.cleanScreenChromeHidden = false }
@@ -469,6 +488,9 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             }
             ShortBottomChrome(
                 vm, session, card, mode, host,
+                turn = if (canTurn && session.isDouyinShortVideo && (host.embedded || landscapeNow)) {
+                    TurnState(landscapeNow, pb.landscapeLocked, pill = host.embedded)
+                } else null,
                 positionMs = positionMs,
                 durationMs = if (hasProgress) durationMs else 0L,
                 scrubMs = scrubMs,
@@ -503,7 +525,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             TouchPlayerHeader(
                 pb, "", (chrome || session == null || listening) && !inPip,
                 Modifier.align(Alignment.TopCenter),
-                autoLandscape = session?.isDouyinShortVideo != true,
+                autoLandscape = session?.isDouyinShortVideo != true || vm.douyinAutoLandscape,
                 orientationPref = vm.touchOrientation,
                 onFullScreen = { setClean(true) },
                 onPip = if (pip?.supported == true && session != null && !listening) ({ if (!pip.enter()) vm.showToast("当前设备暂不支持画中画") }) else null,
@@ -679,6 +701,7 @@ private fun ShortBottomChrome(
     card: MediaCard?,
     mode: ShortCellMode,
     host: ShortFeedHost,
+    turn: TurnState?,
     positionMs: Long,
     durationMs: Long,
     scrubMs: Long?,
@@ -714,8 +737,14 @@ private fun ShortBottomChrome(
                         )
                     }
                 }
-                if (session.danmaku.supported && mode != ShortCellMode.LIVE) {
-                    DanmakuToggle(vm.settings.danmakuEnabled) { vm.updateSettings { it.copy(danmakuEnabled = !it.danmakuEnabled) } }
+                val danmakuToggle = session.danmaku.supported && mode != ShortCellMode.LIVE
+                if (danmakuToggle || turn != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (danmakuToggle) {
+                            DanmakuToggle(vm.settings.danmakuEnabled) { vm.updateSettings { it.copy(danmakuEnabled = !it.danmakuEnabled) } }
+                        }
+                        if (turn != null) TurnPills(turn, vm.playback)
+                    }
                 }
                 if (author.isNotBlank() && mode != ShortCellMode.LIVE) {
                     PhoneText(
@@ -918,6 +947,34 @@ private fun DanmakuToggle(on: Boolean, onToggle: () -> Unit) {
     }
 }
 
+/** Whether the feed is turned to landscape, whether that holds across videos, and whether 横屏 / 竖屏 is a pill here. */
+private data class TurnState(val landscape: Boolean, val locked: Boolean, val pill: Boolean)
+
+/** 横屏 / 竖屏 beside 弹, and in landscape 锁定横屏, which keeps the next videos in landscape too (#1021). */
+@Composable
+private fun TurnPills(turn: TurnState, pb: PlaybackController) {
+    if (turn.pill) OverVideoPill(if (turn.landscape) "竖屏" else "横屏", PhoneIcons.Maximize) { pb.turnLandscape(!turn.landscape) }
+    if (turn.landscape) {
+        OverVideoPill(if (turn.locked) "已锁定横屏" else "锁定横屏", PhoneIcons.Lock, selected = turn.locked) { pb.lockLandscape(!turn.locked) }
+    }
+}
+
+@Composable
+private fun OverVideoPill(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean = false, onClick: () -> Unit) {
+    Row(
+        Modifier.height(32.dp).clip(CircleShape).background(Color(0x5C000000))
+            .border(1.dp, if (selected) Color.White else Color(0x52FFFFFF), CircleShape)
+            .semantics { this.selected = selected }
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        PhoneIcon(icon, null, Modifier.size(14.dp), tint = Color.White)
+        PhoneText(label, style = PhoneTypography.meta.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold), color = Color.White, maxLines = 1)
+    }
+}
+
 @Composable
 private fun LiveChatToggle(on: Boolean, onClick: () -> Unit) {
     Row(
@@ -1050,7 +1107,21 @@ private fun ShortDrawerSheet(vm: AppViewModel, session: PlaySession, card: Media
     val swipe = if (session.source == Mode.DOUYIN && vm.commentSwipeGestures) {
         CommentSwipe(if (canOpenCreatorPage(session, card)) vm::openCurrentPlayerCreator else null)
     } else null
-    PhoneCommentsSheet(controller, core, vm::startVerification, swipe) { host.closeSheet() }
+    PhoneCommentsSheet(controller, core, vm::startVerification, swipe, danmakuTab(vm, session)) { host.closeSheet() }
+}
+
+/** The 弹幕 tab beside the comments of a video with VOD danmaku (#1019): the lines fetched for it, blocked words left out. */
+@Composable
+private fun danmakuTab(vm: AppViewModel, session: PlaySession): DanmakuTab? {
+    if (!session.danmaku.supported || session.danmaku.mode != DanmakuMode.VOD) return null
+    val pb = vm.playback
+    val fetched = pb.vodDanmaku.takeIf { it.sessionId == session.sessionId }
+    return DanmakuTab(
+        items = fetched?.items.orEmpty().filterNot { pb.danmaku.isBlocked(it.text) },
+        loading = fetched == null || fetched.pending.isNotEmpty(),
+        emptyText = if (session.episodes.size > 1) "本集暂无弹幕" else "这个视频暂无弹幕",
+        onSeek = pb::seekTo,
+    )
 }
 
 private fun moreActions(vm: AppViewModel, session: PlaySession, card: MediaCard?, context: Context, toggleClean: () -> Unit) = ShortMoreActions(
@@ -1067,6 +1138,7 @@ private fun moreActions(vm: AppViewModel, session: PlaySession, card: MediaCard?
     onDislike = if (canDislike(session)) ({ vm.dislikeDouyinVideo() }) else null,
     onSleepTimer = vm::openSleepTimerModal,
     sleepLabel = sleepTimerButtonLabel(vm.sleepTimer.state),
+    danmaku = if (session.danmaku.supported) ({ DanmakuSection(vm) }) else null,
 )
 
 private fun enqueueDownload(vm: AppViewModel, session: PlaySession, card: MediaCard?) {

@@ -205,6 +205,7 @@ fun SearchPane(vm: AppViewModel) {
                 if (locked == null) {
                     SearchScopeButton(query, submission, vm::submitSearch)
                 }
+                if (submission != null) SearchFilters(vm, submission)
                 if (submission == null) {
                     StatusMessage(if (lockedInfo != null) "输入关键词搜索 ${lockedInfo.label}，或用手机扫码输入" else "挑一个词，或者用手机扫码输入")
                 } else when (val r = submission.load) {
@@ -222,6 +223,14 @@ fun SearchPane(vm: AppViewModel) {
             }
         }
     }
+}
+
+/** A single-mode search's 筛选 (YouTube's 上传时间/排序/类型, #758), each group a row of pills; a pick searches again. */
+@Composable
+private fun SearchFilters(vm: AppViewModel, submission: SearchSubmission) {
+    val groups = submission.filterGroups
+    if (submission.mode == null || groups.isEmpty()) return
+    GridFilters(groups, submission.filter, filtersExpanded = true, toggleFilters = {}, onSelect = vm::setSearchFilter, allRows = true)
 }
 
 @Composable
@@ -701,6 +710,7 @@ private fun TouchSearchPane(vm: AppViewModel) {
                 }
                 val query = state.text.trim().ifEmpty { submission?.query.orEmpty() }
                 if (locked == null && query.isNotEmpty()) item { SearchScopeButton(query, submission, ::submit) }
+                if (submission != null) item { SearchFilters(vm, submission) }
                 if (submission != null) when (val result = submission.load) {
                     Load.Loading -> item { StatusMessage("正在搜索「${submission.query}」…") }
                     is Load.Failed -> item { ErrorPane(vm, result.error, retry = vm::retrySearch) }
@@ -737,6 +747,11 @@ fun HistoryPane(vm: AppViewModel) {
             // One button both enters and leaves 批量删除, so the focus on it stays put (#887).
             if (shown.isNotEmpty() || picks != null) {
                 PillButton(if (picks == null) "批量删除" else "完成", { if (picks == null) vm.startHistoryPicks() else vm.endHistoryPicks() })
+            }
+            if (picks == null && shown.any { it.source == Mode.YOUTUBE }) {
+                ConfirmTwice("清空 YouTube 观看记录", "再按一次确认清空", vm::clearYouTubeHistory) { label, armed, tap ->
+                    PillButton(label, tap, selected = armed)
+                }
             }
             if (picks != null) {
                 HistoryPickActions(vm, picks, shown)
@@ -1188,6 +1203,11 @@ private fun LazyListScope.platformAccountSettingsItems(
             }
         }
         item { SettingRow("YouTube 浏览布局", if (vm.youtubeList) "单列列表" else "网格") { vm.toggleYouTubeLayout() } }
+        item {
+            SettingRow("YouTube 空降助手（SponsorBlock）", if (vm.youtubeSponsorBlock) "开 · 跳过赞助、片头与片尾" else "关") {
+                vm.setYouTubeSponsorBlock(!vm.youtubeSponsorBlock)
+            }
+        }
     }
     item { SettingsHeader("网络与代理") }
     item { SettingRow("海外代理（YouTube / TikTok）", s.proxyUrl.ifEmpty { "跟随系统" } + " · 用手机修改") { vm.openPhoneRemote() } }

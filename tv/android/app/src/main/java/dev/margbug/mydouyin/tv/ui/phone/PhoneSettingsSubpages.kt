@@ -3,6 +3,7 @@ package dev.margbug.mydouyin.tv.ui.phone
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +39,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -354,14 +358,22 @@ internal fun danmakuAreaPicker(vm: AppViewModel): SettingsPicker {
     )
 }
 
-/** Shows [picker] as a draggable bottom sheet above the dock; picking an option applies it and closes. */
+/**
+ * Shows [picker] as a draggable bottom sheet above the dock; picking an option applies it and closes.
+ * A remote's keys stay in the sheet, starting on the current choice (#1029): a TV put in 触屏模式
+ * moved the settings list under the sheet instead, and could not pick TV 遥控模式 again.
+ */
 @Composable
 internal fun PhoneOptionPickerSheet(picker: SettingsPicker, onDismiss: () -> Unit) {
     val tokens = MyDouyinColors.current
     val accent = LocalAccent.current
+    val current = picker.options.firstOrNull { it.key == picker.selected } ?: picker.options.firstOrNull()
+    val currentFocus = remember { FocusRequester() }
     PhoneRootSheet {
-        PhoneBottomSheet(onDismiss = onDismiss) {
+        PhoneBottomSheet(onDismiss = onDismiss, modifier = Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup()) {
             val sheet = this
+            // Composed in the root sheet host, where the options are.
+            LaunchedEffect(Unit) { currentFocus.requestFocus() }
             Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 PhoneText(picker.title, style = PhoneTypography.sheetTitle)
                 PhoneText(picker.message, style = PhoneTypography.caption, color = tokens.textSecondary)
@@ -375,11 +387,16 @@ internal fun PhoneOptionPickerSheet(picker: SettingsPicker, onDismiss: () -> Uni
             ) {
                 picker.options.forEach { option ->
                     val isSelected = option.key == picker.selected
+                    var focused by remember { mutableStateOf(false) }
+                    val shape = RoundedCornerShape(MyDouyinRadius.control)
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(MyDouyinRadius.control))
+                            .clip(shape)
                             .background(if (isSelected) accent.copy(alpha = if (tokens.isDark) 0.16f else 0.08f) else Color.Transparent)
+                            .border(2.dp, if (focused) accent else Color.Transparent, shape)
+                            .then(if (option == current) Modifier.focusRequester(currentFocus) else Modifier)
+                            .onFocusChanged { focused = it.isFocused }
                             .semantics { selected = isSelected }
                             .clickable(role = Role.RadioButton) {
                                 picker.onSelect(option.key)
@@ -866,6 +883,14 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                             showChevron = false,
                         ) { vm.toggleYouTubeLayout() }
                     }
+                    add {
+                        SettingsSwitchRow(
+                            PhoneIcons.SkipForward,
+                            "YouTube 空降助手（SponsorBlock）",
+                            vm.youtubeSponsorBlock,
+                            subtitle = "自动跳过赞助、片头与片尾，并在进度条上标出片段",
+                        ) { vm.setYouTubeSponsorBlock(it) }
+                    }
                 }
                 if (vis.showDouyinOptions) {
                     add {
@@ -895,6 +920,14 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                             vm.douyinRecommendHidesLive,
                             subtitle = "「推荐」只留视频和图文，「直播」栏目照常显示直播间",
                         ) { on -> vm.updateDouyinRecommendHidesLive(on) }
+                    }
+                    add {
+                        SettingsSwitchRow(
+                            PhoneIcons.Maximize,
+                            "横屏视频自动横屏播放",
+                            vm.douyinAutoLandscape,
+                            subtitle = "刷到横屏视频时转为横屏，刷回竖屏视频时恢复；屏幕方向为「自动」时生效，小窗不转屏",
+                        ) { on -> vm.updateDouyinAutoLandscape(on) }
                     }
                     add {
                         SettingsSwitchRow(

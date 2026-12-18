@@ -395,7 +395,7 @@ private fun EditorialFeed(vm: AppViewModel, tab: ChannelTab) {
             val heroFirst = sections.firstOrNull() is PhoneBrowseSection.Hero
             val filters: () -> Unit = {
                 if (page.filters.isNotEmpty()) item(key = "filters") {
-                    FilterChipBar(page.filters, state.filter, filtersExpanded, { filtersExpanded = !filtersExpanded }, vm::setFilter)
+                    FilterChipBar(page.filters, state.filter, filtersExpanded, { filtersExpanded = !filtersExpanded }, collapsible = mode != Mode.YOUTUBE, onSelect = vm::setFilter)
                 }
             }
             if (!heroFirst) filters()
@@ -411,7 +411,7 @@ private fun EditorialFeed(vm: AppViewModel, tab: ChannelTab) {
                         RankedPosterRail(vm, section.title, section.items, onClick = open, onLongClick = longPress)
                     }
                     is PhoneBrowseSection.Rail -> item(key = "rail:${section.shelf.id}:$index") {
-                        ShelfRail(vm, section.shelf, open, longPress)
+                        ShelfRail(vm, section.shelf, open, { menu = CardMenuTarget(it, section.shelf.items, null) }) { vm.loadMoreShelf(mode, tab.id, section.shelf.id) }
                     }
                     is PhoneBrowseSection.MultiLive -> item(key = "multilive") {
                         MultiLiveCallout(section.rooms, onOpen = { open(section.rooms.first()) })
@@ -451,7 +451,7 @@ private fun EditorialFeed(vm: AppViewModel, tab: ChannelTab) {
 }
 
 @Composable
-private fun LoadMoreNearEnd(listState: LazyListState, key: String, cursor: String, loadMore: () -> Unit) {
+internal fun LoadMoreNearEnd(listState: LazyListState, key: String, cursor: String, loadMore: () -> Unit) {
     val current by rememberUpdatedState(loadMore)
     LaunchedEffect(listState, key, cursor) {
         snapshotFlow {
@@ -475,11 +475,13 @@ private fun GridHeader(vm: AppViewModel, section: PhoneBrowseSection.Grid) {
 }
 
 @Composable
-private fun ShelfRail(vm: AppViewModel, shelf: Shelf, open: (MediaCard) -> Unit, longPress: (MediaCard) -> Unit) {
+private fun ShelfRail(vm: AppViewModel, shelf: Shelf, open: (MediaCard) -> Unit, longPress: (MediaCard) -> Unit, loadMore: () -> Unit) {
     val railStyle = phoneCardStyleFor(vm.mode, hongguoList = false, sample = shelf.items.firstOrNull()).inRail()
+    val rowState = rememberLazyListState()
+    if (shelf.hasMore) LoadMoreNearEnd(rowState, shelf.id, shelf.cursor, loadMore)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         PhoneSectionHeader(shelf.title)
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyRow(state = rowState, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             itemsIndexed(shelf.items, key = { i, c -> "${c.source.id}:${c.id}:$i" }) { _, card ->
                 PhoneEditorialCard(
                     vm, railStyle, card,
@@ -686,11 +688,18 @@ internal enum class PhoneCardAction(val icon: ImageVector, val destructive: Bool
     CREATOR(PhoneIcons.User),
     COVER(PhoneIcons.Download),
     DISLIKE(PhoneIcons.EyeOff),
+    /** YouTube's 不感兴趣 and 不看此频道 on a recommendation (#758). */
+    NOT_INTERESTED(PhoneIcons.EyeOff),
+    BLOCK_CHANNEL(PhoneIcons.User),
+    /** A card in YouTube 媒体库's 观看记录 (#758). */
+    REMOVE_YOUTUBE_HISTORY(PhoneIcons.Trash, destructive = true),
     REMOVE_RESERVATION(PhoneIcons.Trash, destructive = true),
     REMOVE_HISTORY(PhoneIcons.Trash, destructive = true),
 }
 
-internal fun phoneCardActionsFor(card: MediaCard, canDislike: Boolean, fromHistory: Boolean): List<PhoneCardAction> = buildList {
+internal fun phoneCardActionsFor(
+    card: MediaCard, canDislike: Boolean, fromHistory: Boolean, youtubeRecommended: Boolean = false, youtubeHistory: Boolean = false,
+): List<PhoneCardAction> = buildList {
     val reservation = card.reservationOnly()
     if (!card.isUserCard && !card.isDynamicPostCard && !reservation) add(PhoneCardAction.PLAY)
     if (cardSupportsDetailMenu(card) && !reservation) add(PhoneCardAction.DETAIL)
@@ -698,6 +707,11 @@ internal fun phoneCardActionsFor(card: MediaCard, canDislike: Boolean, fromHisto
     if (cardSupportsCreatorMenu(card)) add(PhoneCardAction.CREATOR)
     if (card.cover.isNotBlank()) add(PhoneCardAction.COVER)
     if (canDislike && card.source == Mode.DOUYIN && openActionFor(card) == OpenAction.SHORT_FEED) add(PhoneCardAction.DISLIKE)
+    if (youtubeRecommended) {
+        add(PhoneCardAction.NOT_INTERESTED)
+        if (card.authorId.isNotEmpty()) add(PhoneCardAction.BLOCK_CHANNEL)
+    }
+    if (youtubeHistory) add(PhoneCardAction.REMOVE_YOUTUBE_HISTORY)
     if (card.isHongguoReservation) add(PhoneCardAction.REMOVE_RESERVATION)
     if (fromHistory) add(PhoneCardAction.REMOVE_HISTORY)
 }
@@ -712,7 +726,9 @@ internal fun phoneCardActionLabel(action: PhoneCardAction, card: MediaCard, coll
     }
     PhoneCardAction.CREATOR -> if (card.author.isNotBlank()) "查看创作者 · ${card.author}" else "进入作者主页"
     PhoneCardAction.COVER -> "下载封面"
-    PhoneCardAction.DISLIKE -> "不感兴趣"
+    PhoneCardAction.DISLIKE, PhoneCardAction.NOT_INTERESTED -> "不感兴趣"
+    PhoneCardAction.BLOCK_CHANNEL -> if (card.author.isNotBlank()) "不看此频道 · ${card.author}" else "不看此频道"
+    PhoneCardAction.REMOVE_YOUTUBE_HISTORY -> "删除这条记录"
     PhoneCardAction.REMOVE_RESERVATION -> if (card.hongguoReservationOnline) "从「已上线」移除" else "取消预约"
     PhoneCardAction.REMOVE_HISTORY -> "从历史记录移除"
 }
@@ -723,7 +739,11 @@ internal fun PhoneCardActionSheet(vm: AppViewModel, target: CardMenuTarget, onDi
     val card = target.card
     val tokens = MyDouyinColors.current
     val collected = vm.isCardCollected(card)
-    val actions = phoneCardActionsFor(card, vm.canShowDouyinDislike(target.feedKey), fromHistory = vm.page == Page.HISTORY && target.feedKey == null)
+    val actions = phoneCardActionsFor(
+        card, vm.canShowDouyinDislike(target.feedKey), fromHistory = vm.page == Page.HISTORY && target.feedKey == null,
+        youtubeRecommended = vm.page != Page.HISTORY && vm.canHideYouTube(card, target.feedKey),
+        youtubeHistory = card.source == Mode.YOUTUBE && vm.isYouTubeHistory(target.list),
+    )
     val haptics = rememberPhoneHaptics()
     PhoneRootSheet { PhoneBottomSheet(onDismiss = onDismiss) {
         val sheet = this
@@ -760,6 +780,9 @@ private fun runCardAction(vm: AppViewModel, action: PhoneCardAction, target: Car
         PhoneCardAction.CREATOR -> vm.openCreator(card)
         PhoneCardAction.COVER -> vm.downloadCover(vm.coverUrl(card))
         PhoneCardAction.DISLIKE -> vm.dislikeDouyinVideo(card)
+        PhoneCardAction.NOT_INTERESTED -> vm.hideYouTube(card, channel = false)
+        PhoneCardAction.BLOCK_CHANNEL -> vm.hideYouTube(card, channel = true)
+        PhoneCardAction.REMOVE_YOUTUBE_HISTORY -> vm.removeYouTubeHistory(card)
         PhoneCardAction.REMOVE_RESERVATION -> vm.deleteHongguoReservation(card)
         PhoneCardAction.REMOVE_HISTORY -> vm.deleteHistory(card)
     }

@@ -3136,6 +3136,7 @@ func (a *app) tvDrawer(c *ui.Context, t *tvApp, tp *tvPlayer, width float32) {
 			a.tvLiveDrawerBody(c, t, tp)
 			return
 		}
+		panelTabKeys(a, c, []int{tvDrawerEpisodes, tvDrawerDetail}, tp.drawerTab, func(tab int) { tp.drawerTab = tab })
 		ui.Row(c.Key("tv-drawer-tabs")).Height(42).PaddingX(14).Gap(16).AlignItems(ui.Center).Children(func() {
 			epLbl := "选集"
 			if n := len(tp.episodes()); n > 0 {

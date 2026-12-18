@@ -389,6 +389,32 @@ func (s *scriptInstance) hostGlobals(w *runtimeWorker) map[string]any {
 		"nowMillis": moejs.NativeFunc(func(*moejs.Realm, moejs.Value, []moejs.Value) (moejs.Value, error) {
 			return moejs.Int(time.Now().UnixMilli()), nil
 		}),
+		// sleepMillis waits up to 5 s, as a retry needs where a site answers
+		// empty for a moment; the hook's cancellation ends it early.
+		"sleepMillis": moejs.NativeFunc(func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+			ms, err := r.ToInt32(moejs.Arg(args, 0))
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			ctx := w.callCtx
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			d := time.Duration(ms) * time.Millisecond
+			if d < 0 {
+				d = 0
+			} else if d > 5*time.Second {
+				d = 5 * time.Second
+			}
+			t := time.NewTimer(d)
+			defer t.Stop()
+			select {
+			case <-t.C:
+				return moejs.Undefined(), nil
+			case <-ctx.Done():
+				return moejs.Undefined(), context.Cause(ctx)
+			}
+		}),
 		"kvGet": moejs.NativeFunc(func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 			key, err := jsArgToString(r, args, 0)
 			if err != nil {

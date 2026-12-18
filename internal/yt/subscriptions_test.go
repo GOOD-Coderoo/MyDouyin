@@ -142,3 +142,27 @@ func TestSubscriptionsNewestFirst(t *testing.T) {
 		t.Fatalf("queued video = %+v", v)
 	}
 }
+
+func TestSubscriptionsListTheirChannels(t *testing.T) {
+	// As the TV subscriptions page had them on 2026-12-18: 全部, then a tab
+	// a channel, its ID in the browse params' protobuf.
+	page := `{"contents":{"tvBrowseRenderer":{"content":{"tvSecondaryNavRenderer":{"sections":[{"tvSecondaryNavSectionRenderer":{"tabs":[
+		{"tabRenderer":{"title":"全部","endpoint":{"browseEndpoint":{"browseId":"FEsubscriptions"}}}},
+		{"tabRenderer":{"title":"KyleX","endpoint":{"browseEndpoint":{"browseId":"FEsubscriptions","params":"igMaChhVQ05zMGFWNWk3VFJ3UXpPeVVzZVNfd3c%3D"}},
+			"thumbnail":{"thumbnails":[{"url":"//yt3.googleusercontent.com/kyle=s88","width":88}]}}}
+	]}}]}}}}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, page)
+	}))
+	defer srv.Close()
+	c := New(Config{ProfileDir: t.TempDir(), HTTPClient: srv.Client(), BaseURL: srv.URL})
+	c.session.OAuth = &oauthToken{AccessToken: "test", ExpiresAt: time.Now().Add(time.Hour)}
+	p, err := c.Subscriptions(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []SubChannel{{ID: "UCNs0aV5i7TRwQzOyUseS_ww", Name: "KyleX", Avatar: "https://yt3.googleusercontent.com/kyle=s88"}}
+	if !slices.Equal(p.Channels, want) {
+		t.Fatalf("channels = %+v, want %+v", p.Channels, want)
+	}
+}

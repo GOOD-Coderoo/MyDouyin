@@ -317,6 +317,9 @@ func (a *app) cameBack() {
 		a.setPip(false)
 	}
 	a.syncFollowAway()
+	if a.mode.isPlugin() { // back from reading on the phone, perhaps
+		a.pluginCameBack(a.activePlugin())
+	}
 }
 
 func (a *app) pauseOnScreenLock() {

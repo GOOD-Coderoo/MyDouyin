@@ -23,8 +23,11 @@ func (f sizedFrames) Next() (ui.VideoFrame, error) {
 }
 func (sizedFrames) Rewind() error { return nil }
 
-// threeColEnv is 抖音's 推荐 playing, its videos w×h each as given, each
-// with a comment, TA的作品 and a page of 相关推荐, which counts how often it
+// threeColVideo is a video as Douyin sized it, meta, and as its player
+// decodes it, frame; a frame of 0×0 has no player yet.
+type threeColVideo struct{ meta, frame [2]int }
+
+// threeColEnv is 抖音's 推荐 playing the videos given, each with a comment, TA的作品 and a page of 相关推荐, which counts how often it
 // is asked: once for the page and once more finding its end.
 type threeColEnv struct {
 	a       *app
@@ -32,27 +35,29 @@ type threeColEnv struct {
 	related []*atomic.Int32 // asks of each video's 相关推荐
 }
 
-func newThreeColEnv(t *testing.T, on bool, winW, winH int, sizes ...[2]int) *threeColEnv {
+func newThreeColEnv(t *testing.T, on bool, winW, winH int, videos ...threeColVideo) *threeColEnv {
 	t.Helper()
 	p := &page{title: "推荐", done: true}
 	e := &threeColEnv{}
-	for i, sz := range sizes {
+	for i, tv := range videos {
 		id := fmt.Sprintf("v%d", i)
-		s := &slot{v: dy.Video{ID: id, Author: "作者", AuthorID: "au", Desc: "视频 " + id, Duration: time.Minute}}
-		vp, err := ui.NewVideoPlayer(sizedFrames{sz[0], sz[1]})
-		if err != nil {
-			t.Fatal(err)
+		s := &slot{v: dy.Video{ID: id, Author: "作者", AuthorID: "au", Desc: "视频 " + id, Duration: time.Minute, W: tv.meta[0], H: tv.meta[1]}}
+		if tv.frame[0] > 0 {
+			vp, err := ui.NewVideoPlayer(sizedFrames{tv.frame[0], tv.frame[1]})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.vp = vp
 		}
-		s.vp = vp
 		asked := new(atomic.Int32)
 		e.related = append(e.related, asked)
 		s.comments = &sheet{v: s.v, done: true, total: 1, items: []dy.Comment{{ID: "c" + id, Text: "评论 " + id}}}
-		s.comments.author = &sheetFeed{done: true, items: []dy.Video{{ID: "w" + id, Desc: "作品 " + id, Author: "作者"}}, profile: &dy.User{Name: "作者"}}
+		s.comments.author = &sheetFeed{done: true, items: []dy.Video{{ID: "w" + id, Desc: "作品 " + id, Author: "作者", W: 720, H: 1280}}, profile: &dy.User{Name: "作者"}}
 		s.comments.rel = &sheetFeed{next: func() ([]dy.Video, error) {
 			if asked.Add(1) > 1 {
 				return nil, nil // the end
 			}
-			return []dy.Video{{ID: "r" + id, Desc: "相关 " + id, Author: "别人"}}, nil
+			return []dy.Video{{ID: "r" + id, Desc: "相关 " + id, Author: "别人", W: 720, H: 1280}}, nil
 		}}
 		p.list = append(p.list, s)
 	}
@@ -94,8 +99,8 @@ func (e *threeColEnv) rightOfPicture(t *testing.T, text string) bool {
 }
 
 var (
-	portrait916  = [2]int{90, 160}
-	landscape169 = [2]int{160, 90}
+	portrait916  = threeColVideo{meta: [2]int{720, 1280}, frame: [2]int{90, 160}}
+	landscape169 = threeColVideo{meta: [2]int{1280, 720}, frame: [2]int{160, 90}}
 )
 
 // #982: off, as by default, the page is as it was: no panel opens on its
@@ -161,7 +166,7 @@ func TestThreeCol982FoldsAwayForLandscapeOrNarrow(t *testing.T) {
 		t.Fatalf("16:9: left column still shows (%q) or the picture %v no wider than %v", e.tt.Texts(), e.a.pictureBounds.W, portraitW)
 	}
 
-	// Left, v0 lets its player go: unsized again, it counts as portrait.
+	// Left, v0 lets its player go: its 720×1280 from Douyin keeps it portrait.
 	e.a.lastNav = time.Time{}
 	e.a.step(-1)
 	e.settle()

@@ -442,6 +442,10 @@ internal fun PhoneSearchScreen(vm: AppViewModel) {
                         }
                     }
                 } else {
+                    val filterGroups = submission.filterGroups
+                    if (submission.mode != null && filterGroups.isNotEmpty()) item(key = "res-filters") {
+                        FilterChipBar(filterGroups, submission.filter, expanded = true, onToggle = {}, onSelect = vm::setSearchFilter, collapsible = false)
+                    }
                     when (val result = submission.load) {
                         Load.Loading -> item(key = "res-loading") {
                             StatusMessage("正在搜索「${submission.query}」…")
