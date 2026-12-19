@@ -227,6 +227,10 @@ var keyActions = [actCount]keyAction{
 		a.toast = onOff(a.autoNext, "已开启连播", "已关闭连播")
 	}},
 	actDanmaku: {"danmaku", scopeDouyin, "开启/关闭弹幕", key1(ui.KeyB), func(a *app, s *slot) {
+		if s == nil { // a plugin's player (pluginDanmakuKeyActive)
+			a.pluginToggleDanmakuKey()
+			return
+		}
 		if s.v.IsAlbum() {
 			a.indicate("图文不支持弹幕", "")
 			return
@@ -1262,6 +1266,8 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 			active = a.canMarkNotInterested(s)
 		case actRecommend:
 			active = a.canRecommend(s)
+		case actDanmaku:
+			active = active || s == nil && a.pluginDanmakuKeyActive()
 		case actRotateVideo, actResetRotation, actMirrorH, actMirrorV:
 			active = a.videoRotation.player != nil
 		case actLocalCategory, actLocalTrash:
@@ -1553,7 +1559,7 @@ func (a *app) stageIndicator(c *ui.Context) {
 	}
 	c.AnimationFrame()
 	p *= p // ease in: slow to start fading, as Global Speed's
-	ui.Row(c.Key("stage-indicator")).Absolute().Top(56).Left(20).PassThrough().ZIndex(20).Children(func() {
+	ui.Row(c.Key("stage-indicator")).Absolute().Top(a.stageIndicatorTop()).Left(20).PassThrough().ZIndex(20).Children(func() {
 		// About the size of boostBadge's pill, so it says the value without
 		// taking the eye from the video.
 		ui.Row(c).AlignItems(ui.Baseline).Gap(6).PaddingY(6).PaddingX(14).Radius(100).

@@ -839,8 +839,17 @@ private val biliAudioTiers = linkedMapOf(
 internal fun biliAudioTierLabel(tier: String) = biliAudioTiers[tier] ?: biliAudioTiers.getValue("")
 internal fun nextBiliAudioTier(tier: String) = cycle(biliAudioTiers.keys.toList(), tier)
 
-/** Settings.PreferredQuality's values (internal/core qualityRank), "" for 自动 (Douyin's 智能). */
-private val PREFERRED_QUALITIES = listOf("", "4K", "2K", "1080P", "720P", "540P")
+/**
+ * Settings.PreferredQuality's values (internal/core qualityRank and 最高画质), "" for Douyin's 智能,
+ * named as the player's 画质 menu names them (#835).
+ */
+internal val PREFERRED_QUALITIES = listOf("", "最高画质", "4K", "2K", "1080P", "720P", "540P")
+
+/** Settings.DouyinLiveQuality's values (internal/core liveQualityRanks and 最高画质), "" for 智能 (#835). */
+internal val DOUYIN_LIVE_QUALITIES = listOf("", "最高画质", "原画", "蓝光", "超清", "高清", "标清", "流畅")
+
+/** A Douyin quality preference as the settings show it: "" is 智能, as in the player. */
+internal fun douyinQualityLabel(quality: String): String = quality.ifEmpty { "智能" }
 private val HONGGUO_RESOLUTIONS = listOf(0, 1080, 720, 540, 480, 360)
 
 /** Settings.YouTubeQuality's heights (internal/core youtubeQualities, the desktop's 固定画质), 0 for 自动. */
@@ -1128,8 +1137,15 @@ private fun LazyListScope.platformAccountSettingsItems(
         item { SettingsHeader(shortVideoSettingsHeader(hidden)) }
         if (vis.showShortVideoQuality) {
             item {
-                SettingRow("短视频偏好分辨率", s.preferredQuality.ifEmpty { "自动" }) {
+                SettingRow("短视频偏好分辨率", douyinQualityLabel(s.preferredQuality)) {
                     set { it.copy(preferredQuality = cycle(PREFERRED_QUALITIES, it.preferredQuality)) }
+                }
+            }
+        }
+        if (vis.showDouyinOptions) {
+            item {
+                SettingRow("抖音直播清晰度", douyinQualityLabel(s.douyinLiveQuality)) {
+                    set { it.copy(douyinLiveQuality = cycle(DOUYIN_LIVE_QUALITIES, it.douyinLiveQuality)) }
                 }
             }
         }
@@ -1228,7 +1244,11 @@ private fun LazyListScope.platformAccountSettingsItems(
             val info = vm.modeInfo(m)
             val signedIn = st?.signedIn ?: info.signedIn
             val action = when {
-                signedIn -> listOfNotNull("已登录", st?.account?.takeIf { it.isNotBlank() }, "管理").joinToString(" · ")
+                signedIn -> listOfNotNull(
+                    "已登录",
+                    st?.account?.takeIf { it.isNotBlank() },
+                    if (st?.multiAccount == true) "切换 / 添加账号" else "管理",
+                ).joinToString(" · ")
                 m == Mode.LIVE -> "未导入 · 用手机导入虎牙/斗鱼 Cookie"
                 !isTv && WebLoginSite.forMode(m) != null -> "未登录 · 网页登录"
                 !modeSupportsQrLogin(m, info) -> "未登录 · 手机导入 / 桌面伴侣"

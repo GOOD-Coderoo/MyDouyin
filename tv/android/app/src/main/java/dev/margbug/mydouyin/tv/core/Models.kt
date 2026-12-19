@@ -1162,6 +1162,8 @@ data class TvSettings(
     val defaultMode: Mode = Mode.TVBOX,
     /** The definition Douyin and TikTok videos play in unless picked in the player; "" is 智能. */
     val preferredQuality: String = "",
+    /** The stream Douyin live rooms play unless picked in the player; "" is 智能 (#835). */
+    val douyinLiveQuality: String = "",
     val hongguoResolution: Int = 0,
     /** The height YouTube videos start at, or the highest below it; 0 is 自动. */
     val youtubeQuality: Int = 0,

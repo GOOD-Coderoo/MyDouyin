@@ -341,6 +341,94 @@ class AppUpdateRobolectricTest {
         }
     }
 
+    /**
+     * #1065: the download finished after the user left the app; Android 10+ (HyperOS on a Xiaomi
+     * 22041216C) drops an activity start from an app off screen, so the confirmation never showed.
+     */
+    @Test
+    @Config(sdk = [30], shadows = [SilentSession::class])
+    fun anOffScreenInstallOpensTheConfirmationWhenTheAppComesBack() {
+        val launched = mutableListOf<Intent>()
+        val (ctx, apk) = installerBox { launched += it }
+        val (events, job) = collectInstallEvents()
+        try {
+            assertEquals(ApkInstallResult.SessionCommitted, ApkInstall.start(ctx, apk))
+            val sessionId = ctx.packageManager.packageInstaller.mySessions.single().sessionId
+            ApkInstall.onAppBackground()
+            ApkInstallReceiver().onReceive(
+                ctx,
+                Intent(ApkInstall.ACTION_INSTALL_RESULT)
+                    .putExtra(PackageInstaller.EXTRA_SESSION_ID, sessionId)
+                    .putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_PENDING_USER_ACTION)
+                    .putExtra(Intent.EXTRA_INTENT, Intent("android.content.pm.action.CONFIRM_INSTALL"))
+                    .putExtra(ApkInstall.EXTRA_APK_PATH, apk.absolutePath),
+            )
+            assertTrue("nothing opens off screen", launched.isEmpty())
+            assertEquals(listOf<ApkInstallEvent>(ApkInstallEvent.PendingUserAction), events)
+
+            ApkInstall.onAppForeground(ctx)
+            assertEquals(listOf("android.content.pm.action.CONFIRM_INSTALL"), launched.map { it.action })
+            assertTrue(launched.single().flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+            ApkInstall.onAppForeground(ctx)
+            assertEquals("it opens once", 1, launched.size)
+            assertEquals(listOf(sessionId), ctx.packageManager.packageInstaller.mySessions.map { it.sessionId })
+        } finally {
+            ApkInstall.onAppForeground(ctx)
+            job.cancel()
+        }
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun anOffScreenFallbackInstallerWaitsForTheAppToo() {
+        val launched = mutableListOf<Intent>()
+        val (ctx, apk) = installerBox { launched += it }
+        try {
+            ApkInstall.onAppBackground()
+            assertEquals(ApkInstallResult.StartedFallback, ApkInstall.startViaActionView(ctx, apk))
+            assertTrue(launched.isEmpty())
+            ApkInstall.onAppForeground(ctx)
+            assertEquals(Intent.ACTION_VIEW, launched.single().action)
+        } finally {
+            ApkInstall.onAppForeground(ctx)
+        }
+    }
+
+    /** Android 9 and older let a background app open an activity: nothing waits there. */
+    @Test
+    @Config(sdk = [28])
+    fun beforeAndroid10AnOffScreenInstallOpensAtOnce() {
+        val launched = mutableListOf<Intent>()
+        val (ctx, apk) = installerBox { launched += it }
+        try {
+            ApkInstall.onAppBackground()
+            assertEquals(ApkInstallResult.StartedFallback, ApkInstall.startViaActionView(ctx, apk))
+            assertEquals(1, launched.size)
+        } finally {
+            ApkInstall.onAppForeground(ctx)
+        }
+    }
+
+    /**
+     * #1054 / #1065: before Android 8 the global 未知来源 switch decides. Off, the system installer
+     * refused the update in the ROM's own words; now the update asks for the switch, in 安全.
+     */
+    @Test
+    @Config(sdk = [23])
+    fun beforeAndroid8TheUnknownSourcesSwitchDecidesAndLivesInSecurity() {
+        val ctx = RuntimeEnvironment.getApplication()
+        @Suppress("DEPRECATION")
+        Settings.Secure.putInt(ctx.contentResolver, Settings.Secure.INSTALL_NON_MARKET_APPS, 0)
+        assertFalse(ApkInstall.allowed(ctx))
+        @Suppress("DEPRECATION")
+        Settings.Secure.putInt(ctx.contentResolver, Settings.Secure.INSTALL_NON_MARKET_APPS, 1)
+        assertTrue(ApkInstall.allowed(ctx))
+        assertEquals(
+            listOf(Settings.ACTION_SECURITY_SETTINGS, Settings.ACTION_SETTINGS),
+            ApkInstall.permissionSettingsIntents(ctx.packageName, sdkInt = 22).map { it.action },
+        )
+    }
+
     @Test
     @Config(sdk = [23, 26])
     fun deviceLineHandlesNullNativeLibraryDirWithoutCrashing() {

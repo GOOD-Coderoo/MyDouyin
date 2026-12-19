@@ -818,11 +818,14 @@ func (c *Client) ShareTo(v Video, to Sharee, dry bool) error {
 // button does, finds the friend's row, scrolling the list on for rows it has
 // not drawn yet, clicks its 分享 and reads what the message's sending (imapi
 // /v1/message/send) answered for the same decoder as chat replies.
-// Names compare without spaces and with full-width bars as plain
-// ones: the page shows "斑斓Lab｜AIGC" for the API's "斑斓Lab | AIGC". A row
+// Names compare NFKC-folded, without spaces or zero-width marks: the page
+// shows "斑斓Lab｜AIGC" for the API's "斑斓Lab | AIGC". A name whose emoji
+// the page draws as pictures matches on its text, below an exact one. A row
 // whose name the page keeps from before a rename ("李守洲（11.27广州线下" for
-// "李守洲（1.15杭州线下") is found by its avatar's file instead. The panel's
-// search has missed even the first listed (#53), so try it only after scrolling.
+// "李守洲（1.15杭州线下") is found by its avatar's file instead. A long list
+// scrolled for all its time and never searched (#1061), so the name is
+// searched once the first screens miss; the search has missed even the first
+// listed (#53), so scrolling the whole list is the fallback.
 // A group's row keeps its name in an element of its own beside its member
 // count or tag, so every element of a row is compared, not only its children
 // (#850). A miss says how many shareable rows the panel showed, whether the
@@ -834,7 +837,8 @@ const receipt = (http, buffer) => {
   for (const byte of new Uint8Array(buffer)) binary += String.fromCharCode(byte);
   return {receipt: {http, body: btoa(binary)}};
 };
-const norm = (s) => s.replace(/\s+/g, "").replace(/｜/g, "|");
+const norm = (s) => String(s).normalize("NFKC").replace(/[\s\u200b-\u200d\u2060\ufe0e\ufe0f]+/g, "");
+const bare = (s) => s.replace(/\p{Extended_Pictographic}|[\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}]/gu, "");
 const leaves = (root, text) => [...root.querySelectorAll("*")].filter(e => e.children.length === 0 && norm(e.textContent) === norm(text) && e.getBoundingClientRect().width > 0);
 const panelOf = () => { let p = leaves(document, "分享给朋友")[0]; while (p && !p.querySelector("input")) p = p.parentElement; return p; };
 const avatarFile = (src) => {
@@ -843,8 +847,10 @@ const avatarFile = (src) => {
   const path = String(src).replace(/^(https?:)?\/\/[^/]+\//, '').split(/[~?#]/)[0];
   return path.includes('/') && !/default|placeholder/i.test(path) ? path : '';
 };
-const file = avatarFile(avatar), target = norm(name);
-const sameName = (s) => s === target || groupID && s.replace(/(?:[（(]\d+人?[）)]|\d+人)$/, '') === target;
+const file = avatarFile(avatar), target = norm(name), looseTarget = bare(target) !== target ? bare(target) : "";
+const named = (s, t) => s === t || groupID && s.replace(/(?:[（(]\d+人?[）)]|\d+人)$/, '') === t;
+const sameName = (s) => named(s, target);
+const nearName = (s) => !!looseTarget && named(bare(s), looseTarget);
 // A nested element is a label of its own when no sibling with text shares its
 // line: a search highlight's pieces do, a group's name above its count does not.
 const ownLine = (e) => {
@@ -872,14 +878,14 @@ const rowButton = () => {
       const labels = [...row.children].filter(e => !e.contains(btn) && e.getBoundingClientRect().width > 0);
       const nested = [...row.querySelectorAll("*")].filter(e => !e.contains(btn) && !btn.contains(e) && e.getBoundingClientRect().width > 0 && (e.getAttribute('title') || ownLine(e)));
       const texts = [...labels, ...nested].map(e => norm(e.getAttribute('title') || e.textContent));
-      const exact = texts.some(sameName);
+      const exact = texts.some(sameName), near = !exact && texts.some(nearName);
       const pic = file && [...row.querySelectorAll("img")].some(img => avatarFile(img.currentSrc || img.src) === file);
       const truncated = texts.some(s => {
         const prefix = s.replace(/(?:…|\.\.\.)+$/, '');
         return prefix && prefix !== s && target.startsWith(prefix);
       });
-      if (id || exact || pic && (!groupID || truncated)) {
-        matches.set(btn, id ? 4 : exact && pic ? 3 : exact ? 2 : 1);
+      if (id || exact || near || pic && (!groupID || truncated)) {
+        matches.set(btn, id ? 5 : exact && pic ? 4 : exact ? 3 : near ? 2 : 1);
         break;
       }
     }
@@ -963,9 +969,22 @@ trigger(icon);
 // 200 ms, scrolling every 150 ms and looking every 50 ms found the 1st and
 // the 13th of 13 in 334–445 ms, where every 500 ms took 420–537 ms (#282,
 // 2026-12-07, logged in, a tab one sees).
-let btn = "", seen = false, clicked = false, searched = false, noSearch = false, hovered = 0, scrolled = 0, stuckAt = 0;
+// The name is searched once two screens, searchAfter ms or the list's end
+// went by without it, and by searchWait before lookBy at the latest; each
+// query has searchWait ms to show its rows. Then a second query, the name's
+// first word, for a name the page writes otherwise; then the whole list again.
+const searchAfter = 1500, searchWait = 2500;
+const queries = [...new Set([String(name).trim(), norm(String(name).split(/[\s|｜()（）\[\]【】《》<>"'“”‘’·•,，、:：;；!！?？\p{Extended_Pictographic}]+/u).find(s => norm(s).length >= 2) || "")])].filter(Boolean);
+let btn = "", seen = false, clicked = false, searched = false, noSearch = false, filtering = false, hovered = 0, scrolled = 0, screens = 0, stuckAt = 0, listedAt = -1, searchedAt = 0, asked = 0, atEnd = false;
+const search = (now) => {
+  if (asked >= queries.length || !filterPanel(queries[asked])) return false;
+  asked++;
+  searched = filtering = true;
+  searchedAt = now;
+  return true;
+};
 const t0 = performance.now();
-for (let i = 0; i < 400 && !(btn instanceof Element); i++) {
+for (let i = 0; i < 2000 && !(btn instanceof Element); i++) {
   if (i > 0) await sleep(50);
   if (Date.now() >= lookBy) break;
   btn = rowButton();
@@ -980,30 +999,44 @@ for (let i = 0; i < 400 && !(btn instanceof Element); i++) {
     } else trigger(icon);
     hovered = now;
   }
-  if (btn === "not listed" && now - scrolled >= 150) {
-    scrolled = now;
-    if (scrollOn()) stuckAt = 0;
-    else if (!stuckAt) stuckAt = now;
-    else if (now - stuckAt > 2000) {
-      if (searched) break;
-      if (!filterPanel(name)) { noSearch = true; break; }
-      searched = true;
-      stuckAt = 0;
+  if (btn !== "not listed") continue;
+  if (listedAt < 0) listedAt = now;
+  if (filtering) {
+    if (now - searchedAt < searchWait) {
+      if (now - scrolled >= 150) { scrolled = now; scrollOn(); }
+      continue;
     }
+    if (search(now)) continue;
+    filtering = false;
+    filterPanel('');
+    stuckAt = 0;
+    scrolled = now;
+    continue;
+  }
+  if (!searched && !noSearch && (screens >= 2 || stuckAt || now - listedAt >= searchAfter || Date.now() >= lookBy - searchWait)) {
+    if (search(now)) continue;
+    noSearch = true;
+  }
+  if (now - scrolled >= 150) {
+    scrolled = now;
+    if (scrollOn()) { stuckAt = 0; screens++; }
+    else if (!stuckAt) stuckAt = now;
+    else if (now - stuckAt > 2000) { atEnd = true; break; }
   }
 }
 if (!(btn instanceof Element)) {
-  if (searched) filterPanel('');
+  if (filtering) filterPanel('');
   if (!seen) return {reply: "分享面板没打开"};
   if (btn === "ambiguous") return {reply: "抖音分享面板中有多个同名对象，无法确认收件人"};
-  const how = ["面板列出 " + rowsSeen + " 行可分享", searched ? "已按名字搜索" : noSearch ? "没有可用的搜索框" : "没来得及搜索"];
+  const how = ["面板列出 " + rowsSeen + " 行可分享", searched ? "已按名字搜索（" + queries.slice(0, asked).map(q => "「" + q + "」").join("、") + "）" : noSearch ? "没有可用的搜索框" : "没来得及搜索"];
+  if (atEnd) how.push("已滚到列表底");
   if (namesSeen) how.push(namesSeen + " 处同名但没对上可分享的行");
   if (Date.now() >= lookBy) how.push("网页太慢，到时间没找到，没有发出");
   return {reply: "抖音网页分享面板未找到可分享的" + (groupID ? "群聊" : "好友") + "「" + name + "」（" + how.join("，") + "）"};
 }
 btn.click();
 for (let i = 0; i < 200 && window.__mdShare === undefined && Date.now() < deadline; i++) await sleep(100);
-if (searched) filterPanel('');
+if (filtering) filterPanel('');
 return window.__mdShare || { clicked: true, reply: "点了分享，没等到发送的回执" };
 `
 

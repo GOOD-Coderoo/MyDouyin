@@ -42,6 +42,7 @@ type settings struct {
 	FollowLatest          bool          `json:"followLatest,omitempty"` // 关注 sorted 最新, the newest videos first (#227)
 	SearchVideos          bool          `json:"searchVideos,omitempty"` // 抖音 searches 视频 only, not 综合 (#358)
 	SkipLive              bool          `json:"skipLive,omitempty"`
+	LiveStay              bool          `json:"liveStay,omitempty"` // 连播刷到直播间 stays there (#1020); false, as before it was a choice, skips it after 10 s
 	HideDouyinHot         bool          `json:"hideDouyinHot,omitempty"`
 	SkipAds               bool          `json:"skipAds,omitempty"`      // 推荐 skips what Douyin marks an ad, 带货 among them (#183)
 	DouyinFilter          dyFilter      `json:"douyinFilter,omitzero"`  // how far SkipAds goes, and 推荐流过滤与屏蔽 (#908, #909)
@@ -137,6 +138,7 @@ type settings struct {
 	LiveChatHidden        bool          `json:"liveChatHidden,omitempty"`        // Douyin chat opens by default in existing settings (#952)
 	TurnToastsOff         bool          `json:"turnToastsOff,omitempty"`         // 点赞 / 收藏操作提示 off (#976)
 	WorksStepOff          bool          `json:"worksStepOff,omitempty"`          // 打开「TA的作品」时优先切换作者作品 off (#1003)
+	DramaAutoLineOff      bool          `json:"dramaAutoLineOff,omitempty"`      // 影视剧集自动换线路 off (#1064); absent, as in older files, it is on
 	KeyHintsOff           bool          `json:"keyHintsOff,omitempty"`           // 界面快捷键提示浮层 off (#1004)
 	KeyHintKey            string        `json:"keyHintKey,omitempty"`            // its trigger: "?" or "/" alone; both when empty
 	CommentsBelow         bool          `json:"commentsBelow,omitempty"`         // 互动面板位置 下方: every mode's comments and live chat open under the video (#207, #325)
@@ -154,6 +156,8 @@ type settings struct {
 	RightClickAction      string        `json:"rightClickAction,omitempty"`      // 播放画面鼠标右键单击: "", "fullscreen" or "theater" (#963)
 	MiddleClickAction     string        `json:"middleClickAction,omitempty"`     // 播放画面鼠标中键单击, as RightClickAction (#963)
 	StageWheel            string        `json:"stageWheel,omitempty"`            // 播放画面鼠标滚轮: "", "volume", "leftVideo" or "leftVolume" (#972)
+	StageClock            string        `json:"stageClock,omitempty"`            // 播放画面时间显示: "", "fullScreen" or "always" (#1077)
+	StageClockLeft        bool          `json:"stageClockLeft,omitempty"`        // the time at the top left, not the top right (#1077)
 	Companion             bool          `json:"companion,omitempty"`             // 客厅伴侣服务: serve paired MyDouyin TVs on the LAN
 	CompanionMode         string        `json:"companionMode,omitempty"`         // "off", "server", or "client" (#416)
 	UIScale               float32       `json:"uiScale,omitempty"`               // 界面大小, one of uiScales or a wheel's 5% step; 0 for 100%
@@ -289,6 +293,7 @@ func (s settings) equal(other settings) bool {
 		s.SearchVideos == other.SearchVideos &&
 		maps.Equal(s.IsolatedSearch, other.IsolatedSearch) &&
 		s.SkipLive == other.SkipLive &&
+		s.LiveStay == other.LiveStay &&
 		s.SkipAds == other.SkipAds &&
 		s.DouyinFilter.equal(other.DouyinFilter) &&
 		s.QuietLikes == other.QuietLikes &&
@@ -384,6 +389,7 @@ func (s settings) equal(other settings) bool {
 		s.LiveChatHidden == other.LiveChatHidden &&
 		s.TurnToastsOff == other.TurnToastsOff &&
 		s.WorksStepOff == other.WorksStepOff &&
+		s.DramaAutoLineOff == other.DramaAutoLineOff &&
 		s.CommentFind.normal() == other.CommentFind.normal() &&
 		s.KeyHintsOff == other.KeyHintsOff &&
 		s.KeyHintKey == other.KeyHintKey &&
@@ -401,6 +407,7 @@ func (s settings) equal(other settings) bool {
 		s.RightClickAction == other.RightClickAction &&
 		s.MiddleClickAction == other.MiddleClickAction &&
 		s.StageWheel == other.StageWheel &&
+		s.StageClock == other.StageClock && s.StageClockLeft == other.StageClockLeft &&
 		s.Companion == other.Companion &&
 		normalizeCompanionMode(s.CompanionMode, s.Companion) == normalizeCompanionMode(other.CompanionMode, other.Companion) &&
 		s.UIScale == other.UIScale &&
@@ -691,6 +698,7 @@ func (a *app) loadSettings(file string) {
 	a.isolatedSearch = maps.Clone(s.IsolatedSearch)
 	a.dmOffBy = negated(s.DanmakuByMode)
 	a.setSkipLive(s.SkipLive)
+	a.liveStay = s.LiveStay
 	a.dyf.rules = s.DouyinFilter.normalized()
 	a.setSkipAds(s.SkipAds)
 	a.quietLikes = s.QuietLikes
@@ -866,6 +874,7 @@ func (a *app) loadSettings(file string) {
 	a.setLiveChatHidden(s.LiveChatHidden)
 	a.turnToastsOff = s.TurnToastsOff
 	a.worksStepOff = s.WorksStepOff
+	a.dramaAutoLineOff = s.DramaAutoLineOff
 	a.commentFindPrefs = s.CommentFind
 	a.keyHintsOff, a.keyHintTrigger = s.KeyHintsOff, parseKeyHintTrigger(s.KeyHintKey)
 	a.commentsBelow, a.commentsH, a.commentsW = s.CommentsBelow, max(0, s.CommentsHeight), max(0, s.CommentsWidth)
@@ -882,6 +891,7 @@ func (a *app) loadSettings(file string) {
 	a.setRightClick(right)
 	a.middleClick = parsePictureAction(s.MiddleClickAction)
 	a.stageWheel = parseStageWheel(s.StageWheel)
+	a.stageClock, a.stageClockLeft = parseStageClock(s.StageClock), s.StageClockLeft
 	a.comp.mode = normalizeCompanionMode(s.CompanionMode, s.Companion)
 	a.comp.on = a.comp.mode == companionModeServer // started once the hub's log is open (Run)
 	if validUIScale(s.UIScale) {
@@ -1026,6 +1036,7 @@ func (a *app) current() settings {
 		SearchVideos:          a.searchVideos,
 		IsolatedSearch:        maps.Clone(a.isolatedSearch),
 		SkipLive:              a.skipLive,
+		LiveStay:              a.liveStay,
 		SkipAds:               a.skipAds,
 		DouyinFilter:          a.dyf.rules,
 		QuietLikes:            a.quietLikes,
@@ -1125,6 +1136,7 @@ func (a *app) current() settings {
 		LiveChatHidden:        a.liveChatHidden,
 		TurnToastsOff:         a.turnToastsOff,
 		WorksStepOff:          a.worksStepOff,
+		DramaAutoLineOff:      a.dramaAutoLineOff,
 		CommentFind:           a.commentFindPrefs,
 		KeyHintsOff:           a.keyHintsOff,
 		KeyHintKey:            keyHintTriggerIDs[a.keyHintTrigger],
@@ -1143,6 +1155,8 @@ func (a *app) current() settings {
 		RightClickAction:      string(a.pictureButtonAction(1)),
 		MiddleClickAction:     string(a.middleClick),
 		StageWheel:            string(a.stageWheel),
+		StageClock:            string(a.stageClock),
+		StageClockLeft:        a.stageClockLeft,
 		Companion:             compMode == companionModeServer,
 		CompanionMode:         onOff(compMode == companionModeOff, "", compMode),
 		UIScale:               onOff(a.uiScale == 1, 0, a.uiScale),
@@ -2309,6 +2323,11 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					a.setSkipLive(on)
 				}
 			})
+			s.row("连播刷到直播间", "未跳过直播间时，推荐与关注流开启连播刷到直播间后怎么做", func() {
+				s.seg("liveStay", "连播刷到直播间选择", liveStayLabels[a.liveStay], []string{liveStayLabels[false], liveStayLabels[true]}, func(v string) {
+					a.liveStay = v == liveStayLabels[true]
+				})
+			})
 			s.row("跳过广告带货", "推荐流自动跳过广告与带货推广", func() {
 				on := a.skipAds
 				if ui.Switch(c.Key("skipAds"), &on).Label(tl("跳过广告带货开关")).Changed() {
@@ -2614,7 +2633,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 
 	case modeLive:
 		a.settingsModeCard(s, modeLive, "聚合直播（MyLive）", isCurrent, false, func() {
-			s.row("四平台直播状态", a.liveAccountsSummary(), func() {
+			s.row("五平台直播状态", a.liveAccountsSummary(), func() {
 				if ui.Button(c.Key("live-manage-auth"), tl("管理直播登录")).Clicked() {
 					a.settingsOpen = false
 					a.switchMode(modeLive)
@@ -2713,6 +2732,12 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 				ui.Text(c, tl("B 站")).FontSize(13).TextColor(pal.muted)
 				ui.Switch(c.Key("biliAutoNext"), &a.biliAutoNext).Label(tl("B 站连播开关"))
 			})
+		})
+		s.row("影视剧集自动换线路", "动片等影视插件、人人视频与 MyTV 点播：当前线路解析失败、播放出错，或播放 5 秒仍无画面时，自动按顺序换到下一条线路，每条只试一次；暂停时不计时，手动选线路或选集后重新开始。关闭后线路不通时停在原线路，由你手动切换", func() {
+			on := a.dramaAutoLine()
+			if ui.Switch(c.Key("dramaAutoLine"), &on).Label(tl("影视剧集自动换线路开关")).Changed() {
+				a.dramaAutoLineOff = !on
+			}
 		})
 		s.row("音量均衡", "自动平衡不同视频和直播间的响度差异", func() {
 			on := a.loudnessNorm
@@ -2853,6 +2878,7 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 				}
 			}
 		})
+		a.stageClockRows(s)
 		s.row("互动面板位置", "评论区和直播互动展开的位置，下方支持拖动调高", func() {
 			cur := onOff(a.commentsBelow, "下方", "右侧")
 			s.seg("commentsBelow", "互动面板位置选择", cur, []string{"右侧", "下方"}, func(v string) {
@@ -3632,13 +3658,14 @@ func (a *app) liveAccountsSummary() string {
 	douyuIn := a.ml != nil && a.livePlatformLoggedIn(a.ml, livepkg.PlatformDouyu)
 	biliIn := a.bili != nil && (a.bili.signedIn || (a.bili.svc != nil && a.bili.svc.LoggedIn()))
 	dyIn, _ := a.douyinAccountState()
+	ytIn := a.yt != nil && a.yt.svc != nil && a.yt.svc.HasSession()
 	n := 0
-	for _, ok := range []bool{huyaIn, douyuIn, biliIn, dyIn} {
+	for _, ok := range []bool{huyaIn, douyuIn, biliIn, dyIn, ytIn} {
 		if ok {
 			n++
 		}
 	}
-	return fmt.Sprintf("虎牙 / 斗鱼 / B站 / 抖音 · 已登录 %d / 4 平台", n)
+	return fmt.Sprintf("虎牙 / 斗鱼 / B站 / 抖音 / YouTube · 已登录 %d / 5 平台", n)
 }
 
 // allAccountsRows lists all platform accounts in one place under 频道与账号.

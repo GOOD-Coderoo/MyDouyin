@@ -1312,7 +1312,12 @@ func (m *dyMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 			}
 		}
 		s := shortSession(m.e, ModeDouyin, v, m.signedIn())
-		playErr := playLive(ctx, scope, &s, v, req.Quality, media.StreamOptions{Headers: dyLiveHeaders})
+		// Settings.DouyinLiveQuality picks the stream unless the player names one (#835).
+		liveQuality := req.Quality
+		if liveQuality == "" && m.e.settings != nil {
+			liveQuality = m.e.settings.Get().DouyinLiveQuality
+		}
+		playErr := playLive(ctx, scope, &s, v, liveQuality, media.StreamOptions{Headers: dyLiveHeaders})
 		if playErr != nil && !refreshed && canRefresh && ctx.Err() == nil {
 			fresh, ferr := m.refreshLiveRoom(ctx, v, rid, req.ID)
 			if ferr != nil {
@@ -1327,7 +1332,7 @@ func (m *dyMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 			}
 			v = fresh
 			s = shortSession(m.e, ModeDouyin, v, m.signedIn())
-			playErr = playLive(ctx, scope, &s, v, req.Quality, media.StreamOptions{Headers: dyLiveHeaders})
+			playErr = playLive(ctx, scope, &s, v, liveQuality, media.StreamOptions{Headers: dyLiveHeaders})
 		}
 		if playErr != nil {
 			return PlaySession{}, dyErr(playErr)
@@ -2520,6 +2525,10 @@ func streamType(u string) string {
 // names it to play that pick over Settings.PreferredQuality.
 const smartQuality = "智能"
 
+// bestQuality plays a video's finest definition and a live room's finest
+// stream, as the desktop's 最高画质 does (#835).
+const bestQuality = "最高画质"
+
 // qualityRank orders the definitions internal/dy and internal/tiktok name a
 // video's qualities in; the names are also Settings.PreferredQuality's values.
 var qualityRank = map[string]int{"4K": 5, "2K": 4, "1080P": 3, "720P": 2, "540P": 1}
@@ -2530,7 +2539,8 @@ var qualityRank = map[string]int{"4K": 5, "2K": 4, "1080P": 3, "720P": 2, "540P"
 // videoQuality).
 func vodQuality(v dy.Video, want string) (q dy.Quality, ok bool) {
 	for _, c := range v.Qualities {
-		if c.Name == want && c.URL != "" {
+		// Douyin lists a video's definitions finest first.
+		if (c.Name == want || want == bestQuality) && c.URL != "" {
 			return c, true
 		}
 	}

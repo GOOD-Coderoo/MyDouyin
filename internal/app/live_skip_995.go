@@ -24,9 +24,10 @@ type liveSkip struct {
 
 // tickLiveSkip counts down over s, a live room on p, and steps to the next
 // item once the wait is up. It reports the time left, and false when 连播
-// does not skip this room: 连播 off, a 直播 tab, or the viewer kept it.
+// does not skip this room: 连播 off, set to stay on rooms (#1020), a 直播
+// tab, or the viewer kept it.
 func (a *app) tickLiveSkip(p *page, s *slot, now time.Time) (time.Duration, bool) {
-	if !a.autoNext || p.isLiveOnly() || s.v.Live == nil {
+	if !a.autoNext || a.liveStay || p.isLiveOnly() || s.v.Live == nil {
 		return 0, false
 	}
 	ls := &a.liveSkip
@@ -47,6 +48,9 @@ func (a *app) tickLiveSkip(p *page, s *slot, now time.Time) (time.Duration, bool
 	a.advanceAfterFrame(p, s)
 	return 0, false
 }
+
+// liveStayLabels are 连播刷到直播间's choices, by app.liveStay.
+var liveStayLabels = map[bool]string{false: "10 秒后自动跳过", true: "停在直播间不跳过"}
 
 // keepLiveRoom stops 连播 skipping the live room counting down.
 func (a *app) keepLiveRoom() {

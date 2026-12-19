@@ -1,6 +1,5 @@
 package dev.margbug.mydouyin.tv.player
 
-import android.app.ActivityManager
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
@@ -118,6 +117,8 @@ class PlaybackController(
     private val onVodDecodeFailure: (failedLines: Int?) -> Boolean = { false },
     /** YouTube 空降助手 (#758): whether playing into a sponsor, intro or outro SponsorBlock marked skips it. */
     private val youtubeSponsorBlock: () -> Boolean = { false },
+    /** Whether this is a TV, whose old MediaTek decoders garble portrait 1080P without failing (#1030). */
+    private val isTv: Boolean = false,
 ) {
     var player: ExoPlayer? by mutableStateOf(null)
         private set
@@ -253,6 +254,11 @@ class PlaybackController(
         override fun onVideoSizeChanged(size: VideoSize) = onVideoSize(size)
     }
 
+    /** Takes [listener]'s place on a player being released, whose errors belong to no session. */
+    private val releaseWatch = object : Player.Listener {
+        override fun onPlayerError(e: PlaybackException) = diagnostics.record(e)
+    }
+
     /** The card the user opened; its author id and badge go into progress reports. */
     private var origin: MediaCard? = null
 
@@ -347,8 +353,10 @@ class PlaybackController(
     fun open(session: PlaySession, request: PlayRequest, startAtSec: Int? = null, origin: MediaCard? = null) {
         if (!switching && !endedFired) reportProgress(flush = true)
         // Media3 fixes the codec selector when the player is built.
-        if (this.session.needsAmlogicHevcWorkaround != session.needsAmlogicHevcWorkaround) {
-            player?.let(::releaseForRebuild)
+        if (this.session.needsAmlogicHevcWorkaround != session.needsAmlogicHevcWorkaround ||
+            builtSoftwareVideo != session.decodesInSoftware
+        ) {
+            player?.let(::releasePlayer)
             player = null
         }
         applyOpenedState(session, request, startAtSec, origin)
@@ -418,6 +426,8 @@ class PlaybackController(
 
     fun close() {
         if (!switching && !endedFired) reportProgress(flush = true)
+        backgroundHold?.cancel()
+        backgroundHold = null
         progressJob?.cancel()
         firstFrameJob?.cancel()
         firstFrameJob = null
@@ -425,7 +435,7 @@ class PlaybackController(
         closeCoreSession()
         stopAudioService()
         AudioPlaybackService.detach(serviceBridge)
-        player?.release()
+        player?.let(::releasePlayer)
         player = null
         queuedSessionId = null
         session = null
@@ -461,6 +471,7 @@ class PlaybackController(
 
     internal val diagnostics = PlaybackDiagnostics { session }
     private var recoveredSessionId: String? = null
+    private var timeoutRecoveredSessionId: String? = null
 
     private fun onVodCodecOrFreezeError(
         s: PlaySession,
@@ -469,6 +480,8 @@ class PlaybackController(
         beyondDevice: Boolean = false,
     ): Boolean {
         if (player == null || s.isLive || s.source == Mode.XIMALAYA) return false
+        // Software decoding was the way to keep the quality (#1030); failing too, the quality goes.
+        if (builtSoftwareVideo && s.decodesInSoftware) return softwareDecodeFailed(s, reason, failed)
         // A format past every decoder's declared profile or level fails the same way on a fresh
         // player, as High@5.2 AVC on MTK tablets (#930): step down at once instead.
         if (!beyondDevice && recoveredSessionId != s.sessionId) {
@@ -483,16 +496,54 @@ class PlaybackController(
     }
 
     /**
-     * The decoder took a stream at a size it does not declare and garbles it rather than failing,
-     * as a 1080×1920 Douyin video on a Sony BRAVIA's MTK AVC decoder (#1030): step down at once, as
-     * for a stream beyond every decoder, to the finest quality below it.
+     * The decoder took a stream at a size it does not declare, or is the Sony BRAVIA's MTK AVC decoder on
+     * portrait 1080P, and garbles it rather than failing (#1030). The same quality goes to a software
+     * decoder, which lays the frame out right, as other TV clients' software decoding does. Only when
+     * that fails, falls behind or is not there does it step down, as for a stream beyond every decoder,
+     * to the finest quality below ([softwareDecodeFailed]). Each step goes into the diagnostics with why.
      */
-    internal fun onDecoderSizeUnsupported(decoderName: String, format: Format) {
+    internal fun onDecoderSizeUnsupported(decoderName: String, format: Format, reason: String) {
         val s = session ?: return
         if (switching) return
-        diagnostics.record("decoder_size_unsupported $decoderName ${format.width}×${format.height}")
-        onVodCodecOrFreezeError(s, "DECODER_SIZE_UNSUPPORTED", format, beyondDevice = true)
+        val what = "$decoderName ${format.width}×${format.height}"
+        diagnostics.record("decoder_size_unsupported $what ($reason)")
+        if (s.isLive || s.source == Mode.XIMALAYA) return
+        if (!s.decodesInSoftware) {
+            // It stays for the title's later episodes; the next title starts on hardware again.
+            softwareVideoTitle = s.titleKey
+            rebuildPlayer(s, "decoder_software_fallback $what")
+            return
+        }
+        // The software player is still being built: this is the old player's last word.
+        if (!builtSoftwareVideo) return
+        // Built software-first and still on this decoder: no software decoder takes the stream.
+        softwareDecodeFailed(s, "SOFTWARE_DECODER_UNAVAILABLE", format)
     }
+
+    /**
+     * Software decoding of [s] failed, fell behind or is not there (#1030): back to hardware at the finest
+     * lower quality, which later titles from the source start at. With nothing lower, software stays, the
+     * best this device does, and false says nothing changed.
+     */
+    private fun softwareDecodeFailed(s: PlaySession, reason: String, failed: Format?): Boolean {
+        diagnostics.record("software_decode_failed $reason")
+        softwareVideoTitle = null
+        if (onVodDecodeFailure(failed?.lines())) {
+            diagnostics.record("quality_fallback $reason")
+            return true
+        }
+        softwareVideoTitle = s.titleKey
+        return false
+    }
+
+    private val softwareLag = SoftwareDecodeLag()
+
+    /** The title ([titleKey]) whose video decodes in software because hardware garbles it (#1030). */
+    private var softwareVideoTitle: String? = null
+    /** Whether the player was built with software video decoders first. */
+    private var builtSoftwareVideo = false
+    internal val PlaySession?.decodesInSoftware: Boolean get() = this != null && softwareVideoTitle == titleKey
+    private val PlaySession.titleKey: String get() = "${source.id}|$id"
 
     /** Releases the player and its codecs and starts [s] again where it stopped. */
     private fun rebuildPlayer(s: PlaySession, event: String, play: Boolean? = null): Boolean {
@@ -508,7 +559,7 @@ class PlaybackController(
             // A rebuild while the next episode of the series loads keeps the series' frame state: the
             // stage stays dark with its loading pill instead of flashing the series poster (#1028).
             val seriesFrame = preserveSeriesFrame
-            releaseForRebuild(p)
+            releasePlayer(p)
             player = null
             resume()
             preserveSeriesFrame = seriesFrame
@@ -517,12 +568,14 @@ class PlaybackController(
     }
 
     /**
-     * The player is about to be replaced while the view still shows it: the old codec lets go of the
-     * surface before the new player attaches, so the new codec's `setOutputSurface` does not find it
-     * still connected (#930).
+     * Every player goes through here, before the next one is built. A release that outlasts its
+     * timeout reports ERROR_CODE_TIMEOUT to the listeners still on the player: that is the old
+     * player going away, not the session on stage failing (#1054). The old codec lets go of the
+     * surface first, so a new player on the same view does not find it still connected (#930).
      */
-    private fun releaseForRebuild(p: ExoPlayer) {
+    private fun releasePlayer(p: ExoPlayer) {
         p.removeListener(listener)
+        p.addListener(releaseWatch)
         p.clearVideoSurface()
         p.release()
     }
@@ -532,6 +585,12 @@ class PlaybackController(
         player?.let(diagnostics::sample)
         diagnostics.record(e)
         val s = session
+        // A codec that took too long to let go of a surface stopped the player (#1054): a fresh one
+        // starts the stream again once, and a second timeout leaves a retryable error.
+        if (s != null && e.errorCode == PlaybackException.ERROR_CODE_TIMEOUT && timeoutRecoveredSessionId != s.sessionId) {
+            timeoutRecoveredSessionId = s.sessionId
+            if (rebuildPlayer(s, "timeout_recovery")) return
+        }
         if (s != null && !s.isLive) {
             when (e.errorCode) {
                 PlaybackException.ERROR_CODE_DECODING_FAILED,
@@ -616,8 +675,11 @@ class PlaybackController(
     private fun wakeModeFor(s: PlaySession) =
         if (s.source == Mode.XIMALAYA || backgroundVideoAudio) C.WAKE_MODE_NETWORK else C.WAKE_MODE_NONE
 
-    /** Activity onStop: free video decoders, or keep pure-audio Ximalaya running in the background. */
-    fun suspend() {
+    /**
+     * Activity onStop: free video decoders, keep pure-audio Ximalaya running in the background, or
+     * hold an on-demand video paused for [backgroundHoldMs] when the caller allows it (#1067).
+     */
+    fun suspend(backgroundHoldMs: Long = 0L) {
         val p = player
         if (shouldKeepAliveOnSuspend()) {
             suspendedInBackground = true
@@ -636,7 +698,15 @@ class PlaybackController(
             resumeAtMs = p.currentPosition
             resumePlaying = p.playWhenReady
             if (!switching) reportProgress(flush = true)
-            p.release()
+            if (backgroundHoldMs > 0 && shouldHoldOnSuspend()) return holdInBackground(p, backgroundHoldMs)
+        }
+        releaseForBackground()
+    }
+
+    /** Frees the player, its decoders and the core session, for [resume] to open the title again. */
+    private fun releaseForBackground() {
+        player?.let { p ->
+            releasePlayer(p)
             player = null
             renderedFirstFrame = false
             preserveSeriesFrame = false
@@ -646,6 +716,47 @@ class PlaybackController(
         firstFrameJob = null
         closeLive()
         closeCoreSession()
+    }
+
+    /**
+     * The background hold (#1067): a phone leaving an on-demand video for a moment keeps its player,
+     * buffer and core session, paused, so coming back plays on at once instead of a
+     * fresh `POST /api/v1/play`, a new buffer and seconds of spinner. The view model asks for it on a
+     * phone only: a TV frees its one or two hardware decoders at once as before and a low-RAM phone
+     * keeps its memory. A live room never holds a stream that would be stale. Paused, the player
+     * loads at most up to its buffer target (30 s, 32 MB) and then nothing until the hold ends.
+     */
+    private var backgroundHold: Job? = null
+    internal val heldInBackground: Boolean get() = backgroundHold != null
+
+    internal fun shouldHoldOnSuspend(): Boolean {
+        val s = session ?: return false
+        return player != null && !s.isLive && s.source != Mode.XIMALAYA && error == null && !pausedForSleep && !switching
+    }
+
+    private fun holdInBackground(p: ExoPlayer, holdMs: Long) {
+        p.playWhenReady = false
+        isPlaying = false
+        progressJob?.cancel()
+        firstFrameJob?.cancel()
+        firstFrameJob = null
+        diagnostics.record("background_hold @${resumeAtMs}ms")
+        backgroundHold?.cancel()
+        backgroundHold = scope.launch(Dispatchers.Main) {
+            delay(holdMs)
+            backgroundHold = null
+            diagnostics.record("background_hold_expired")
+            releaseForBackground()
+        }
+    }
+
+    /** Ends the hold now, as the system runs short of memory: the title opens again on [resume]. */
+    fun releaseBackgroundHold() {
+        val hold = backgroundHold ?: return
+        hold.cancel()
+        backgroundHold = null
+        diagnostics.record("background_hold_released")
+        releaseForBackground()
     }
 
     /**
@@ -664,8 +775,16 @@ class PlaybackController(
     fun resume() {
         suspendedInBackground = false
         val s = session ?: return
+        val held = backgroundHold?.also { it.cancel() } != null
+        backgroundHold = null
         player?.let { p ->
             applyBackgroundState(p, s)
+            if (held) {
+                diagnostics.record("background_hold_resumed")
+                p.playWhenReady = resumePlaying
+                startProgressLoop()
+                if (!renderedFirstFrame) startFirstFrameFallback(s.sessionId)
+            }
             syncAudioService()
             return
         }
@@ -772,7 +891,7 @@ class PlaybackController(
             if (!switching) reportProgress(flush = true)
             p.playWhenReady = false
             if (suspendedInBackground) {
-                p.release()
+                releasePlayer(p)
                 player = null
                 renderedFirstFrame = false
                 preserveSeriesFrame = false
@@ -892,14 +1011,16 @@ class PlaybackController(
 
     private fun build(): ExoPlayer {
         val renderers = buildRenderersFactory()
-        if (session.needsAmlogicHevcWorkaround) {
-            renderers.setMediaCodecSelector(amlogicCodecSelector(MediaCodecSelector.DEFAULT))
-        }
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        var selector = MediaCodecSelector.DEFAULT
+        if (session.needsAmlogicHevcWorkaround) selector = amlogicCodecSelector(selector)
+        builtSoftwareVideo = session.decodesInSoftware
+        softwareLag.reset()
+        if (builtSoftwareVideo) selector = softwareFirstVideoCodecSelector(selector)
+        if (selector !== MediaCodecSelector.DEFAULT) renderers.setMediaCodecSelector(selector)
         val load = DefaultLoadControl.Builder()
             // Interleaved audio can fill the byte target before the video track can resume.
             .setBufferDurationsMs(15_000, 30_000, 1_000, 2_000)
-            .setTargetBufferBytes(targetBufferBytes(am?.isLowRamDevice == true))
+            .setTargetBufferBytes(targetBufferBytes(context.isLowRamDevice()))
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         return ExoPlayer.Builder(context, renderers)
@@ -908,11 +1029,12 @@ class PlaybackController(
             .setHandleAudioBecomingNoisy(true)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
+            .waitForSlowCodecRelease(context)
             .build()
             .also {
                 it.addListener(listener)
                 diagnostics.attach(it)
-                it.addAnalyticsListener(DecoderSizeWatch(::onDecoderSizeUnsupported))
+                it.addAnalyticsListener(DecoderSizeWatch(isTv, ::onDecoderSizeUnsupported))
                 it.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                 player = it
                 queuedSessionId = null
@@ -1132,6 +1254,16 @@ class PlaybackController(
                         }
                         continue
                     }
+                    val lag = if (builtSoftwareVideo && s.decodesInSoftware && p.isPlaying) {
+                        p.videoDecoderCounters?.run {
+                            ensureUpdated()
+                            softwareLag.observe(now, renderedOutputBufferCount, droppedBufferCount)
+                        }
+                    } else null
+                    if (lag != null) {
+                        diagnostics.record("software_decode_lag dropped=${lag.first} rendered=${lag.second} in ${SoftwareDecodeLag.WINDOW_MS / 1000}s")
+                        if (softwareDecodeFailed(s, "SOFTWARE_DECODE_LAG", p.videoFormat)) continue
+                    }
                 }
                 sponsorTick(p.currentPosition)
                 // Skip the outro: treat reaching it like the end.
@@ -1255,6 +1387,8 @@ class PlaybackController(
         const val MAX_BEHIND_LIVE_WINDOW_RECOVERIES = 3
         const val BEHIND_LIVE_WINDOW_RESET_MS = 30_000L
         const val MAX_LIVE_CHAT = 80
+        /** Long enough to answer a message and come back; short enough to give the memory back (#1067). */
+        const val BACKGROUND_HOLD_MS = 90_000L
         private const val MAX_LIVE_ECHOES = 8
 
         internal fun targetBufferBytes(isLowRamDevice: Boolean): Int =

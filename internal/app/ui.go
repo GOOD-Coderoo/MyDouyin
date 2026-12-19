@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log"
@@ -909,6 +910,10 @@ func (a *app) view(c *ui.Context) {
 		a.ytVerifyDialog(c)
 		a.ytDownloadDialogs(c)
 	}
+	if a.mode == modeLive {
+		a.ytLoginDialog(c)
+		a.ytAccountDialog(c)
+	}
 	if a.mode == modeRenren {
 		a.rrLoginDialog(c)
 		a.rrAccountDialog(c)
@@ -1232,10 +1237,14 @@ func (a *app) usersRow(c *ui.Context, us []dy.User, rooms []dy.Video) {
 			live[v.AuthorID] = true
 			a.followLiveAvatar(c.Key(v.Live.WebRID), v)
 		}
+		seen := make(map[string]bool, len(us))
 		for _, u := range us {
-			if u.ID != "" && live[u.ID] {
+			// An account Douyin lists twice (its follows paged as they
+			// changed) shows once: two would share the key "u:"+ID.
+			if u.ID != "" && (live[u.ID] || seen[u.ID]) {
 				continue
 			}
+			seen[u.ID] = true
 			b := ui.ButtonBase(c.Key("u:"+u.ID)).Column().Width(68).Padding(6, 2).Gap(6).Radius(10).AlignItems(ui.Center).FocusRing(false).Label(tl(u.Name))
 			if b.Hovered() {
 				b.Background(pal.hover)
@@ -2512,6 +2521,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 		}
 		a.boostBadge(c)
 		a.stageIndicator(c)
+		a.drawStageClock(c, a.fullScreen(), alpha)
 	})
 }
 
@@ -2713,7 +2723,7 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 	hovered := false
 	col.Children(func() {
 		if s.coCreatorsOpen && len(s.v.CoCreators) > 0 {
-			hovered = a.coCreatorList(c, p, s.v.CoCreators) || hovered
+			hovered = a.coCreatorList(c, p, s.v) || hovered
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			name := "@" + s.v.Author
@@ -2731,11 +2741,12 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 				a.openAuthorHandle(p, s.v.Author, s.v.AuthorID, s.v.AuthorHandle)
 			}
 			if n := len(s.v.CoCreators); n > 0 {
-				cb := ui.ButtonBase(c.Key("co-creators")).Height(22).PaddingX(8).Radius(11).Center().FocusRing(false).Shrink(0).
-					Label(tl(onOff(s.coCreatorsOpen, "收起共创作者", "查看共创作者")))
+				cb := ui.ButtonBase(c.Key("co-creators")).Row().Gap(4).AlignItems(ui.Center).Height(22).PaddingX(8).Radius(11).FocusRing(false).Shrink(0).
+					Cursor(ui.CursorPointer).Label(tl(onOff(s.coCreatorsOpen, "收起共创作者", "查看共创作者")))
 				cb.Background(ui.RGBA(255, 255, 255, onOff[float32](cb.Hovered() || s.coCreatorsOpen, 0.28, 0.16)))
 				cb.Children(func() {
-					ui.Text(c, tl(fmt.Sprintf("共创 %d", n))).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
+					ui.Icon(c, iconFriends).Size(13, 13).TextColor(white)
+					ui.Text(c, tl(fmt.Sprintf("共创 · %d人", n+1))).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
 				})
 				hovered = hovered || cb.Hovered()
 				if cb.Clicked() {
@@ -6326,7 +6337,7 @@ func (a *app) locatePlaying(sh *sheet, f *sheetFeed, vs []dy.Video, busy, done b
 // away from their page, how many follow them and have liked their videos,
 // and the press that follows them, where that is someone else on Douyin.
 func (a *app) worksHead(c *ui.Context, sh *sheet, u *dy.User) {
-	v := sh.v
+	v := sh.worksOf()
 	ui.Row(c).Padding(10, 12, 12, 12).Gap(10).AlignItems(ui.Center).Children(func() {
 		who := ui.ButtonBase(c.Key("works-who")).Row().Gap(10).Grow(1).Shrink(1).MinWidth(0).AlignItems(ui.Center).
 			Justify(ui.Start).FocusRing(false).Cursor(ui.CursorPointer).Label(tl("查看 " + v.Author + " 的主页"))
@@ -6368,7 +6379,10 @@ func (a *app) workCell(c *ui.Context, sh *sheet, v dy.Video, i int, w float32) {
 		FocusRing(false).Cursor(ui.CursorPointer).Label(tl(v.Desc))
 	b.Children(func() {
 		if bmp := a.img.getSized(v.Cover, thumbEdge); bmp != nil {
-			ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
+			img := ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
+			if playing {
+				img.Blur(workPlayingBlur) // frosted, so the one playing stands apart from the sharp covers around it (#1075)
+			}
 		}
 		if v.Pinned {
 			ui.Row(c).Absolute().Top(5).Left(5).Height(18).PaddingX(6).Radius(4).AlignItems(ui.Center).Background(ui.Hex("#f9cc66")).Children(func() {
@@ -6385,7 +6399,9 @@ func (a *app) workCell(c *ui.Context, sh *sheet, v dy.Video, i int, w float32) {
 		})
 		switch {
 		case playing:
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(0, 0, 0, 0.45)).Center().Children(func() {
+			ui.Column(c.Key("work-playing")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(6).
+				Background(workPlayingShade).Border(2, pal.accent).Center().Gap(6).Children(func() {
+				a.playingBars(c)
 				ui.Text(c, tl("播放中")).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
 			})
 		case b.Hovered():
@@ -6398,6 +6414,52 @@ func (a *app) workCell(c *ui.Context, sh *sheet, v dy.Video, i int, w float32) {
 	if b.Clicked() {
 		a.playSheetVideo(sh, sheetTabAuthor, i)
 	}
+}
+
+// The card of TA的作品 playing (#1075): its cover blurred this much and
+// darkened by workPlayingShade, under the accent's ring, the bars and 播放中.
+const workPlayingBlur = 6
+
+var workPlayingShade = ui.RGBA(0, 0, 0, 0.6)
+
+// playingBarsFPS is how often the bars of 播放中 move: smooth enough for a
+// slow bounce, a fraction of the display's rate.
+const playingBarsFPS = 20
+
+// playingBars draws the three bars over 播放中, bouncing while the video
+// plays and standing still while it is paused. They move by repainting alone,
+// never building the view, and only while on screen.
+func (a *app) playingBars(c *ui.Context) {
+	moving := !a.paused && len(a.pages) > 0 && a.cur().plays()
+	ui.Box(c.Key("work-playing-bars")).Size(16, 14).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+		moves := moving && !p.Preferences().ReduceMotion
+		const bw = 3
+		gap := (r.W - 3*bw) / 2
+		for i, f := range playingBarHeights(p.Now(), moves) {
+			h := max(bw, r.H*f)
+			p.Fill(ui.Rect{X: r.X + float32(i)*(bw+gap), Y: r.Y + r.H - h, W: bw, H: h}, white, bw/2)
+		}
+		if moves {
+			p.AnimationFrameRate(playingBarsFPS)
+		}
+	})
+}
+
+// playingBarHeights is how tall each bar of playingBars stands at now, as a
+// share of its box: each on its own beat while moving, so they never rise
+// together, and low and even when still.
+func playingBarHeights(now time.Time, moving bool) [3]float32 {
+	if !moving {
+		return [3]float32{0.4, 0.6, 0.4}
+	}
+	sec := float64(now.UnixMilli()%3_600_000) / 1000
+	speed := [3]float64{7.1, 9.3, 5.7}
+	phase := [3]float64{0, 2.1, 4.2}
+	var h [3]float32
+	for i := range h {
+		h[i] = 0.3 + 0.7*float32(0.5+0.5*math.Sin(sec*speed[i]+phase[i]))
+	}
+	return h
 }
 
 // sideRow is a video in a player's side panel, panelW wide, as bilibili.com
@@ -6474,26 +6536,36 @@ func chip(c *ui.Context, label string, on bool) ui.Element {
 	return b.Children(func() { ui.Text(c, tl(label)).FontSize(12.5).FontWeight(600).TextColor(color) })
 }
 
-// coCreatorList shows a video's 共创 over its author's line, each with their
-// part in it, and opens one's works as the author's name does (#760). It
-// reports whether the pointer is over one, which keeps the caption up.
-func (a *app) coCreatorList(c *ui.Context, p *page, cs []dy.CoCreator) (hovered bool) {
-	ui.Row(c.Key("co-creator-list")).Wrap().Gap(6).Children(func() {
-		for _, cc := range cs {
-			b := ui.ButtonBase(c.Key("co:"+cc.ID)).Row().Gap(6).AlignItems(ui.Center).Height(28).Padding(0, 10, 0, 4).Radius(14).
-				FocusRing(false).Cursor(ui.CursorPointer).Label(tl("@" + cc.Name))
-			b.Background(ui.RGBA(0, 0, 0, onOff[float32](b.Hovered(), 0.55, 0.38)))
-			b.Children(func() {
-				a.avatar(c, vid, cc.Avatar, cc.Name, 20)
-				ui.Text(c, tl(cc.Name)).FontSize(12.5).FontWeight(600).TextColor(white).SingleLine()
-				if cc.Role != "" {
-					ui.Text(c, tl(cc.Role)).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.6)).SingleLine()
-				}
-			})
-			hovered = hovered || b.Hovered()
-			if b.Clicked() {
-				a.openAuthorHandle(p, cc.Name, cc.ID, "")
+// coCreatorList shows everyone who made v, a 共创, over its author's line:
+// its author first, marked 主作者, then each 共创 with their part in it.
+// A press opens that one's works as the author's name does (#760, #1055).
+// It reports whether the pointer is over one, which keeps the caption up.
+func (a *app) coCreatorList(c *ui.Context, p *page, v dy.Video) (hovered bool) {
+	maker := func(key, id, handle, name, avatar, mark, role string) {
+		b := ui.ButtonBase(c.Key(key)).Row().Gap(6).AlignItems(ui.Center).Height(28).Padding(0, 10, 0, 4).Radius(14).
+			FocusRing(false).Cursor(ui.CursorPointer).Label(tl("@" + name))
+		b.Background(ui.RGBA(0, 0, 0, onOff[float32](b.Hovered(), 0.55, 0.38)))
+		b.Children(func() {
+			a.avatar(c, vid, avatar, name, 20)
+			ui.Text(c, tl(name)).FontSize(12.5).FontWeight(600).TextColor(white).SingleLine()
+			if mark != "" {
+				ui.Box(c).Height(16).PaddingX(5).Radius(4).Center().Background(vid.accent).Children(func() {
+					ui.Text(c, tl(mark)).FontSize(10.5).FontWeight(700).TextColor(white).SingleLine()
+				})
 			}
+			if role != "" {
+				ui.Text(c, tl(role)).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.6)).SingleLine()
+			}
+		})
+		hovered = hovered || b.Hovered()
+		if b.Clicked() {
+			a.openAuthorHandle(p, name, id, handle)
+		}
+	}
+	ui.Row(c.Key("co-creator-list")).Wrap().Gap(6).Children(func() {
+		maker("co-author", v.AuthorID, v.AuthorHandle, v.Author, v.Avatar, "主作者", v.AuthorRole)
+		for _, cc := range v.CoCreators {
+			maker("co:"+cc.ID, cc.ID, "", cc.Name, cc.Avatar, "", cmp.Or(cc.Role, "共创"))
 		}
 	})
 	return hovered

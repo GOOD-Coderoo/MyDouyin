@@ -454,6 +454,14 @@ var enTextSettings = map[string]string{
 	"播完自动连播": "Auto-play next",
 	"抖音、TikTok 等短视频与 B 站分 P、合集、播放列表各自开关": "Separate switches for Douyin, TikTok and other short videos, and for Bilibili parts, collections and playlists",
 	"跳过直播间": "Skip live streams",
+
+	// 连播刷到直播间 (#1020)
+	"连播刷到直播间": "Live rooms during autoplay",
+	"未跳过直播间时，推荐与关注流开启连播刷到直播间后怎么做": "What autoplay does on a live room in For You and Following when live streams aren't skipped",
+	"连播刷到直播间选择": "Live rooms during autoplay",
+	"10 秒后自动跳过": "Skip after 10 s",
+	"停在直播间不跳过":  "Stay on the room",
+
 	"推荐与关注流自动跳过直播，直播页不受影响": "Skip live rooms in For You and Following feeds (Live page unaffected)",
 	"推荐流自动跳过广告与带货推广":       "Skip promoted and shopping ads in the For You feed",
 	"画面与交互": "Display & Controls",
@@ -742,6 +750,18 @@ var enTextSettings = map[string]string{
 	"竖屏宽屏三栏布局开关": "Three columns for portrait videos toggle",
 	"左栏宽度分隔条":    "Left column width divider",
 
+	// 播放画面时间显示 (#1077)
+	"播放画面时间显示": "Clock on the video",
+	"在播放画面上角显示当前时间（时:分），不挡画面点击；全屏时看时间无需退出全屏": "Shows the time (hours:minutes) in a top corner of the video without taking its clicks, so you can see it without leaving full screen",
+	"播放画面时间显示选择": "Clock on the video",
+	"仅全屏显示":      "In full screen only",
+	"始终显示":       "Always",
+	"时间显示位置":     "Clock position",
+	"控制栏显示时自动下移，避开返回键与窗口按钮": "Moves down while the controls show, clear of the back and window buttons",
+	"时间显示位置选择": "Clock position",
+	"右上角":      "Top right",
+	"左上角":      "Top left",
+
 	// Ctrl + 鼠标滚轮缩放界面 (#965)
 	"允许 Ctrl + 鼠标滚轮缩放界面": "Ctrl + mouse wheel zooms the interface",
 	"按住 Ctrl（macOS 上 Ctrl 或 ⌘）滚动滚轮放大或缩小界面，右上角短暂显示百分比，Ctrl + 0（macOS ⌘0）恢复 100%；开启后这个组合键不再翻页、切视频、调音量或缩放视频画面": "Hold Ctrl (Ctrl or ⌘ on macOS) and turn the wheel to zoom the interface in or out; the top right corner shows the percentage briefly, and Ctrl + 0 (⌘0 on macOS) goes back to 100%. Turned on, this combination no longer scrolls, switches videos, changes the volume or zooms the video picture",
@@ -753,4 +773,7 @@ var enTextSettings = map[string]string{
 	"滚轮最多缩小和放大到的比例":     "The smallest and largest zoom the wheel goes to",
 	"滚轮最小缩放":            "Smallest wheel zoom",
 	"滚轮最大缩放":            "Largest wheel zoom",
+	"影视剧集自动换线路":         "Switch drama lines automatically",
+	"影视剧集自动换线路开关":       "Switch drama lines automatically toggle",
+	"动片等影视插件、人人视频与 MyTV 点播：当前线路解析失败、播放出错，或播放 5 秒仍无画面时，自动按顺序换到下一条线路，每条只试一次；暂停时不计时，手动选线路或选集后重新开始。关闭后线路不通时停在原线路，由你手动切换": "In drama plugins such as Dongpian, Renren and MyTV on demand: when the line fails to resolve, fails to play, or shows no picture after playing 5 seconds, move on to the next line in order, trying each once. Paused time doesn't count, and picking a line or an episode starts over. When off, a failing line stays until you pick another",
 }

@@ -562,4 +562,8 @@ var enTextMedia = map[string]string{
 	"下载第%d集":     "Download episode %d",
 	"%s %s 第%d集": "%s %s Ep. %d",
 	"保存封面":       "Save cover",
+	"当前线路不可用，正在自动切换至「%s」…":            "This line isn't working. Switching to \"%s\"…",
+	"%d 条线路都试过了，暂时都无法播放，请稍后重试或手动选择线路": "Tried all %d lines and none plays right now. Retry later or pick a line",
+	"都没有画面": "none showed a picture",
+	"备用线路":  "the backup line",
 }

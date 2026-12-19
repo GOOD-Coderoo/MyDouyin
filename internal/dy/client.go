@@ -156,6 +156,7 @@ type Video struct {
 	Mentions []Mention // the @某人 in Desc that Douyin names, each with their sec_uid
 
 	CoCreators []CoCreator // the 共创 Douyin names beside the author, in its order; nil for most videos
+	AuthorRole string      // the author's own part in a 共创 (策划…), where co_creators names them too; "" otherwise
 
 	Chapters []Chapter     // the 章节 Douyin marks on the progress bar, by time; nil for most videos
 	Thumbs   *media.Frames // the frames shown over the progress bar where the pointer is, if Douyin gave them (big_thumbs)
@@ -1398,12 +1399,17 @@ type aweme struct {
 	commerceMarks // 挂车带货 and 商单 marks beyond is_ads (#909)
 }
 
-// coCreators are a's 共创 with an account to open, each once, the author
-// left out should Douyin name them too.
-func (a aweme) coCreators() []CoCreator {
-	var out []CoCreator
+// coCreators are a's 共创 with an account to open, each once, and the
+// author's own part in it. The author stays out of the list should Douyin
+// name them too, by sec_uid or by uid: they are the video's author, never a
+// 共创 beside themselves (#1055).
+func (a aweme) coCreators() (out []CoCreator, authorRole string) {
 	seen := map[string]bool{a.Author.SecUID: true}
 	for _, x := range a.Cooperation.CoCreators {
+		if x.SecUID != "" && x.SecUID == a.Author.SecUID || x.UID != "" && x.UID == a.Author.UID {
+			authorRole = cmp.Or(authorRole, strings.TrimSpace(x.Role))
+			continue
+		}
 		if x.SecUID == "" || seen[x.SecUID] {
 			continue
 		}
@@ -1413,7 +1419,7 @@ func (a aweme) coCreators() []CoCreator {
 			Role: strings.TrimSpace(x.Role),
 		})
 	}
-	return out
+	return out, authorRole
 }
 
 // chapters is a's chapter_list in order of time, the untitled left out.
@@ -1514,8 +1520,9 @@ func videos(list []aweme) []Video {
 			Cover: a.Video.Cover.first(), Poster: firstNonEmpty(a.Video.Origin.first(), a.Video.Cover.first()), WideCover: a.Video.Wide.first(),
 			Avatar: a.Author.Avatar.first(), Created: time.Unix(a.Created, 0),
 			Liked: a.Digged == 1, Saved: a.Saved == 1, Recommended: a.Recommended == 2, Pinned: a.Top == 1, CommentSearch: a.commentSearchPrompt(),
-			Mentions: a.mentions(), Chapters: a.chapters(), Thumbs: media.BigThumbFrames(a.Video.Thumbs), CoCreators: a.coCreators(),
+			Mentions: a.mentions(), Chapters: a.chapters(), Thumbs: media.BigThumbFrames(a.Video.Thumbs),
 			Commerce: a.commerce()}
+		v.CoCreators, v.AuthorRole = a.coCreators()
 		if album := a.album(); album != nil {
 			first := album.Photos[0]
 			v.Album, v.W, v.H = album, first.W, first.H

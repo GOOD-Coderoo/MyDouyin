@@ -137,10 +137,39 @@ func (a *app) applyTikTokRegion(region string) {
 // videoOptions is how the player fetches v: TikTok's with its headers and
 // through its proxy, Douyin's as before.
 func (a *app) videoOptions(v dy.Video) media.StreamOptions {
-	if a.isTikTok() && a.tt != nil {
-		return media.StreamOptions{Headers: a.tt.MediaHeaders(v), Client: a.tt.MediaClient()}
+	return a.videoOptionsFunc()(v)
+}
+
+// videoOptionsFunc is videoOptions for the platform playing now, to call
+// later off the UI thread, where a mode switch writes a.mode and a.tt.
+// TikTok's headers are read when it is called, after a refresh's cookies.
+func (a *app) videoOptionsFunc() func(dy.Video) media.StreamOptions {
+	if tt := a.tt; a.isTikTok() && tt != nil {
+		return func(v dy.Video) media.StreamOptions {
+			return media.StreamOptions{Headers: tt.MediaHeaders(v), Client: tt.MediaClient()}
+		}
 	}
-	return media.StreamOptions{Headers: videoHeaders}
+	return func(dy.Video) media.StreamOptions { return media.StreamOptions{Headers: videoHeaders} }
+}
+
+// videoRefetch is how a video of the platform playing is fetched again once
+// its signed address stopped working: Douyin's detail, or TikTok's with the
+// WebView's cookies taken first, for a new tt_chain_token (#1063). Nil for a
+// local file and a platform without one.
+func (a *app) videoRefetch(v dy.Video) func(id string) (dy.Video, error) {
+	switch {
+	case isLocalVideo(v):
+		return nil
+	case a.mode == modeDouyin && a.c != nil:
+		return a.c.Video
+	case a.mode == modeTikTok && a.tt != nil:
+		tt := a.tt
+		return func(id string) (dy.Video, error) {
+			tt.SyncCookies()
+			return tt.Video(id)
+		}
+	}
+	return nil
 }
 
 // liveOptions is videoOptions for a live room's stream.

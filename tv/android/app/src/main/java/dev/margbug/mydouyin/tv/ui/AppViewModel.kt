@@ -104,6 +104,7 @@ import dev.margbug.mydouyin.tv.player.ReaderAudioController
 import dev.margbug.mydouyin.tv.player.StepSessionPlayer
 import dev.margbug.mydouyin.tv.player.albumQueue
 import dev.margbug.mydouyin.tv.player.feedQueue
+import dev.margbug.mydouyin.tv.player.isLowRamDevice
 import dev.margbug.mydouyin.tv.player.listenTitleFor
 import dev.margbug.mydouyin.tv.player.metadata
 import dev.margbug.mydouyin.tv.player.normalizeReaderAudioSpeed
@@ -130,6 +131,10 @@ import dev.margbug.mydouyin.tv.remote.openActionFor
 import dev.margbug.mydouyin.tv.DeepLink
 import dev.margbug.mydouyin.tv.ui.phone.DouyinGridAspect
 import dev.margbug.mydouyin.tv.ui.phone.DownloadsStore
+import dev.margbug.mydouyin.tv.ui.phone.EpisodeSwitchCue
+import dev.margbug.mydouyin.tv.ui.phone.PhoneOverlayPrefs
+import dev.margbug.mydouyin.tv.ui.phone.offlineEpisodes
+import dev.margbug.mydouyin.tv.ui.phone.pendingEpisode
 import dev.margbug.mydouyin.tv.ui.phone.PhoneNavStack
 import dev.margbug.mydouyin.tv.ui.phone.PhoneRoute
 import dev.margbug.mydouyin.tv.ui.theme.AppThemeMode
@@ -337,6 +342,7 @@ private const val PREF_DOUYIN_GRID_ASPECT = "douyinGridAspect"
 private const val PREF_COMMENT_SWIPE_GESTURES = "commentSwipeGestures"
 private const val PREF_DOUYIN_RECOMMEND_HIDES_LIVE = "douyinRecommendHidesLive"
 private const val PREF_DOUYIN_AUTO_LANDSCAPE = "douyinAutoLandscape"
+private const val PREF_DOUYIN_LANDSCAPE_HIDES_INFO = "douyinLandscapeHidesInfo"
 private const val PREF_TABLET_SIDEBAR_COLLAPSED = "tabletSidebarCollapsed"
 
 /** The id of 媒体库's 稍后观看 shelf (yt.BrowseWatchLater). */
@@ -1180,6 +1186,18 @@ class AppViewModel internal constructor(
         modePreferences.edit().putBoolean(PREF_DOUYIN_AUTO_LANDSCAPE, on).apply()
     }
 
+    /**
+     * 横屏进入时自动隐藏作者信息 (#1080): Douyin turned to landscape on a phone starts with the picture alone,
+     * and a tap brings the author, caption and controls. On by default.
+     */
+    var douyinLandscapeHidesInfo by mutableStateOf(modePreferences.getBoolean(PREF_DOUYIN_LANDSCAPE_HIDES_INFO, true))
+        private set
+
+    fun updateDouyinLandscapeHidesInfo(on: Boolean) {
+        douyinLandscapeHidesInfo = on
+        modePreferences.edit().putBoolean(PREF_DOUYIN_LANDSCAPE_HIDES_INFO, on).apply()
+    }
+
     /** What feed [key] shows of [cards]: Douyin 推荐 without its live rooms while 推荐过滤直播 is on (#989). */
     internal fun shownCards(key: String?, cards: List<MediaCard>): List<MediaCard> =
         if (douyinRecommendHidesLive && key == feedKey(Mode.DOUYIN, "recommend")) cards.filterNot { it.isLive } else cards
@@ -1286,6 +1304,7 @@ class AppViewModel internal constructor(
         onSkip = ::skipFromNotification,
         onVodDecodeFailure = ::onVodDecodeFailure,
         youtubeSponsorBlock = { youtubeSponsorBlock },
+        isTv = isTv,
     )
     private val sleepPrefs = app.getSharedPreferences("sleep", Context.MODE_PRIVATE)
     internal var sleepSettings by mutableStateOf(SleepSettings.load(sleepPrefs))
@@ -2328,6 +2347,12 @@ class AppViewModel internal constructor(
     internal val swipeStepsEpisodes: Boolean
         get() = !inEmbeddedFeed && !inTvDramaFeed && (playback.session?.episodes?.size ?: 0) > 1
 
+    /** The episode switch under way, which the phone binge slides to at once, and 切集触感反馈 (#1069). */
+    internal val episodeSwitch = EpisodeSwitchCue(modePreferences)
+
+    /** 界面显隐与防烧屏 and 四象限自定义手势 of the phone swipe feed (#1032). */
+    internal val phoneOverlay = PhoneOverlayPrefs(modePreferences)
+
     /** A touch tap (iOS `AppRouter.openCard`): anything playable plays at once; the detail page comes from collections or the long-press 「查看详情」. */
     internal fun openCardForPhone(card: MediaCard, list: List<MediaCard> = listOf(card), feedKey: String? = null) {
         if (card.reservationOnly()) {
@@ -2418,9 +2443,16 @@ class AppViewModel internal constructor(
     /** Offline downloads, kept current by `download.updated`. */
     internal val downloads = DownloadsStore(viewModelScope, { client }, { showToast(it) })
 
-    /** Plays a finished download from the core's loopback file server, without asking the platform again. */
+    /** A drama's finished downloads while one of them plays, so its next episode plays from disk too (#1068). */
+    private var offlineDrama: List<DownloadItem>? = null
+
+    /**
+     * Plays a finished download from the core's loopback file server, without asking the platform again. A drama's
+     * other finished episodes come along as its episodes, so auto-play and the picker go on offline (#1068).
+     */
     internal fun openDownload(item: DownloadItem) {
         val c = client ?: return
+        val drama = offlineEpisodes(downloads.items, item).takeIf { eps -> eps.size > 1 && eps.any { it.jobId == item.jobId } }
         val card = MediaCard(
             source = item.source,
             id = item.id,
@@ -2442,9 +2474,11 @@ class AppViewModel internal constructor(
             isVertical = card.isVertical,
             streamUrl = item.fileUrl.ifEmpty { c.downloadFileUrl(item.jobId) },
             streamType = item.streamType,
+            episodes = drama?.map { Episode(index = it.episodeIndex, id = it.episodeId, title = "第 ${it.episodeIndex + 1} 集") }.orEmpty(),
             currentEpisodeIndex = item.episodeIndex,
         )
         resolveJob?.cancel()
+        offlineDrama = drama
         playbackQueue = null
         liveList = null
         playOrigin = card
@@ -2973,6 +3007,8 @@ class AppViewModel internal constructor(
 
     private fun resolve(request: PlayRequest, startAtSec: Int? = null, beforeOpen: (() -> Unit)? = null) {
         val c = client ?: return
+        episodeSwitch.resolving(request)
+        offlineDrama = null
         stopReaderAudio()
         resolveJob?.cancel()
         resolveJob = viewModelScope.launch {
@@ -3040,8 +3076,24 @@ class AppViewModel internal constructor(
             livePreferredQualityBySource[r.source] = id
             resetLiveRecoveryState()
         }
+        if (r.source == Mode.DOUYIN) rememberDouyinQuality(id, isLive)
         val resumeSec = if (isLive) null else (playback.positionMs() / 1000).toInt()
         resolve(r.copy(quality = id), resumeSec)
+    }
+
+    /**
+     * A quality picked in a Douyin player becomes the default for later videos or live rooms, as on
+     * the desktop (#835). Automatic step-downs (#763, #930, #1030, live recovery) do not come here,
+     * so they never overwrite the preference.
+     */
+    private fun rememberDouyinQuality(id: String, live: Boolean) {
+        val pref = if (id == "智能") "" else id
+        when {
+            live && pref in DOUYIN_LIVE_QUALITIES && pref != settings.douyinLiveQuality ->
+                updateSettings { it.copy(douyinLiveQuality = pref) }
+            !live && pref in PREFERRED_QUALITIES && pref != settings.preferredQuality ->
+                updateSettings { it.copy(preferredQuality = pref) }
+        }
     }
 
     /** 重试 on the phone audio player's error: asks the core again for the same episode, where it stopped. */
@@ -3091,8 +3143,13 @@ class AppViewModel internal constructor(
 
     fun playEpisode(index: Int) {
         val s = playback.session ?: return
+        offlineDrama?.takeIf { s.sessionId.isEmpty() && it.first().id == s.id }?.let { drama ->
+            drama.firstOrNull { it.episodeIndex == index }?.let(::openDownload)
+            return
+        }
         val r = playback.request ?: return
         val ep = s.episodes.firstOrNull { it.index == index } ?: return
+        episodeSwitch.begin(s.id, ep.index)
         val req = r.copy(episodeIndex = ep.index, episodeId = ep.id)
         val start = if (s.source == Mode.HONGGUO) null else 0
         val cached = prefetched.remove(prefetchKey(req))
@@ -3111,7 +3168,9 @@ class AppViewModel internal constructor(
 
     private fun episodeStep(delta: Int) {
         val s = playback.session ?: return
-        val pos = s.episodes.indexOfFirst { it.index == s.currentEpisodeIndex }
+        // A swipe while an episode still loads steps on from that one, the page on screen.
+        val from = pendingEpisode(s, episodeSwitch.hop, playback.switching)?.index ?: s.currentEpisodeIndex
+        val pos = s.episodes.indexOfFirst { it.index == from }
         val next = s.episodes.getOrNull(pos + delta)
         if (next == null) {
             showToast(if (delta > 0) "已经是最后一集" else "已经是第一集")
@@ -3369,10 +3428,14 @@ class AppViewModel internal constructor(
         playQueuedCard(startAtSec = (back.positionMs / 1000).toInt())
     }
 
-    /** A quality picked while playing a queue carries to the next card from the same source. */
+    /**
+     * A quality picked while playing a queue carries to the next card from the same source. Douyin's
+     * picks are its saved preferences, which the core applies to a request naming none (#835), so a
+     * change in 设置 reaches the next video too.
+     */
     private fun queuedRequestFor(card: MediaCard): PlayRequest {
         val now = playback.request
-        val carried = now?.quality?.takeIf { now.source == card.source }.orEmpty()
+        val carried = now?.quality?.takeIf { now.source == card.source && card.source != Mode.DOUYIN }.orEmpty()
         val request = requestFor(card).copy(quality = carried)
         return if (card.isLive) request else request.withDecodableQuality()
     }
@@ -4686,6 +4749,11 @@ class AppViewModel internal constructor(
 
     private fun applySavedSettings(prev: TvSettings, saved: TvSettings) {
         settings = saved
+        // The next video was resolved at the quality the core preferred then (#835).
+        if (prev.preferredQuality != saved.preferredQuality || prev.douyinLiveQuality != saved.douyinLiveQuality) {
+            clearPrefetched()
+            if (inShortFeed && !playback.switching) prefetchNext()
+        }
         if (prev.tvboxLocalT3 != saved.tvboxLocalT3) {
             bridge?.setLocalT3(saved.tvboxLocalT3)
             invalidateMode(Mode.TVBOX)
@@ -4843,8 +4911,10 @@ class AppViewModel internal constructor(
             return
         }
 
+        val adding = addingAccount.takeIf { it == m } // a retried QR code still adds an account
         closeWebLogin()
         closeLogin()
+        addingAccount = adding
         login = LoginUi(m)
         intent(UiIntent.OpenModal(ModalKind.LOGIN))
         loginJob = viewModelScope.launch {
@@ -4889,7 +4959,9 @@ class AppViewModel internal constructor(
                     refreshAuth()
                     loadModes()
                     invalidateMode(m)
+                    val backToAccounts = addingAccount == m
                     closeLogin()
+                    if (backToAccounts) openAccount(m)
                     return@launch
                 }
                 if (poll.dead) return@launch
@@ -4907,6 +4979,7 @@ class AppViewModel internal constructor(
     fun closeLogin() {
         loginJob?.cancel()
         login = null
+        addingAccount = null
         if ((remote as? RemoteState.Modal)?.kind == ModalKind.LOGIN) intent(UiIntent.CloseModal)
     }
 
@@ -5000,8 +5073,11 @@ class AppViewModel internal constructor(
 
     /** Makes a saved login the mode's session; the AuthUpdated event that follows reloads its feeds. */
     fun switchAccount(m: Mode, account: SavedAccount) {
-        changeAccount(m, "已切换到 ${account.name}") { it.switchAccount(m, account.id) }
+        changeAccount(m, "已切换至账号「${account.name}」") { it.switchAccount(m, account.id) }
     }
+
+    /** The mode whose QR login [addAccount] started: its accounts show again once it signs in, the new one among them. */
+    private var addingAccount: Mode? = null
 
     /**
      * Signs another account in beside those kept. Douyin's WebViews forget the login in use first, or its web
@@ -5010,10 +5086,11 @@ class AppViewModel internal constructor(
     fun addAccount(m: Mode, preferWeb: Boolean) {
         if (m == Mode.DOUYIN) bridge?.forgetDouyinWebLogin()
         startLogin(m, preferWeb = preferWeb)
+        if (login?.mode == m) addingAccount = m
     }
 
     fun removeAccount(m: Mode, account: SavedAccount) {
-        changeAccount(m, "已移除 ${account.name}") { it.removeAccount(m, account.id) }
+        changeAccount(m, "已移除账号「${account.name}」") { it.removeAccount(m, account.id) }
     }
 
     private fun changeAccount(m: Mode, done: String, change: suspend (CoreClient) -> List<SavedAccount>) {
@@ -5716,8 +5793,15 @@ class AppViewModel internal constructor(
     }
     fun onStop() {
         started = false
-        playback.suspend()
+        playback.suspend(backgroundHoldMs = if (holdsVideoInBackground) PlaybackController.BACKGROUND_HOLD_MS else 0L)
     }
+
+    /**
+     * A phone holds an on-demand video paused for a moment after leaving the screen, so coming back
+     * plays on without resolving it again (#1067). A TV frees its hardware decoders at once, and a
+     * low-RAM phone its memory.
+     */
+    private val holdsVideoInBackground: Boolean = !isTv && !app.isLowRamDevice()
 
     /** 上一个 / 下一个 in the background-playback notification act as the media keys would in the player. */
     private fun skipFromNotification(step: Int) {
@@ -5730,6 +5814,9 @@ class AppViewModel internal constructor(
         CoreRuntime.trimMemory(level)
         val plan = planMemoryTrim(level)
         if (plan.clearPrefetched) clearPrefetched()
+        // A video held in the background (#1067) gives its player back once memory runs short.
+        @Suppress("DEPRECATION")
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE) playback.releaseBackgroundHold()
         when (plan.imageCache) {
             ImageTrimAction.NONE -> Unit
             ImageTrimAction.HALF -> imageLoader?.memoryCache?.let { mc -> mc.trimToSize(mc.size / 2) }

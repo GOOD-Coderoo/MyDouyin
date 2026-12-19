@@ -248,6 +248,8 @@ internal fun PhoneSettingsScreen(vm: AppViewModel) {
                 SettingsSubpage.PLATFORMS -> PhonePlatformManagementPage(vm, pop)
                 SettingsSubpage.ACCOUNTS -> PhoneAccountsProxyPage(vm, pop, openPicker)
                 SettingsSubpage.PLUGINS -> PhonePluginMarketScreen(vm, pop)
+                SettingsSubpage.OVERLAY -> PhoneOverlaySettingsPage(vm, pop, openPicker)
+                SettingsSubpage.GESTURES -> PhoneQuadrantSettingsPage(vm, pop, openPicker)
             }
         }
     }
@@ -375,6 +377,13 @@ private fun SettingsMainList(
                 PhoneHairlineDivider()
                 SettingsSwitchRow(PhoneIcons.SkipForward, "自动连播下一集", s.autoplayNext) { on -> set { it.copy(autoplayNext = on) } }
                 PhoneHairlineDivider()
+                SettingsSwitchRow(
+                    PhoneIcons.Sliders,
+                    "切集触感反馈",
+                    vm.episodeSwitch.haptics,
+                    subtitle = "短剧上下滑切集或自动连播时轻震一下",
+                ) { on -> vm.episodeSwitch.updateHaptics(on) }
+                PhoneHairlineDivider()
                 SettingsSwitchRow(PhoneIcons.SkipBack, "跳过片头片尾", s.skipIntroOutro) { on -> set { it.copy(skipIntroOutro = on) } }
                 PhoneHairlineDivider()
                 SettingsSwitchRow(PhoneIcons.Headphones, "音量均衡", s.loudnessNorm, subtitle = "平滑不同平台之间的音量差异") { on -> set { it.copy(loudnessNorm = on) } }
@@ -388,6 +397,16 @@ private fun SettingsMainList(
                 )
                 PhoneHairlineDivider()
                 SettingsValueRow(PhoneIcons.Subtitles, "弹幕与双语字幕", danmakuSummary(s)) { push(SettingsSubpage.DANMAKU) }
+                PhoneHairlineDivider()
+                SettingsValueRow(
+                    PhoneIcons.EyeOff, SettingsSubpage.OVERLAY.title, overlaySummary(vm.phoneOverlay.appearance),
+                    subtitle = "顶部栏、右侧栏与简介的显隐和透明度",
+                ) { push(SettingsSubpage.OVERLAY) }
+                PhoneHairlineDivider()
+                SettingsValueRow(
+                    PhoneIcons.Grid, SettingsSubpage.GESTURES.title, quadrantSummary(vm.phoneOverlay.gestures),
+                    subtitle = "左上、右上、左下、右下各自的双击与长按",
+                ) { push(SettingsSubpage.GESTURES) }
             }
         }
 
@@ -444,7 +463,7 @@ private fun SettingsMainList(
                     maintenance.resetting = true
                     haptics.tap()
                     scope.launch {
-                        vm.client?.http?.connectionPool?.evictAll()
+                        vm.client?.resetConnections()
                         maintenance.probe(vm.client)
                         maintenance.resetting = false
                         vm.showToast(if (maintenance.health?.ok == true) "内核连接已重置并恢复正常" else "内核重置未就绪，请稍后重试")

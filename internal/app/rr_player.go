@@ -160,7 +160,8 @@ type rrPlayer struct {
 	trailerTitle   string
 	wantQuality    string // "", "SD", "HD", "AI_OD", "AI4K"
 	skippedAd      bool
-	autoRetried    bool
+	autoRetried    bool         // the backup CDN was tried since the user last picked an episode or quality
+	watch          pictureWatch // the stream playing waits for its picture (#1064)
 	pl             players
 	loading        bool
 	status         string
@@ -1056,6 +1057,7 @@ func (a *app) rrResolveAndPlay(rp *rrPlayer, epSID, quality string, resume time.
 	rp.errMsg = ""
 	rp.errNeedLogin = false
 	rp.status = onOff(retryAliCDN, "正在切换备用线路重试…", "正在解析播放流…")
+	noFailover := retryAliCDN || !a.dramaAutoLine()
 
 	gen := rp.loadGen
 	pauseOnOpen := a.pauseOnOpen()
@@ -1073,14 +1075,13 @@ func (a *app) rrResolveAndPlay(rp *rrPlayer, epSID, quality string, resume time.
 		rcancel()
 
 		var pl players
-		aliRetried := retryAliCDN
 		if err == nil {
 			if pb.PlayRestricted > 1 {
 				err = rr.ErrPlayRestricted
 			} else if strings.TrimSpace(pb.URL) == "" {
 				err = errors.New("未返回可播放的视频地址")
 			} else {
-				pl, pb, err = a.rrOpenStreamWithFailover(ctx, svc, openFn, native, dramaID, epSID, quality, pb, aliRetried, func(msg string) {
+				pl, pb, err = a.rrOpenStreamWithFailover(ctx, svc, openFn, native, dramaID, epSID, quality, pb, noFailover, func(msg string) {
 					a.post(func() {
 						if a.rr == r && r.player == rp && rp.loadGen == gen {
 							rp.status = msg
@@ -1120,6 +1121,7 @@ func (a *app) rrOpenPlayback(rp *rrPlayer, pb rr.Playback, resume time.Duration,
 	dramaID := rp.drama.ID
 	epSID := rrFirstNonEmpty(pb.EpisodeSID, rp.currentEpisodeSID())
 	quality := rrFirstNonEmpty(rp.wantQuality, pb.Quality)
+	skipAliRetry = skipAliRetry || !a.dramaAutoLine()
 	svc := r.svc
 	native := a.win != nil && media.NativeAvailable
 	openFn := a.openRRStream
@@ -1219,6 +1221,7 @@ func (a *app) rrFinishStreamLoad(
 	}
 	rp.pb = pb
 	rp.pl = pl
+	rp.watch = pictureWatch{}
 	rp.errMsg = ""
 	rp.errNeedLogin = false
 	rp.finished = false
@@ -1500,12 +1503,23 @@ func (a *app) rrTick(rp *rrPlayer, at, dur time.Duration) {
 	if r == nil || rp == nil || rp.pl.vp == nil {
 		return
 	}
-	if verr := rp.pl.vp.Err(); verr != nil && !errors.Is(verr, io.EOF) && !rp.loading {
-		if !rp.autoRetried && !rp.playingTrailer && rp.currentEpisodeSID() != "" {
+	// The main line failing as it plays, or playing dramaLineWait with no
+	// picture, gives way to the backup CDN once: 自动换线路 (#1064).
+	verr := rp.pl.vp.Err()
+	failed := verr != nil && !errors.Is(verr, io.EOF)
+	stalled := !rp.loading && a.dramaAutoLine() && rp.watch.stalled(a.clockNow(), rp.pl.vp, rp.paused)
+	if (failed || stalled) && !rp.loading && a.dramaAutoLine() && !rp.playingTrailer && rp.currentEpisodeSID() != "" {
+		if !rp.autoRetried {
 			rp.autoRetried = true
 			pos := rp.resume
 			rp.releasePlayer()
 			a.rrResolveAndPlay(rp, rp.currentEpisodeSID(), rp.wantQuality, pos, true)
+			rp.status = autoLineStatus("备用线路")
+			return
+		}
+		if stalled {
+			rp.releasePlayer()
+			rp.errMsg = allLinesTried(2, "都没有画面")
 			return
 		}
 	}
@@ -1905,6 +1919,7 @@ func (a *app) rrStage(c *ui.Context, r *rrApp, rp *rrPlayer, attachFooter bool) 
 		a.rrStageStatusOverlay(c, rp)
 		a.boostBadge(c)
 		a.stageIndicator(c)
+		a.drawStageClock(c, a.fullScreen(), alpha)
 		subBottom := onOff(wantControls, float32(78), 28)
 		a.syncAndDrawAISubtitle(c, "rr", rp.aiSubSource(), at, rp.paused, false, subBottom, bounds.H)
 
@@ -2017,8 +2032,9 @@ func (a *app) rrStageStatusOverlay(c *ui.Context, rp *rrPlayer) {
 const (
 	rrPlayerBarDrawer = iota
 	rrPlayerBarNav
-	rrPlayerBarSplit // 分屏 (#166)
-	rrPlayerBarExt   // 外部播放 (#201)
+	rrPlayerBarSplit    // 分屏 (#166)
+	rrPlayerBarExt      // 外部播放 (#201)
+	rrPlayerBarDownload // 下载这一集 (#1082)
 	rrPlayerBarDanmaku
 	rrPlayerBarQuality
 	rrPlayerBarSkip
@@ -2053,6 +2069,7 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 		rrPlayerBarDanmakuSet: onOff(!rp.playingTrailer, float32(34), 0),
 		rrPlayerBarClear:      73,
 		rrPlayerBarRotate:     onOff(a.canShowRotateButton(), float32(rotationButtonSize+4), 0),
+		rrPlayerBarDownload:   onOff(!rp.playingTrailer, float32(36), 0),
 	})
 	col := ui.Column(c.Key("rr-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
@@ -2125,6 +2142,9 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 
 			if show[rrPlayerBarExt] {
 				a.extPlayerButton(c, "rr-ext", a.rrHandoff)
+			}
+			if !rp.playingTrailer && show[rrPlayerBarDownload] {
+				a.rrDownloadButton(c, rp)
 			}
 			if show[rrPlayerBarSplit] {
 				a.splitButton(c)

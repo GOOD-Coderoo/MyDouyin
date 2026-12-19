@@ -72,6 +72,7 @@ type tvPlayer struct {
 	altIdx      int
 	triedRoutes map[int]bool
 	triedAlts   map[int]bool
+	watch       pictureWatch // the route playing waits for its picture (#1064)
 
 	// OpenList / WebDAV files resolve without a site. Directory episodes
 	// keep their own cover, title and history, keyed by server path.
@@ -837,7 +838,7 @@ func (a *app) tvSwitchFallback(tp *tvPlayer, route, ep int, resume time.Duration
 	if builtIn {
 		tp.ext = tvExtBuiltIn
 	}
-	tp.status = fmt.Sprintf("当前线路不可用，正在切换 %s…", tvFirst(tp.detail.Routes[route].Flag, fmt.Sprintf("线路 %d", route+1)))
+	tp.status = autoLineStatus(tvFirst(tp.detail.Routes[route].Flag, fmt.Sprintf("线路 %d", route+1)))
 }
 
 // Keep season numbers when matching filenames, but allow EP02 and 第2集
@@ -945,19 +946,21 @@ func (a *app) tvTryTranscode(tp *tvPlayer, resume time.Duration) bool {
 	return true
 }
 
-// Try another direct route on the same site, then an untried 片源.
+// tvFallbackVOD plays the episode on the next route of the site not tried
+// since the user last picked a route or an episode, in the routes' order
+// after the one playing, then on an untried 片源: 自动换线路 (#1064). It
+// reports false when that is off, or nothing is left to try.
 func (a *app) tvFallbackVOD(tp *tvPlayer, resume time.Duration) bool {
-	if tp == nil || tp.remoteLib != nil {
+	if tp == nil || tp.remoteLib != nil || !a.dramaAutoLine() {
 		return false
 	}
-	for i, r := range tp.detail.Routes {
-		if i == tp.routeIdx || tp.triedRoutes[i] || tvTranscodeRoute(r.Flag) {
-			continue
-		}
-		if tp.epIdx < 0 || tp.epIdx >= len(r.Episodes) || !tvbox.IsDirectMediaURL(r.Episodes[tp.epIdx].URL) {
-			continue
-		}
-		a.tvSwitchFallback(tp, i, tp.epIdx, resume)
+	// Routes may list episodes in another order: the episode is the one of
+	// the same name or number.
+	routes := tp.detail.Routes
+	if i := nextLine(len(routes), tp.routeIdx, func(i int) bool {
+		return tp.triedRoutes[i] || tvTranscodeRoute(routes[i].Flag) || tp.transcodeEpisode(routes[i].Episodes) < 0
+	}); i >= 0 {
+		a.tvSwitchFallback(tp, i, tp.transcodeEpisode(routes[i].Episodes), resume)
 		return true
 	}
 	if len(tp.altSources) <= 1 {
@@ -1281,10 +1284,10 @@ func (a *app) tvResolve(tp *tvPlayer) {
 				err = tvbox.ErrNoPlayableURL
 			}
 			if err != nil {
-				if a.tvTryTranscode(tp, tp.resume) {
+				if a.tvTryTranscode(tp, tp.resume) || a.tvFallbackVOD(tp, tp.resume) {
 					return
 				}
-				tp.errMsg = tvErrorText(err)
+				tp.errMsg = a.tvRoutesFailed(tp, tvErrorText(err))
 				return
 			}
 			tp.res = res
@@ -1295,10 +1298,10 @@ func (a *app) tvResolve(tp *tvPlayer) {
 				a.tvLoadSubtitle(tp, tvPickSubtitle(res.Subs))
 			}
 			if tp.streamURL() == "" {
-				if a.tvTryTranscode(tp, tp.resume) {
+				if a.tvTryTranscode(tp, tp.resume) || a.tvFallbackVOD(tp, tp.resume) {
 					return
 				}
-				tp.errMsg = tvErrorText(onOff(res.Parse || res.JX, tvbox.ErrNeedWebSniff, tvbox.ErrNoPlayableURL))
+				tp.errMsg = a.tvRoutesFailed(tp, tvErrorText(onOff(res.Parse || res.JX, tvbox.ErrNeedWebSniff, tvbox.ErrNoPlayableURL)))
 				return
 			}
 			if res.Parse && !tvbox.IsDirectMediaURL(tp.streamURL()) {
@@ -1398,9 +1401,13 @@ func (a *app) tvFinishStream(tp *tvPlayer, gen int, ctx context.Context, cancel 
 			return
 		}
 		tp.errMsg = "播放失败：" + tvErrorText(err)
+		if !tp.live {
+			tp.errMsg = a.tvRoutesFailed(tp, tp.errMsg)
+		}
 		return
 	}
 	tp.pl = pl
+	tp.watch = pictureWatch{}
 	tp.errMsg, tp.finished, tp.lineTries = "", false, 0
 	a.tvSyncMKVTracks(tp)
 	tp.applySpeed(a.speedOf(modeTVBox))
@@ -2059,10 +2066,41 @@ func (a *app) tvUseBuiltIn(tp *tvPlayer) {
 
 // --- Tick ---
 
+// tvRoutesFailed is what the player says when the episode failed with
+// cause: that each route was tried, after a round of 自动换线路.
+func (a *app) tvRoutesFailed(tp *tvPlayer, cause string) string {
+	if !a.dramaAutoLine() || tp.live || len(tp.triedRoutes) == 0 {
+		return cause
+	}
+	return allLinesTried(len(tp.triedRoutes)+1, cause)
+}
+
 func (a *app) tvTick(tp *tvPlayer, at, dur time.Duration) {
 	t := a.tv
 	if t == nil || tp.pl.vp == nil {
 		return
+	}
+	// An episode's route that fails as it plays, or plays dramaLineWait with
+	// no picture, gives way to the next (#1064).
+	if !tp.live && !tp.loading && tp.cast == nil && tp.remoteLib == nil && !tp.movy4K && a.dramaAutoLine() {
+		// A decoder Windows lacks is not the route's fault: its install
+		// offer stays.
+		verr := tp.pl.vp.Err()
+		failed := verr != nil && !errors.Is(verr, io.EOF) && !hg.ClassifyError(verr).CanInstallCodec
+		if stalled := tp.watch.stalled(a.clockNow(), tp.pl.vp, tp.paused); failed || stalled {
+			if a.tvFallbackVOD(tp, tp.currentPos()) {
+				return
+			}
+			if len(tp.triedRoutes) > 0 {
+				cause := "都没有画面"
+				if failed {
+					cause = "播放失败：" + tvErrorText(verr)
+				}
+				tp.releasePlayer()
+				tp.errMsg = a.tvRoutesFailed(tp, cause)
+				return
+			}
+		}
 	}
 	if tp.seeking {
 		if tp.isSeeking() {
@@ -2255,6 +2293,7 @@ func (a *app) tvStage(c *ui.Context, t *tvApp, tp *tvPlayer) {
 		a.tvStageStatus(c, tp)
 		a.boostBadge(c)
 		a.stageIndicator(c)
+		a.drawStageClock(c, a.fullScreen(), alpha)
 
 		if a.theater && !a.fullScreen() {
 			ui.Box(c.Key("tv-theater-drag")).Absolute().Top(0).Left(0).Right(0).Height(theaterDragH).DragWindow()
