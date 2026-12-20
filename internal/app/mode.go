@@ -868,6 +868,9 @@ func (a *app) switchMainMode(next appMode) {
 
 func (a *app) changeMainMode(next appMode, returning bool) {
 	a.brandMenuOpen = false
+	if a.browserHandleModeSwitch(next, returning) {
+		return
+	}
 	if next == a.mode && (!next.isPlugin() || a.resolvePluginID(next) == a.activePluginID) {
 		if !returning {
 			a.applyModeStage(modeMemory{})

@@ -201,4 +201,6 @@ var enTextYouTube = map[string]string{
 	"该频道暂无直播":      "This channel has no live streams",
 	"该频道暂无播客":      "This channel has no podcasts",
 	"该频道暂无播放列表":    "This channel has no playlists",
+	// 评论翻译 (#1125)
+	"翻译失败，重试": "Translation failed. Retry",
 }
