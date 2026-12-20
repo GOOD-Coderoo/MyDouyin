@@ -656,28 +656,32 @@ func (a *app) xmPop() bool {
 	return true
 }
 
-func (a *app) xmEscape() {
+func (a *app) xmEscape() bool {
 	x := a.xm
 	if x == nil {
-		return
+		return false
 	}
 	if x.auth.open {
 		a.xmCloseLogin()
-		return
+		return true
 	}
 	if x.accountOpen {
 		x.accountOpen = false
-		return
+		return true
 	}
 	if x.manuscriptOpen {
 		x.manuscriptOpen = false
-		return
+		return true
 	}
 	if x.commentsOpen {
 		x.commentsOpen = false
-		return
+		return true
 	}
-	a.xmPop()
+	if len(x.stack) > 0 {
+		a.xmPop()
+		return true
+	}
+	return false
 }
 
 func (a *app) xmEnsureHotWords() {
@@ -2682,13 +2686,7 @@ func (a *app) xmSearchList(c *ui.Context) {
 	if q == "" && !hasRecent && !hasHot {
 		return
 	}
-	left, width := a.searchField(c)
-	top := float32(topBarHeight - 4)
-	if x.searchFieldEl.Valid() {
-		if b := x.searchFieldEl.Bounds(); b.W > 100 {
-			left, width, top = b.X, b.W, b.Y+b.H+4
-		}
-	}
+	left, width, top := a.searchDropdownPosition(c, x.searchFieldEl)
 	ui.Column(c.Key("xm-sug-list")).Absolute().Top(top).Left(left).Width(width).Padding(8, 6).Gap(4).Radius(10).
 		Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).ZIndex(60).Children(func() {
 		if q == "" && hasHot {

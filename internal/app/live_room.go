@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -277,6 +278,7 @@ func (a *app) liveMessagePanel(c *ui.Context, chat *liveRoomView) {
 			if !chat.signedIn {
 				ui.Text(c, tl("登录后可发言和看礼物")).FontSize(11).TextColor(pal.muted)
 			}
+			a.liveGiftsToggle(c)
 			if ui.Link(c.Key("gift"), tl("送礼"), "").FontSize(12).TextColor(commentLinkColor).Clicked() {
 				if chat.signedIn {
 					a.openLiveGifts(chat)
@@ -288,7 +290,11 @@ func (a *app) liveMessagePanel(c *ui.Context, chat *liveRoomView) {
 				a.setLiveChatHidden(true)
 			}
 		})
-		if chat.status != "" || len(chat.messages) == 0 {
+		shown := chat.messages
+		if a.liveHideGifts {
+			shown = slices.DeleteFunc(slices.Clone(shown), func(m dy.LiveMessage) bool { return m.GiftCount > 0 })
+		}
+		if chat.status != "" || len(shown) == 0 {
 			ui.Text(c, tl(onOff(chat.status != "", chat.status, "等待直播消息…"))).Padding(4, 14, 8, 14).FontSize(12).TextColor(pal.muted)
 		}
 		if chat.scroll.Y >= chat.scroll.MaxY-3 {
@@ -297,13 +303,32 @@ func (a *app) liveMessagePanel(c *ui.Context, chat *liveRoomView) {
 		ui.Column(c).Grow(1).MinHeight(0).Children(func() { // the list, above the field to write in
 			listFoot(c)
 			ui.Scroll(c.Key("messages")).Grow(1).Padding(0, 14, listFade, 14).TrackScroll(&chat.scroll).Children(func() {
-				for _, m := range chat.messages {
+				for _, m := range shown {
 					a.liveMessageLine(c, m)
 				}
 			})
 		})
 		a.liveCommentInput(c, chat)
 	})
+}
+
+// liveGiftsToggle is 屏蔽礼物 in a live chat's head, the setting 屏蔽直播礼物消息:
+// on, the chat leaves out the gifts that flood it, chat and comments shown
+// as before (#1137).
+func (a *app) liveGiftsToggle(c *ui.Context) {
+	on := a.liveHideGifts
+	color := onOff(on, commentLinkColor, pal.muted)
+	b := ui.ButtonBase(c.Key("hide-gifts")).Row().Gap(2).AlignItems(ui.Center).FocusRing(false).
+		Role(ui.RoleSwitch).Checked(on).Label(tl("屏蔽礼物")).Tooltip(tl("不显示「送出礼物」消息"))
+	b.Children(func() {
+		if on {
+			ui.Icon(c, iconCheck).Size(12, 12).TextColor(color)
+		}
+		ui.Text(c, tl("屏蔽礼物")).FontSize(12).TextColor(color).SingleLine()
+	})
+	if b.Clicked() {
+		a.liveHideGifts = !on
+	}
 }
 
 func (a *app) liveMessageLine(c *ui.Context, msg dy.LiveMessage) {

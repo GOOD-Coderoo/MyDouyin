@@ -117,7 +117,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
-internal const val TV_READER_HINT = "← → 翻页 · 长按 OK 或菜单键：字号 · 目录"
+internal const val TV_READER_HINT = "左右键翻页 · 长按 OK 或菜单键：字号 · 目录"
 
 @Composable
 fun ReaderScreen(vm: AppViewModel, state: RemoteState.Reader) {
@@ -218,7 +218,7 @@ private fun PhoneReader(vm: AppViewModel, reader: ReaderUi, overlay: ReaderOverl
     if (speaking && overlay == ReaderOverlay.NONE) {
         Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = 28.dp), contentAlignment = Alignment.BottomCenter) {
             Row(Modifier.background(accent, CircleShape), verticalAlignment = Alignment.CenterVertically) {
-                Text("♪ 听书中 · ${speech.rate}x · 点此变速", color = Color.White, fontSize = 13.sp,
+                Text("听书中 · ${speech.rate}x · 点此变速", color = Color.White, fontSize = 13.sp,
                     modifier = Modifier.clickable { voice?.cycleRate() }.padding(12.dp))
                 Text("停止", color = Color.White, fontSize = 13.sp,
                     modifier = Modifier.clickable { voice?.stop() }.padding(12.dp))
@@ -1029,7 +1029,7 @@ internal fun phoneReaderMeta(chapter: Int, total: Int, pages: String, clock: Str
     append("   $clock")
     if (level in 0..100) {
         append(" · ")
-        if (charging) append("⚡")
+        if (charging) append("充电 ")
         append("$level%")
     }
 }

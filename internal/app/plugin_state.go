@@ -649,6 +649,9 @@ type pluginApp struct {
 	logoutBusy  bool
 	authErr     string
 	qr          pluginQRLogin
+	// authByCookie: the sign-in dialog of a plugin that takes both shows
+	// 导入 Cookie in place of its QR code.
+	authByCookie bool
 
 	heroQuery string // the reader home's centered search field
 	heroBox   ui.Handle
@@ -1065,28 +1068,31 @@ func (a *app) pluginPop() bool {
 	return a.pluginPopFor(a.activePlugin())
 }
 
-func (a *app) pluginEscape() {
+func (a *app) pluginEscape() bool {
 	p := a.activePlugin()
 	if p != nil && p.webLogin != nil {
 		a.pluginDismissLogin(p)
-		return
+		return true
 	}
 	if p != nil && p.authOpen {
 		p.authOpen = false
-		return
+		return true
 	}
 	if a.theater || a.fullScreen() {
 		a.setFullScreen(false)
-		return
+		return true
 	}
 	if a.fqHosted() {
-		a.fqEscape() // its drawers and popovers first, then out of the book
-		return
+		return a.fqEscape() // its drawers and popovers first, then out of the book
 	}
 	if a.pluginPlayerEscape(p) {
-		return
+		return true
 	}
-	a.pluginPopFor(p)
+	if p != nil && len(p.stack) > 0 {
+		a.pluginPopFor(p)
+		return true
+	}
+	return false
 }
 
 func (a *app) pluginSelectRootFor(p *pluginApp, root pluginRootKind) {
@@ -1728,7 +1734,7 @@ func (a *app) pluginImportCookieFor(p *pluginApp, raw string) {
 			}
 			p.importing = false
 			if err != nil {
-				p.authErr = err.Error()
+				p.authErr = strings.TrimPrefix(err.Error(), "Error: ") // a script's thrown Error
 				return
 			}
 			p.cookieDraft = ""
@@ -1737,6 +1743,10 @@ func (a *app) pluginImportCookieFor(p *pluginApp, raw string) {
 				p.authInfo = info
 			} else {
 				p.authInfo.SignedIn = true
+			}
+			if pluginQRCapable(p) { // an account's cookie: signed in as a scan signs in
+				a.pluginSignedIn(p, pluginFirstNonEmpty(p.authInfo.Nickname, p.authInfo.UserID))
+				return
 			}
 			p.authOpen = false
 			a.toast = fmt.Sprintf("已导入 %s 会话 Cookie", label)
@@ -1780,7 +1790,7 @@ func (a *app) pluginAccountRow(c *ui.Context, m plugin.Manifest, row func(string
 	}
 	id := strings.TrimSpace(m.ID)
 	label := pluginDisplayLabel(m)
-	qr := m.HasCapability(plugin.CapQRLogin) // signs in by QR code, never a paste
+	qr := m.HasCapability(plugin.CapQRLogin) // signs in in its QR dialog (a paste there too with cookie_auth)
 	// Passive read only: never call ensurePlugin() while rendering settings.
 	who := onOff(qr, "未登录", "匿名直连（免登录可看全库影视与短剧）")
 	signedIn := false

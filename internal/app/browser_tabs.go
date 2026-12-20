@@ -8,13 +8,13 @@ import (
 )
 
 const (
-	browserTopBarHeight       float32 = 42
-	browserSideBarWidth       float32 = 220
-	browserMaxClosedTabs      int     = 20
-	browserEdgePeekZone       float32 = 14
-	browserEdgePeekLinger             = 260 * time.Millisecond
-	browserHoverPreviewDelay          = 350 * time.Millisecond
-	browserBgTickInterval             = 250 * time.Millisecond
+	browserTopBarHeight      float32 = 42
+	browserSideBarWidth      float32 = 220
+	browserMaxClosedTabs     int     = 20
+	browserEdgePeekZone      float32 = 14
+	browserEdgePeekLinger            = 260 * time.Millisecond
+	browserHoverPreviewDelay         = 350 * time.Millisecond
+	browserBgTickInterval            = 250 * time.Millisecond
 )
 
 type browserGroupColorPreset struct {
@@ -71,15 +71,19 @@ type browserSavedTab struct {
 }
 
 type browserTabForwardEntry struct {
-	shortPage  *page
-	biliPage   *biliPage
-	ytPage     *ytPage
-	hgPage     *hgPage
-	fqPage     *fqPage
-	rrPage     *rrPage
-	tvPage     *tvPage
-	xmPage     *xmPage
-	pluginPage *pluginPage
+	shortPage       *page
+	shortGridPlay   bool
+	shortGridPage   *page
+	shortGridIdx    int
+	shortGridPaused bool
+	biliPage        *biliPage
+	ytPage          *ytPage
+	hgPage          *hgPage
+	fqPage          *fqPage
+	rrPage          *rrPage
+	tvPage          *tvPage
+	xmPage          *xmPage
+	pluginPage      *pluginPage
 }
 
 type browserTabPreviewInfo struct {
@@ -98,10 +102,21 @@ type browserTabPreviewInfo struct {
 
 type browserTabLayout string
 
+type browserTabOpenPosition string
+
 const (
-	browserTabsTop  browserTabLayout = "top"
-	browserTabsSide browserTabLayout = "side"
+	browserTabsTop         browserTabLayout       = "top"
+	browserTabsSide        browserTabLayout       = "side"
+	browserTabsAfterActive browserTabOpenPosition = "after"
+	browserTabsEnd         browserTabOpenPosition = "end"
 )
+
+func normalizeBrowserTabOpenPosition(raw string) browserTabOpenPosition {
+	if strings.EqualFold(strings.TrimSpace(raw), string(browserTabsEnd)) {
+		return browserTabsEnd
+	}
+	return browserTabsAfterActive
+}
 
 func normalizeBrowserTabLayout(raw string) browserTabLayout {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -150,10 +165,10 @@ type shortTabSession struct {
 
 // browserTab represents a single browser-like tab in desktop Browser Mode.
 type browserTab struct {
-	id          uint64
-	kind        browserTabKind
-	mode        appMode
-	pluginID    string
+	id           uint64
+	kind         browserTabKind
+	mode         appMode
+	pluginID     string
 	pinned       bool
 	muted        bool
 	volumeScale  float64
@@ -184,12 +199,14 @@ type browserTab struct {
 // false, the application runs in classic single-surface mode with zero
 // behavioral change.
 type browserWorkspace struct {
-	on             bool
-	layout         browserTabLayout
-	sideCollapsed  bool
-	restoreSession bool
-	autoPip        bool
-	sleepMinutes   int
+	on              bool
+	layout          browserTabLayout
+	openPosition    browserTabOpenPosition
+	sideCollapsed   bool
+	restoreSession  bool
+	autoPip         bool
+	sleepMinutes    int
+	dyDirectPreview bool // right-click preview for supported Douyin cards in Browser Mode
 
 	topPeek    bool
 	topPeekAt  time.Time

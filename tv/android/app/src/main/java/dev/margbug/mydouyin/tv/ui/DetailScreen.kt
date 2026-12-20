@@ -60,6 +60,7 @@ import dev.margbug.mydouyin.tv.ui.phone.CommentTarget
 import dev.margbug.mydouyin.tv.ui.phone.CommentsController
 import dev.margbug.mydouyin.tv.ui.phone.PhoneCommentsSheet
 import dev.margbug.mydouyin.tv.ui.phone.PhoneDetailScreen
+import dev.margbug.mydouyin.tv.ui.theme.Glyph
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
@@ -196,14 +197,14 @@ private fun WideDetailScreen(
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 if (!isTv) item("back") {
-                    PillButton("返回", { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }, leading = "‹")
+                    PillButton("返回", { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }, leading = Glyph.Back)
                 }
                 item("head") {
                     Column(Modifier.width(560.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(card.title, style = MaterialTheme.typography.displaySmall, color = TvColors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         val meta = listOfNotNull(
                             card.author.takeIf { (card.source == Mode.FANQIE || card.source == Mode.XIMALAYA) && it.isNotEmpty() },
-                            card.score.takeIf { it.isNotEmpty() }?.let { "★ $it" },
+                            card.score.takeIf { it.isNotEmpty() }?.let { "评分 $it" },
                             det?.year?.takeIf { it.isNotEmpty() },
                             det?.area?.takeIf { it.isNotEmpty() },
                             card.badge.takeIf { it.isNotEmpty() },
@@ -278,7 +279,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
                 { vm.playFromDetail(resumeEp?.index ?: episodes.firstOrNull()?.index ?: 0, resume = canResume) },
                 Modifier.focusRequester(play),
                 selected = true,
-                leading = "▶",
+                leading = Glyph.Play,
             )
             if (collection && (canResume || det.resumeEpisodeIndex > 0)) {
                 PillButton("从头全部播放", { vm.playFromDetail(episodes.first().index, resume = false) })
@@ -291,10 +292,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
                     audio -> if (det.collected) "已订阅" else "订阅"
                     else -> if (det.collected) "已收藏" else "收藏"
                 }
-                PillButton(label, { vm.toggleDetailAction(InteractAction.COLLECT) }, selected = det.collected, leading = if (det.collected) "★" else "☆")
+                PillButton(label, { vm.toggleDetailAction(InteractAction.COLLECT) }, selected = det.collected, leading = if (det.collected) Glyph.Star else Glyph.StarOutline)
             }
             if (card.cover.isNotBlank()) {
-                PillButton("下载封面", { vm.downloadCover(vm.coverUrl(card)) }, leading = "↓")
+                PillButton("下载封面", { vm.downloadCover(vm.coverUrl(card)) }, leading = Glyph.Download)
             }
             if (det.canFollow) {
                 val followText = if (source == Mode.LIVE) {

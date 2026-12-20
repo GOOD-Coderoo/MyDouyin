@@ -529,6 +529,7 @@ func (a *app) view(c *ui.Context) {
 		}
 	}
 	if !modalOpen && !textFocused {
+		a.quickModeKeys(c) // #1178
 		for _, k := range a.bound(actCycleMode).combos {
 			if a.mode == modeLive && a.livePlaying() && k.mods == 0 && k.key == ui.KeyM {
 				continue // M mutes the focused cell while MyLive has a stream loaded
@@ -547,12 +548,15 @@ func (a *app) view(c *ui.Context) {
 			})
 		}
 		a.appMuteKeys(c) // #981
+		a.tabMuteKeys(c) // #1173
 		if a.hgPlaying() && a.hg.player != nil {
 			a.hgPickerKeys(c) // before ↑/↓, the seek keys and Escape, which it takes while 选集 picks
 		}
 	}
+	if step := a.playerStep(); step != nil && !modalOpen && !textFocused {
+		a.stepKeys(c, step)
+	}
 	if a.isShortVideo() && !modalOpen && !textFocused {
-		a.stepKeys(c, a.step)
 		if s := a.shownVideo(); s != nil && s.v.Live == nil && !s.v.IsAlbum() && len(s.v.Chapters) > 0 {
 			c.OnShortcut(0, ui.KeyO, func() {
 				if !c.ShortcutRepeated() {
@@ -561,11 +565,7 @@ func (a *app) view(c *ui.Context) {
 			})
 		}
 	}
-	if a.hgPlaying() && !modalOpen && !textFocused {
-		a.stepKeys(c, a.hgSwipe)
-	}
 	if a.biliPlaying() && !modalOpen && !textFocused {
-		a.stepKeys(c, a.biliStepPart)
 		if bp := a.bili.player; bp != nil && len(bp.chapters) > 0 {
 			c.OnShortcut(0, ui.KeyO, func() {
 				if !c.ShortcutRepeated() {
@@ -574,18 +574,12 @@ func (a *app) view(c *ui.Context) {
 			})
 		}
 	}
-	if a.rrPlaying() && !modalOpen && !textFocused {
-		a.stepKeys(c, a.rrStepEpisode)
-	}
-	if a.tvPlaying() && !modalOpen && !textFocused {
-		a.stepKeys(c, a.tvStepEpisode)
-	}
-	if a.pluginPlaying() && !modalOpen && !textFocused {
-		a.stepKeys(c, a.pluginStepEpisode)
-	}
 	if a.autoScroll.on() {
 		// Before the page's Esc, which would go back too.
 		c.OnShortcut(0, ui.KeyEscape, a.autoScroll.stop)
+	}
+	if a.gesture.held {
+		c.OnShortcut(0, ui.KeyEscape, a.gesture.cancel)
 	}
 	c.OnShortcut(0, ui.KeyEscape, func() {
 		if a.biliCloseChaptersOnEscape() {
@@ -596,9 +590,19 @@ func (a *app) view(c *ui.Context) {
 	// Before the player's ?, which it takes while 界面快捷键提示 are on (#1004).
 	a.keyHintKeys(c, modalOpen || textFocused || c.FocusTakesText())
 	a.playerKeys(c, modalOpen || textFocused, false)
-	// A mouse's back button goes back, after the player's keys: bound to an
-	// action there (#331), the first shortcut registered takes it.
-	c.OnShortcut(0, ui.KeyBack, a.escape)
+	// Mouse side buttons use the same page history as the browser navigation
+	// controls when enabled. Keep Esc as the fallback when there is no page
+	// history, and leave the buttons unregistered when the setting is off.
+	if a.sideNavigationEnabled() {
+		c.OnShortcut(0, ui.KeyBack, func() {
+			if !a.navigationGoBack() {
+				a.escape()
+			}
+		})
+		c.OnShortcut(0, ui.KeyForward, func() {
+			a.navigationGoForward()
+		})
+	}
 	// F5 reloads MyBili's list showing (#351), after the player's keys so
 	// an action bound to F5 there keeps it.
 	if a.mode == modeBili && !modalOpen && !textFocused {
@@ -610,16 +614,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	// F5 and ⌘R (Ctrl+R) load the list showing anew in 抖音 and YouTube as
 	// in MyBili (#1010); a video playing plays on. Plain R rotates the video.
-	var refresh func()
-	switch a.mode {
-	case modeDouyin, modeTikTok:
-		refresh = a.refreshKey
-	case modeYouTube:
-		refresh = a.ytRefreshKey
-	default:
-		refresh = a.pluginReadingRefreshKey()
-	}
-	if refresh != nil && !modalOpen && !textFocused {
+	if refresh := a.refreshFunc(); refresh != nil && a.mode != modeBili && !modalOpen && !textFocused {
 		key := func() {
 			if !c.ShortcutRepeated() {
 				refresh()
@@ -648,7 +643,10 @@ func (a *app) view(c *ui.Context) {
 	root := ui.Box(c).Fill().Font(t.Font).HandleInput(a.zoomWheel)
 	a.mainVideo.wheel = a.zoomWheel
 	a.dragTrack.watch(root)
-	root.ObserveInput(func(ev ui.InputEvent) { a.autoScrollInput(c, ev) })
+	root.ObserveInput(func(ev ui.InputEvent) {
+		a.autoScrollInput(c, ev)
+		a.gestureInput(ev)
+	})
 	shortVideoBlocked := modalOpen || textFocused
 	if !a.browserActiveIsNewTab() {
 		if toggle := a.playPause(modalOpen || textFocused, shortVideoBlocked); toggle != nil {
@@ -876,6 +874,7 @@ func (a *app) view(c *ui.Context) {
 		}
 		a.browserWrapContent(c, stage)
 		a.autoScrollFrame(c, root)
+		a.gestureFrame(c, root)
 	})
 	if a.isShortVideo() && len(a.pages) > 0 {
 		p = a.cur()
@@ -1105,6 +1104,23 @@ func (a *app) searchField(c *ui.Context) (left, width float32) {
 	return r - width, width
 }
 
+// searchDropdownPosition returns the search dropdown's window coordinates. The
+// fallback matches the top bar's field geometry when its element has not been
+// laid out yet. Browser chrome moves the page stage, so its inset belongs in
+// both coordinates.
+func (a *app) searchDropdownPosition(c *ui.Context, field ui.Element) (left, width, top float32) {
+	left, width = a.searchField(c)
+	chromeW, chromeH := a.browserChromeInset(c)
+	left += chromeW
+	top = chromeH + float32(topBarHeight-4)
+	if field.Valid() {
+		if r := field.Bounds(); r.W > 100 {
+			return r.X, r.W, r.Y + r.H + 4
+		}
+	}
+	return left, width, top
+}
+
 // topLeftMax is the most the top bar's left group (back and the title) takes,
 // so that the search field keeps enough width without forcing the fixed-width
 // brand switcher and refresh button to overflow under the search field.
@@ -1182,8 +1198,8 @@ func (a *app) searchList(c *ui.Context) {
 	if len(words) == 0 && !hasRecent {
 		return
 	}
-	left, width := a.searchField(c)
-	ui.Column(c.Key("hot")).Absolute().Top(52).Left(left).Width(width).Padding(8, 6).Radius(12).
+	left, width, top := a.searchDropdownPosition(c, ui.Element{})
+	ui.Column(c.Key("hot")).Absolute().Top(top).Left(left).Width(width).Padding(8, 6).Radius(12).
 		Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).Children(func() {
 		if q == "" {
 			a.hubRecentRows(c, history, func(w string) {
@@ -1538,8 +1554,21 @@ func (a *app) topBar(c *ui.Context, p *page) {
 					if mine {
 						a.backMine()
 					} else {
-						a.back()
+						a.navigationGoBack()
 					}
+				}
+			}
+			if a.canExitShortSearch() {
+				exit := ui.ButtonBase(c.Key("exit-search")).Height(26).PaddingX(7).Radius(8).
+					AlignItems(ui.Center).FocusRing(false).Label(tl("返回首页 / 退出搜索"))
+				exit.Background(onOff(exit.Hovered() || exit.FocusVisible(), pal.press, ui.RGBA(0, 0, 0, 0))).
+					Border(1, onOff(exit.Hovered() || exit.FocusVisible(), pal.hairline, ui.RGBA(0, 0, 0, 0)))
+				exit.Children(func() {
+					ui.Text(c, tl("首页")).FontSize(11.5).FontWeight(600).
+						TextColor(onOff(exit.Hovered(), pal.text, pal.muted)).SingleLine()
+				})
+				if exit.Clicked() {
+					a.exitShortSearch()
 				}
 			}
 			if mine {
@@ -2203,6 +2232,11 @@ func (a *app) pressSpacePlayPause(c *ui.Context) {
 		return
 	}
 	held := c.KeyDown(ui.KeySpace)
+	if !a.doubleSpaceLikeEnabled() {
+		a.toggle()
+		a.spaceTap = spaceTap{held: held}
+		return
+	}
 	s := a.shownVideo()
 	if s == nil || s.v.Live != nil {
 		a.toggle()
@@ -3346,6 +3380,7 @@ func (a *app) pipView(c *ui.Context) {
 	})
 	a.playerKeys(c, false, true)
 	a.appMuteKeys(c)
+	a.tabMuteKeys(c)
 	if lcell != nil {
 		a.volumeKeys(c, false, func(d float64) { a.liveNudgeCellVolume(ls, d) })
 	}
@@ -4441,12 +4476,46 @@ func (a *app) pictureClickInput(ev ui.InputEvent, fullScreen, theater func()) bo
 	case ui.InputPointerDown:
 		return true
 	case ui.InputPointerUp:
-		if !ev.Canceled {
+		if !ev.Canceled && !a.gesture.took {
 			act()
 		}
 		return true
 	}
 	return false
+}
+
+// playerStep is 上一个 / 下一个 of what the mode shows, as its keys and the
+// mouse gestures have it, nil where there is none.
+func (a *app) playerStep() func(d int) {
+	switch {
+	case a.isShortVideo():
+		return a.step
+	case a.hgPlaying():
+		return a.hgSwipe
+	case a.biliPlaying():
+		return a.biliStepPart
+	case a.rrPlaying():
+		return a.rrStepEpisode
+	case a.tvPlaying():
+		return a.tvStepEpisode
+	case a.pluginPlaying():
+		return a.pluginStepEpisode
+	}
+	return nil
+}
+
+// refreshFunc loads the list showing anew, as F5 does, nil where nothing
+// does.
+func (a *app) refreshFunc() func() {
+	switch a.mode {
+	case modeBili:
+		return a.biliRefreshKey
+	case modeDouyin, modeTikTok:
+		return a.refreshKey
+	case modeYouTube:
+		return a.ytRefreshKey
+	}
+	return a.pluginReadingRefreshKey()
 }
 
 // videoInput is what the pointer does over a long video's picture (#194): a
@@ -4621,8 +4690,19 @@ func toggleChip(c *ui.Context, label string, on bool) ui.Element {
 		b.Background(ui.RGBA(255, 255, 255, 0.1))
 	}
 	return b.Children(func() {
-		ui.Box(c).Width(26).Height(15).Radius(8).Background(onOff(on, vid.accent, ui.RGBA(255, 255, 255, 0.3))).Children(func() {
-			ui.Box(c).Absolute().Top(2).Left(onOff[float32](on, 13, 2)).Size(11, 11).Radius(6).Background(white)
+		track := onOff(on, vid.accent, ui.RGBA(255, 255, 255, 0.3))
+		ui.Box(c).Width(26).Height(15).Draw(func(p *ui.Painter, r ui.Rect) {
+			// Laid out as two boxes, the track's and the knob's edges each
+			// round to a device pixel of their own: at 2x with 界面大小 110%
+			// the knob sat half a pixel low (#1192). The knob goes in from
+			// the track's rounded edges by whole pixels instead.
+			s := p.Scale()
+			px := func(v float32) float32 { return float32(math.Round(float64(v*s))) / s }
+			x0, y0, x1, y1 := px(r.X), px(r.Y), px(r.X+r.W), px(r.Y+r.H)
+			p.Fill(ui.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}, track, (y1-y0)/2)
+			inset := px(2)
+			d := y1 - y0 - 2*inset
+			p.Fill(ui.Rect{X: onOff(on, x1-inset-d, x0+inset), Y: y0 + inset, W: d, H: d}, white, d/2)
 		})
 		ui.Text(c, tl(label)).FontSize(12.5).FontWeight(500).TextColor(onOff(on, white, ui.RGBA(255, 255, 255, 0.75)))
 	})
@@ -6203,9 +6283,10 @@ func (a *app) worksTab(c *ui.Context, sh *sheet, panelW float32) {
 // worksPlayingPill floats 正在播放 over TA的作品, newest first as Douyin's
 // app lists an author's videos, while the video playing is not in sight:
 // scrolled away, or further down than the pages loaded. A press brings the
-// grid to it (locatePlaying), loading the pages before it first.
+// grid to it (locatePlaying), loading the pages before it first; it says
+// 定位中… until then, and is gone for a video found not among the works.
 func (a *app) worksPlayingPill(c *ui.Context, sh *sheet, f *sheetFeed, vs []dy.Video) {
-	if sh.v.ID == "" || sh.v.Live != nil || f.recenterID != "" || len(vs) == 0 {
+	if sh.v.ID == "" || sh.v.Live != nil || f.recenterID != "" || len(vs) == 0 || f.missing == sh.v.ID {
 		return
 	}
 	first, last := f.list.Visible()
@@ -6217,7 +6298,7 @@ func (a *app) worksPlayingPill(c *ui.Context, sh *sheet, f *sheetFeed, vs []dy.V
 			return
 		}
 	}
-	label := "正在播放"
+	label := onOff(f.seeking, "定位中…", "正在播放")
 	ui.Row(c).Absolute().Left(0).Right(0).Bottom(18).ZIndex(2).Justify(ui.Center).PassThrough().Children(func() {
 		b := ui.ButtonBase(c.Key("works-playing")).Height(30).PaddingX(16).Radius(15).AlignItems(ui.Center).
 			Background(white).Shadow(0, 6, 18, -6, ui.RGBA(0, 0, 0, 0.5)).
@@ -6235,12 +6316,16 @@ func (a *app) worksPlayingPill(c *ui.Context, sh *sheet, f *sheetFeed, vs []dy.V
 // from its publish time (PostsFrom), then fetches one contiguous batch of newer
 // works above it (PostsNewer) so the grid centers the playing video with both
 // newer and older works around it and can scroll/step seamlessly in either
-// direction all the way to the true newest or oldest work (#294, #567). Not
-// found, the grid stays as it was, and a page playing it keeps it.
+// direction all the way to the true newest or oldest work (#294, #567). A
+// work the author pinned is on no page from a time, only atop the newest, so
+// missing from the jump it is looked for there, the grid starting from the
+// newest again (#1187). Not found in either, the grid stays as it was, a
+// page playing it keeps it, and 正在播放 no longer offers it.
 func (a *app) jumpWorks(sh *sheet, f *sheetFeed) {
 	id := sh.v.ID
 	start := sh.v.Created.UnixMilli() + 1000 // the cursor is exclusive: the video itself comes first
 	olderNext := a.feedPager(sh, sheetTabAuthor, start)
+	newestNext := a.feedPager(sh, sheetTabAuthor, 0)
 	if f.startCursor == 0 && len(f.headItems) == 0 {
 		if cur, _, _, _ := f.videos(); len(cur) > 0 {
 			f.headItems = append([]dy.Video(nil), cur...)
@@ -6250,7 +6335,12 @@ func (a *app) jumpWorks(sh *sheet, f *sheetFeed) {
 	headCeilMs, headSpanMs := worksHeadBounds(headItems)
 	f.busy = true
 	go func() {
+		next, newest := olderNext, false
 		older, err := olderNext()
+		if err == nil && workIndex(older, id) < 0 {
+			next, newest = newestNext, true
+			older, err = newestNext()
+		}
 		if err != nil || workIndex(older, id) < 0 {
 			a.post(func() {
 				f.busy = false
@@ -6261,35 +6351,39 @@ func (a *app) jumpWorks(sh *sheet, f *sheetFeed) {
 				if err != nil {
 					a.toast = err.Error()
 				} else {
-					a.toast = "TA的作品里没找到正在播放的视频"
+					f.missing = id
+					a.toast = worksMissing
 				}
 			})
 			return
 		}
-		afterMs := sh.v.Created.UnixMilli()
-		if len(older) > 0 && !older[0].Created.IsZero() {
-			afterMs = older[0].Created.UnixMilli()
-		}
-		_, spanMs := worksHeadBounds(older)
-		if spanMs <= 0 {
-			spanMs = headSpanMs
-		}
-		ceilMs := int64(0)
-		useHead := headCeilMs > 0 && afterMs <= headCeilMs
-		if useHead {
-			ceilMs = headCeilMs
-		}
-		prev := a.newerWorksPager(sh, afterMs, ceilMs, spanMs)
+		var prev func() ([]dy.Video, bool, error)
 		var newer []dy.Video
-		prevMore := false
-		if prev != nil {
-			var prevErr error
-			newer, prevMore, prevErr = prev()
-			if prevErr != nil {
-				// Keep the located older page and leave prev ready to retry on upward scroll/step.
-				newer, prevMore = nil, true
-			} else if !prevMore && useHead {
-				newer = mergeNewerWorks(headItems, newer)
+		prevMore, useHead := false, false
+		if !newest { // the newest have none above them
+			afterMs := sh.v.Created.UnixMilli()
+			if len(older) > 0 && !older[0].Created.IsZero() {
+				afterMs = older[0].Created.UnixMilli()
+			}
+			_, spanMs := worksHeadBounds(older)
+			if spanMs <= 0 {
+				spanMs = headSpanMs
+			}
+			ceilMs := int64(0)
+			useHead = headCeilMs > 0 && afterMs <= headCeilMs
+			if useHead {
+				ceilMs = headCeilMs
+			}
+			prev = a.newerWorksPager(sh, afterMs, ceilMs, spanMs)
+			if prev != nil {
+				var prevErr error
+				newer, prevMore, prevErr = prev()
+				if prevErr != nil {
+					// Keep the located older page and leave prev ready to retry on upward scroll/step.
+					newer, prevMore = nil, true
+				} else if !prevMore && useHead {
+					newer = mergeNewerWorks(headItems, newer)
+				}
 			}
 		}
 		combined := mergeNewerWorks(newer, older)
@@ -6301,7 +6395,7 @@ func (a *app) jumpWorks(sh *sheet, f *sheetFeed) {
 			f.seeking, f.seekPages = false, 0
 			f.gen++
 			// A page playing the old list keeps it and its own pager.
-			f.page, f.items, f.next, f.done, f.msg = nil, combined, olderNext, false, ""
+			f.page, f.items, f.next, f.done, f.msg = nil, combined, next, false, ""
 			f.prev, f.prevBusy, f.prevDone, f.prevMsg = prev, false, !prevMore, ""
 			f.prevUseHead = useHead && prevMore
 			f.stepUp, f.stepUpPage, f.stepUpFrom = false, nil, ""
@@ -6354,6 +6448,10 @@ func workIndex(vs []dy.Video, id string) int {
 // worksSeekPages caps how many pages 正在播放 fetches looking for the video
 // playing: a page is about 18, so some 500 videos back.
 const worksSeekPages = 30
+
+// worksMissing says why 正在播放 found the video playing nowhere among the
+// author's works, Douyin's list of them having none.
+const worksMissing = "TA的作品里没有这个视频：可能是共创、未公开或已删除的作品"
 
 // locatePlaying, once 正在播放 is pressed, brings TA的作品 to the video
 // playing, centred. Loaded already, it scrolls to it; on Douyin it is

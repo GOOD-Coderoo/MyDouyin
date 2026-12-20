@@ -112,6 +112,8 @@ import dev.margbug.mydouyin.tv.ui.phone.PhoneModeDeckSheet
 import dev.margbug.mydouyin.tv.ui.phone.PhoneSearchScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneShell
 import dev.margbug.mydouyin.tv.ui.phone.TabletSidebarShell
+import dev.margbug.mydouyin.tv.ui.theme.Glyph
+import dev.margbug.mydouyin.tv.ui.theme.GlyphIcon
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.MyDouyinTvTheme
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
@@ -795,7 +797,7 @@ private fun AccountModal(vm: AppViewModel) {
                 }
             }
         }
-        PillButton("添加新账号", { vm.addAccount(mode, preferWeb = false) }, leading = "+")
+        PillButton("添加新账号", { vm.addAccount(mode, preferWeb = false) }, leading = Glyph.Plus)
     }
 }
 
@@ -851,7 +853,10 @@ private fun TvAccountRow(
                         Text(a.handle, style = MaterialTheme.typography.bodySmall, color = if (focused) ink else TvColors.textDim, maxLines = 1)
                     }
                 }
-                if (a.active) Text("✓ 使用中", style = MaterialTheme.typography.labelMedium, color = if (focused) ink else accent)
+                if (a.active) Row(verticalAlignment = Alignment.CenterVertically) {
+                    GlyphIcon(Glyph.Check, if (focused) ink else accent, Modifier.padding(end = 4.dp), size = 16.dp)
+                    Text("使用中", style = MaterialTheme.typography.labelMedium, color = if (focused) ink else accent)
+                }
             }
         }
         if (confirming) {
@@ -937,7 +942,7 @@ internal fun PhoneRemoteContent(url: String, loginLabel: String?, notify: (Strin
                 if (loginLabel != null) {
                     Text("$loginLabel 暂不支持直接扫码，可用以下两种方式登录：", style = MaterialTheme.typography.bodyMedium, color = TvColors.text)
                     listOf(
-                        "手机扫码打开遥控页 → 切到「导入登录」→ 选择「$loginLabel」粘贴 Cookie",
+                        "手机扫码打开遥控页 › 切到「导入登录」› 选择「$loginLabel」粘贴 Cookie",
                         "或在左侧「桌面伴侣」一键同步电脑上已登录的账号",
                     ).forEach {
                         Text("· $it", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)

@@ -30,12 +30,12 @@ import (
 // URL routing across Douyin, TikTok, Bilibili, YouTube, Hongguo, Fanqie, and plugins.
 
 var (
-	browserURLRe          = regexp.MustCompile(`https?://[^\s<>"{}|\\^` + "`" + `\x00-\x1f]+`)
-	browserBiliAVRe       = regexp.MustCompile(`(?i)(?:^|[\s/])av(\d+)(?:$|[/?#\s])`)
-	browserDouyinLiveRe   = regexp.MustCompile(`(?i)live\.douyin\.com/([A-Za-z0-9_.\-]+)`)
-	browserTikTokVideoRe  = regexp.MustCompile(`(?i)/video/(\d{6,})`)
-	browserTikTokUserRe   = regexp.MustCompile(`(?i)/@([A-Za-z0-9_.\-]+)`)
-	browserFanqieBookRe   = regexp.MustCompile(`(?i)(?:/page/|[?&]book_id=)(\d{4,})`)
+	browserURLRe                = regexp.MustCompile(`https?://[^\s<>"{}|\\^` + "`" + `\x00-\x1f]+`)
+	browserBiliAVRe             = regexp.MustCompile(`(?i)(?:^|[\s/])av(\d+)(?:$|[/?#\s])`)
+	browserDouyinLiveRe         = regexp.MustCompile(`(?i)live\.douyin\.com/([A-Za-z0-9_.\-]+)`)
+	browserTikTokVideoRe        = regexp.MustCompile(`(?i)/video/(\d{6,})`)
+	browserTikTokUserRe         = regexp.MustCompile(`(?i)/@([A-Za-z0-9_.\-]+)`)
+	browserFanqieBookRe         = regexp.MustCompile(`(?i)(?:/page/|[?&]book_id=)(\d{4,})`)
 	browserHongguoIDRe          = regexp.MustCompile(`(?i)(?:[?&](?:series_id|book_id)=|/detail/)(\d{4,})`)
 	browserBareURLHostRe        = regexp.MustCompile(`(?i)^(?:www\.|m\.|v\.|vm\.|vt\.|live\.|space\.)?(?:bilibili\.com|b23\.tv|youtube\.com|youtu\.be|douyin\.com|iesdouyin\.com|tiktok\.com|fanqienovel\.com|hongguoduanju\.com|xiaohongshu\.com|xhslink\.com)/`)
 	browserOmniboxEmptyPrefixRe = regexp.MustCompile(`(?i)^(?:b|bili|bilibili|yt|youtube|dy|douyin|tt|tiktok|hg|hongguo|fq|fanqie|rr|renren|tv|tvbox|xm|ximalaya|live)\s*[:：]\s*$`)
@@ -171,6 +171,12 @@ func (a *app) browserDyCardMenu(el ui.Element, p *page, s *slot, cover string, o
 	a.browserCardInput(el, openInTab)
 	v := s.v
 	previewable := a.dyPreviewable(v)
+	if a.browser.dyDirectPreview && previewable {
+		if el.RightClicked() && !a.gesture.took {
+			a.openDyPreview(p, s)
+		}
+		return
+	}
 	cov := cmp.Or(cover, v.Poster, v.WideCover)
 	hasCover := strings.TrimSpace(cov) != ""
 	el.ContextMenu(func(m *ui.Menu) {

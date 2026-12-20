@@ -370,7 +370,8 @@ type liveApp struct {
 	auth liveAuthUI
 }
 
-func newLiveApp() *liveApp {
+// newLiveApp starts MyLive with 全部弹幕 as the user last left it (#1193).
+func newLiveApp(danmakuOn bool) *liveApp {
 	l := &liveApp{
 		layout:        liveLayout1x1,
 		colPct:        50,
@@ -380,7 +381,7 @@ func newLiveApp() *liveApp {
 		soloSlot:      -1,
 		pipSlot:       -1,
 		autoHighest:   true,
-		danmakuOn:     true,
+		danmakuOn:     danmakuOn,
 		inputGroup:    liveAutoGroupValue,
 		groupFilter:   "全部",
 		statuses:      map[string]livepkg.RoomStatus{},
@@ -539,7 +540,7 @@ func (a *app) ensureLive() *liveApp {
 	if a.ml != nil {
 		return a.ml
 	}
-	l := newLiveApp()
+	l := newLiveApp(!a.liveDanmakuOff)
 	l.reloadDiskCookies(a)
 
 	tr := mygonetproxy.Transport().Clone()
@@ -760,35 +761,35 @@ func (l *liveApp) inputFocused(c *ui.Context) bool {
 	return false
 }
 
-func (a *app) liveEscape() {
+func (a *app) liveEscape() bool {
 	l := a.ml
 	if l == nil {
-		return
+		return false
 	}
 	if l.auth.open {
 		a.liveCloseAuthDialog()
-		return
+		return true
 	}
 	for i := range l.cells {
 		if l.cells[i].menuOpen != "" {
 			l.cells[i].menuOpen = ""
-			return
+			return true
 		}
 	}
 	if focused := l.cells[l.focusedPlaySlot()]; focused != nil && focused.scOpen {
 		focused.scOpen = false
-		return
+		return true
 	}
 	if l.maximizedSlot >= 0 && l.maximizedSlot < len(l.cells) {
 		if l.cells[l.maximizedSlot].scOpen {
 			l.cells[l.maximizedSlot].scOpen = false
-			return
+			return true
 		}
 	} else {
 		for i := range min(l.layout.visibleCount(), len(l.cells)) {
 			if l.cells[i].scOpen {
 				l.cells[i].scOpen = false
-				return
+				return true
 			}
 		}
 	}
@@ -797,21 +798,22 @@ func (a *app) liveEscape() {
 		l.renamingGroup = ""
 		l.editingChanID = ""
 		l.confirmKey = ""
-		return
+		return true
 	}
 	if l.discoverOpen {
 		l.leaveDiscover()
-		return
+		return true
 	}
 	if a.theater || a.fullScreen() {
 		a.liveExitFullScreen()
-		return
+		return true
 	}
 	if l.maximizedSlot >= 0 {
 		l.maximizedSlot = -1
 		l.fullscreenRestoresGrid = false
-		return
+		return true
 	}
+	return false
 }
 
 func (a *app) liveKeys(c *ui.Context) {

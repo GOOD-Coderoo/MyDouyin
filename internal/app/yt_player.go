@@ -782,6 +782,17 @@ func (a *app) ytStartVideo(v yt.Video, resume time.Duration, from *ytPlayer) {
 		}
 	} else if v.PlaylistID != "" {
 		yp.playlist.Title = v.Title
+		if normalizeDefaultVideoPanel(a.defaultVideoPanel) == "related" && !a.clear {
+			yp.drawerOpen, yp.drawerTab = true, ytDrawerTabRelated
+		}
+	}
+	if from == nil && !a.clear {
+		switch normalizeDefaultVideoPanel(a.defaultVideoPanel) {
+		case "comments":
+			yp.drawerOpen, yp.drawerTab = true, ytDrawerTabComments
+		case "related":
+			yp.drawerOpen, yp.drawerTab = true, ytDrawerTabRelated
+		}
 	}
 	if v.PlaylistID == "" {
 		if yp.played == nil {
@@ -2616,7 +2627,7 @@ func (a *app) ytCommentMeta(c *ui.Context, yp *ytPlayer, cm yt.Comment) {
 	ui.Row(c).Height(26).Gap(4).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, tl(cm.TimeText)).FontSize(cmSmall).TextColor(pal.faint).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 		if label := a.ytCommentTranslateLabel(yp, cm); label != "" {
-			tb := ui.ButtonBase(c.Key("yttr:"+cm.ID)).PaddingX(6).Height(26).Radius(6).Center().FocusRing(false).Label(tl(label))
+			tb := ui.ButtonBase(c.Key("yttr:" + cm.ID)).PaddingX(6).Height(26).Radius(6).Center().FocusRing(false).Label(tl(label))
 			tb.Children(func() {
 				ui.Text(c, tl(label)).FontSize(cmSmall).TextColor(onOff(tb.Hovered(), pal.text, pal.faint)).SingleLine()
 			})

@@ -3094,6 +3094,7 @@ const (
 	pluginPlayerBarNav
 	pluginPlayerBarSplit
 	pluginPlayerBarExt
+	pluginPlayerBarDownload
 	pluginPlayerBarDanmaku
 	pluginPlayerBarLine
 	pluginPlayerBarSkip
@@ -3113,6 +3114,7 @@ func (a *app) pluginControls(c *ui.Context, p *pluginApp, pl *pluginPlayer, at, 
 	prefix := "pl-" + p.id
 	isLive := pl.isLive()
 	canSkip := !isLive && !pl.isAudioStage()
+	canDownload := canSkip && pl.currentEpisodeToken() != "" // a video, not live (#1141)
 	hasNav := pl.canPrev() || pl.canNext()
 	hasLines := len(pl.lines) > 0
 	hasDM := pluginHasDanmaku(p, pl)
@@ -3126,6 +3128,7 @@ func (a *app) pluginControls(c *ui.Context, p *pluginApp, pl *pluginPlayer, at, 
 		pluginPlayerBarLine:       onOff(hasLines, float32(96), 0),
 		pluginPlayerBarSplit:      36,
 		pluginPlayerBarExt:        36,
+		pluginPlayerBarDownload:   onOff(canDownload, float32(36), 0),
 		pluginPlayerBarSpeed:      onOff(isLive, float32(0), 49),
 		pluginPlayerBarSubtitle:   49,
 		pluginPlayerBarDanmakuSet: onOff(hasDM, float32(34), 0),
@@ -3211,6 +3214,9 @@ func (a *app) pluginControls(c *ui.Context, p *pluginApp, pl *pluginPlayer, at, 
 			a.pluginVolumeButton(c, p, pl)
 			a.fitButton(c, prefix+"-fit", fit)
 
+			if canDownload && show[pluginPlayerBarDownload] {
+				a.pluginDownloadButton(c, p, pl)
+			}
 			if show[pluginPlayerBarExt] {
 				a.extPlayerButton(c, prefix+"-ext", func() { a.pluginHandoffFor(p) })
 			}

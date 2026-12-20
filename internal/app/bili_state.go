@@ -328,6 +328,9 @@ type biliApp struct {
 	qrCancel       context.CancelFunc
 	qrPollInterval time.Duration
 	logoutBusy     bool
+
+	refreshBack    []biliRefreshSnapshot
+	refreshForward []biliRefreshSnapshot
 }
 
 func newBiliApp(cfg bili.Config) *biliApp {
@@ -528,6 +531,9 @@ func (a *app) biliRefreshKey() {
 	b := a.bili
 	if b == nil || b.svc == nil {
 		return
+	}
+	if b.top() == nil && a.refreshSavesProgress {
+		a.pushBiliRefreshSnapshot(b)
 	}
 	switch top := b.top(); {
 	case top == nil:

@@ -743,6 +743,9 @@ func (a *app) hgOpenPlayer(series hg.Series, episodes []hg.Episode, epIndex int)
 		prefetchURL:   preURL,
 		prefetchWarm:  preWarm,
 	}
+	if !a.clear && normalizeDefaultVideoPanel(a.defaultVideoPanel) == "comments" {
+		hp.drawerOpen, hp.drawerInit, hp.drawerTab = true, true, hgDrawerTabComments
+	}
 	p := &hgPage{
 		kind:     hgPagePlayer,
 		title:    hgFirstNonEmpty(series.Title, "播放"),
