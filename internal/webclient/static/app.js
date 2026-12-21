@@ -47,9 +47,9 @@ function status(text) {
   return el('p', {class: 'muted status', role: 'status'}, text)
 }
 
-function failure(error) {
+function failure(error, up) {
   return el('div', {class: 'panel problem', role: 'alert'}, el('p', {}, error.message),
-    el('div', {class: 'row'}, button('重试', () => render(), 'primary'),
+    el('div', {class: 'row'}, up && button('返回', up), button('重试', () => render(), 'primary'),
       el('a', {href: '#accounts'}, '管理账号'), el('a', {href: '#settings'}, '打开设置')))
 }
 
@@ -250,7 +250,10 @@ async function render() {
       default: return await discover(root, selected, args, signal)
     }
   } catch (e) {
-    if (!signal.aborted) root.append(failure(e), view === 'item' ? button('返回列表', back) : '')
+    // A filter that fails, such as 片库's site or category, goes back to its
+    // channel unfiltered: a page of its own, even with no history (#1234).
+    const up = view === 'item' ? back : feed && args.get('filter') && (() => { location.hash = feedLink(selected, args.get('channel') || '') })
+    if (!signal.aborted) root.append(failure(e, up))
   }
 }
 

@@ -376,13 +376,7 @@ func (r *Registry) MatchOpen(text string) (pluginID, itemID, rawURL, searchQuery
 }
 
 func defaultDirectForManifest(m Manifest, proxyURL string) bool {
-	if strings.EqualFold(strings.TrimSpace(m.Network.ProxyPolicy), "direct") {
-		return true
-	}
-	if strings.EqualFold(strings.TrimSpace(m.Network.ProxyPolicy), "system") {
-		return false
-	}
-	return strings.TrimSpace(proxyURL) == ""
+	return m.DefaultDirect(proxyURL)
 }
 
 func (r *Registry) defaultRuntimeConfig(m Manifest) RuntimeConfig {

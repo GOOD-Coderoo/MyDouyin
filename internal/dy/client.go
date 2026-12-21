@@ -3193,6 +3193,27 @@ func (c *Client) HotSearch() ([]Hot, error) {
 	return out, nil
 }
 
+// GuessSearch returns 猜你想搜: up to ten search terms Douyin picks for the
+// account, another ten each call (#1188). The reply has no status_code.
+func (c *Client) GuessSearch() ([]string, error) {
+	var r struct {
+		status
+		Data []struct{ Words []struct{ Word string } }
+	}
+	if err := c.getJSON("/aweme/v1/web/api/suggest_words/", "business_id=10006&query=&count=10&from_group_id=", &r); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, d := range r.Data {
+		for _, w := range d.Words {
+			if word := strings.TrimSpace(w.Word); word != "" && !slices.Contains(out, word) {
+				out = append(out, word)
+			}
+		}
+	}
+	return out, nil
+}
+
 // Liked pages through the videos the user with the given sec_uid has liked,
 // the latest first: the logged-in user's own, or anyone's who shows them.
 func (c *Client) Liked(secUID string) Pager[Video] {

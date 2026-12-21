@@ -748,7 +748,7 @@ func (t *tvboxMode) discoverItems(ctx context.Context, catID string, page int) (
 }
 
 // libraryFeed is 片库: one site's categories as a grid. Filter keys: site
-// (switches the site), type (the category, "" its recommendations), folder
+// (switches the site, kept once its home loads), type (the category, "" its recommendations), folder
 // (a folder card's vodId, listed in its place), and the category's own
 // filter keys; the cursor is the page.
 func (t *tvboxMode) libraryFeed(ctx context.Context, q FeedQuery) (FeedPage, error) {
@@ -775,9 +775,6 @@ func (t *tvboxMode) libraryFeed(ctx context.Context, q FeedQuery) (FeedPage, err
 					return FeedPage{}, t.engineError([]tvbox.Site{s}, 0, false)
 				}
 				site = s
-				st := t.store.LoadState()
-				st.ActiveSiteKey = s.Key
-				_ = t.store.SaveState(st)
 			}
 		}
 	}
@@ -790,6 +787,12 @@ func (t *tvboxMode) libraryFeed(ctx context.Context, q FeedQuery) (FeedPage, err
 	}
 	if err != nil {
 		return FeedPage{}, err
+	}
+	if want == site.Key { // a site that fails stays unpicked: 片库 opens on the last that worked (#1234)
+		if st := t.store.LoadState(); st.ActiveSiteKey != site.Key {
+			st.ActiveSiteKey = site.Key
+			_ = t.store.SaveState(st)
+		}
 	}
 	tid := q.Filter.Get("type")
 	if tid == "" && len(home.Items) == 0 && len(home.Categories) > 0 {

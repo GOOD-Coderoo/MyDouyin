@@ -1216,6 +1216,7 @@
     "hideTvboxDisk": true,
     "tapToPause": "single",
     "doubleTapLike": false,
+    "doubleTapSeek": false,
     "backgroundPlayback": true,
     "incognito": true,
     "refreshOnEnter": true,

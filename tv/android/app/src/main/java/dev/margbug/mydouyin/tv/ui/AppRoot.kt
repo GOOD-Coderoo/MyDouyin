@@ -168,6 +168,7 @@ fun AppRoot(vm: AppViewModel, onExit: () -> Unit = vm::exitForSleep) {
                         seconds = (sleep as? SleepTimerState.Exiting)?.seconds,
                         onContinue = vm::dismissSleepExpired,
                         onExit = onExit,
+                        reading = vm.remote is RemoteState.Reader,
                     )
                 }
             }

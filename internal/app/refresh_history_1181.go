@@ -12,7 +12,13 @@ import (
 // to the page, so classic mode and each browser tab naturally use the same
 // history without serializing live player state.
 
-func (a *app) captureRefreshSnapshot(p *page) pageRefreshSnapshot {
+// stashRefreshSnapshot takes p's list for the refresh history and releases its
+// slots, as any list that stops showing: the video playing stops, and its
+// place is kept to play on from once the list comes back (#1220).
+func (a *app) stashRefreshSnapshot(p *page) pageRefreshSnapshot {
+	for _, s := range p.list {
+		a.release(s)
+	}
 	return pageRefreshSnapshot{
 		list:         p.list,
 		next:         p.next,
@@ -28,52 +34,15 @@ func (a *app) captureRefreshSnapshot(p *page) pageRefreshSnapshot {
 	}
 }
 
-func (a *app) refreshSnapshotReferenced(p *page, wanted *slot) bool {
-	if p != nil {
-		for _, snapshot := range p.refreshBack {
-			if snapshot.contains(wanted) {
-				return true
-			}
-		}
-		for _, snapshot := range p.refreshForward {
-			if snapshot.contains(wanted) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func anySlot(slots []*slot, wanted *slot) bool {
-	for _, s := range slots {
-		if s == wanted {
-			return true
-		}
-	}
-	return false
-}
-
-func (a *app) releaseRefreshSnapshot(p *page, snapshot pageRefreshSnapshot) {
-	for _, s := range snapshot.list {
-		if s == nil || anySlot(p.list, s) || a.refreshSnapshotReferenced(p, s) {
-			continue
-		}
-		a.release(s)
-	}
-}
-
 func (a *app) pushRefreshSnapshot(p *page) {
 	if p == nil || !a.refreshSavesProgress || len(p.list) == 0 {
 		return
 	}
-	p.refreshBack = append(p.refreshBack, a.captureRefreshSnapshot(p))
+	p.refreshBack = append(p.refreshBack, a.stashRefreshSnapshot(p))
 	p.refreshForward = nil
 	if len(p.refreshBack) > maxRefreshSnapshots {
-		old := p.refreshBack[0]
 		p.refreshBack = p.refreshBack[1:]
-		a.releaseRefreshSnapshot(p, old)
 	}
-	p.refreshKeepList = true
 }
 
 func (a *app) restoreRefreshSnapshot(p *page, snapshot pageRefreshSnapshot) {
@@ -106,7 +75,7 @@ func (a *app) refreshHistoryGoBack() bool {
 	if p == nil {
 		return false
 	}
-	current := a.captureRefreshSnapshot(p)
+	current := a.stashRefreshSnapshot(p)
 	last := len(p.refreshBack) - 1
 	restored := p.refreshBack[last]
 	p.refreshBack = p.refreshBack[:last]
@@ -127,15 +96,13 @@ func (a *app) refreshHistoryGoForward() bool {
 	if p == nil || (p.grid && p.playing) || len(p.refreshForward) == 0 {
 		return false
 	}
-	current := a.captureRefreshSnapshot(p)
+	current := a.stashRefreshSnapshot(p)
 	last := len(p.refreshForward) - 1
 	restored := p.refreshForward[last]
 	p.refreshForward = p.refreshForward[:last]
 	p.refreshBack = append(p.refreshBack, current)
 	if len(p.refreshBack) > maxRefreshSnapshots {
-		old := p.refreshBack[0]
 		p.refreshBack = p.refreshBack[1:]
-		a.releaseRefreshSnapshot(p, old)
 	}
 	a.restoreRefreshSnapshot(p, restored)
 	a.sheet = nil
@@ -146,14 +113,10 @@ func (a *app) refreshHistoryGoForward() bool {
 }
 
 func (a *app) clearRefreshHistories() {
-	seen := map[*page]bool{}
-	var clear func(*page)
-	clear = func(p *page) {
-		if p == nil || seen[p] {
-			return
+	clear := func(p *page) {
+		if p != nil {
+			p.refreshBack, p.refreshForward = nil, nil
 		}
-		seen[p] = true
-		a.clearRefreshHistory(p)
 	}
 	for _, p := range a.pages {
 		clear(p)
@@ -206,25 +169,6 @@ func (a *app) clearRefreshHistories() {
 		clearBili(t.bili)
 		clearYT(t.yt)
 		clearHG(t.hg)
-	}
-}
-
-func (a *app) clearRefreshHistory(p *page) {
-	if p == nil {
-		return
-	}
-	all := append(append([]pageRefreshSnapshot(nil), p.refreshBack...), p.refreshForward...)
-	p.refreshBack = nil
-	p.refreshForward = nil
-	released := map[*slot]bool{}
-	for _, snapshot := range all {
-		for _, s := range snapshot.list {
-			if s == nil || released[s] || anySlot(p.list, s) {
-				continue
-			}
-			released[s] = true
-			a.release(s)
-		}
 	}
 }
 

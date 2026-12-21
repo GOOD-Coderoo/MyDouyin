@@ -231,7 +231,31 @@ class CoreClient(
         val body = if (capped.source == Mode.HONGGUO && legacyHevcDecoder) {
             capped.copy(extra = JsonObject(capped.extra + ("legacyHevc" to JsonPrimitive(true))))
         } else capped
-        return post(v1("play"), body)
+        val call = http.newCall(Request.Builder().url(v1("play").build()).post(json(body)).build())
+        // Cancelling stops the core resolving. A session it already answered with is closed here when the
+        // caller is gone: dropped, it held one of the core's few session slots open.
+        return suspendCancellableCoroutine { cont ->
+            call.enqueue(object : Callback {
+                override fun onResponse(call: Call, response: Response) {
+                    val session = try {
+                        decode(PlaySession.serializer(), response.use(::textOrThrow))
+                    } catch (e: Exception) {
+                        return cont.resumeWithException(e)
+                    }
+                    cont.resume(session) { _, orphan, _ -> closePlayLater(orphan.sessionId) }
+                }
+                override fun onFailure(call: Call, e: IOException) { cont.resumeWithException(e) }
+            })
+            cont.invokeOnCancellation { runCatching { call.cancel() } }
+        }
+    }
+
+    private fun closePlayLater(sessionId: String) {
+        if (sessionId.isBlank()) return
+        http.newCall(Request.Builder().url(v1("play", sessionId).build()).delete().build()).enqueue(object : Callback {
+            override fun onResponse(call: Call, response: Response) = response.close()
+            override fun onFailure(call: Call, e: IOException) {}
+        })
     }
     suspend fun closePlay(sessionId: String) {
         if (sessionId.isBlank()) return
@@ -485,16 +509,18 @@ class CoreClient(
         val request = Request.Builder().url(url).method(method, body ?: if (method == "GET") null else EMPTY).build()
         return withContext(Dispatchers.IO) {
             val call = transport.newCall(request)
-            (if (queued) call.await() else call.executeCancellable()).use { response ->
-                val text = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val detail = runCatching { CoreJson.decodeFromString(ErrorBody.serializer(), text).error }
-                        .getOrDefault(ErrorDetail())
-                    throw CoreException(response.code, detail.takeIf { it.message.isNotEmpty() } ?: detail.copy(message = "HTTP ${response.code}"))
-                }
-                text
-            }
+            (if (queued) call.await() else call.executeCancellable()).use(::textOrThrow)
         }
+    }
+
+    private fun textOrThrow(response: Response): String {
+        val text = response.body?.string().orEmpty()
+        if (!response.isSuccessful) {
+            val detail = runCatching { CoreJson.decodeFromString(ErrorBody.serializer(), text).error }
+                .getOrDefault(ErrorDetail())
+            throw CoreException(response.code, detail.takeIf { it.message.isNotEmpty() } ?: detail.copy(message = "HTTP ${response.code}"))
+        }
+        return text
     }
 
     companion object {

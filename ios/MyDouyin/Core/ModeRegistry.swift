@@ -26,6 +26,10 @@ struct ModeID: RawRepresentable, Hashable, Sendable, Codable, WireDefaultable, E
     static let ximalaya: ModeID = "ximalaya"
     /// The preinstalled 懂片帝 plugin. Named for tests and samples only: it is a plugin like any other.
     static let dongpian: ModeID = "dongpian"
+    /// The official 推特 (X) plugin. Named for built-in web login routing and tests: it is a plugin like any other.
+    static let twitter: ModeID = "twitter"
+    /// The official Instagram plugin. Named for built-in web login routing and tests: it is a plugin like any other.
+    static let ins: ModeID = "ins"
 
     /// The sites compiled into the core, in the app's default order.
     static let builtins: [ModeID] = [.douyin, .tiktok, .hongguo, .bili, .youtube, .renren, .tvbox, .live, .fanqie, .ximalaya]
@@ -203,7 +207,8 @@ struct ModeDescriptor: Hashable, Sendable {
 
     /// A mode the app has not heard of yet (a stale history card of an uninstalled plugin).
     static func unknown(_ id: ModeID) -> ModeDescriptor {
-        var d = ModeDescriptor(id: id, brandName: id.rawValue, label: id.rawValue, tagline: "插件", group: .vodDrama, supportsAccount: false)
+        let label = id == .twitter ? "推特" : id.rawValue
+        var d = ModeDescriptor(id: id, brandName: label, label: label, tagline: "插件", group: .vodDrama, supportsAccount: false)
         d.isPlugin = true
         return d
     }

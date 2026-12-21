@@ -210,6 +210,7 @@ var enTextCore = map[string]string{
 	"登录查看%s":         "Sign in to view %s",
 	"搜索建议":           "Search suggestions",
 	"抖音热搜":           "Douyin trending",
+	"换一换猜你想搜":        "Shuffle \"You might search\"",
 	"回到顶部":           "Back to top",
 	// platform.go
 	"TikTok 初始化失败：%s":              "TikTok failed to start: %s",

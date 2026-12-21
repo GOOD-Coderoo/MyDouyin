@@ -397,10 +397,12 @@ func (a *app) view(c *ui.Context) {
 		a.winBg = pal.bgHex
 		a.win.SetBackgroundColor(pal.bgHex)
 	}
-	c.SetZoom(a.fitZoom())
+	zoom := a.fitZoom()
+	c.SetZoom(zoom)
 	a.syncMinSize(c)
 	a.clearStage = false
 	defer a.syncWindowButtons()
+	defer a.syncTitleBarHeight(zoom)
 	defer a.refreshTrayMenu()
 	var p *page
 	if a.isShortVideo() && len(a.pages) > 0 {
@@ -515,7 +517,8 @@ func (a *app) view(c *ui.Context) {
 		a.mode == modeFanqie && fqInputFocused && c.Focused(a.fq.searchBox) || mlInputFocused && c.Focused(a.ml.searchBox) ||
 		xmInputFocused && c.Focused(a.xm.searchBox) || pluginInputFocused && c.Focused(a.activePlugin().searchBox)
 	composerFocused := liveInputFocused || dmInputFocused || commentInputFocused || settingsInputFocused || biliPlayerInputFocused || c.Focused(a.shareBox) || c.Focused(a.dmBox) || collectFolderInput || c.Focused(a.lv.catBox) || c.Focused(a.split.picker.searchBox) || c.Focused(a.subPanel.box)
-	otherInput := !pageSearch && (rrInputFocused || tvInputFocused || fqInputFocused || mlInputFocused || xmInputFocused || pluginInputFocused)
+	// Any other field taking text keeps the keys too, as Hongguo's 弹幕 bar (#1222): no list of boxes stays whole.
+	otherInput := !pageSearch && (rrInputFocused || tvInputFocused || fqInputFocused || mlInputFocused || xmInputFocused || pluginInputFocused || c.FocusTakesText())
 	textFocused := composerFocused || pageSearch || otherInput
 	if !modalOpen && !composerFocused && !otherInput {
 		if a.browser.on {
@@ -588,20 +591,32 @@ func (a *app) view(c *ui.Context) {
 		a.escape()
 	})
 	// Before the player's ?, which it takes while 界面快捷键提示 are on (#1004).
-	a.keyHintKeys(c, modalOpen || textFocused || c.FocusTakesText())
+	a.keyHintKeys(c, modalOpen || textFocused)
 	a.playerKeys(c, modalOpen || textFocused, false)
 	// Mouse side buttons use the same page history as the browser navigation
 	// controls when enabled. Keep Esc as the fallback when there is no page
 	// history, and leave the buttons unregistered when the setting is off.
+	// 页面后退 / 页面前进 take them from the keyboard too (#1221).
+	goBack := func() {
+		if !a.navigationGoBack() {
+			a.escape()
+		}
+	}
+	goForward := func() { a.navigationGoForward() }
 	if a.sideNavigationEnabled() {
-		c.OnShortcut(0, ui.KeyBack, func() {
-			if !a.navigationGoBack() {
-				a.escape()
+		c.OnShortcut(0, ui.KeyBack, goBack)
+		c.OnShortcut(0, ui.KeyForward, goForward)
+	}
+	if !modalOpen && !textFocused {
+		for id, run := range map[keyActionID]func(){actNavBack: goBack, actNavForward: goForward} {
+			for _, k := range a.bound(id).combos {
+				c.OnShortcut(k.mods, k.key, func() {
+					if !c.ShortcutRepeated() {
+						run()
+					}
+				})
 			}
-		})
-		c.OnShortcut(0, ui.KeyForward, func() {
-			a.navigationGoForward()
-		})
+		}
 	}
 	// F5 reloads MyBili's list showing (#351), after the player's keys so
 	// an action bound to F5 there keeps it.
@@ -640,8 +655,8 @@ func (a *app) view(c *ui.Context) {
 	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyEqual, func() { a.stepZoom(1) }) // ⌘+ where + takes Shift
 	c.OnWindowShortcut(ui.Cmd, ui.KeyMinus, func() { a.stepZoom(-1) })
 	c.OnWindowShortcut(ui.Cmd, ui.Key0, func() { a.stepZoom(0) })
-	root := ui.Box(c).Fill().Font(t.Font).HandleInput(a.zoomWheel)
-	a.mainVideo.wheel = a.zoomWheel
+	root := ui.Box(c).Fill().Font(t.Font).HandleInput(a.windowWheel)
+	a.mainVideo.wheel = a.windowWheel
 	a.dragTrack.watch(root)
 	root.ObserveInput(func(ev ui.InputEvent) {
 		a.autoScrollInput(c, ev)
@@ -882,7 +897,7 @@ func (a *app) view(c *ui.Context) {
 		p = nil
 	}
 	if !modalOpen {
-		a.searchKeys(c, textFocused || c.FocusTakesText())
+		a.searchKeys(c, textFocused)
 	}
 	if a.split.search && !a.split.detached { // 副栏搜索 opened the side's picker
 		a.split.search = false
@@ -1193,9 +1208,14 @@ func (a *app) searchList(c *ui.Context) {
 		words = a.sugs
 	}
 	words = words[:min(10, len(words))]
+	var guesses []string
+	if q == "" && !a.isTikTok() && !a.hideGuess {
+		a.loadDouyinGuess(false)
+		guesses = a.guess.words
+	}
 	history := a.searchHistory(a.shortVideoSource())
 	hasRecent := len(history.Searches(1)) > 0
-	if len(words) == 0 && !hasRecent {
+	if len(words) == 0 && len(guesses) == 0 && !hasRecent {
 		return
 	}
 	left, width, top := a.searchDropdownPosition(c, ui.Element{})
@@ -1206,6 +1226,7 @@ func (a *app) searchList(c *ui.Context) {
 				a.query = w
 				a.search(w)
 			})
+			a.guessRows(c, guesses)
 		}
 		if q == "" && len(words) > 0 {
 			ui.Text(c, tl("抖音热搜")).FontSize(12).FontWeight(600).TextColor(pal.faint).Margin(2, 10, 6, 10)
@@ -1244,6 +1265,38 @@ func (a *app) searchList(c *ui.Context) {
 			})
 		}
 		a.hubEverywhereRow(c, q)
+	})
+}
+
+// guessRows are 猜你想搜 in searchList, between 搜索历史 and 抖音热搜:
+// chips searched for at a press, and 换一换 for ten others (#1188).
+func (a *app) guessRows(c *ui.Context, words []string) {
+	if len(words) == 0 {
+		return
+	}
+	ui.Row(c.Key("dy-guess-head")).Margin(2, 10, 2, 10).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, tl("猜你想搜")).FontSize(12).FontWeight(600).TextColor(pal.faint).Grow(1)
+		hubPressText(c, "dy-guess-more", "换一换", "换一换猜你想搜", func() { a.loadDouyinGuess(true) })
+	})
+	ui.Row(c.Key("dy-guess")).Wrap().Gap(6).Padding(4, 10, 8, 10).Children(func() {
+		for _, w := range words {
+			chip := ui.Row(c.Key("dy-guess:"+w)).Height(28).PaddingX(10).Radius(14).AlignItems(ui.Center).
+				Background(pal.pillBg).Border(1, pal.pillBorder).Cursor(ui.CursorPointer).Label(tl(w))
+			if chip.Hovered() {
+				chip.Background(pal.pillHoverBg)
+			}
+			chip.HandleInput(func(ev ui.InputEvent) bool {
+				if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+					a.query = w
+					a.search(w)
+					return true
+				}
+				return false
+			})
+			chip.Children(func() {
+				ui.Text(c, tl(w)).FontSize(12.5).TextColor(pal.text).SingleLine().MaxWidth(200)
+			})
+		}
 	})
 }
 
@@ -2311,7 +2364,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 	}
 	stageW := box.LayoutBounds().W // the wheel's halves (#972), in its own units as ev.X
 	box.HandleInput(func(ev ui.InputEvent) bool {
-		if a.zoomWheel(ev) {
+		if a.windowWheel(ev) {
 			return true
 		}
 		// Ctrl/Cmd+Wheel or trackpad pinch zooms the video stage instead of
@@ -4359,7 +4412,7 @@ func (a *app) toggleFullScreen() {
 
 func (a *app) volumeWheel(nudge func(float64)) func(ui.InputEvent) bool {
 	return func(ev ui.InputEvent) bool {
-		if a.zoomWheel(ev) {
+		if a.windowWheel(ev) {
 			return true
 		}
 		delta, ok := a.wheelVolume(ev)
@@ -4515,7 +4568,7 @@ func (a *app) refreshFunc() func() {
 	case modeYouTube:
 		return a.ytRefreshKey
 	}
-	return a.pluginReadingRefreshKey()
+	return a.pluginActiveRefreshFunc()
 }
 
 // videoInput is what the pointer does over a long video's picture (#194): a
@@ -4524,7 +4577,7 @@ func (a *app) refreshFunc() func() {
 // than going to another episode.
 func (a *app) videoInput(toggle func()) func(ui.InputEvent) bool {
 	return func(ev ui.InputEvent) bool {
-		if a.pictureClickInput(ev, a.toggleFullScreen, a.toggleTheater) || a.zoomWheel(ev) {
+		if a.pictureClickInput(ev, a.toggleFullScreen, a.toggleTheater) || a.windowWheel(ev) {
 			return true
 		}
 		switch {

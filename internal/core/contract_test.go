@@ -58,6 +58,7 @@ func contractFixtures() map[string]any {
 	settings.KnownModes = append([]Mode(nil), AllModes...)
 	settings.TapToPause = TapToPauseSingle
 	settings.DoubleTapLike = false
+	settings.DoubleTapSeek = false
 	settings.BackgroundPlayback = true
 	settings.Incognito = true
 	settings.RefreshOnEnter = true
@@ -717,10 +718,13 @@ func TestCoreRoutesCoverKotlinClientPaths(t *testing.T) {
 			method = "POST"
 		}
 		// Handle `val url = v1("auth", mode.id, "import").build()` followed by `execute("POST", url, ...)`
+		// and OkHttp `Request.Builder().url(v1("play").build()).post(...)` / `.delete()`.
 		suffixEnd := min(len(kt), loc[1]+120)
 		suffix := kt[loc[1]:suffixEnd]
 		if m := regexp.MustCompile(`execute\(\s*"(GET|POST|PUT|DELETE)"`).FindStringSubmatch(suffix); len(m) == 2 {
 			method = m[1]
+		} else if m := regexp.MustCompile(`^\s*\.build\(\)\s*\)\s*\.(post|put|delete)\(`).FindStringSubmatch(suffix); len(m) == 2 {
+			method = strings.ToUpper(m[1])
 		}
 		checked++
 		key := method + " /api/v1/" + strings.Join(segs, "/")

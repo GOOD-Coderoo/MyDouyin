@@ -228,8 +228,9 @@ internal fun stageScrubSpanMs(durationMs: Long): Long = when {
     else -> minOf(durationMs, maxOf(120_000L, durationMs / 4))
 }
 
-/** A double tap in the left or right 35% seeks back or forward 10 s; the middle does not. */
-internal fun doubleTapSeekDelta(xFraction: Float): Int = when {
+/** A double tap in the left or right 35% seeks back or forward 10 s; the middle does not, nor anywhere with 双击快进/后退 off (#1231). */
+internal fun doubleTapSeekDelta(xFraction: Float, seeks: Boolean = true): Int = when {
+    !seeks -> 0
     xFraction < 0.35f -> -10
     xFraction > 0.65f -> 10
     else -> 0
@@ -470,6 +471,7 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                             live = state.live,
                             fullscreen = fullscreen,
                             tapToPause = vm.settings.tapToPause,
+                            doubleTapSeek = vm.settings.doubleTapSeek,
                             onTap = { action ->
                                 when (action) {
                                     // iOS: pausing brings the controls up, playing hides them.
@@ -669,6 +671,7 @@ private fun BoxScope.StageGestureLayer(
     live: Boolean,
     fullscreen: Boolean,
     tapToPause: TapToPause,
+    doubleTapSeek: Boolean,
     onTap: (StageTap) -> Unit,
     onSwipe: (StageSwipe) -> Unit,
     onScrub: (ScrubState?) -> Unit,
@@ -678,6 +681,7 @@ private fun BoxScope.StageGestureLayer(
     val density = LocalDensity.current
     val tap by rememberUpdatedState(onTap)
     val mode by rememberUpdatedState(tapToPause)
+    val seeks by rememberUpdatedState(doubleTapSeek)
     val swipe by rememberUpdatedState(onSwipe)
     val scrubTo by rememberUpdatedState(onScrub)
     val tick by rememberUpdatedState(onTick)
@@ -715,7 +719,7 @@ private fun BoxScope.StageGestureLayer(
                         }
                     }
                     2 -> {
-                        val delta = if (live) 0 else doubleTapSeekDelta(xf)
+                        val delta = if (live) 0 else doubleTapSeekDelta(xf, seeks)
                         val single = longStageTap(double = false, mode, delta)
                         val double = longStageTap(double = true, mode, delta)
                         if (double == StageTap.NONE) {
@@ -940,6 +944,8 @@ private fun StageBottomBar(
             }
             if (!s.isLive) StageTextButton(if (pb.speed == 1f) "倍速" else "${pb.speed}x", onSpeed, pb.speed != 1f)
             if (s.episodes.size > 1) StageTextButton("选集", { onPicker(LongPickerTab.EPISODES) })
+            // Chapters out of full screen are in 简介; here they open over the picture (#1232).
+            if (LongPickerTab.CHAPTERS in longPickerTabs(s)) StageTextButton("章节", { onPicker(LongPickerTab.CHAPTERS) })
             StageIconButton(PhoneIcons.Maximize, "退出全屏", onFullscreen)
         }
     }

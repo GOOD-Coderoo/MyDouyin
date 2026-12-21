@@ -110,6 +110,7 @@ import dev.margbug.mydouyin.tv.ui.phone.PhoneReaderHudOverlay
 import dev.margbug.mydouyin.tv.ui.phone.PhoneReaderTocSheet
 import dev.margbug.mydouyin.tv.ui.phone.hostWindow
 import dev.margbug.mydouyin.tv.ui.theme.LocalTvPalette
+import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.accentOf
 import kotlin.math.abs
@@ -201,6 +202,12 @@ private fun PhoneReader(vm: AppViewModel, reader: ReaderUi, overlay: ReaderOverl
         val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         if (automatic || speaking) window?.addFlags(flag) else window?.clearFlags(flag)
     }
+    LaunchedEffect(vm.sleepTimer.state.isExpired) {
+        if (vm.sleepTimer.state.isExpired) {
+            continueAt = null
+            voice?.stop()
+        }
+    }
     LaunchedEffect(reader.gen, reader.chapter) {
         if (voice?.state?.isSpeaking == true) voice?.stop()
         if (chapter != null && continueAt == chapter.itemId && chapter.paragraphs.any { it.isNotBlank() }) {
@@ -237,11 +244,15 @@ private fun PhoneReader(vm: AppViewModel, reader: ReaderUi, overlay: ReaderOverl
                     val tts = voice ?: NativeTtsController.create(context) { vm.showToast("朗读失败，请检查系统中文语音包") }
                     voice = tts
                     tts.onChapterFinished = {
-                        val current = vm.reader?.chapter?.valueOrNull
-                        if (current != null && current.nextId.isNotEmpty()) {
-                            continueAt = current.nextId
-                            vm.turnChapter(1, atEnd = false)
-                        } else vm.showToast("已读完最新章节")
+                        if (vm.sleepTimer.onMediaEnded()) {
+                            continueAt = null
+                        } else {
+                            val current = vm.reader?.chapter?.valueOrNull
+                            if (current != null && current.nextId.isNotEmpty()) {
+                                continueAt = current.nextId
+                                vm.turnChapter(1, atEnd = false)
+                            } else vm.showToast("已读完最新章节")
+                        }
                     }
                     tts.speak(chapter.paragraphs, vm.readerAnchor.paragraphIndex)
                     vm.intent(UiIntent.CloseReaderMenu)
@@ -1264,6 +1275,26 @@ private fun ReaderMenu(vm: AppViewModel, ch: ReadChapter?) {
                     }
                 }
 
+                // 定时停止 (#1217): the remote reaches every preset here, the running one marked.
+                val sleep = vm.sleepTimer.state
+                Text(
+                    readerSleepTimerLabel(sleep),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (sleep.isActive) LocalAccent.current else TvColors.textDim,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SleepTimerPreset.entries.forEach { preset ->
+                        PillButton(
+                            text = preset.readerLabel,
+                            onClick = { vm.selectReaderSleepTimer(preset) },
+                            selected = preset == sleep.activePreset,
+                        )
+                    }
+                }
+
                 Text("朗读倍速", style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1397,6 +1428,15 @@ private fun ReaderAudioBar(
                 color = inkDim,
                 maxLines = 1,
             )
+            val sleep = vm.sleepTimer.state
+            if (sleep.isActive) {
+                Text(
+                    text = readerSleepTimerLabel(sleep),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = accent,
+                    maxLines = 1,
+                )
+            }
         }
 
         if (isTv) {

@@ -230,7 +230,7 @@ func (c *Core) modeInfo(ctx context.Context, m Mode) ModeInfo {
 	if a == nil {
 		info.Ready = true
 		if pm, ok := c.pluginManifest(m); ok {
-			info.NeedsProxy = pm.Network.ProxyPolicy == "proxy"
+			info.NeedsProxy = strings.EqualFold(strings.TrimSpace(pm.Network.ProxyPolicy), "proxy") && noOverseasProxy(c.env)
 		} else {
 			info.NeedsProxy = m == ModeYouTube || m == ModeTikTok
 		}

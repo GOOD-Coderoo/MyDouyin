@@ -140,7 +140,7 @@ struct MediaCard: Hashable, Sendable {
         switch source.content {
         case .shortVideo: return .shortFeed
         case .drama: return .dramaBinge
-        case .reader: return .reader
+        case .reader: return extra["contentKind"]?.stringValue == "video" ? .longPlayer : .reader
         case .audio: return .audio
         case .video: return .longPlayer
         }

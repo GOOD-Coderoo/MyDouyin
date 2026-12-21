@@ -525,7 +525,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 slide = slide,
                 onSideways = sideways,
                 verticalPan = if (portrait || !phoneFullWindow) null else { at, stage ->
-                    stageMeterAt(at.x / stage.width.coerceAtLeast(1))?.let { meters.begin(it, stage.height.toFloat()) }
+                    feedMeterAt(at.x / stage.width.coerceAtLeast(1))?.let { meters.begin(it, stage.height.toFloat()) }
                 },
                 modifier = Modifier.matchParentSize(),
             )

@@ -922,6 +922,7 @@ func (a *app) browserDetachTabVisuals(t *browserTab) {
 	default:
 		if t.mode.isPlugin() && t.plugin != nil {
 			t.plugin.closeWebLogin()
+			t.plugin.stopQR()
 			t.plugin.authOpen = false
 		}
 	}
@@ -1209,6 +1210,7 @@ func (a *app) browserSuspendTabMedia(t *browserTab, backgroundOnly bool) {
 		if t.mode.isPlugin() && t.plugin != nil {
 			p := t.plugin
 			p.closeWebLogin()
+			p.stopQR()
 			p.authOpen = false
 			if p.ai.cancel != nil {
 				p.ai.cancel()

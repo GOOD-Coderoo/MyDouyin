@@ -23,6 +23,7 @@ import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -311,6 +312,33 @@ class ShortProgressUiTest {
         composeRule.onNodeWithText("00:45  正文").assertDoesNotExist()
     }
 
+    /** #1232: full screen has a 章节 button over the picture, its list marking the playing one; none without chapters. */
+    @Test
+    @Config(qualifiers = "sw412dp-w915dp-h412dp-land-xhdpi")
+    fun phoneFullScreenPicksAChapterWithoutLeavingFullScreen() {
+        val vm = createReadyVm()
+        val player = FakePlayerState(45_000L, 180_000L, playing = true)
+        val chapters = listOf(Chapter("开场", 0, 45), Chapter("正文", 45, 120), Chapter("尾声", 120))
+        val session = PlaySession("chapters", Mode.BILI, "BV123", streamUrl = "", durationSec = 180, chapters = chapters)
+        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
+        composeRule.runOnIdle {
+            attachPlayer(vm.playback, player.asExoPlayer())
+            vm.intent(UiIntent.PlayLong(live = false))
+            vm.playback.applyOpenedState(session.copy(chapters = emptyList()), PlayRequest(session.source, session.id))
+        }
+        composeRule.onAllNodesWithContentDescription("退出全屏")[0].assertIsDisplayed()
+        composeRule.onNodeWithText("章节").assertDoesNotExist()
+
+        composeRule.runOnIdle { vm.playback.applyOpenedState(session, PlayRequest(session.source, session.id)) }
+        composeRule.onNodeWithText("章节").performClick()
+        composeRule.onNode(hasText("正文") and hasClickAction()).assertIsDisplayed().assertIsSelected()
+        composeRule.onNode(hasText("尾声") and hasClickAction()).performClick()
+        assertEquals(listOf(120_000L), player.seeks)
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("尾声") and hasClickAction()).assertDoesNotExist()
+        composeRule.onAllNodesWithContentDescription("退出全屏")[0].assertIsDisplayed()
+    }
+
     private fun exerciseStageSeek(short: Boolean) {
         val vm = createReadyVm()
         // The middle tap plays or pauses at once under 单击暂停 (#868).
@@ -360,6 +388,33 @@ class ShortProgressUiTest {
             stage.performTouchInput { click(center) }
             composeRule.runOnIdle { assertTrue(player.playing) }
         }
+    }
+
+    /** #1231: 双击快进/后退 off, a double tap at the long player's side seeks nothing; on, it seeks back 10 s. */
+    @Test
+    @Config(qualifiers = "sw412dp-w412dp-h915dp-port-xhdpi")
+    fun longPlayerSideDoubleTapSeeksOnlyWhileTheSwitchIsOn() {
+        val vm = createReadyVm()
+        vm.pinTapToPause(TapToPause.SINGLE)
+        val player = FakePlayerState(45_000L, 180_000L, playing = true)
+        val session = douyinSession().copy(source = Mode.BILI, isVertical = false)
+        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
+        composeRule.runOnIdle {
+            attachPlayer(vm.playback, player.asExoPlayer())
+            vm.intent(UiIntent.PlayLong(live = false))
+            vm.playback.applyOpenedState(session, PlayRequest(session.source, session.id))
+        }
+        val stage = composeRule.onNodeWithTag(LONG_STAGE_TAG)
+
+        stage.performTouchInput { doubleClick(Offset(width * 0.1f, height * 0.5f)) }
+        composeRule.waitForIdle()
+        assertEquals(listOf(35_000L), player.seeks)
+
+        player.seeks.clear()
+        composeRule.runOnIdle { vm.pinSettings { it.copy(doubleTapSeek = false) } }
+        stage.performTouchInput { doubleClick(Offset(width * 0.1f, height * 0.5f)) }
+        composeRule.waitForIdle()
+        assertTrue(player.seeks.isEmpty())
     }
 
     /** #985: holding for 2× in the phone 红果 feed showed 「2.0x 倍速播放中」 over 「▶▶ 2× 倍速中」. */

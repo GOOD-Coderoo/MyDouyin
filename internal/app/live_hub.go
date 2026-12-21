@@ -818,7 +818,7 @@ func (a *app) liveEscape() bool {
 
 func (a *app) liveKeys(c *ui.Context) {
 	l := a.ml
-	if l == nil || l.inputFocused(c) {
+	if l == nil || l.inputFocused(c) || c.FocusTakesText() {
 		return
 	}
 	soloKeys := [4]ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4}

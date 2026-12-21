@@ -1199,6 +1199,8 @@ data class TvSettings(
     val tapToPause: TapToPause = TapToPause.DOUBLE,
     /** A double tap likes a short video that has likes, whatever [tapToPause] is (#988); off, it follows [tapToPause] (#1095). */
     val doubleTapLike: Boolean = true,
+    /** A double tap at either side of a phone long video seeks 10 s; off, the sides tap as the middle does (#1231). */
+    val doubleTapSeek: Boolean = true,
     /** A phone video keeps playing its sound after the app leaves the screen, with a media notification. */
     val backgroundPlayback: Boolean = false,
     /** 无痕模式 (#1151): plays leave no record and 继续观看 / 观看记录 hide what is there until it is off again. */

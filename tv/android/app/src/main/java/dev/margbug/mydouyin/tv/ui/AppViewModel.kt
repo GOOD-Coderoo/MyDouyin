@@ -680,7 +680,11 @@ internal enum class PhoneCardRoute { DYNAMIC_POST, CREATOR, LIVE_PLAYER, DETAIL,
  * and the preinstalled reader plugin id, so the plugin path is covered.
  */
 internal fun isReadableSource(source: Mode): Boolean =
-    source == Mode.FANQIE || source == Mode.WEREAD || source.id == "weread" || source.id == "mywxread"
+    source == Mode.FANQIE || source == Mode.WEREAD || source.id == "weread" || source.id == "mywxread" ||
+        source.id == "zhihu" || source.id == "myzhihu"
+
+internal fun MediaCard.isVideoContentKind(): Boolean =
+    extra["contentKind"]?.jsonPrimitive?.contentOrNull.equals("video", ignoreCase = true)
 
 internal fun phoneCardRouteFor(card: MediaCard): PhoneCardRoute = when {
     card.isDynamicPostCard -> PhoneCardRoute.DYNAMIC_POST
@@ -688,6 +692,7 @@ internal fun phoneCardRouteFor(card: MediaCard): PhoneCardRoute = when {
     card.isLive || card.source == Mode.LIVE -> PhoneCardRoute.LIVE_PLAYER
     card.isCollection -> PhoneCardRoute.DETAIL
     card.source == Mode.DOUYIN || card.source == Mode.TIKTOK || card.source == Mode.HONGGUO -> PhoneCardRoute.SHORT_FEED
+    isReadableSource(card.source) && card.isVideoContentKind() -> PhoneCardRoute.LONG_PLAYER
     isReadableSource(card.source) -> PhoneCardRoute.READER
     card.source == Mode.XIMALAYA || card.source == Mode.BILI || card.source == Mode.YOUTUBE ||
         card.source == Mode.RENREN || card.source == Mode.TVBOX || card.source == Mode.DONGPIAN -> PhoneCardRoute.LONG_PLAYER
@@ -1024,6 +1029,14 @@ internal fun <T> toggleHiddenChannel(hidden: List<T>, all: List<T>, id: T): List
     all.count { it !in hidden && it != id } == 0 -> null
     else -> hidden + id
 }
+
+/**
+ * A live room met in a feed of short videos (抖音推荐) is one item of that feed: it plays in the short feed,
+ * where ↑↓ go on to the feed's next video. Ringing through the feed's live rooms alone left ↓ bouncing
+ * between two rooms of a PK (#1239); only a list of nothing but live rooms is a channel ring.
+ */
+internal fun liveJoinsShortFeed(card: MediaCard, list: List<MediaCard>): Boolean =
+    card.isLive && list.any { !it.isLive && openActionFor(it) == OpenAction.SHORT_FEED }
 
 /** Builds a D-pad channel switcher list, grouping Mode.LIVE rooms by their subscription group when >1 group exists. */
 internal fun liveListFor(card: MediaCard, list: List<MediaCard>): LiveList {
@@ -2412,7 +2425,7 @@ class AppViewModel internal constructor(
             return
         }
         restoreFocusKey = lastFocusKey
-        when (openActionFor(card)) {
+        when (if (liveJoinsShortFeed(card, list)) OpenAction.SHORT_FEED else openActionFor(card)) {
             OpenAction.DYNAMIC_POST -> openDynamicPost(card)
             OpenAction.CREATOR -> openCreator(card)
             OpenAction.DETAIL -> openDetail(card)
@@ -2512,7 +2525,7 @@ class AppViewModel internal constructor(
             return
         }
         restoreFocusKey = lastFocusKey
-        val route = phoneCardRouteFor(card)
+        val route = if (liveJoinsShortFeed(card, list)) PhoneCardRoute.SHORT_FEED else phoneCardRouteFor(card)
         if (route == PhoneCardRoute.SHORT_FEED || route == PhoneCardRoute.LONG_PLAYER || route == PhoneCardRoute.LIVE_PLAYER) {
             parkBackgroundAudio(card.source)
         }
@@ -2864,7 +2877,7 @@ class AppViewModel internal constructor(
         restoreFocusKey = lastFocusKey
         when {
             card.isUserCard -> openCreator(card)
-            isReadableSource(card.source) -> openReader(card)
+            isReadableSource(card.source) && !card.isVideoContentKind() -> openReader(card)
             openActionFor(card) == OpenAction.DETAIL -> {
                 playOrigin = card
                 play(requestFor(card), live = card.isLive)
@@ -3048,7 +3061,7 @@ class AppViewModel internal constructor(
         val route = det.routes.firstOrNull { it.id == routeId } ?: det.routes.firstOrNull()
         val ep = route?.episodes?.firstOrNull { it.index == episodeIndex }
         val card = det.card ?: d.card
-        if (isReadableSource(card.source)) return openReader(card, if (resume) "" else ep?.id.orEmpty())
+        if (isReadableSource(card.source) && !card.isVideoContentKind()) return openReader(card, if (resume) "" else ep?.id.orEmpty())
         playOrigin = card
         val req = PlayRequest(card.source, card.id, routeId = route?.id.orEmpty(), episodeIndex = episodeIndex, episodeId = ep?.id.orEmpty(), extra = card.extra)
         val start = when {
@@ -3397,9 +3410,13 @@ class AppViewModel internal constructor(
         }
     }
 
+    /** Whether the running timer was set from the reader's menu, so leaving the reader takes it away (#1217). */
+    private var sleepTimerFromReader = false
+
     fun selectSleepTimer(preset: SleepTimerPreset) {
         val wasActive = sleepTimer.state.isActive
         sleepTimer.select(preset)
+        sleepTimerFromReader = false
         if (preset != SleepTimerPreset.OFF || wasActive) {
             showToast(when {
                 preset == SleepTimerPreset.OFF && sleepSettings.daily -> "已关闭单次定时，每天 ${sleepSettings.timeLabel} 仍生效"
@@ -3407,6 +3424,22 @@ class AppViewModel internal constructor(
                 else -> sleepTimerSelectedToast(preset)
             })
         }
+    }
+
+    /**
+     * The reader's 定时停止 (#1217): the one sleep timer, worded for 听书. A countdown pauses the reading voice
+     * when it runs out; 读完本章 stops it at the chapter's end instead of turning on to the next.
+     */
+    fun selectReaderSleepTimer(preset: SleepTimerPreset) {
+        val wasActive = sleepTimer.state.isActive
+        sleepTimer.select(preset)
+        sleepTimerFromReader = preset != SleepTimerPreset.OFF
+        if (preset == SleepTimerPreset.OFF && !wasActive) return
+        showToast(when {
+            preset == SleepTimerPreset.OFF -> "已关闭定时停止"
+            sleepSettings.autoExit -> "已设置：${preset.readerLabel}后停止朗读并倒计时退出"
+            else -> "已设置：${preset.readerLabel}后停止朗读"
+        })
     }
 
     fun openSleepTimerModal() {
@@ -5864,6 +5897,8 @@ class AppViewModel internal constructor(
     }
 
     private fun onReaderAudioChapterFinished() {
+        // 读完本章 (#1217): the voice stops with this chapter, and the timer's prompt says so.
+        if (sleepTimer.onMediaEnded()) return
         val ch = reader?.chapter?.valueOrNull ?: return
         if (ch.nextId.isEmpty()) {
             readerAudio.stop()
@@ -5878,6 +5913,10 @@ class AppViewModel internal constructor(
     private fun closeReader() {
         continueReaderAudioAfterLoad = false
         readerAudio.stop()
+        if (sleepTimerFromReader) {
+            sleepTimerFromReader = false
+            sleepTimer.clear()
+        }
         val book = reader?.book
         val saved = saveReading()
         reader = null

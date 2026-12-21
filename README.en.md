@@ -83,6 +83,7 @@ Desktop organizes the ten built-in modes into six content groups (`Cmd+1`–`Cmd
 | `Cmd+6` / `Ctrl+6` | **Fanqie Novel (`MyFanqie`)** | Login-free free chapters, paragraph/chapter/book comments, 50–2000 WPM auto-read, cloud shelf & progress sync, offline/OpenAI TTS, split-pane reader, and custom sources | [Fanqie & Ximalaya](guides/en/fanqie-ximalaya.md) |
 | `Cmd+6` / `Ctrl+6` | **Ximalaya (`MyXimalaya`)** | Audiobooks & podcasts, track manuscripts, `nyx` cloud history resume, persistent bottom mini-bar while reading novels, and honest lite listen-time unlocking | [Fanqie & Ximalaya](guides/en/fanqie-ximalaya.md#myximalaya-mode-ximalaya) |
 | By manifest | **Plugin Market / Dongpian** | Pure-Go `moejs` TypeScript plugin runtime with on-demand install and updates; ships Dongpian plugin with fast startup, line fallback, and millisecond full danmaku | [Plugins & Dongpian](guides/en/plugins.md) |
+| By manifest | **Zhihu (`MyZhihu`, plugin)** | Zhihu Hot List, multi-answer Q&A reader, Zhuanlan articles, Pin photo galleries, and ZVideos with guest hot list, HD images, MP4 streams, comments, and QR/Cookie sign-in | [Plugins & Dongpian](guides/en/plugins.md#zhihu-myzhihu-plugin) |
 
 ---
 

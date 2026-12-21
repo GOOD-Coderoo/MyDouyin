@@ -57,10 +57,11 @@ type settings struct {
 	SkipLive              bool          `json:"skipLive,omitempty"`
 	LiveStay              bool          `json:"liveStay,omitempty"` // 连播刷到直播间 stays there (#1020); false, as before it was a choice, skips it after 10 s
 	HideDouyinHot         bool          `json:"hideDouyinHot,omitempty"`
-	SkipAds               bool          `json:"skipAds,omitempty"`      // 推荐 skips what Douyin marks an ad, 带货 among them (#183)
-	DouyinFilter          dyFilter      `json:"douyinFilter,omitzero"`  // how far SkipAds goes, and 推荐流过滤与屏蔽 (#908, #909)
-	QuietLikes            bool          `json:"quietLikes,omitempty"`   // 点赞不计入通知红点 (#766)
-	LoudnessNorm          bool          `json:"loudnessNorm,omitempty"` // 音量均衡
+	HideDouyinGuess       bool          `json:"hideDouyinGuess,omitempty"` // 隐藏抖音猜你想搜 (#1188)
+	SkipAds               bool          `json:"skipAds,omitempty"`         // 推荐 skips what Douyin marks an ad, 带货 among them (#183)
+	DouyinFilter          dyFilter      `json:"douyinFilter,omitzero"`     // how far SkipAds goes, and 推荐流过滤与屏蔽 (#908, #909)
+	QuietLikes            bool          `json:"quietLikes,omitempty"`      // 点赞不计入通知红点 (#766)
+	LoudnessNorm          bool          `json:"loudnessNorm,omitempty"`    // 音量均衡
 	Danmaku               bool          `json:"danmaku"`
 	DanmakuSpeed          float64       `json:"danmakuSpeed,omitempty"`
 	DanmakuSize           float32       `json:"danmakuSize,omitempty"`
@@ -213,6 +214,7 @@ type settings struct {
 	BiliWindowMode        string         `json:"biliWindowMode,omitempty"`  // MyBili window mode: "" (single window) or "multi" (independent video windows, #541)
 	BiliFocusMainOnReturn bool           `json:"biliFocusMainOnReturn,omitempty"`
 	BiliNoHoverPreview    bool           `json:"biliNoHoverPreview,omitempty"`
+	BiliReplyAutoLoad     bool           `json:"biliReplyAutoLoad,omitempty"` // 楼中楼回复自动加载 (#1164); off, a thread pages by 加载更多回复
 	LiveWindowSize        [2]int         `json:"liveWindowSize,omitzero"`
 	LiveRoomDelays        map[string]int `json:"liveRoomDelays,omitempty"`  // MyLive per-room playback delay in seconds (1..30)
 	BiliWindowSize        [2]int         `json:"biliWindowSize,omitzero"`   // last normal video window size in DIPs
@@ -266,6 +268,8 @@ type settings struct {
 	BrowserMode            bool                `json:"browserMode,omitempty"`
 	BrowserTabLayout       string              `json:"browserTabLayout,omitempty"`
 	BrowserTabOpenPosition string              `json:"browserTabOpenPosition,omitempty"`
+	BrowserWheelSwitchKey  string              `json:"browserWheelSwitchKey,omitempty"` // ctrl, alt or shift; empty is off (#1208)
+	BrowserWheelReverse    bool                `json:"browserWheelSwitchReverse,omitempty"`
 	BrowserSideCollapsed   bool                `json:"browserSideCollapsed,omitempty"`
 	BrowserRestoreSession  *bool               `json:"browserRestoreSession,omitempty"`
 	BrowserAutoPip         bool                `json:"browserAutoPip,omitempty"`
@@ -334,6 +338,7 @@ func (s settings) equal(other settings) bool {
 		s.DouyinFilter.equal(other.DouyinFilter) &&
 		s.QuietLikes == other.QuietLikes &&
 		s.HideDouyinHot == other.HideDouyinHot &&
+		s.HideDouyinGuess == other.HideDouyinGuess &&
 		s.LoudnessNorm == other.LoudnessNorm &&
 		s.Danmaku == other.Danmaku &&
 		maps.Equal(s.DanmakuByMode, other.DanmakuByMode) &&
@@ -475,6 +480,7 @@ func (s settings) equal(other settings) bool {
 		normalizeBiliWindowMode(s.BiliWindowMode) == normalizeBiliWindowMode(other.BiliWindowMode) &&
 		s.BiliFocusMainOnReturn == other.BiliFocusMainOnReturn &&
 		s.BiliNoHoverPreview == other.BiliNoHoverPreview &&
+		s.BiliReplyAutoLoad == other.BiliReplyAutoLoad &&
 		s.LiveWindowSize == other.LiveWindowSize &&
 		maps.Equal(normalizeLiveRoomDelays(s.LiveRoomDelays), normalizeLiveRoomDelays(other.LiveRoomDelays)) &&
 		s.BiliWindowSize == other.BiliWindowSize &&
@@ -504,6 +510,8 @@ func (s settings) equal(other settings) bool {
 		s.BrowserMode == other.BrowserMode &&
 		normalizeBrowserTabLayout(s.BrowserTabLayout) == normalizeBrowserTabLayout(other.BrowserTabLayout) &&
 		normalizeBrowserTabOpenPosition(s.BrowserTabOpenPosition) == normalizeBrowserTabOpenPosition(other.BrowserTabOpenPosition) &&
+		normalizeBrowserWheelKey(s.BrowserWheelSwitchKey) == normalizeBrowserWheelKey(other.BrowserWheelSwitchKey) &&
+		s.BrowserWheelReverse == other.BrowserWheelReverse &&
 		s.BrowserSideCollapsed == other.BrowserSideCollapsed &&
 		eqBoolPtr(s.BrowserRestoreSession, other.BrowserRestoreSession, true) &&
 		s.BrowserAutoPip == other.BrowserAutoPip &&
@@ -763,6 +771,7 @@ func (a *app) loadSettings(file string) {
 	a.setSkipAds(s.SkipAds)
 	a.quietLikes = s.QuietLikes
 	a.hideDouyinHot = s.HideDouyinHot
+	a.hideGuess = s.HideDouyinGuess
 	a.setDanmakuStyle(danmakuStyle{
 		Speed:   s.DanmakuSpeed,
 		Size:    s.DanmakuSize,
@@ -779,6 +788,8 @@ func (a *app) loadSettings(file string) {
 	a.pluginAutoUpdate = s.PluginAutoUpdate
 	a.browser.layout = normalizeBrowserTabLayout(s.BrowserTabLayout)
 	a.browser.openPosition = normalizeBrowserTabOpenPosition(s.BrowserTabOpenPosition)
+	a.browser.wheelKey = normalizeBrowserWheelKey(s.BrowserWheelSwitchKey)
+	a.browser.wheelReverse = s.BrowserWheelReverse
 	a.browser.sideCollapsed = s.BrowserSideCollapsed
 	a.browser.restoreSession = s.BrowserRestoreSession == nil || *s.BrowserRestoreSession
 	a.browser.autoPip = s.BrowserAutoPip
@@ -1012,6 +1023,7 @@ func (a *app) loadSettings(file string) {
 	a.settingsSave.biliWindowMode = normalizeBiliWindowMode(s.BiliWindowMode)
 	a.settingsSave.biliFocusMainOnReturn = s.BiliFocusMainOnReturn
 	a.settingsSave.biliNoHoverPreview = s.BiliNoHoverPreview
+	a.settingsSave.biliReplyAutoLoad = s.BiliReplyAutoLoad
 	a.settingsSave.liveWindowSize = s.LiveWindowSize
 	a.settingsSave.liveRoomDelays = normalizeLiveRoomDelays(s.LiveRoomDelays)
 	a.settingsSave.biliWindowSize = s.BiliWindowSize
@@ -1144,6 +1156,7 @@ func (a *app) current() settings {
 		DouyinFilter:     a.dyf.rules,
 		QuietLikes:       a.quietLikes,
 		HideDouyinHot:    a.hideDouyinHot,
+		HideDouyinGuess:  a.hideGuess,
 		LoudnessNorm:     a.loudnessNorm,
 		Danmaku:          !a.dmOff,
 		DanmakuByMode:    negated(a.dmOffBy),
@@ -1168,8 +1181,8 @@ func (a *app) current() settings {
 			off := false
 			return &off
 		}(),
-		DouyinDoubleClick: a.douyinDoubleClick,
-		DoubleSpaceLike: onOff(a.doubleSpaceLikeEnabled(), (*bool)(nil), new(false)),
+		DouyinDoubleClick:     a.douyinDoubleClick,
+		DoubleSpaceLike:       onOff(a.doubleSpaceLikeEnabled(), (*bool)(nil), new(false)),
 		DouyinDefaultSpeed:    a.defaultSpeedOf(modeDouyin),
 		BiliDefaultSpeed:      a.defaultSpeedOf(modeBili),
 		BiliAudioQuality:      bili.NormalizeAudioTier(a.biliAudioQuality),
@@ -1303,6 +1316,7 @@ func (a *app) current() settings {
 		BiliWindowMode:        a.biliWindowModeValue(),
 		BiliFocusMainOnReturn: a.settingsSave.biliFocusMainOnReturn,
 		BiliNoHoverPreview:    a.settingsSave.biliNoHoverPreview,
+		BiliReplyAutoLoad:     a.settingsSave.biliReplyAutoLoad,
 		LiveWindowSize:        a.settingsSave.liveWindowSize,
 		LiveRoomDelays:        normalizeLiveRoomDelays(a.settingsSave.liveRoomDelays),
 		BiliWindowSize:        a.settingsSave.biliWindowSize,
@@ -1334,6 +1348,8 @@ func (a *app) current() settings {
 		BrowserMode:            a.browser.on,
 		BrowserTabLayout:       onOff(a.browserLayout() == browserTabsTop, "", string(a.browserLayout())),
 		BrowserTabOpenPosition: onOff(a.browserTabOpenPosition() == browserTabsAfterActive, "", string(a.browserTabOpenPosition())),
+		BrowserWheelSwitchKey:  string(a.browser.wheelKey),
+		BrowserWheelReverse:    a.browser.wheelReverse,
 		BrowserSideCollapsed:   a.browser.sideCollapsed,
 		BrowserRestoreSession:  onOff(a.browser.restoreSession, (*bool)(nil), new(false)),
 		BrowserAutoPip:         a.browser.autoPip,
@@ -1375,6 +1391,7 @@ type settingsWriter struct {
 	biliWindowMode        string
 	biliFocusMainOnReturn bool
 	biliNoHoverPreview    bool
+	biliReplyAutoLoad     bool
 	liveWindowSize        [2]int
 	liveRoomDelays        map[string]int
 	biliWindowSize        [2]int
@@ -1660,6 +1677,7 @@ var settingsModeGroupLabels = [modeGroupCount]string{
 	modeGroupVOD:     "影视剧集",
 	modeGroupLive:    "聚合直播",
 	modeGroupRead:    "阅读听书",
+	modeGroupPlugin:  "插件",
 }
 
 var settingsKeyScopes = []struct {
@@ -1688,6 +1706,8 @@ func (a *app) keyNote(id keyActionID) string {
 		return onOff(a.globalMuteErr != "", a.globalMuteErr, globalMuteKeyNote)
 	case actAppMute:
 		return appMuteKeyNote
+	case actBrowserNextTab, actBrowserPrevTab:
+		return "右侧面板显示标签时，与右侧面板切换标签页相同的键归面板"
 	}
 	return ""
 }
@@ -1742,7 +1762,7 @@ func (a *app) openSettings(p settingsPage) {
 
 // openModeSettings opens 各模式专属 pre-selected to m's mode group.
 func (a *app) openModeSettings(m appMode) {
-	a.settingsModeGroup = a.modeGroupOf(m)
+	a.settingsModeGroup = modeGroupOf(m)
 	a.openSettings(settingsModes)
 }
 
@@ -1764,7 +1784,7 @@ func (a *app) openTVEngineSettings() {
 func (a *app) settingsDialog(c *ui.Context) {
 	if a.settingsOpen && !a.settingsWasOpen {
 		a.settingsPage = settingsModes
-		a.settingsModeGroup = a.modeGroupOf(a.mode)
+		a.settingsModeGroup = modeGroupOf(a.mode)
 		a.settingsQuery = ""
 	}
 	// The signer's fields apply as they lose focus, the page or the dialog
@@ -1934,6 +1954,10 @@ func (a *app) settingsDialog(c *ui.Context) {
 						ui.Row(c.Key("settings-mode-groups")).Padding(10, 20, 10, 20).Gap(6).AlignItems(ui.Center).Children(func() {
 							for i := range modeGroupCount {
 								def := modeGroupDefs[i]
+								gModes := a.groupModes(def.id)
+								if len(gModes) == 0 { // 插件 with none installed
+									continue
+								}
 								on := def.id == a.settingsModeGroup
 								label := settingsModeGroupLabels[def.id]
 								b := ui.ButtonBase(c.Key("settings-mode-grp-" + def.id.String())).Role(ui.RoleTab).AccessSelected(on).
@@ -1947,11 +1971,7 @@ func (a *app) settingsDialog(c *ui.Context) {
 								default:
 									b.Background(pal.hover).Border(1, pal.hairline)
 								}
-								gModes := a.groupModes(def.id)
-								logoMode := def.modes[0]
-								if len(gModes) > 0 {
-									logoMode = gModes[0]
-								}
+								logoMode := gModes[0]
 								if slices.Contains(gModes, a.mode) {
 									logoMode = a.mode
 								}
@@ -2508,6 +2528,12 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					a.setHideDouyinHot(on)
 				}
 			})
+			s.row("隐藏抖音猜你想搜", "搜索框下不再展示按你的观看与搜索推荐的搜索词，也不再请求；与「隐藏抖音热搜」互不影响", func() {
+				on := a.hideGuess
+				if ui.Switch(c.Key("hideDouyinGuess"), &on).Label(tl("隐藏抖音猜你想搜开关")).Changed() {
+					a.setHideDouyinGuess(on)
+				}
+			})
 			a.gridLayoutRows(s)
 			for _, dir := range a.lv.store.Folders {
 				s.row(dir, "本地视频目录", func() {
@@ -2672,6 +2698,12 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					if !on && a.bili != nil {
 						a.bili.stopPreview()
 					}
+				}
+			})
+			s.row("楼中楼回复自动加载", "展开评论的回复后滚到底自动加载下一页；关闭时点「加载更多回复」一次加载一页，一级评论不受影响", func() {
+				on := a.settingsSave.biliReplyAutoLoad
+				if ui.Switch(c.Key("biliReplyAutoLoad"), &on).Label(tl("楼中楼回复自动加载开关")).Changed() {
+					a.settingsSave.biliReplyAutoLoad = on
 				}
 			})
 			for i, what := range [2]struct{ key, title, note string }{
@@ -3365,6 +3397,7 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				a.setBrowserTabOpenPosition(onOff(v == "标签栏末尾", browserTabsEnd, browserTabsAfterActive))
 			})
 		})
+		a.browserWheelSwitchRows(s)
 		s.row("收起左侧竖向标签栏", "将左侧标签栏收起以获得更宽画面，可点击左上角展开按钮、按快捷键或移至左边缘呼出", func() {
 			collapsed := a.browser.sideCollapsed
 			if ui.Switch(c.Key("browserSideCollapsed"), &collapsed).Label(tl("收起左侧竖向标签栏开关")).Changed() {
@@ -3393,13 +3426,30 @@ func (a *app) settingsLookBody(s *settingsUI) {
 			}
 		})
 		s.row("后台空闲标签自动休眠", "释放长时间未访问的后台标签解码器与内存，点击即可瞬间唤醒", func() {
-			cur := browserSleepMinutesLabel(a.browser.sleepMinutes)
-			s.seg("browserSleepMinutes", "后台空闲标签自动休眠选择", cur, []string{"关闭", "15 分钟", "30 分钟", "60 分钟"}, func(v string) {
-				a.browser.sleepMinutes = parseBrowserSleepMinutesLabel(v)
-				a.saveSettings()
+			s.seg("browserSleepMinutes", "后台空闲标签自动休眠选择", a.browserSleepChoice(), []string{"关闭", "15 分钟", "30 分钟", "60 分钟", "自定义"}, func(v string) {
+				if v == "自定义" {
+					a.browser.sleepCustom = true
+					a.browser.sleepDraft = browserSleepDraft(a.browser.sleepMinutes)
+				} else {
+					a.browser.sleepCustom = false
+					a.browser.sleepMinutes = parseBrowserSleepMinutesLabel(v)
+					a.saveSettings()
+				}
 				a.redraw()
 			})
 		})
+		if a.browserSleepChoice() == "自定义" {
+			s.row("自定义休眠分钟数", "1–1440 分钟，后台标签空闲这么久后自动休眠", func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					in := ui.TextInput(c.Key("browserSleepCustom"), &a.browser.sleepDraft).Width(72).Height(28).
+						Placeholder("1–1440").Label(tl("自定义休眠分钟数输入框"))
+					ui.Text(c, tl("分钟")).FontSize(12.5).TextColor(pal.muted)
+					if ui.Button(c.Key("browserSleepCustomApply"), tl("应用")).Clicked() || in.Submitted() {
+						a.applyBrowserSleepDraft()
+					}
+				})
+			})
+		}
 	})
 }
 
@@ -3550,18 +3600,14 @@ func (a *app) settingsKeysBody(s *settingsUI) {
 				r := a.keyRec
 				if r == nil || r.id != id {
 					s.row(act.what, a.keyNote(id), func() {
-						b := ui.ButtonBase(c.Key("key-" + act.id)).FocusRing(false).Label(tl("修改" + act.what + "的快捷键"))
-						pill(b, a.bound(id).name, onOff(b.Hovered(), pal.accent, pal.hairline))
-						if b.Clicked() {
-							a.keyRec = &keyRecording{id: id, focus: true, other: actNone}
-						}
+						a.keyPills(c, id, pill)
 					})
 					continue
 				}
 				s.row(act.what, r.note, func() {
 					// It holds the focus, so that Escape comes to it before 设置,
 					// which would close.
-					rec := ui.Row(c.Key("key-rec")).Gap(8).Focusable().FocusRing(false).Label(tl("录制" + act.what + "的快捷键")).ObserveInput(a.recordKey)
+					rec := ui.Row(c.Key("key-rec")).Wrap().Gap(8).AlignItems(ui.Center).Justify(ui.End).Shrink(1).MinWidth(0).MaxWidth(360).Focusable().FocusRing(false).Label(tl("录制" + act.what + "的快捷键")).ObserveInput(a.recordKey)
 					rec.OnShortcut(0, ui.KeyEscape, func() { a.keyRec = nil })
 					if r.focus {
 						rec.Focus()
@@ -3569,13 +3615,14 @@ func (a *app) settingsKeysBody(s *settingsUI) {
 					} else if rec.FocusLeft() {
 						a.keyRec = nil
 					}
-					if r.other == actNone {
-						pill(rec, "按下新的快捷键或鼠标侧键，Esc 取消，⌫ 清除", pal.accent)
-						return
-					}
 					rec.Children(func() {
+						if r.other == actNone {
+							pill(ui.Row(c), "按下新的快捷键或鼠标侧键，Esc 取消，⌫ 清除", pal.accent)
+							a.keyModToggles(c, r)
+							return
+						}
 						if ui.Button(c.Key("key-swap"), tl("交换")).Clicked() {
-							a.bindKey(id, r.combo)
+							a.bindKey(id, r.slot, r.combo)
 							a.keyRec = nil
 						}
 						if ui.Button(c.Key("key-cancel"), tl("取消")).Clicked() {
@@ -3589,6 +3636,117 @@ func (a *app) settingsKeysBody(s *settingsUI) {
 	if !matchedAny {
 		ui.Text(c, tl("没有匹配的快捷键")).FontSize(13).TextColor(pal.muted).Padding(24, 0, 24, 0)
 	}
+}
+
+// keyPills are action id's keys in 快捷键, one pill each: a click records a
+// key in its place, × takes it away and + records one more (#1209).
+func (a *app) keyPills(c *ui.Context, id keyActionID, pill func(ui.Element, string, ui.Color)) {
+	act := keyActions[id]
+	keys := a.bound(id).combos
+	record := func(slot int) { a.keyRec = &keyRecording{id: id, slot: slot, focus: true, other: actNone} }
+	// It wraps, each key with its ×, rather than push past the row.
+	ui.Row(c.Key("keys-" + act.id)).Wrap().Gap(4).AlignItems(ui.Center).Justify(ui.End).Shrink(1).MinWidth(0).MaxWidth(360).Children(func() {
+		if len(keys) == 0 {
+			b := ui.ButtonBase(c.Key("key-" + act.id)).FocusRing(false).Label(tl("修改" + act.what + "的快捷键"))
+			pill(b, "未设置", onOff(b.Hovered(), pal.accent, pal.hairline))
+			if b.Clicked() {
+				record(0)
+			}
+			return
+		}
+		for i, k := range keys {
+			label := "修改" + act.what + "的快捷键"
+			if i > 0 {
+				label = "修改" + act.what + "的备用快捷键 " + k.label()
+			}
+			ui.Row(c.Key(fmt.Sprintf("key-pair-%s:%d", act.id, i))).AlignItems(ui.Center).Children(func() {
+				b := ui.ButtonBase(c.Key(fmt.Sprintf("key-%s:%d", act.id, i))).FocusRing(false).Label(tl(label))
+				pill(b, k.label(), onOff(b.Hovered(), pal.accent, pal.hairline))
+				if b.Clicked() {
+					record(i)
+				}
+				if iconButton(c.Key(fmt.Sprintf("key-del-%s:%d", act.id, i)), iconClose, 9, pal.faint, "删除"+act.what+"的快捷键 "+k.label()).Clicked() {
+					a.unbindKey(id, i)
+				}
+			})
+		}
+		if iconButton(c.Key("key-add-"+act.id), iconPlus, 12, pal.muted, "为"+act.what+"添加备用快捷键").Clicked() {
+			record(len(keys))
+		}
+	})
+}
+
+// keyModToggles tick Ctrl, Alt, Shift and Win (⌘) by hand while 快捷键
+// records, held with the next key pressed: a combo the system takes first,
+// as one with Win, still gets in (#1210). A matching F13–F24 picker lets
+// keyboards without physical F13–F24 keys choose one directly. All keep focus.
+func (a *app) keyModToggles(c *ui.Context, r *keyRecording) {
+	ui.Row(c.Key("key-mods")).Wrap().Gap(4).AlignItems(ui.Center).Justify(ui.End).Shrink(1).MinWidth(0).MaxWidth(360).Children(func() {
+		for _, m := range modNames {
+			on := r.mods&m.mod != 0
+			t := ui.Box(c.Key("key-mod-" + m.id)).Height(24).PaddingX(8).Radius(6).Center().Cursor(ui.CursorPointer).
+				Label(tl("手动按住 " + m.label)).AccessSelected(on).KeepFocus()
+			t.HandleInput(func(ev ui.InputEvent) bool {
+				if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+					r.mods ^= m.mod
+					return true
+				}
+				return false
+			})
+			switch {
+			case on:
+				t.Background(pal.accent.Alpha(0.16)).Border(1, pal.accent.Alpha(0.45))
+			case t.Hovered():
+				t.Background(pal.press).Border(1, pal.hairline)
+			default:
+				t.Border(1, pal.hairline)
+			}
+			t.Children(func() {
+				ui.Text(c, tl(m.label)).FontSize(11.5).FontWeight(onOff(on, 600, 500)).TextColor(onOff(on, pal.strong, pal.muted)).SingleLine()
+			})
+		}
+		ft := ui.Box(c.Key("key-f13-toggle")).Height(24).PaddingX(8).Radius(6).Center().Cursor(ui.CursorPointer).
+			Label(tl("展开 F13–F24 按键选择")).AccessSelected(r.fKeys).KeepFocus()
+		ft.HandleInput(func(ev ui.InputEvent) bool {
+			if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+				r.fKeys = !r.fKeys
+				return true
+			}
+			return false
+		})
+		switch {
+		case r.fKeys:
+			ft.Background(pal.accent.Alpha(0.16)).Border(1, pal.accent.Alpha(0.45))
+		case ft.Hovered():
+			ft.Background(pal.press).Border(1, pal.hairline)
+		default:
+			ft.Border(1, pal.hairline)
+		}
+		ft.Children(func() {
+			ui.Text(c, rawStr("F13–F24")).FontSize(11.5).FontWeight(onOff(r.fKeys, 600, 500)).TextColor(onOff(r.fKeys, pal.strong, pal.muted)).SingleLine()
+		})
+	})
+	if !r.fKeys {
+		return
+	}
+	ui.Row(c.Key("key-f13-24")).Wrap().Gap(4).AlignItems(ui.Center).Justify(ui.End).Shrink(1).MinWidth(0).MaxWidth(360).Children(func() {
+		for k := ui.KeyF13; k <= ui.KeyF24; k++ {
+			name := fmt.Sprintf("F%d", k-ui.KeyF1+1)
+			chip := ui.Box(c.Key("key-pick-" + name)).Height(24).PaddingX(7).Radius(6).Center().Cursor(ui.CursorPointer).
+				Label(tl("选择按键 " + name)).KeepFocus()
+			chip.HandleInput(func(ev ui.InputEvent) bool {
+				if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+					a.recordKey(ui.InputEvent{Kind: ui.InputKeyDown, Key: k})
+					return true
+				}
+				return false
+			})
+			chip.Background(onOff(chip.Hovered(), pal.press, ui.Color{})).Border(1, pal.hairline)
+			chip.Children(func() {
+				ui.Text(c, rawStr(name)).FontSize(11.5).TextColor(pal.text).SingleLine()
+			})
+		}
+	})
 }
 
 func (a *app) settingsAboutBody(s *settingsUI) {

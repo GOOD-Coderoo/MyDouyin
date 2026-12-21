@@ -216,6 +216,8 @@ const (
 // Escape brings the covers back.
 const maxRefreshSnapshots = 5
 
+// pageRefreshSnapshot is a list a refresh replaced. Its slots hold no players:
+// they were released as the list left, keeping where each video got to (#1220).
 type pageRefreshSnapshot struct {
 	list         []*slot
 	next         dy.Pager[dy.Video]
@@ -228,10 +230,6 @@ type pageRefreshSnapshot struct {
 	emptyBatches int
 	skipRun      int
 	paused       bool
-}
-
-func (s pageRefreshSnapshot) contains(slot *slot) bool {
-	return slices.Contains(s.list, slot)
 }
 
 type page struct {
@@ -262,9 +260,8 @@ type page struct {
 	covers       coverShape   // the shape of the covers Douyin serves this list, which its cards take
 	related      *relatedSpot // 相关推荐 played from its list there: what it fetches goes through that spot's filter (#1041)
 
-	refreshBack     []pageRefreshSnapshot
-	refreshForward  []pageRefreshSnapshot
-	refreshKeepList bool
+	refreshBack    []pageRefreshSnapshot
+	refreshForward []pageRefreshSnapshot
 
 	restart func() dy.Pager[dy.Video] // a root's list from the top, as refresh takes it; nil goes on with next
 	// loadedAt is when the list's first batch came since it was last
@@ -460,6 +457,7 @@ type app struct {
 	winBg        string                   // the window's background color, as last set (view)
 	clearStage   bool                     // a player showed in this frame, which 清屏 leaves picture-only (view, #350)
 	buttonsHide  bool                     // the window's buttons hide until hovered, as last set (syncWindowButtons)
+	titleBarH    int                      // the window's buttons' height in DIPs, as last set (syncTitleBarHeight)
 	img          *images                  // covers and avatars
 	imgFailShown bool                     // a TikTok picture's failure was told once (imageFailed)
 	emoji        map[string]string        // Douyin's emoji by name, as [微笑], once a text asked for them (emojiSpans)
@@ -556,6 +554,8 @@ type app struct {
 	dyf            dyFilterState      // how far 跳过广告带货 goes, and 推荐流过滤与屏蔽 (#908, #909; dy_filter.go)
 	quietLikes     bool               // 点赞不计入通知红点: the bell counts no likes (#766)
 	hideDouyinHot  bool               // 隐藏抖音热搜: no 热搜 under the search box (#753)
+	hideGuess      bool               // 隐藏抖音猜你想搜: no 猜你想搜 under it, and none asked for (#1188)
+	guess          dyGuess            // 猜你想搜 under the empty search box (#1188)
 	loudnessNorm   bool               // 音量均衡: level every stream's loudness
 	comp           companionSvc       // 客厅伴侣服务 (companion.go)
 	dmOff          bool               // bullet comments hidden in a mode whose 弹 was never toggled: the one 弹 of before #771
@@ -678,8 +678,11 @@ type app struct {
 	uiFontCustom bool            // whether the 自定义字体 input row is open in Settings
 	uiFontBox    ui.Handle       // focus handle for 自定义字体 input
 	uiFontListFn func() []string // optional installed-font provider for tests; nil uses cached ui.FontFamilies()
-	tray         trayHandle
-	newTray      func() (trayHandle, error) // nil uses mygo.NewTray when a.win != nil
+	tray          trayHandle
+	trayVisTimer  *time.Timer
+	newTray       func() (trayHandle, error) // nil uses mygo.NewTray when a.win != nil
+	setDockVisFn  func(visible bool)         // nil uses mygo.App.Dock.Show/Hide when a.win != nil
+	trayCheckWait time.Duration              // 0 uses 400ms for post-layout occlusion recheck (#1214)
 
 	heapTrimBusy atomic.Bool
 	heapTrimFn   func() // nil uses debug.FreeOSMemory when a.win != nil
@@ -4115,6 +4118,45 @@ func (a *app) loadDouyinHot() {
 	}()
 }
 
+// dyGuess is 猜你想搜: the words Douyin last picked for the account, and
+// whether they were asked for. gen drops the reply of a request made before
+// the switch was turned or the account changed.
+type dyGuess struct {
+	words       []string
+	busy, tried bool
+	gen         int
+}
+
+// setHideDouyinGuess hides or brings back 猜你想搜 under the search box,
+// whatever 隐藏抖音热搜 is (#1188).
+func (a *app) setHideDouyinGuess(on bool) {
+	a.hideGuess = on
+	a.guess = dyGuess{gen: a.guess.gen + 1}
+}
+
+// loadDouyinGuess asks for 猜你想搜 the first time a signed-in 抖音's empty
+// search box drops its list, and again at 换一换. A failed or empty reply
+// keeps what was shown, none at first.
+func (a *app) loadDouyinGuess(again bool) {
+	if a.hideGuess || !a.signedIn || a.c == nil || a.guess.busy || (a.guess.tried && !again) {
+		return
+	}
+	a.guess.busy, a.guess.tried = true, true
+	gen, c := a.guess.gen, a.c
+	go func() {
+		words, err := c.GuessSearch()
+		a.post(func() {
+			if a.guess.gen != gen {
+				return
+			}
+			a.guess.busy = false
+			if err == nil && len(words) > 0 {
+				a.guess.words = words
+			}
+		})
+	}()
+}
+
 // setSkipAds enables or disables skipping the ads in 推荐.
 func (a *app) setSkipAds(on bool) {
 	a.skipAds = on
@@ -4444,7 +4486,7 @@ func (a *app) fill() {
 		for i, s := range p.list {
 			if s == a.searchInline || a.previews(p, i) {
 				a.prepare(s)
-			} else if s != a.held && !a.refreshSnapshotReferenced(p, s) {
+			} else if s != a.held {
 				a.release(s)
 			}
 		}
@@ -4455,7 +4497,7 @@ func (a *app) fill() {
 		return
 	}
 	for i, s := range p.list {
-		if i != p.idx && s != a.held && !a.refreshSnapshotReferenced(p, s) {
+		if i != p.idx && s != a.held {
 			a.release(s)
 		}
 	}
@@ -4506,7 +4548,7 @@ func (a *app) open(p *page) {
 		a.pages = append(a.pages, p)
 	}
 	for _, s := range old.list {
-		if s != a.held && !a.refreshSnapshotReferenced(old, s) {
+		if s != a.held {
 			a.release(s)
 		}
 	}
@@ -4735,12 +4777,9 @@ func (a *app) empty(p *page) {
 	p.emptyBatches = 0
 	p.skipRun = 0
 	p.loadedAt = time.Time{}
-	if !p.refreshKeepList {
-		for _, s := range p.list {
-			a.release(s)
-		}
+	for _, s := range p.list {
+		a.release(s)
 	}
-	p.refreshKeepList = false
 	if p.restart != nil {
 		p.next = p.restart()
 	}
@@ -4753,6 +4792,7 @@ func (a *app) play(p *page, i int) {
 	// The stage takes over the same slot and playback position.
 	a.searchInline = nil
 	p.idx, p.playing, a.paused, a.sheet = i, true, false, nil
+	a.pickLiveRoom(p.list[i])
 	a.applyDefaultVideoPanel(p.list[i])
 	if a.mode == modeDouyin {
 		a.resetModeSpeedToDefault(modeDouyin)
@@ -4894,9 +4934,7 @@ func (a *app) back() {
 		a.dms = nil
 	}
 	for _, s := range a.cur().list {
-		if !a.refreshSnapshotReferenced(a.cur(), s) {
-			a.release(s)
-		}
+		a.release(s)
 	}
 	a.pages[len(a.pages)-1] = nil
 	a.pages = a.pages[:len(a.pages)-1]
