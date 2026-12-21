@@ -203,7 +203,7 @@ private fun WideDetailScreen(
                     Column(Modifier.width(560.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(card.title, style = MaterialTheme.typography.displaySmall, color = TvColors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         val meta = listOfNotNull(
-                            card.author.takeIf { (card.source == Mode.FANQIE || card.source == Mode.XIMALAYA) && it.isNotEmpty() },
+                            card.author.takeIf { (card.source == Mode.FANQIE || card.source == Mode.XIMALAYA || vm.isComicMode(card.source)) && it.isNotEmpty() },
                             card.score.takeIf { it.isNotEmpty() }?.let { "评分 $it" },
                             det?.year?.takeIf { it.isNotEmpty() },
                             det?.area?.takeIf { it.isNotEmpty() },
@@ -214,7 +214,11 @@ private fun WideDetailScreen(
                             Text(det.description, style = MaterialTheme.typography.bodyMedium, color = TvColors.text, maxLines = 4, overflow = TextOverflow.Ellipsis)
                         }
                         if (det != null && det.actors.isNotEmpty()) {
-                            val roleLabel = if (card.source == Mode.XIMALAYA) "主播：" else "主演："
+                            val roleLabel = when {
+                                card.source == Mode.XIMALAYA -> "主播："
+                                vm.isComicMode(card.source) -> "作者："
+                                else -> "主演："
+                            }
                             Text(roleLabel + det.actors.take(6).joinToString(" / "), style = MaterialTheme.typography.bodySmall, color = TvColors.textDim, maxLines = 1)
                         }
                     }
@@ -258,10 +262,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
     val card = det.card ?: ui.card
     val source = card.source
     val collection = card.isCollection && episodes.size > 1
-    // A book (MyFanqie) reads its chapters; it has been read when the core names a resume route.
-    val book = source == Mode.FANQIE
+    // A book (MyFanqie) or comic reads its chapters; it has been read when the core names a resume route.
+    val comic = vm.isComicMode(source)
+    val book = source == Mode.FANQIE || comic
     val audio = source == Mode.XIMALAYA
-    val canResume = resumeEp != null && if (book) det.resumeRouteId.isNotEmpty() else det.resumePositionSec > 0
+    val canResume = resumeEp != null && if (book) det.resumeRouteId.isNotEmpty() || det.resumeEpisodeIndex > 0 else det.resumePositionSec > 0
     item("actions") {
         val modifier = if (LocalIsTv.current) Modifier.focusRestorer() else Modifier.horizontalScroll(rememberScrollState())
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = modifier) {
@@ -307,10 +312,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
             }
         }
     }
-    if (det.routes.size > 1) {
+            if (det.routes.size > 1) {
         item("routes") {
             Column {
-                SectionTitle(if (audio) "选集区间" else "线路")
+                SectionTitle(when {
+                    audio -> "选集区间"
+                    comic -> "分卷 / 分组"
+                    else -> "线路"
+                })
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp), modifier = Modifier.focusRestorer()) {
                     itemsIndexed(det.routes, key = { i, r -> "${r.id}:$i" }) { _, r ->
                         PillButton("${r.name.ifEmpty { r.id }} (${r.episodes.size})", { vm.selectRoute(r.id) }, selected = r.id == route?.id)
@@ -331,7 +340,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        if (book) "目录 · 共 ${episodes.size} 章" else "选集 · 共 ${episodes.size} 集",
+                        when {
+                            comic -> "目录 · 共 ${episodes.size} 话"
+                            book -> "目录 · 共 ${episodes.size} 章"
+                            else -> "选集 · 共 ${episodes.size} 集"
+                        },
                         style = MaterialTheme.typography.titleLarge,
                         color = TvColors.text,
                     )

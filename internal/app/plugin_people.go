@@ -343,7 +343,9 @@ type noteText struct {
 // pluginNoteText is a note's or a comment's text as the site shows it: its
 // emojis as pictures a little taller than the words, its topics and
 // mentions in the link blue, a topic searching and a mention opening that
-// person's page. Its label keeps the text as written.
+// person's page. Its label keeps the text as written. The caller makes it
+// selectable, alone or with the paragraphs around it in a Selectable
+// container: a selectable paragraph of its own would keep a drag in it.
 func (a *app) pluginNoteText(c *ui.Context, p *pluginApp, key, text string, o noteText) ui.Element {
 	segs := p.noteSegs(text, o.at)
 	pics := emojiPics{}
@@ -378,9 +380,6 @@ func (a *app) pluginNoteText(c *ui.Context, p *pluginApp, key, text string, o no
 		head++
 	}
 	el := ui.RichText(c, spans(segs[:head])...).FontSize(o.size).Label(rawStr(label.String())).DrawObjects(pics.draw)
-	if o.links {
-		el.Selectable()
-	}
 	if head == len(segs) {
 		return el
 	}

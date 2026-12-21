@@ -751,6 +751,41 @@ func hgUpcomingSeasons(items []hgReservation) []hgParsedSeason {
 	return out
 }
 
+// hgTrackGroupCompletedForOrder reports whether g belongs in the completed
+// trailing section of 我的追剧 → 全部 (#1251): every followed season is watched
+// through (hgGroupDone), no season has an unread update badge, and no later
+// unfollowed season is partway through playback.
+func hgTrackGroupCompletedForOrder(g hgSeasonGroup[hgTrackEntry]) bool {
+	if !hgGroupDone(g) {
+		return false
+	}
+	for _, m := range g.All {
+		if m.Item.update != "" || hgPartWay(m.Item.next) {
+			return false
+		}
+	}
+	return true
+}
+
+// hgOrderTrackUnwatchedFirst orders 我的追剧 → 全部 so unwatched, in-progress,
+// and newly-updated dramas always appear ahead of completed ones while
+// preserving each bucket's relative order (#1251).
+func hgOrderTrackUnwatchedFirst(groups []hgSeasonGroup[hgTrackEntry]) []hgSeasonGroup[hgTrackEntry] {
+	if len(groups) < 2 {
+		return groups
+	}
+	out := make([]hgSeasonGroup[hgTrackEntry], 0, len(groups))
+	var done []hgSeasonGroup[hgTrackEntry]
+	for _, g := range groups {
+		if hgTrackGroupCompletedForOrder(g) {
+			done = append(done, g)
+		} else {
+			out = append(out, g)
+		}
+	}
+	return append(out, done...)
+}
+
 // hgSplitTrack folds entries into dramas, then files each drama, its seasons
 // together, under 全部 / 未看完 / 已看完, under 已看完 once every season is
 // (hgGroupDone), and under 有更新 when a season of it has an update (#978):

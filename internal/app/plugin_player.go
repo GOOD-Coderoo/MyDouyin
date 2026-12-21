@@ -1056,6 +1056,10 @@ func (a *app) pluginStepEpisodeFor(p *pluginApp, delta int) {
 		pl.resetEpisodeLinesState()
 		pl.dmLoaded, pl.dmLoading, pl.danmaku, pl.dm = false, false, nil, dmField{}
 		a.pluginResolveAndPlay(p, pl, nextTok, pl.wantProviderID, 0)
+		return
+	}
+	if pluginIsWaterfall(p) {
+		a.pluginNoteStep(p, pl.card.ID, delta)
 	}
 }
 
@@ -1100,6 +1104,10 @@ func (a *app) pluginOpenCardFor(p *pluginApp, card plugin.CatalogCard) {
 		a.pluginOpenListFor(p, card.Title, card.ID)
 		return
 	}
+	if p.hasCap(plugin.CapComic) || strings.EqualFold(strings.TrimSpace(card.ContentKind), "comic") {
+		a.pluginOpenComicDetail(p, card)
+		return
+	}
 	if p.hist != nil && strings.TrimSpace(card.ID) != "" {
 		if saved, ok := p.hist.Get(strings.TrimSpace(card.ID)); ok {
 			if card.Title == "" {
@@ -1119,6 +1127,16 @@ func (a *app) pluginOpenCardFor(p *pluginApp, card plugin.CatalogCard) {
 }
 
 func (a *app) pluginOpenHistoryEntryFor(p *pluginApp, e plugin.HistoryEntry) {
+	if p != nil && (p.hasCap(plugin.CapComic) || strings.EqualFold(strings.TrimSpace(e.ContentKind), "comic")) {
+		a.pluginOpenComicDetail(p, plugin.CatalogCard{
+			ID:          e.VariantID,
+			Title:       e.Title,
+			PosterURL:   e.PosterURL,
+			ContentKind: "comic",
+			Remarks:     e.Remarks,
+		})
+		return
+	}
 	a.pluginOpenWorkWithEpisodeID(p, plugin.CatalogCard{
 		ID:          e.VariantID,
 		Title:       e.Title,
@@ -1208,6 +1226,10 @@ func (a *app) pluginOpenWorkWithEpisodeID(p *pluginApp, card plugin.CatalogCard,
 	if pluginReaderOf(p) != nil && !strings.EqualFold(strings.TrimSpace(card.ContentKind), "video") {
 		// Where to resume is the reader's record, not the watch history's episode.
 		a.pluginOpenReaderWork(p, card)
+		return
+	}
+	if p.hasCap(plugin.CapComic) || strings.EqualFold(strings.TrimSpace(card.ContentKind), "comic") {
+		a.pluginOpenComicDetail(p, card)
 		return
 	}
 
@@ -2843,23 +2865,23 @@ func (a *app) pluginStage(c *ui.Context, p *pluginApp, pl *pluginPlayer, attachF
 	} else {
 		box.Radius(radius)
 	}
-	if !isAudioStage && nativePlayer(pl.pl.vp) {
+	if !isAudioStage && nativeVideoReady(pl.pl.vp) {
 		box.Background(ui.Color{})
 	}
 
 	box.Children(func() {
 		input := a.videoInput(func() { a.pluginTogglePlayFor(p) })
-		if pluginIsWaterfall(p) && !a.theater {
-			// A video note steps notes by the wheel as an image note does;
-			// Alt+wheel turns the sound, as in MyHongguo.
-			step := a.pluginNoteWheel(p, pl.card.ID)
-			video := input
-			input = func(ev ui.InputEvent) bool {
-				if ev.Kind == ui.InputScroll && ev.Mods&ui.Alt == 0 {
+		step := a.pluginStageWheelStep(p, pl)
+		wheelMode := a.pluginEffectiveWheelMode(p)
+		video := input
+		input = func(ev ui.InputEvent) bool {
+			if ev.Kind == ui.InputScroll {
+				wantStep := (wheelMode == pluginInputStep) != (ev.Mods&ui.Alt != 0)
+				if wantStep {
 					return step(ev)
 				}
-				return video(ev)
 			}
+			return video(ev)
 		}
 		picture := ui.Box(c.Key(prefix + "-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 			HandleInput(input)
@@ -2890,9 +2912,9 @@ func (a *app) pluginStage(c *ui.Context, p *pluginApp, pl *pluginPlayer, attachF
 			if isAudioStage {
 				a.pluginAudioStageCard(c, p, pl, posterURL)
 			} else {
-				if !videoPictureReady(pl.pl.vp) && p != nil && p.img != nil && posterURL != "" {
+				if !videoPictureReady(pl.pl.vp) {
 					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGB(0, 0, 0)).PassThrough().Children(func() {
-						if bmp := p.img.get(posterURL); bmp != nil {
+						if bmp := pluginStagePosterBitmap(p, pl, posterURL); bmp != nil {
 							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Contain).PassThrough()
 						}
 					})
@@ -2949,6 +2971,33 @@ func (a *app) pluginStage(c *ui.Context, p *pluginApp, pl *pluginPlayer, attachF
 			a.miniProgress(c, prefix+"-mini-progress", pl.at, dur, !pl.paused, alpha, pal.accent)
 		}
 	})
+}
+
+func pluginStagePosterBitmap(p *pluginApp, pl *pluginPlayer, posterURL string) *ui.Bitmap {
+	if p == nil || p.img == nil || pl == nil {
+		return nil
+	}
+	if isInsPlugin(p) {
+		if pl.card.PosterURL != "" {
+			if bmp := p.img.getKeyed(insCoverCacheKey(pl.card.PosterURL), pl.card.PosterURL, insGridCoverEdge); bmp != nil {
+				return bmp
+			}
+		}
+		if posterURL != "" && posterURL != pl.card.PosterURL {
+			if bmp := p.img.getKeyed(insCoverCacheKey(posterURL), posterURL, insGridCoverEdge); bmp != nil {
+				return bmp
+			}
+		}
+	}
+	if posterURL != "" {
+		if bmp := p.img.get(posterURL); bmp != nil {
+			return bmp
+		}
+	}
+	if pl.card.PosterURL != "" && pl.card.PosterURL != posterURL {
+		return p.img.get(pl.card.PosterURL)
+	}
+	return nil
 }
 
 func (a *app) pluginAudioStageCard(c *ui.Context, p *pluginApp, pl *pluginPlayer, posterURL string) {

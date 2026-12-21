@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"douyin/internal/bili"
+	"douyin/internal/comic"
 	"douyin/internal/hub"
 	"douyin/internal/media"
 	"douyin/internal/plugin"
@@ -360,6 +361,16 @@ func (p *pluginMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		return p.waterfallVideoFeed(ctx, *chosen, q)
 	case chosen.Kind == "short_feed" || chosen.ID == "short":
 		return p.shortFeed(ctx, q)
+	case chosen.ID == "explore" && p.manifest().HasCapability(plugin.CapComic):
+		if mp, ok := p.inst.(comic.ManagerProvider); ok {
+			return p.comicExploreFeed(ctx, mp.ComicManager(), *chosen, q)
+		}
+		return p.catalogFeed(ctx, *chosen, q)
+	case chosen.ID == "category" && p.manifest().HasCapability(plugin.CapComic):
+		if mp, ok := p.inst.(comic.ManagerProvider); ok {
+			return p.comicCategoryFeed(ctx, mp.ComicManager(), *chosen, q)
+		}
+		return p.catalogFeed(ctx, *chosen, q)
 	case chosen.Kind == "shelves" || (chosen.ID == "home" && !p.isSocialFeedLayout()):
 		return p.homeFeed(ctx, q.Cursor)
 	default:
@@ -557,6 +568,9 @@ func (p *pluginMode) catalogFiltersFor(spec plugin.ChannelSpec) []FilterGroup {
 	if len(spec.Filters) > 0 {
 		return convertPluginFilters(spec.Filters)
 	}
+	if p.manifest().HasCapability(plugin.CapComic) {
+		return nil
+	}
 	if m := p.manifest(); len(m.CatalogFilters) > 0 {
 		groups := convertPluginFilters(m.CatalogFilters)
 		if spec.ID != "" && spec.ID != "catalog" {
@@ -664,6 +678,40 @@ func pluginCardMeta(c plugin.CatalogCard) string {
 	return strings.Join(parts, " · ")
 }
 
+func (p *pluginMode) comicImageURL(ticket string) string {
+	ticket = strings.TrimSpace(ticket)
+	if ticket == "" {
+		return ""
+	}
+	q := url.Values{"ticket": {ticket}}
+	if p.e != nil && p.e.token != "" {
+		q.Set("token", p.e.token)
+	}
+	base := ""
+	if p.e != nil {
+		base = p.e.apiBase
+	}
+	return base + "/api/v1/modes/" + string(p.mode) + "/comic/image?" + q.Encode()
+}
+
+func (p *pluginMode) mediaImageURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if ticket, ok := strings.CutPrefix(raw, comic.ImageScheme); ok {
+		return p.comicImageURL(ticket)
+	}
+	return p.e.ImageURL(p.mode, raw)
+}
+
+func (p *pluginMode) Image(ctx context.Context, rawURL string) ([]byte, string, bool, error) {
+	if f, ok := p.inst.(plugin.ImageFetcher); ok {
+		return f.FetchImage(ctx, rawURL)
+	}
+	return nil, "", false, nil
+}
+
 func (p *pluginMode) catalogCard(c plugin.CatalogCard) MediaCard {
 	isVert := c.ContentKind == "short_drama" || p.manifest().IsVertical
 	aspect := p.cardAspect(c.ContentKind)
@@ -680,7 +728,7 @@ func (p *pluginMode) catalogCard(c plugin.CatalogCard) MediaCard {
 		Subtitle:    adaptFirst(pluginCardMeta(c), c.Remarks),
 		Author:      author,
 		AuthorID:    c.AuthorID,
-		Cover:       p.e.ImageURL(p.mode, rawCoverURL),
+		Cover:       p.mediaImageURL(rawCoverURL),
 		CoverFormat: "auto",
 		Aspect:      aspect,
 		Badge:       c.Remarks,
@@ -703,7 +751,7 @@ func (p *pluginMode) catalogCard(c plugin.CatalogCard) MediaCard {
 		card.Extra["likeCount"] = int64(c.HeatValue)
 	}
 	if c.AvatarURL != "" {
-		card.Extra["authorAvatar"] = p.e.ImageURL(p.mode, c.AvatarURL)
+		card.Extra["authorAvatar"] = p.mediaImageURL(c.AvatarURL)
 	}
 	return card
 }
@@ -803,6 +851,37 @@ func (p *pluginMode) buildRoutes(eps []Episode) []Route {
 	return routes
 }
 
+func (p *pluginMode) buildRoutesForEpisodes(rawEps []plugin.EpisodeItem, eps []Episode) []Route {
+	if len(p.manifest().Routes) == 0 && len(rawEps) == len(eps) && len(rawEps) > 0 {
+		var order []string
+		grouped := map[string][]Episode{}
+		for i, raw := range rawEps {
+			track := strings.TrimSpace(raw.Track)
+			if track == "" {
+				continue
+			}
+			if _, exists := grouped[track]; !exists {
+				order = append(order, track)
+			}
+			ep := eps[i]
+			ep.Index = len(grouped[track])
+			grouped[track] = append(grouped[track], ep)
+		}
+		if len(order) > 1 || (len(order) == 1 && p.manifest().HasCapability(plugin.CapComic)) {
+			routes := make([]Route, 0, len(order))
+			for idx, track := range order {
+				routes = append(routes, Route{
+					ID:       fmt.Sprintf("group-%d", idx),
+					Name:     track,
+					Episodes: grouped[track],
+				})
+			}
+			return routes
+		}
+	}
+	return p.buildRoutes(eps)
+}
+
 func (p *pluginMode) findRoute(routeID string) plugin.RouteSpec {
 	routeID = strings.TrimSpace(routeID)
 	specs := p.routeSpecs()
@@ -883,7 +962,7 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 			ID:          v.ID,
 			Title:       adaptFirst(v.Title, det.Card.Title, v.ID),
 			Subtitle:    adaptFirst(v.Remarks, v.Season),
-			Cover:       p.e.ImageURL(p.mode, adaptFirst(det.Card.PosterURL, det.Card.BackdropURL)),
+			Cover:       p.mediaImageURL(adaptFirst(det.Card.PosterURL, det.Card.BackdropURL)),
 			CoverFormat: "auto",
 			Aspect:      relAspect,
 			Badge:       adaptFirst(v.Season, "同系列"),
@@ -892,19 +971,42 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 		})
 	}
 
+	routes := p.buildRoutesForEpisodes(bundle.Episodes, eps)
 	resumeRoute := p.routeSpecs()[0].ID
+	if len(routes) > 0 {
+		resumeRoute = routes[0].ID
+	}
 	resumeEpIdx := 0
 	resumePos := 0
 	if hStore := p.hist(); hStore != nil {
 		if h, ok := hStore.Get(det.Card.ID); ok {
 			resumePos = resumeSec(int(h.PositionSec), int(h.DurationSec))
-			resumeRoute = p.routeIDForProvider(h.ProviderID)
+			if len(p.manifest().Routes) > 0 {
+				resumeRoute = p.routeIDForProvider(h.ProviderID)
+			}
 			if i := slices.IndexFunc(bundle.Episodes, func(e plugin.EpisodeItem) bool {
 				return (h.EpisodeID != "" && e.ID == h.EpisodeID) || (h.EpisodeToken != "" && e.Token == h.EpisodeToken)
 			}); i >= 0 {
 				resumeEpIdx = i
 			} else if h.EpisodeNum > 0 && len(bundle.Episodes) > 0 {
 				resumeEpIdx = min(h.EpisodeNum-1, len(bundle.Episodes)-1)
+			}
+		}
+	}
+	if mp, ok := p.inst.(comic.ManagerProvider); ok {
+		if sourceKey, comicID, ok := comic.DecodeComicID(det.Card.ID); ok {
+			if prog, hasProg := mp.ComicManager().GetProgress(sourceKey, comicID); hasProg && prog.ChapterID != "" {
+				for _, rt := range routes {
+					for j, ep := range rt.Episodes {
+						if pluginExtraString(ep.Extra, "episodeId") == prog.ChapterID ||
+							pluginExtraString(ep.Extra, "token") == prog.ChapterID ||
+							ep.ID == prog.ChapterID {
+							resumeRoute = rt.ID
+							resumeEpIdx = j
+							break
+						}
+					}
+				}
 			}
 		}
 	}
@@ -915,7 +1017,7 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 		Year:               year,
 		Area:               det.Card.Area,
 		Actors:             det.Card.Actors,
-		Routes:             p.buildRoutes(eps),
+		Routes:             routes,
 		ResumeRouteID:      resumeRoute,
 		ResumeEpisodeIndex: resumeEpIdx,
 		ResumePositionSec:  resumePos,

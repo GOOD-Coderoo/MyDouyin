@@ -224,6 +224,9 @@ class PlaybackController(
     private var resumeAtMs = 0L
     private var resumePlaying = true
     private var firstFrameAnchorMs = 0L
+    /** Pending cross-episode rewind offset from the episode's end once its duration is ready (#1258). */
+    private var pendingSeekFromEndMs: Long? = null
+    private var pendingSeekFromEndBaseDurationMs: Long = 0L
     private var progressJob: Job? = null
     private var firstFrameJob: Job? = null
     private var liveSocket: WebSocket? = null
@@ -263,7 +266,13 @@ class PlaybackController(
         override fun onPlaybackStateChanged(state: Int) {
             if (switching) return
             buffering = state == Player.STATE_BUFFERING
-            if (state == Player.STATE_READY) vodStreamReady = true
+            if (state == Player.STATE_READY) {
+                vodStreamReady = true
+                player?.let { p ->
+                    if (p.playbackParameters.speed != rate) p.setPlaybackSpeed(rate)
+                    applyPendingTailSeek(p.duration)
+                }
+            }
             if (state == Player.STATE_ENDED) fireEnded()
             checkLiveStall(state, player?.playWhenReady == true)
             syncAudioService()
@@ -308,6 +317,7 @@ class PlaybackController(
         buffering = true
         error = null
         endedFired = false
+        clearPendingTailSeek()
         resetLiveRecovery()
         placeholderAspect = targetCard?.let { expectedAspectFor(it) } ?: videoAspect
         // A queued card can repeat the same video ID. Restore orientation before it resolves.
@@ -356,6 +366,7 @@ class PlaybackController(
         buffering = true
         error = null
         endedFired = false
+        clearPendingTailSeek()
         resetLiveRecovery()
         player?.let { p ->
             p.playWhenReady = false
@@ -370,12 +381,19 @@ class PlaybackController(
         if (!switching) return
         switching = false
         buffering = false
+        clearPendingTailSeek()
         error = message
         stopAudioService()
     }
 
     /** Starts [session]. [startAtSec] overrides the session's resume point (handoff, route/quality switch). */
-    fun open(session: PlaySession, request: PlayRequest, startAtSec: Int? = null, origin: MediaCard? = null) {
+    fun open(
+        session: PlaySession,
+        request: PlayRequest,
+        startAtSec: Int? = null,
+        origin: MediaCard? = null,
+        seekFromEndMs: Long? = null,
+    ) {
         if (!switching && !endedFired) reportProgress(flush = true)
         // Media3 fixes the codec selector when the player is built.
         if (this.session.needsAmlogicHevcWorkaround != session.needsAmlogicHevcWorkaround ||
@@ -385,7 +403,7 @@ class PlaybackController(
             player?.let(::releasePlayer)
             player = null
         }
-        applyOpenedState(session, request, startAtSec, origin)
+        applyOpenedState(session, request, startAtSec, origin, seekFromEndMs)
         val p = player ?: build()
         prepare(p, session)
         loadOverlays(session)
@@ -394,7 +412,13 @@ class PlaybackController(
         syncAudioService()
     }
 
-    internal fun applyOpenedState(session: PlaySession, request: PlayRequest, startAtSec: Int? = null, origin: MediaCard? = null) {
+    internal fun applyOpenedState(
+        session: PlaySession,
+        request: PlayRequest,
+        startAtSec: Int? = null,
+        origin: MediaCard? = null,
+        seekFromEndMs: Long? = null,
+    ) {
         val previous = this.session
         val previousCoreId = activeCoreSessionId
         val nextCoreId = session.sessionId.takeIf { it.isNotBlank() }
@@ -444,9 +468,18 @@ class PlaybackController(
         placeholderAspect = session.aspectRatio.takeIf { it > 0f }
             ?: this.origin?.let { expectedAspectFor(it) }
             ?: if (session.isVertical) Aspect.VERTICAL.ratio else Aspect.LANDSCAPE.ratio
-        var start = if (session.isLive) 0 else (startAtSec ?: session.resumePositionSec)
-        if (!session.isLive && settings().skipIntroOutro && session.skipIntroSec > 0 && start < session.skipIntroSec) start = session.skipIntroSec
-        resumeAtMs = start * 1000L
+        val tailOverflowMs = seekFromEndMs?.takeIf { !session.isLive }?.coerceAtLeast(0L)
+        if (tailOverflowMs != null) {
+            val sessionDurationMs = session.durationSec.takeIf { it > 0 }?.let { it * 1000L } ?: 0L
+            pendingSeekFromEndMs = tailOverflowMs
+            pendingSeekFromEndBaseDurationMs = sessionDurationMs
+            resumeAtMs = if (sessionDurationMs > 0L) tailSeekPositionMs(sessionDurationMs, tailOverflowMs) else 0L
+        } else {
+            clearPendingTailSeek()
+            var start = if (session.isLive) 0 else (startAtSec ?: session.resumePositionSec)
+            if (!session.isLive && settings().skipIntroOutro && session.skipIntroSec > 0 && start < session.skipIntroSec) start = session.skipIntroSec
+            resumeAtMs = start * 1000L
+        }
         firstFrameAnchorMs = resumeAtMs
         resumePlaying = true
     }
@@ -477,6 +510,7 @@ class PlaybackController(
         renderedFirstFrame = false
         preserveSeriesFrame = false
         firstFrameAnchorMs = 0L
+        clearPendingTailSeek()
         isPlaying = false
         buffering = false
         error = null
@@ -761,6 +795,7 @@ class PlaybackController(
      * hold an on-demand video paused for [backgroundHoldMs] when the caller allows it (#1067).
      */
     fun suspend(backgroundHoldMs: Long = 0L) {
+        if (boosted) boost(false)
         val p = player
         if (shouldKeepAliveOnSuspend()) {
             suspendedInBackground = true
@@ -1046,7 +1081,27 @@ class PlaybackController(
         AudioPlaybackService.stop(context)
     }
 
+    private fun clearPendingTailSeek() {
+        pendingSeekFromEndMs = null
+        pendingSeekFromEndBaseDurationMs = 0L
+    }
+
+    /** Applies a pending cross-episode tail-seek offset once [durationMs] is known (#1258). */
+    internal fun applyPendingTailSeek(durationMs: Long): Long? {
+        val overflow = pendingSeekFromEndMs ?: return null
+        if (durationMs <= 0L || durationMs == C.TIME_UNSET) return null
+        val baseDuration = pendingSeekFromEndBaseDurationMs
+        clearPendingTailSeek()
+        val target = tailSeekPositionMs(durationMs, overflow)
+        if (baseDuration > 0L && kotlin.math.abs(durationMs - baseDuration) <= TAIL_SEEK_TOLERANCE_MS) return null
+        resumeAtMs = target
+        firstFrameAnchorMs = target
+        player?.seekTo(target)
+        return target
+    }
+
     fun seekBy(seconds: Int) {
+        clearPendingTailSeek()
         val p = player ?: return
         val dur = p.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
         p.seekTo((p.currentPosition + seconds * 1000L).coerceIn(0, dur))
@@ -1055,6 +1110,7 @@ class PlaybackController(
 
     fun seekTo(positionMs: Long) {
         if (session?.isLive != false) return
+        clearPendingTailSeek()
         val duration = durationMs()
         if (duration > 0) {
             player?.seekTo(positionMs.coerceIn(0, duration)) ?: return
@@ -1492,6 +1548,7 @@ class PlaybackController(
         const val MAX_LIVE_CHAT = 80
         /** Long enough to answer a message and come back; short enough to give the memory back (#1067). */
         const val BACKGROUND_HOLD_MS = 90_000L
+        private const val TAIL_SEEK_TOLERANCE_MS = 1_000L
         private const val MAX_LIVE_ECHOES = 8
 
         internal fun targetBufferBytes(isLowRamDevice: Boolean): Int =

@@ -157,7 +157,7 @@ func TestPlayerAutoNextKeepsSpeedAndVolume(t *testing.T) {
 		t.Skip("node not installed")
 	}
 	dir := t.TempDir()
-	for _, name := range []string{"player.js", "media.js", "ui.js", "reader.js", "playback.js"} {
+	for _, name := range []string{"player.js", "media.js", "ui.js", "reader.js", "playback.js", "comic.js"} {
 		b, err := os.ReadFile(filepath.Join("static", name))
 		if err != nil {
 			t.Fatal(err)

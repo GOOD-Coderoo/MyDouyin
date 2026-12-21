@@ -2,12 +2,9 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode"
@@ -30,19 +27,16 @@ import (
 // search, and x.com user profiles (3:1 banner, overlapping avatar, 帖子/媒体 tabs).
 
 const (
-	timelineColW            = 600 // 598px inner + 2x1px hairline borders at 100%
-	timelineRailW           = 340
-	timelineColGap          = 28
-	timelineWideMin         = 1000
-	timelineMediumMin       = 620
-	timelineHeaderH         = 53
-	timelineAvatarSize      = 40
-	timelineAvatarGap       = 12
-	timelineGridEdge        = 1080 // >2x Retina pixel density for 2/3/4-photo grid & quote previews
-	timelineDefaultScalePct = 120
+	timelineColW       = 600 // 598px inner + 2x1px hairline borders at 100%
+	timelineRailW      = 340
+	timelineColGap     = 28
+	timelineWideMin    = 1000
+	timelineMediumMin  = 620
+	timelineHeaderH    = 53
+	timelineAvatarSize = 40
+	timelineAvatarGap  = 12
+	timelineGridEdge   = 1080 // >2x Retina pixel density for 2/3/4-photo grid & quote previews
 )
-
-var timelineScalePresets = []int{100, 110, 120, 125}
 
 var (
 	timelineLikeColor    = ui.Hex("#F91880")
@@ -76,97 +70,8 @@ type pluginTimeline struct {
 	transFetched     map[string]*plugin.PostTranslation
 	transBusy        map[string]bool
 	transErr         map[string]string
-	scalePct         int
-	uiPrefsLoaded    bool
 	selfProf         *pluginUserPage
 	selfProfUser     string
-}
-
-type timelineUIPrefs struct {
-	ScalePct int `json:"scalePct,omitempty"`
-}
-
-func tlPx(base, scale float32) float32 {
-	return float32(math.Round(float64(base * scale)))
-}
-
-func tlFont(base, scale float32) float32 {
-	return float32(math.Round(float64(base*scale)*2)) / 2
-}
-
-func normalizeTimelineScalePct(pct int) int {
-	for _, v := range timelineScalePresets {
-		if pct == v {
-			return pct
-		}
-	}
-	return timelineDefaultScalePct
-}
-
-func (a *app) pluginTimelinePrefsPath(p *pluginApp) string {
-	if a == nil || p == nil || strings.TrimSpace(p.id) == "" {
-		return ""
-	}
-	dir := strings.TrimSpace(a.pluginProfileDir())
-	if dir == "" {
-		return ""
-	}
-	return filepath.Join(dir, p.id+"-timeline-ui.json")
-}
-
-func (a *app) ensureTimelineUIPrefsLoaded(p *pluginApp) {
-	if p == nil || p.tl.uiPrefsLoaded {
-		return
-	}
-	p.tl.uiPrefsLoaded = true
-	if p.tl.scalePct == 0 {
-		p.tl.scalePct = timelineDefaultScalePct
-	}
-	path := a.pluginTimelinePrefsPath(p)
-	if path == "" {
-		return
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
-	var prefs timelineUIPrefs
-	if json.Unmarshal(raw, &prefs) == nil && prefs.ScalePct > 0 {
-		p.tl.scalePct = normalizeTimelineScalePct(prefs.ScalePct)
-	}
-}
-
-func (p *pluginApp) timelineScalePct() int {
-	if p == nil || p.tl.scalePct <= 0 {
-		return timelineDefaultScalePct
-	}
-	return normalizeTimelineScalePct(p.tl.scalePct)
-}
-
-func (p *pluginApp) timelineScale() float32 {
-	return float32(p.timelineScalePct()) / 100.0
-}
-
-func (a *app) setTimelineScalePct(p *pluginApp, pct int) {
-	if p == nil {
-		return
-	}
-	pct = normalizeTimelineScalePct(pct)
-	p.tl.uiPrefsLoaded = true
-	p.tl.scalePct = pct
-	path := a.pluginTimelinePrefsPath(p)
-	if path == "" {
-		return
-	}
-	data, err := json.Marshal(timelineUIPrefs{ScalePct: pct})
-	if err != nil {
-		return
-	}
-	_ = os.MkdirAll(filepath.Dir(path), 0o700)
-	tmp := path + ".tmp"
-	if os.WriteFile(tmp, data, 0o600) == nil {
-		_ = os.Rename(tmp, path)
-	}
 }
 
 func timelineShellDims(avail, s float32) (wide, medium bool, centerOuterW, railW, gap float32) {
@@ -403,7 +308,7 @@ func (a *app) pluginTimelineTransBar(
 	if strings.TrimSpace(origText) == "" {
 		return
 	}
-	s := p.timelineScale()
+	s := p.uiScale()
 	accent := pluginTimelineAccent(p)
 	barFont := tlFont(12.5, s)
 	switch {
@@ -466,7 +371,7 @@ func (a *app) pluginTimelineTransBar(
 }
 
 func (a *app) pluginTimelineAutoTranslateToggle(c *ui.Context, p *pluginApp, key string) {
-	s := p.timelineScale()
+	s := p.uiScale()
 	accent := pluginTimelineAccent(p)
 	on := !p.tl.autoTranslateOff
 	statusLbl := onOff(on, "已开启", "已关闭")
@@ -491,43 +396,20 @@ func (a *app) pluginTimelineAutoTranslateToggle(c *ui.Context, p *pluginApp, key
 	}
 }
 
-func (a *app) pluginTimelineCompactScaleToggle(c *ui.Context, p *pluginApp, key string) {
-	s := p.timelineScale()
-	curPct := p.timelineScalePct()
-	lbl := fmt.Sprintf("%d%%", curPct)
-	h := tlPx(28, s)
-	b := ui.ButtonBase(c.Key(key)).Height(h).PaddingX(tlPx(9, s)).Radius(h / 2).
-		Center().FocusRing(false).Label(tl("显示大小"))
-	b.Background(onOff(b.Hovered(), pal.hover, pal.pillBg)).Border(1, pal.hairline).Children(func() {
-		rawText(c, lbl).FontSize(tlFont(11.5, s)).FontWeight(700).TextColor(pal.strong).SingleLine()
-	})
-	if b.Clicked() {
-		next := timelineScalePresets[0]
-		for i, v := range timelineScalePresets {
-			if v == curPct {
-				next = timelineScalePresets[(i+1)%len(timelineScalePresets)]
-				break
-			}
-		}
-		a.setTimelineScalePct(p, next)
-	}
-}
-
 func (a *app) pluginTimelinePrefsCard(c *ui.Context, p *pluginApp, key string) {
-	s := p.timelineScale()
+	s := p.uiScale()
 	accent := pluginTimelineAccent(p)
 	on := !p.tl.autoTranslateOff
 	statusLbl := onOff(on, "已开启", "已关闭")
-	curPct := p.timelineScalePct()
 
 	ui.Column(c.Key(key)).FillWidth().Radius(16).Border(1, pal.hairline).Background(pal.raised).Clip().Children(func() {
-		b := ui.ButtonBase(c.Key(key + "-autotrans")).Row().FillWidth().
+		b := ui.ButtonBase(c.Key(key+"-autotrans")).Row().FillWidth().
 			Padding(tlPx(12, s), tlPx(16, s)).Gap(tlPx(10, s)).AlignItems(ui.Center).Justify(ui.SpaceBetween).
 			FocusRing(false).Label(tl("自动翻译"))
 		b.Background(onOff(b.Hovered(), pal.hover, ui.Transparent)).Children(func() {
 			ui.Text(c, tl("自动翻译")).FontSize(tlFont(15, s)).FontWeight(700).TextColor(pal.strong).SingleLine()
 			badgeH := tlPx(24, s)
-			ui.Box(c).Height(badgeH).PaddingX(tlPx(10, s)).Radius(badgeH / 2).Center().
+			ui.Box(c).Height(badgeH).PaddingX(tlPx(10, s)).Radius(badgeH/2).Center().
 				Background(onOff(on, accent.Alpha(0.16), pal.pillBg)).
 				Border(1, onOff(on, accent.Alpha(0.4), pal.hairline)).Children(func() {
 				ui.Text(c, tl(statusLbl)).FontSize(tlFont(12, s)).FontWeight(700).
@@ -543,29 +425,7 @@ func (a *app) pluginTimelinePrefsCard(c *ui.Context, p *pluginApp, key string) {
 
 		ui.Column(c.Key(key+"-scale")).FillWidth().Padding(tlPx(12, s), tlPx(16, s)).Gap(tlPx(8, s)).Children(func() {
 			ui.Text(c, tl("显示大小")).FontSize(tlFont(14.5, s)).FontWeight(700).TextColor(pal.strong).SingleLine()
-			pillH := tlPx(28, s)
-			ui.Row(c).FillWidth().Gap(tlPx(6, s)).AlignItems(ui.Center).Children(func() {
-				for _, pct := range timelineScalePresets {
-					val := pct
-					active := val == curPct
-					lbl := fmt.Sprintf("%d%%", val)
-					pb := ui.ButtonBase(c.Key(fmt.Sprintf("%s-sc:%d", key, val))).Grow(1).MinWidth(0).Height(pillH).
-						Radius(pillH / 2).Center().FocusRing(false).Label(rawStr(lbl))
-					if active {
-						pb.Background(onOff(pb.Hovered(), accent.Alpha(0.22), accent.Alpha(0.16))).
-							Border(1, accent.Alpha(0.45))
-					} else {
-						pb.Background(onOff(pb.Hovered(), pal.hover, pal.pillBg)).Border(1, pal.hairline)
-					}
-					pb.Children(func() {
-						rawText(c, lbl).FontSize(tlFont(12, s)).FontWeight(onOff(active, 700, 600)).
-							TextColor(onOff(active, accent, pal.muted)).SingleLine()
-					})
-					if pb.Clicked() {
-						a.setTimelineScalePct(p, val)
-					}
-				}
-			})
+			a.pluginScalePills(c, p, key+"-sc", accent)
 		})
 	})
 }
@@ -1023,8 +883,7 @@ func (a *app) pluginTimelineShell(
 	centerHeader func(centerW float32),
 	centerBody func(centerW float32),
 ) {
-	a.ensureTimelineUIPrefsLoaded(p)
-	s := p.timelineScale()
+	s := p.uiScale()
 	winW, _ := a.roomSize(c)
 	avail := winW - a.pageLeft()
 	wide, medium, centerOuterW, railW, gap := timelineShellDims(avail, s)
@@ -1089,7 +948,7 @@ func (a *app) pluginTimelineShell(
 }
 
 func (a *app) pluginTimelineSearchPill(c *ui.Context, p *pluginApp, key string, h float32) {
-	s := p.timelineScale()
+	s := p.uiScale()
 	focused := c.Focused(p.searchBox)
 	borderCol := onOff(pal.dark, pal.searchBorder, ui.Hex("#CFD9DE"))
 	if focused {
@@ -1120,7 +979,7 @@ func (a *app) pluginTimelineSearchPill(c *ui.Context, p *pluginApp, key string, 
 }
 
 func (a *app) pluginTimelineRightRail(c *ui.Context, p *pluginApp, key string, railW float32, hideSearch bool) {
-	s := p.timelineScale()
+	s := p.uiScale()
 	accent := pluginTimelineAccent(p)
 	ui.Scroll(c.Key(key)).Width(railW).Shrink(0).MinHeight(0).Padding(tlPx(8, s), 0, tlPx(20, s), 0).Gap(tlPx(16, s)).Children(func() {
 		if !hideSearch && p.hasCap(plugin.CapSearch) {
@@ -1153,7 +1012,7 @@ func (a *app) pluginTimelineRightRail(c *ui.Context, p *pluginApp, key string, r
 				Padding(0, tlPx(16, s), tlPx(8, s), tlPx(16, s))
 			for _, tr := range timelineTrends {
 				item := tr
-				row := ui.ButtonBase(c.Key(key + "-tr:" + item.tab)).Column().FillWidth().
+				row := ui.ButtonBase(c.Key(key+"-tr:"+item.tab)).Column().FillWidth().
 					Padding(tlPx(10, s), tlPx(16, s)).Gap(tlPx(2, s)).AlignItems(ui.Start).FocusRing(false).Label(tl(item.title))
 				row.Background(onOff(row.Hovered(), pal.hover, ui.Transparent)).Children(func() {
 					ui.Text(c, tl(item.meta)).FontSize(tlFont(12, s)).TextColor(pal.muted).SingleLine()
@@ -1170,12 +1029,12 @@ func (a *app) pluginTimelineRightRail(c *ui.Context, p *pluginApp, key string, r
 // ---------- Sticky Headers & Shared Chrome ----------
 
 func (a *app) pluginTimelineBackHeader(c *ui.Context, p *pluginApp, key, title, subtitle, verified string, rawTitle bool) {
-	s := p.timelineScale()
+	s := p.uiScale()
 	hdrH := tlPx(timelineHeaderH, s)
 	backSz := tlPx(36, s)
 	iconSz := tlPx(18, s)
 	ui.Row(c.Key(key)).Height(hdrH).Padding(0, tlPx(12, s)).Gap(tlPx(16, s)).AlignItems(ui.Center).Children(func() {
-		back := ui.ButtonBase(c.Key(key + "-back")).Size(backSz, backSz).Radius(backSz / 2).Center().FocusRing(false).Label(tl("返回"))
+		back := ui.ButtonBase(c.Key(key+"-back")).Size(backSz, backSz).Radius(backSz / 2).Center().FocusRing(false).Label(tl("返回"))
 		back.Background(onOff(back.Hovered(), pal.hover, ui.Transparent)).Children(func() {
 			ui.Icon(c, iconBack).Size(iconSz, iconSz).TextColor(pal.strong)
 		})
@@ -1199,7 +1058,7 @@ func (a *app) pluginTimelineBackHeader(c *ui.Context, p *pluginApp, key, title, 
 }
 
 func (a *app) pluginTimelineTabRow(c *ui.Context, p *pluginApp, key string, tabs []plugin.FilterOption, activeVal string, h float32, onPick func(opt plugin.FilterOption, alreadyActive bool)) {
-	s := p.timelineScale()
+	s := p.uiScale()
 	accent := pluginTimelineAccent(p)
 	tabFont := tlFont(15, s)
 	indH := tlPx(4, s)
@@ -1244,7 +1103,7 @@ func (a *app) pluginTimelineFollowPill(c *ui.Context, p *pluginApp, key string, 
 	if st == nil || !p.hasCap(plugin.CapInteract) {
 		return
 	}
-	s := p.timelineScale()
+	s := p.uiScale()
 	following := st.social.Following
 	label := onOff(following, "正在关注", "关注")
 	b := ui.ButtonBase(c.Key(key)).Height(h).PaddingX(px).Radius(h / 2).Center().FocusRing(false).Label(tl(label))
@@ -1302,7 +1161,7 @@ func (a *app) pluginTimelineView(c *ui.Context, p *pluginApp) {
 
 	a.pluginTimelineShell(c, p, prefix+":"+owner, &p.wf.scroll, false,
 		func(_ float32) {
-			s := p.timelineScale()
+			s := p.uiScale()
 			hdrH := tlPx(timelineHeaderH, s)
 			if isMe {
 				var selfProf *plugin.UserProfile
@@ -1331,7 +1190,7 @@ func (a *app) pluginTimelineView(c *ui.Context, p *pluginApp) {
 					})
 					if !wide {
 						a.pluginTimelineAutoTranslateToggle(c, p, prefix+"-autotrans")
-						a.pluginTimelineCompactScaleToggle(c, p, prefix+"-scale")
+						a.pluginScaleToggle(c, p, prefix+"-scale")
 					}
 					refBtn := tlPx(36, s)
 					rb := ui.ButtonBase(c.Key(prefix+"-ch-refresh:me")).Size(refBtn, refBtn).Radius(refBtn / 2).Center().FocusRing(false).Label(tl("刷新"))
@@ -1351,13 +1210,13 @@ func (a *app) pluginTimelineView(c *ui.Context, p *pluginApp) {
 				if wide {
 					a.pluginTimelineTabRow(c, p, prefix+"-tabs:"+ch.ID, tabs, cur, hdrH, onTabPick)
 				} else {
-					ui.Row(c.Key(prefix+"-head-row:"+ch.ID)).Height(hdrH).AlignItems(ui.Center).Children(func() {
+					ui.Row(c.Key(prefix + "-head-row:" + ch.ID)).Height(hdrH).AlignItems(ui.Center).Children(func() {
 						ui.Box(c).Grow(1).MinWidth(0).Children(func() {
 							a.pluginTimelineTabRow(c, p, prefix+"-tabs:"+ch.ID, tabs, cur, hdrH, onTabPick)
 						})
 						ui.Row(c).Padding(0, tlPx(10, s), 0, tlPx(4, s)).Gap(tlPx(6, s)).AlignItems(ui.Center).Shrink(0).Children(func() {
 							a.pluginTimelineAutoTranslateToggle(c, p, prefix+"-autotrans")
-							a.pluginTimelineCompactScaleToggle(c, p, prefix+"-scale")
+							a.pluginScaleToggle(c, p, prefix+"-scale")
 						})
 					})
 				}
@@ -1372,7 +1231,7 @@ func (a *app) pluginTimelineView(c *ui.Context, p *pluginApp) {
 				}
 				if !wide {
 					a.pluginTimelineAutoTranslateToggle(c, p, prefix+"-autotrans")
-					a.pluginTimelineCompactScaleToggle(c, p, prefix+"-scale")
+					a.pluginScaleToggle(c, p, prefix+"-scale")
 				}
 				refBtn := tlPx(36, s)
 				rb := ui.ButtonBase(c.Key(prefix+"-ch-refresh:"+ch.ID)).Size(refBtn, refBtn).Radius(refBtn / 2).Center().FocusRing(false).Label(tl("刷新"))
@@ -1385,7 +1244,7 @@ func (a *app) pluginTimelineView(c *ui.Context, p *pluginApp) {
 			})
 		},
 		func(centerW float32) {
-			s := p.timelineScale()
+			s := p.uiScale()
 			if isMe {
 				fallbackWho := plugin.NoteUser{
 					ID:   pluginFirstNonEmpty(p.authInfo.UserID, "me"),
@@ -1433,7 +1292,7 @@ func (a *app) pluginTimelineView(c *ui.Context, p *pluginApp) {
 }
 
 func (a *app) pluginTimelinePostComposer(c *ui.Context, p *pluginApp, ch plugin.ChannelSpec, key string) {
-	s := p.timelineScale()
+	s := p.uiScale()
 	accent := pluginTimelineAccent(p)
 	viewer := pluginFirstNonEmpty(p.authInfo.Nickname, p.authInfo.UserID, "我")
 	avSz := tlPx(timelineAvatarSize, s)
@@ -1543,7 +1402,7 @@ func (a *app) pluginTimelinePostTweet(p *pluginApp, ch plugin.ChannelSpec) {
 }
 
 func (a *app) pluginTimelineFoot(c *ui.Context, p *pluginApp, key string, l *pluginCardList, onMore func()) {
-	s := p.timelineScale()
+	s := p.uiScale()
 	if pluginGuestRefused(p, l) {
 		ui.Row(c.Key(key+":login")).Justify(ui.Center).Gap(tlPx(12, s)).AlignItems(ui.Center).Padding(tlPx(20, s), tlPx(18, s)).Children(func() {
 			ui.Text(c, tl("登录后继续浏览更多帖子")).FontSize(tlFont(13.5, s)).TextColor(pal.muted)
@@ -1570,7 +1429,7 @@ func (a *app) pluginTimelineFoot(c *ui.Context, p *pluginApp, key string, l *plu
 // ---------- Single-Column Tweet Row ----------
 
 func (a *app) pluginTimelineTweetRow(c *ui.Context, p *pluginApp, key string, card plugin.CatalogCard, centerW float32, from *pluginCardList) {
-	s := p.timelineScale()
+	s := p.uiScale()
 	st := p.timelineNoteState(card, nil)
 	var social *plugin.NoteSocial
 	if st != nil {
@@ -1697,7 +1556,7 @@ func (a *app) pluginTimelineTweetRow(c *ui.Context, p *pluginApp, key string, ca
 // ---------- Inline Media (Video/GIF Card & 1/2/3/4 Photo Grid) ----------
 
 func (a *app) pluginTimelineMediaBlock(c *ui.Context, p *pluginApp, key string, card plugin.CatalogCard, overrideImages []plugin.GalleryImage, mediaW float32, onOpenVideo func()) {
-	s := p.timelineScale()
+	s := p.uiScale()
 	if card.Playable && onOpenVideo != nil {
 		aspect := float32(card.PosterAspect)
 		if aspect <= 0 {
@@ -1718,7 +1577,7 @@ func (a *app) pluginTimelineMediaBlock(c *ui.Context, p *pluginApp, key string, 
 			playSz := tlPx(52, s)
 			playIconSz := tlPx(22, s)
 			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {
-				ui.Box(c).Size(playSz, playSz).Radius(playSz / 2).Center().
+				ui.Box(c).Size(playSz, playSz).Radius(playSz/2).Center().
 					Background(onOff(hovered, timelineBlue.Alpha(0.95), timelineBlue.Alpha(0.88))).
 					Border(3, white).PassThrough().Children(func() {
 					ui.Icon(c, iconPlay).Size(playIconSz, playIconSz).TextColor(white).PassThrough()
@@ -1842,7 +1701,7 @@ func (a *app) pluginTimelineLinkCard(c *ui.Context, p *pluginApp, key string, lc
 	if lc == nil || (strings.TrimSpace(lc.Title) == "" && strings.TrimSpace(lc.ImageURL) == "") {
 		return
 	}
-	s := p.timelineScale()
+	s := p.uiScale()
 	b := ui.ButtonBase(c.Key(key)).Column().FillWidth().Margin(tlPx(6, s), 0, 0, 0).Radius(16).Clip().
 		Border(1, pal.cardBorder).AlignItems(ui.Stretch).FocusRing(false).
 		Label(rawStr(pluginFirstNonEmpty(lc.Title, lc.Domain, lc.URL)))
@@ -1906,7 +1765,7 @@ func (a *app) pluginTimelineQuotedCard(c *ui.Context, p *pluginApp, key string, 
 	if q == nil {
 		return
 	}
-	s := p.timelineScale()
+	s := p.uiScale()
 	qName := pluginFirstNonEmpty(q.AuthorName, q.AuthorHandle, q.AuthorID, "X")
 	qHandle := strings.TrimSpace(q.AuthorHandle)
 	if qHandle == "" && q.AuthorID != "" && !timelineAllDigits(q.AuthorID) {
@@ -1970,7 +1829,7 @@ func (a *app) pluginTimelineQuotedCard(c *ui.Context, p *pluginApp, key string, 
 					playSz := tlPx(36, s)
 					playIconSz := tlPx(14, s)
 					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {
-						ui.Box(c).Size(playSz, playSz).Radius(playSz / 2).Center().Background(timelineBlue.Alpha(0.9)).Border(2, white).Children(func() {
+						ui.Box(c).Size(playSz, playSz).Radius(playSz/2).Center().Background(timelineBlue.Alpha(0.9)).Border(2, white).Children(func() {
 							ui.Icon(c, iconPlay).Size(playIconSz, playIconSz).TextColor(white)
 						})
 					})
@@ -2018,7 +1877,7 @@ func (a *app) pluginTimelineActionBar(
 	cm *pluginComments,
 	onReply func(),
 ) {
-	s := p.timelineScale()
+	s := p.uiScale()
 	var social plugin.NoteSocial
 	if st != nil {
 		social = st.social
@@ -2080,7 +1939,7 @@ func (a *app) pluginTimelineActionBar(
 
 		// 4. Views (feed bar only; detail shows views in metadata strip)
 		if !detailMode {
-			ui.Row(c.Key(key+"-views")).Height(barH).PaddingX(btnPadX).Gap(btnGap).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key(key + "-views")).Height(barH).PaddingX(btnPadX).Gap(btnGap).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, iconViews).Size(iconSz, iconSz).TextColor(pal.muted)
 				if social.Views > 0 {
 					rawText(c, fqFormatCompactCount(social.Views)).FontSize(countFont).TextColor(pal.muted).SingleLine()
@@ -2211,7 +2070,7 @@ func (a *app) pluginTimelineDetailView(
 			a.pluginTimelineBackHeader(c, p, key+"-head", "帖子", "", "", false)
 		},
 		func(centerW float32) {
-			s := p.timelineScale()
+			s := p.uiScale()
 			padY := tlPx(14, s)
 			padX := tlPx(18, s)
 			avSz := tlPx(timelineAvatarSize, s)
@@ -2287,7 +2146,7 @@ func (a *app) pluginTimelineDetailView(
 					aspect = max(0.75, min(1.78, aspect))
 					stageH := float32(math.Round(float64(max(tlPx(320, s), min(tlPx(460, s), mediaW/aspect)))))
 					// CRITICAL: NO Background() here so AVSampleBufferDisplayLayer shows through!
-					ui.Column(c.Key(key+"-vstage")).FillWidth().Height(stageH).Radius(16).Clip().
+					ui.Column(c.Key(key + "-vstage")).FillWidth().Height(stageH).Radius(16).Clip().
 						AlignItems(ui.Stretch).Children(func() {
 						videoStage()
 					})
@@ -2349,7 +2208,7 @@ func (a *app) pluginTimelineDetailView(
 }
 
 func (a *app) pluginTimelineQualityPills(c *ui.Context, p *pluginApp, pl *pluginPlayer, key string) {
-	s := p.timelineScale()
+	s := p.uiScale()
 	pillH := tlPx(26, s)
 	ui.Row(c.Key(key)).Gap(tlPx(6, s)).AlignItems(ui.Center).Wrap().Children(func() {
 		ui.Text(c, tl("清晰度")).FontSize(tlFont(12, s)).FontWeight(600).TextColor(pal.muted)
@@ -2376,7 +2235,7 @@ func (a *app) pluginTimelineQualityPills(c *ui.Context, p *pluginApp, pl *plugin
 }
 
 func (a *app) pluginTimelineReplyComposer(c *ui.Context, p *pluginApp, key string, cm *pluginComments) {
-	s := p.timelineScale()
+	s := p.uiScale()
 	accent := pluginTimelineAccent(p)
 	viewer := pluginFirstNonEmpty(p.authInfo.Nickname, p.authInfo.UserID, "我")
 	ui.Column(c.Key(key)).Children(func() {
@@ -2429,7 +2288,7 @@ func (a *app) pluginTimelineReplyComposer(c *ui.Context, p *pluginApp, key strin
 }
 
 func (a *app) pluginTimelineRepliesStream(c *ui.Context, p *pluginApp, key string, cm *pluginComments) {
-	s := p.timelineScale()
+	s := p.uiScale()
 	if !cm.loaded && !cm.loading && cm.err == "" {
 		a.pluginLoadComments(p, cm, true)
 	}
@@ -2476,7 +2335,7 @@ func (a *app) pluginTimelineRepliesStream(c *ui.Context, p *pluginApp, key strin
 // pluginTimelineCommentThread renders one root reply and its sub-replies
 // connected by a 2px vertical thread rail down the center of the avatar axis.
 func (a *app) pluginTimelineCommentThread(c *ui.Context, p *pluginApp, key string, cm *pluginComments, root plugin.CommentItem) {
-	s := p.timelineScale()
+	s := p.uiScale()
 	avSz := tlPx(timelineAvatarSize, s)
 	avGap := tlPx(timelineAvatarGap, s)
 	rs := cm.expanded[root.ID]
@@ -2539,7 +2398,7 @@ func (a *app) pluginTimelineReplyItemRow(
 	drawConnectorDown bool,
 	connectorCol ui.Color,
 ) {
-	s := p.timelineScale()
+	s := p.uiScale()
 	avSz := tlPx(timelineAvatarSize, s)
 	avGap := tlPx(timelineAvatarGap, s)
 	padTop := tlPx(14, s)
@@ -2714,7 +2573,7 @@ func (a *app) pluginTimelineReplyItemRow(
 // ---------- x.com User Profile View ----------
 
 func (a *app) pluginTimelineProfileHero(c *ui.Context, p *pluginApp, prefix string, up *pluginUserPage, fallbackWho plugin.NoteUser, isSelf bool) {
-	s := p.timelineScale()
+	s := p.uiScale()
 	var prof *plugin.UserProfile
 	who := fallbackWho
 	if up != nil {
@@ -2764,7 +2623,7 @@ func (a *app) pluginTimelineProfileHero(c *ui.Context, p *pluginApp, prefix stri
 	bannerFallback := onOff(pal.dark, ui.Hex("#333639"), ui.Hex("#CFD9DE"))
 	ui.Box(c.Key(prefix + "-hero")).FillWidth().Height(heroH).Children(func() {
 		// 3:1 Banner strip.
-		ui.Box(c.Key(prefix+"-banner")).Absolute().Top(0).Left(0).Right(0).Height(bannerH).Clip().
+		ui.Box(c.Key(prefix + "-banner")).Absolute().Top(0).Left(0).Right(0).Height(bannerH).Clip().
 			Background(bannerFallback).Children(func() {
 			if p.img != nil && strings.TrimSpace(banner) != "" {
 				if bmp := p.img.getKeyed("@tlfull:"+banner, timelinePhotoDisplayURL(banner), commentFullEdge); bmp != nil {
@@ -2892,7 +2751,7 @@ func (a *app) pluginTimelineUserView(c *ui.Context, p *pluginApp, pg *pluginPage
 			a.pluginTimelineBackHeader(c, p, prefix+"-head", name, sub, profVerified, true)
 		},
 		func(centerW float32) {
-			s := p.timelineScale()
+			s := p.uiScale()
 			padX := tlPx(18, s)
 			a.pluginTimelineProfileHero(c, p, prefix, up, up.who, isSelf)
 
@@ -2955,12 +2814,12 @@ func (a *app) pluginTimelineSearchView(c *ui.Context, p *pluginApp, pg *pluginPa
 
 	a.pluginTimelineShell(c, p, prefix, &l.scroll, true,
 		func(_ float32) {
-			s := p.timelineScale()
+			s := p.uiScale()
 			hdrH := tlPx(timelineHeaderH, s)
 			backSz := tlPx(36, s)
 			iconSz := tlPx(18, s)
 			ui.Row(c.Key(prefix+"-bar")).Height(hdrH).Padding(0, tlPx(12, s)).Gap(tlPx(12, s)).AlignItems(ui.Center).Children(func() {
-				back := ui.ButtonBase(c.Key(prefix + "-back")).Size(backSz, backSz).Radius(backSz / 2).Center().FocusRing(false).Label(tl("返回"))
+				back := ui.ButtonBase(c.Key(prefix+"-back")).Size(backSz, backSz).Radius(backSz / 2).Center().FocusRing(false).Label(tl("返回"))
 				back.Background(onOff(back.Hovered(), pal.hover, ui.Transparent)).Children(func() {
 					ui.Icon(c, iconBack).Size(iconSz, iconSz).TextColor(pal.strong)
 				})
@@ -2983,7 +2842,7 @@ func (a *app) pluginTimelineSearchView(c *ui.Context, p *pluginApp, pg *pluginPa
 			}
 		},
 		func(centerW float32) {
-			s := p.timelineScale()
+			s := p.uiScale()
 			padX := tlPx(18, s)
 			if l.err != "" && !pluginGuestRefused(p, l) {
 				ui.Box(c).Padding(tlPx(16, s), padX).Children(func() {

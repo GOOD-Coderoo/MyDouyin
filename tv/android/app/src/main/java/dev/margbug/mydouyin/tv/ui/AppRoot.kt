@@ -238,12 +238,14 @@ private fun ReadyRoot(vm: AppViewModel) {
     }
 
     val webLoginOpen = vm.webLogin != null
+    val comicReaderOpen = vm.comicReader != null
+    val comicSourcesOpen = vm.comicSources.open
     val browseVisible = base is RemoteState.Browse || base is RemoteState.ModePicker
     val sheetHost = remember { PhoneSheetHost() }
     if (browseVisible) {
         holder.SaveableStateProvider("browse") {
             CompositionLocalProvider(LocalPhoneSheetHost provides sheetHost) {
-                BrowseLayout(vm, railFocus, contentFocus, blocked = remote !is RemoteState.Browse || sleepExpired || webLoginOpen)
+                BrowseLayout(vm, railFocus, contentFocus, blocked = remote !is RemoteState.Browse || sleepExpired || webLoginOpen || comicReaderOpen || comicSourcesOpen)
             }
         }
         // Sheets opened from the tab screens, above the phone dock.
@@ -251,7 +253,7 @@ private fun ReadyRoot(vm: AppViewModel) {
         if (!isTv && sheet != null) sheet()
     }
     if (remote is RemoteState.ModePicker) ModePickerOverlay(vm)
-    val pageBlocked = remote is RemoteState.Modal || sleepExpired || webLoginOpen
+    val pageBlocked = remote is RemoteState.Modal || sleepExpired || webLoginOpen || comicReaderOpen || comicSourcesOpen
     // Swiping a page back reveals the tabs under it when it is the only page on the stack.
     val browseUnderlay: @Composable () -> Unit = {
         holder.SaveableStateProvider("browse") { BrowseLayout(vm, railFocus, contentFocus, blocked = true) }
@@ -273,6 +275,12 @@ private fun ReadyRoot(vm: AppViewModel) {
     }
     if (base is RemoteState.Reader) SwipeBackPage(vm, !pageBlocked, browseUnderlay, edgeWidth = 28.dp, underlayMaxDepth = 0) {
         ReaderScreen(vm, base)
+    }
+    if (comicReaderOpen) {
+        ComicReaderScreen(vm)
+    }
+    if (comicSourcesOpen) {
+        ComicSourcesSheet(vm)
     }
     if (remote is RemoteState.Modal) {
         when (remote.kind) {

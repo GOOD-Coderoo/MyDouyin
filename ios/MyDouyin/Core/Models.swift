@@ -142,6 +142,7 @@ struct MediaCard: Hashable, Sendable {
         case .drama: return .dramaBinge
         case .reader: return extra["contentKind"]?.stringValue == "video" ? .longPlayer : .reader
         case .audio: return .audio
+        case .comic: return .comic
         case .video: return .longPlayer
         }
     }
@@ -211,7 +212,7 @@ enum CardPresentation: Equatable {
     static func of(_ source: ModeID, aspect: MediaAspect?) -> CardPresentation {
         switch source.content {
         case .shortVideo: return .shortVideo
-        case .drama: return .poster
+        case .drama, .comic: return .poster
         case .reader: return .bookRow
         case .audio: return .audioRow
         case .video:
@@ -237,7 +238,21 @@ enum CardDestination: Equatable {
 }
 
 enum PlayerKind: Equatable {
-    case shortFeed, dramaBinge, longPlayer, reader, audio
+    case shortFeed, dramaBinge, longPlayer, reader, audio, comic
+}
+
+enum ComicReadingMode: String, CaseIterable, Hashable, Sendable {
+    case webtoon
+    case pagedLTR
+    case pagedRTL
+
+    var label: String {
+        switch self {
+        case .webtoon: return "条漫"
+        case .pagedLTR: return "左开"
+        case .pagedRTL: return "右开"
+        }
+    }
 }
 
 struct MediaShelf: Hashable, Sendable {

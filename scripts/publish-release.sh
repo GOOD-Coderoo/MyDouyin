@@ -306,6 +306,7 @@ print(body)
 print("\n---\nmacOS 需要 13 Ventura 及以上（Apple Silicon 选 `arm64.dmg`，Intel 选 `amd64.dmg`；macOS 12 Monterey 及更早版本暂不支持）。")
 print("macOS 13 Ventura or later is required (Apple Silicon: `arm64.dmg`, Intel: `amd64.dmg`; macOS 12 Monterey and earlier are not supported yet).")
 print(f"\nCloudflare R2 加速源：`{url}/`")
+print("\n喜欢 MyDouyin 的话，可以在 [爱发电](https://afdian.com/a/margbug01) 支持开发。Like MyDouyin? Sponsor it on [Afdian](https://afdian.com/a/margbug01).")
 PY
     printf 'Creating GitHub Release %s...\n' "$tag"
     local gh_rc=0

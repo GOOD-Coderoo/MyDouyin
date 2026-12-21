@@ -408,7 +408,11 @@ func (lw *liveWindow) shortcuts(c *ui.Context, root ui.Element) {
 		}
 	}
 	c.OnWindowShortcut(ui.Cmd, ui.KeyW, once(lw.close))
-	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, once(lw.togglePin))
+	a.windowPinKeys(c, true, func() {
+		if !lw.closed {
+			lw.togglePin()
+		}
+	})
 	c.OnShortcut(0, ui.KeyEscape, once(func() {
 		if cell.menuOpen != "" {
 			cell.menuOpen = ""

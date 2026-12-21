@@ -1175,8 +1175,8 @@ func TestTimelineScaleSelectorPersistenceAndRetinaPhotoURL(t *testing.T) {
 	env.wait(t, "scaled timeline loaded", func() bool {
 		return env.tt.HasText("Retina 放大清晰度测试正文，点击打开详情评论。")
 	})
-	if p.timelineScalePct() != 120 || p.timelineScale() != 1.20 {
-		t.Fatalf("default timeline scale = %d%% (%.2f), want 120%% (1.20)", p.timelineScalePct(), p.timelineScale())
+	if p.uiScalePct() != 120 || p.uiScale() != 1.20 {
+		t.Fatalf("default timeline scale = %d%% (%.2f), want 120%% (1.20)", p.uiScalePct(), p.uiScale())
 	}
 	for _, want := range []string{"显示大小", "100%", "110%", "120%", "125%"} {
 		if !env.tt.HasText(want) {
@@ -1218,8 +1218,8 @@ func TestTimelineScaleSelectorPersistenceAndRetinaPhotoURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.tt.Frame()
-	if p.timelineScalePct() != 100 || p.timelineScale() != 1.00 {
-		t.Fatalf("after clicking 100%% got %d%% (%.2f)", p.timelineScalePct(), p.timelineScale())
+	if p.uiScalePct() != 100 || p.uiScale() != 1.00 {
+		t.Fatalf("after clicking 100%% got %d%% (%.2f)", p.uiScalePct(), p.uiScale())
 	}
 	if w100 := measureCenterW(); w100 < 598 || w100 > 602 {
 		t.Fatalf("1680x1050 at 100%% centerOuterW = %.1f, want ~600", w100)
@@ -1229,16 +1229,16 @@ func TestTimelineScaleSelectorPersistenceAndRetinaPhotoURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.tt.Frame()
-	if p.timelineScalePct() != 110 || p.timelineScale() != 1.10 {
-		t.Fatalf("after clicking 110%% got %d%% (%.2f)", p.timelineScalePct(), p.timelineScale())
+	if p.uiScalePct() != 110 || p.uiScale() != 1.10 {
+		t.Fatalf("after clicking 110%% got %d%% (%.2f)", p.uiScalePct(), p.uiScale())
 	}
 
 	if err := env.tt.Click("125%"); err != nil {
 		t.Fatal(err)
 	}
 	env.tt.Frame()
-	if p.timelineScalePct() != 125 || p.timelineScale() != 1.25 {
-		t.Fatalf("after clicking 125%% got %d%% (%.2f)", p.timelineScalePct(), p.timelineScale())
+	if p.uiScalePct() != 125 || p.uiScale() != 1.25 {
+		t.Fatalf("after clicking 125%% got %d%% (%.2f)", p.uiScalePct(), p.uiScale())
 	}
 	if w125 := measureCenterW(); w125 < 748 || w125 > 752 {
 		t.Fatalf("1680x1050 at 125%% centerOuterW = %.1f, want ~750", w125)
@@ -1270,8 +1270,8 @@ func TestTimelineScaleSelectorPersistenceAndRetinaPhotoURL(t *testing.T) {
 	a2.switchMode(pluginMode("twitter"))
 	p2 := a2.activePlugin()
 	tt2.Frame()
-	if p2.timelineScalePct() != 125 || p2.timelineScale() != 1.25 {
-		t.Fatalf("reloaded app timeline scale = %d%% (%.2f), want persisted 125%% (1.25)", p2.timelineScalePct(), p2.timelineScale())
+	if p2.uiScalePct() != 125 || p2.uiScale() != 1.25 {
+		t.Fatalf("reloaded app timeline scale = %d%% (%.2f), want persisted 125%% (1.25)", p2.uiScalePct(), p2.uiScale())
 	}
 }
 

@@ -99,8 +99,11 @@ type slot struct {
 	subTransFailed  bool
 	subLoadedURL    string
 	descTrans       string
+	descTransTarget string
 	descShowTrans   bool
 	descTranslating bool
+	descTransFailed bool
+	descAutoTried   bool
 	descOpen        bool
 	coCreatorsOpen  bool // its 共创 listed over the author's line (#760)
 	descScroll      ui.ScrollState
@@ -295,7 +298,8 @@ type page struct {
 	verifying  bool
 	verifyHold bool
 
-	query string // a Douyin search's keyword, which its 综合/视频 select searches anew (#358)
+	query        string          // a Douyin search's keyword, which its 综合/视频 select searches anew (#358)
+	savesFolders *dySavesFolders // 收藏's custom folders filter bar (#1097)
 }
 
 // stageHUD tracks auto-hide state for the video stage overlays (controls,
@@ -433,8 +437,11 @@ type app struct {
 	followLiveSync syncGate
 
 	// saveToasts are a download's progress and outcome, each changing the
-	// toast of its ID in place, for the view to add (#57).
+	// toast of its ID in place, for the view to flush (#57, #1246).
 	saveToasts []ui.Toast
+	// saveProgress holds active in-flight download progress pills (Timeout < 0)
+	// updated in place without restarting mygo's AddToast fade-in (#1246).
+	saveProgress []saveProgressToast
 
 	dySync, ttSync accountSync    // when each platform's account and follows were last fetched (platform.go)
 	relations      relationDialog // the 关注 / 粉丝 lists, opened from the counts (orbit.go)
@@ -444,9 +451,10 @@ type app struct {
 	searchSingle bool        // Douyin search layout for this session
 	searchInline *slot       // the one result playing inside the list
 
-	gridPreview gridPreview    // whether 精选's covers preview at rest, on hover or never (#913)
-	dyPreview   dyCoverPreview // the cover a right click opens large (#917)
-	feedRatio   string         // 推荐网格卡片比例, a value of feedCardRatios (#964)
+	gridPreview  gridPreview    // whether 精选's covers preview at rest, on hover or never (#913)
+	dyPreview    dyCoverPreview // the cover a right click opens large (#917)
+	feedGridPref bool           // 推荐页视图: whether 推荐 shows videos as covers (#907, #1256)
+	feedRatio    string         // 推荐网格卡片比例, a value of feedCardRatios (#964)
 
 	picks, feed  *page                    // the roots: 精选's covers, 推荐's videos one by one
 	home         *page                    // 引力场: centered search with orbiting covers
@@ -505,7 +513,11 @@ type app struct {
 	dms             *dms   // the direct messages open beside the page, or nil
 	hiddenDMs       hiddenDMs
 	fetchDMs        func() ([]dy.Chat, error)
+	markDMRead      func(dy.Chat) error
 	dmFetching      bool
+	dmReadBusy      int
+	dmReadGen       int
+	dmReadSent      map[string]dmReadTrack
 	dmPrefs         dmNotificationSettings
 	dmWatch         *dmWatch
 	dmHistory       map[string]dmSnapshot // by Douyin sec_uid
@@ -673,11 +685,11 @@ type app struct {
 	zoomBadgeNew                              bool
 	zoomBadgeAt                               time.Time
 
-	uiFont       string          // 界面字体, "" for default, preset value, or custom family list (#498)
-	uiFontDraft  string          // draft text in 设置 → 外观与窗口's 自定义字体 input
-	uiFontCustom bool            // whether the 自定义字体 input row is open in Settings
-	uiFontBox    ui.Handle       // focus handle for 自定义字体 input
-	uiFontListFn func() []string // optional installed-font provider for tests; nil uses cached ui.FontFamilies()
+	uiFont        string          // 界面字体, "" for default, preset value, or custom family list (#498)
+	uiFontDraft   string          // draft text in 设置 → 外观与窗口's 自定义字体 input
+	uiFontCustom  bool            // whether the 自定义字体 input row is open in Settings
+	uiFontBox     ui.Handle       // focus handle for 自定义字体 input
+	uiFontListFn  func() []string // optional installed-font provider for tests; nil uses cached ui.FontFamilies()
 	tray          trayHandle
 	trayVisTimer  *time.Timer
 	newTray       func() (trayHandle, error) // nil uses mygo.NewTray when a.win != nil
@@ -858,6 +870,7 @@ type app struct {
 	backup                   backupState // the settings' 备份 page (#189)
 
 	isolatedSearch       map[hub.Source]bool
+	searchRetentionDays  int        // 搜索历史保留时长（天）；0=默认 365 天，-1=长期保存 (#1252)
 	hub                  *hub.Log   // the cross-mode watch timeline and recent searches (hub_ui.go)
 	hubUI                hubUIState // its 历史 / 全部来源搜索 panel
 	hubRev               int        // counts what was recorded, so the panel reloads after one
@@ -909,8 +922,12 @@ type app struct {
 	pluginReg           *plugin.Registry
 	plugins             map[string]*pluginApp
 	pluginLogos         map[string]cachedPluginLogo
+	pluginDevDirs       []string
+	pluginDevCancel     context.CancelFunc
+	pluginDevInterval   time.Duration
 	pluginMarketURLs    []string
 	pluginAutoUpdate    bool
+	pluginInputPrefs    map[string]pluginInputPrefs
 	pluginMarketItems   []plugin.MarketItem
 	pluginMarketSeeded  bool
 	pluginMarketLoading bool
@@ -939,6 +956,9 @@ type app struct {
 	subtitlesOff         bool
 	subSize              float32 // 字幕大小, a scale of subSizes; 0 for 标准
 	subTranslateOff      bool
+	ttAutoTranslate      bool         // TikTok 标题与评论自动翻译 (#1190)
+	ttAutoTransSet       bool         // whether settings supplied tiktokAutoTranslate
+	ttTrans              ttTransState // TikTok auto-translation cache & batch queue (#1190)
 	subtitleLang         string
 	subtitleOpen         bool
 	aiSub                aiSubState
@@ -1123,6 +1143,7 @@ func (a *app) closeChat(d *dms) {
 func (a *app) openChat(d *dms, i int) {
 	d.jump = ""
 	a.readDMs(d.chats[i].ID)
+	a.syncChatRead(d.chats[i], true)
 	a.saveDMDraft(d)
 	d.emojiOpen, d.caret, d.tab = false, 0, 0
 	d.open = i
@@ -1313,7 +1334,7 @@ func (a *app) playShare(d *dms, s dy.Share) {
 }
 
 // openDMs shows the direct messages, in the place of the comments and the
-// notifications. Reading clears local badges only, never server read receipts.
+// notifications. Opening a conversation syncs its read state with Douyin.
 func (a *app) openDMs() {
 	a.openDMTarget("")
 }
@@ -4730,6 +4751,9 @@ func (a *app) refresh(p *page) {
 		a.pushRefreshSnapshot(p)
 	}
 	a.empty(p)
+	if p.savesFolders != nil {
+		a.loadSavesFolders(p, true)
+	}
 	a.sheet, a.paused = nil, false
 	if p.plays() && a.mode == modeDouyin {
 		a.resetModeSpeedToDefault(modeDouyin)
@@ -4751,6 +4775,9 @@ func (a *app) refreshStale(p *page) {
 		return
 	}
 	a.empty(p)
+	if p.savesFolders != nil {
+		p.savesFolders.dirty = true
+	}
 }
 
 // refreshKey is F5 and ⌘R (Ctrl+R) in 抖音 (#1010): the list showing loads
@@ -6884,6 +6911,11 @@ func Run() error {
 	a.ttWeb.a = a
 	a.ytWeb.a = a
 	c.SetWeb(&a.web)
+	if cliDevDirs, _, derr := extractPluginDevArgs(filterSystemArgs(os.Args[1:])); derr == nil {
+		a.pluginDevDirs = collectPluginDevDirs(cliDevDirs)
+	} else {
+		a.pluginDevDirs = envPluginDevDirs()
+	}
 	a.loadSettings(settingsFile())
 	log.Printf("settings: mode=%s path=%s", runtimeProfileMode(), a.settingsFile)
 	if applySoftwareRenderEnv(runtime.GOOS, a.softwareRender) {

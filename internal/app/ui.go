@@ -21,7 +21,6 @@ import (
 
 	"douyin/internal/dy"
 	"douyin/internal/media"
-	"douyin/internal/tiktok"
 )
 
 // The window is laid out as Douyin's own, with less in it: a floating dock
@@ -470,7 +469,7 @@ func (a *app) view(c *ui.Context) {
 	if a.dragTrack.on && (!a.split.on || a.split.detached) { // the drop zone goes over the picture, which would hide it
 		a.mainVideo.off = true
 	}
-	if a.browserActiveIsNewTab() {
+	if a.browserActiveIsNewTab() || a.webview2ModalOpen() {
 		a.mainVideo.off = true
 	}
 	a.syncClip() // as the slideshow moved on, or the mode changed
@@ -511,7 +510,7 @@ func (a *app) view(c *ui.Context) {
 	xmInputFocused := a.mode == modeXimalaya && a.xm != nil && a.xm.inputFocused(c)
 	pluginInputFocused := a.mode.isPlugin() && a.activePlugin() != nil && a.activePlugin().inputFocused(c)
 	collectFolderInput := a.collectFolders != nil && a.collectFolders.open && a.collectFolders.newOpen
-	modalOpen := a.quitConfirmOpen || a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.cmShare != nil && a.isShortVideo() || a.relations.open || a.picViewer.open || a.dyPreview.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.xmModalOpen() || a.pluginModalOpen() || a.hubUI.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo() || a.browser.switcherOpen
+	modalOpen := a.quitConfirmOpen || a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.webview2ModalOpen() || a.group.open || a.cmShare != nil && a.isShortVideo() || a.relations.open || a.picViewer.open || a.dyPreview.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.xmModalOpen() || a.pluginModalOpen() || a.hubUI.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo() || a.browser.switcherOpen
 	pageSearch := c.Focused(a.searchBox) || hgSearchFocused || biliSearchFocused || ytSearchFocused ||
 		rrInputFocused && c.Focused(a.rr.searchBox) || tvInputFocused && c.Focused(a.tv.searchBox) ||
 		a.mode == modeFanqie && fqInputFocused && c.Focused(a.fq.searchBox) || mlInputFocused && c.Focused(a.ml.searchBox) ||
@@ -524,11 +523,7 @@ func (a *app) view(c *ui.Context) {
 		if a.browser.on {
 			a.browserTabKeys(c, textFocused)
 		} else {
-			groups := a.visibleModeGroups()
-			for idx := range min(9, len(groups)) {
-				i := idx
-				c.OnShortcut(ui.Cmd, ui.Key1+ui.Key(i), func() { a.triggerModeGroupKey(i) })
-			}
+			a.modeGroupKeys(c)
 		}
 	}
 	if !modalOpen && !textFocused {
@@ -641,20 +636,15 @@ func (a *app) view(c *ui.Context) {
 	if a.mode == modeLive && !modalOpen && !textFocused {
 		a.liveKeys(c)
 	}
+	if a.mode.isPlugin() && !modalOpen && !textFocused {
+		a.pluginFeedKeys(c)
+	}
 	a.browserWindowKeys(c, modalOpen, textFocused)
 	if !a.browser.on {
-		c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
-			if !c.ShortcutRepeated() {
-				a.toggleAlwaysOnTop()
-			}
-		})
-		c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft, func() { a.pickSeeThrough(a.seeThrough - 0.1) })
-		c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyBracketRight, func() { a.pickSeeThrough(a.seeThrough + 0.1) })
+		a.windowPinKeys(c, true, a.toggleAlwaysOnTop)
+		a.windowSeeThroughKeys(c, true, false)
 	}
-	c.OnWindowShortcut(ui.Cmd, ui.KeyEqual, func() { a.stepZoom(1) })
-	c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyEqual, func() { a.stepZoom(1) }) // ⌘+ where + takes Shift
-	c.OnWindowShortcut(ui.Cmd, ui.KeyMinus, func() { a.stepZoom(-1) })
-	c.OnWindowShortcut(ui.Cmd, ui.Key0, func() { a.stepZoom(0) })
+	a.windowZoomKeys(c, false)
 	root := ui.Box(c).Fill().Font(t.Font).HandleInput(a.windowWheel)
 	a.mainVideo.wheel = a.windowWheel
 	a.dragTrack.watch(root)
@@ -937,6 +927,8 @@ func (a *app) view(c *ui.Context) {
 		c.Invalidate()
 	}
 	a.settingsDialog(c)
+	a.sessionVaultDialog(c)
+	a.webview2RuntimeDialog(c)
 	a.updateDialog(c)
 	a.picViewerDialog(c) // comment pictures, of whichever mode
 	a.dyPreviewDialog(c)
@@ -998,14 +990,16 @@ func (a *app) view(c *ui.Context) {
 	a.indicatorElsewhere(c)
 	a.settleSpeed(c)
 	if a.toast != "" {
-		log.Printf("toast: %s", a.toast)
-		c.Toast(tl(a.toast))
-		a.toast = ""
+		if a.interceptMissingWebView2Toast() {
+			a.toast = ""
+			c.Invalidate()
+		} else {
+			log.Printf("toast: %s", a.toast)
+			c.Toast(tl(a.toast))
+			a.toast = ""
+		}
 	}
-	for _, t := range a.saveToasts {
-		c.AddToast(t)
-	}
-	a.saveToasts = nil
+	a.flushSaveToasts(c)
 	if (a.isShortVideo() || a.mode == modeHongguo) && a.pip != nil { // 小窗 follows what this window plays
 		a.pip.Invalidate()
 	}
@@ -1014,6 +1008,108 @@ func (a *app) view(c *ui.Context) {
 	}
 	a.biliInvalidateWindows()
 	a.liveInvalidateWindows()
+}
+
+type saveProgressToast struct {
+	id    string
+	title string
+}
+
+// flushSaveToasts drains queued download progress and outcome toasts.
+// In-flight updates (Timeout < 0) mutate saveProgress in place instead of
+// calling c.AddToast on every progress tick, which resets mygo's toast age and
+// restarts its fade-in animation (causing strobing on fast downloads, #1246).
+// Final outcomes (Timeout >= 0) clear the active progress pill and show via
+// mygo's standard timed toast.
+func (a *app) flushSaveToasts(c *ui.Context) {
+	if len(a.saveToasts) > 0 {
+		queued := a.saveToasts
+		a.saveToasts = nil
+		for _, t := range queued {
+			if t.Timeout < 0 && t.ID != "" {
+				if i := slices.IndexFunc(a.saveProgress, func(p saveProgressToast) bool { return p.id == t.ID }); i >= 0 {
+					a.saveProgress[i].title = t.Title
+				} else {
+					a.saveProgress = append(a.saveProgress, saveProgressToast{id: t.ID, title: t.Title})
+					c.CloseToast(t.ID)
+				}
+				continue
+			}
+			if t.ID != "" {
+				a.saveProgress = slices.DeleteFunc(a.saveProgress, func(p saveProgressToast) bool { return p.id == t.ID })
+			}
+			c.AddToast(t)
+		}
+	}
+	if len(a.saveProgress) == 0 {
+		return
+	}
+	a.renderSaveProgressViewport(c)
+}
+
+// renderSaveProgressViewport shares the bottom toast viewport between any
+// timed mygo toasts and steady in-flight download progress pills so they stack
+// cleanly without overlapping or re-triggering entrance animations.
+func (a *app) renderSaveProgressViewport(c *ui.Context) {
+	t := c.Theme()
+	fill, text := t.Inverse, t.InverseText
+	if fill == ui.Transparent {
+		fill = t.Text
+	}
+	if text == ui.Transparent {
+		text = t.Background
+	}
+	w, _ := c.Size()
+	maxW := max(0, w-t.Space(12))
+	const fade = 200 * time.Millisecond
+	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
+		viewport.Bottom(t.Space(6)).AlignItems(ui.Center).Gap(t.Space(2))
+		for _, ts := range toasts {
+			p := ui.ToastBase(c, ts)
+			box := p.Root.Row().AlignItems(ui.Center).Gap(t.Space(4)).
+				Padding(t.Space(2.5), t.Space(4)).Radius(t.Space(2)).MaxWidth(maxW).
+				Background(fill).TextColor(text).
+				Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.25))
+			if left := p.Left(); left > 0 {
+				if left < fade {
+					box.Opacity(float32(left) / float32(fade))
+					c.AnimationFrame()
+				} else {
+					c.After(left - fade)
+				}
+			}
+			box.Children(func() {
+				if ts.Description == "" {
+					rawText(c, ts.Title)
+				} else {
+					ui.Column(c).Shrink(1).Gap(t.Space(0.5)).Children(func() {
+						rawText(c, ts.Title).FontWeight(600)
+						rawText(c, ts.Description).TextColor(text.Alpha(0.75))
+					})
+				}
+				if ts.Action == "" {
+					return
+				}
+				b := p.ActionButton().Padding(t.Space(1), t.Space(2.5)).Radius(t.Radius).
+					TextColor(t.Accent.Mix(text, 0.35)).FontWeight(600)
+				if b.Hovered() {
+					b.Background(text.Alpha(0.12))
+				}
+				b.Children(func() { rawText(c, ts.Action) })
+			})
+		}
+		start := max(0, len(a.saveProgress)-3)
+		for _, sp := range a.saveProgress[start:] {
+			ui.Row(c.Key("save-progress:"+sp.id)).Role(ui.RoleStatus).
+				AlignItems(ui.Center).Gap(t.Space(4)).
+				Padding(t.Space(2.5), t.Space(4)).Radius(t.Space(2)).MaxWidth(maxW).
+				Background(fill).TextColor(text).
+				Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.25)).
+				Children(func() {
+					rawText(c, sp.title).FontFeatures("tnum")
+				})
+		}
+	})
 }
 
 // pageBody is the page under the top bar: its own rows, then what it
@@ -1448,6 +1544,11 @@ func (a *app) mineHeader(c *ui.Context) {
 			}
 		}
 	})
+	if a.mineTab == "收藏" && !a.isTikTok() {
+		if p := a.mine["收藏"]; p != nil {
+			a.savesFoldersBar(c, p)
+		}
+	}
 }
 
 // historyFindField finds in 观看历史 what is typed, on Enter (#61).
@@ -2826,7 +2927,12 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 		return a.localCaption(c, s, stageH, alpha, active)
 	}
 	if a.briefCaption(s, alpha, active) {
-		line, _, _ := strings.Cut(strings.TrimSpace(s.v.Desc), "\n")
+		a.ttEnsureAutoDesc(s)
+		desc := s.v.Desc
+		if a.isTikTok() && s.descShowTrans && s.descTrans != "" {
+			desc = s.descTrans
+		}
+		line, _, _ := strings.Cut(strings.TrimSpace(desc), "\n")
 		text := strings.TrimSpace("@" + s.v.Author + "  " + line)
 		rawText(c.Key("brief-caption"), text).Absolute().Left(18).Right(48).Bottom(7).PassThrough().
 			SingleLine().FontSize(13).TextColor(ui.RGBA(255, 255, 255, 0.85)).TextShadow(0, 1, 2, ui.RGBA(0, 0, 0, 0.65))
@@ -2905,26 +3011,28 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 				}
 			}
 		})
+		a.ttEnsureAutoDesc(s)
+		bilingualCaption := a.isTikTok() && a.ttAutoTranslate && !compact
 		descText := s.v.Desc
-		if a.isTikTok() && s.descShowTrans && s.descTrans != "" {
+		if a.isTikTok() && !bilingualCaption && s.descShowTrans && s.descTrans != "" {
 			descText = s.descTrans
 		}
-		translate := a.isTikTok() && strings.TrimSpace(s.v.Desc) != "" && !tiktok.IsMostlyChinese(s.v.Desc)
+		translate := a.ttCaptionCanTranslate(s)
 		if translate {
 			stageH -= 24
+		}
+		if bilingualCaption && s.descShowTrans && ttDiffersFromOriginal(s.v.Desc, s.descTrans) {
+			stageH -= 42
 		}
 		if !compact && s.v.Mix.ID != "" {
 			stageH -= 38
 		}
 		a.captionDesc(c, p, s, descText, a.isTikTok(), stageH, &hovered)
+		if bilingualCaption {
+			a.ttCaptionTranslationBlock(c, s, &hovered)
+		}
 		if translate {
-			label := "查看翻译"
-			switch {
-			case s.descTranslating:
-				label = "翻译中…"
-			case s.descShowTrans && s.descTrans != "":
-				label = "查看原文"
-			}
+			label := a.ttDescTranslateLabel(s, compact)
 			tb := ui.ButtonBase(c.Key("translate-desc")).AlignSelf(ui.Start).FocusRing(false).Label(tl(label)).Disabled(s.descTranslating)
 			if tb.Hovered() {
 				hovered = true
@@ -3437,13 +3545,8 @@ func (a *app) pipView(c *ui.Context) {
 	if lcell != nil {
 		a.volumeKeys(c, false, func(d float64) { a.liveNudgeCellVolume(ls, d) })
 	}
-	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
-		if !c.ShortcutRepeated() {
-			a.togglePipAlwaysOnTop()
-		}
-	})
-	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft, func() { a.pickSeeThrough(a.seeThrough - 0.1); a.redraw() })
-	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyBracketRight, func() { a.pickSeeThrough(a.seeThrough + 0.1); a.redraw() })
+	a.windowPinKeys(c, false, a.togglePipAlwaysOnTop)
+	a.windowSeeThroughKeys(c, false, true)
 	t := *ui.DarkTheme()
 	t.Inverse, t.InverseText = t.Text, t.Background // keep tooltip text opaque over the transparent video surface
 	t.Background = ui.Color{}
@@ -5656,6 +5759,9 @@ func (a *app) sheetTabsRow(c *ui.Context, sh *sheet, panelW float32) {
 // and the composer, which no other tab has.
 func (a *app) commentList(c *ui.Context, sh *sheet) {
 	a.loadCommentSearchPrompt(sh)
+	if a.isTikTok() {
+		a.ttCommentAutoTranslateBar(c, sh)
+	}
 	if sh.findBar == nil && sh.searchPrompt.Word != "" {
 		a.searchPromptBar(c, sh.searchPrompt)
 	}
@@ -5773,6 +5879,9 @@ func (a *app) commentList(c *ui.Context, sh *sheet) {
 				sh.auto.load(c, foot, len(sh.items), sh.findBar == nil && sh.focus == nil && !sh.fetching && !sh.verifying && !sh.done && sh.msg == "", func() { a.moreComments(sh) })
 			}
 		}).Grow(1)
+		if a.isTikTok() {
+			a.ttFlushCommentQueue()
+		}
 	})
 	a.commentComposer(c, sh)
 }
@@ -5858,26 +5967,25 @@ func (a *app) commentText(c *ui.Context, sh *sheet, cm dy.Comment, size float32,
 			}
 		})
 	}
+	a.ttEnsureAutoComment(sh, cm)
 	tr := sh.trans[cm.ID]
+	bilingualComment := a.isTikTok() && a.ttAutoTranslate
 	body := cm
-	if tr != nil && tr.show {
+	if !bilingualComment && tr != nil && tr.show && tr.text != "" {
 		body.Text, body.Links = tr.text, nil
 	}
 	a.commentBody(c, sh, body, size)
+	if bilingualComment && tr != nil && tr.show && tr.text != "" {
+		a.ttCommentTranslationBlock(c, cm.ID, cm.Text, tr.text, size)
+	}
 	meta := ago(cm.Time, time.Now())
 	if cm.Place != "" {
 		meta += " · " + cm.Place
 	}
 	ui.Row(c.Key("meta")).Gap(4).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, tl(meta)).FontSize(cmSmall).TextColor(pal.faint).Grow(1).SingleLine()
-		if a.isTikTok() && strings.TrimSpace(cm.Text) != "" && !tiktok.IsMostlyChinese(cm.Text) {
-			label := "翻译"
-			switch {
-			case tr != nil && tr.busy:
-				label = "翻译中…"
-			case tr != nil && tr.show:
-				label = "原文"
-			}
+		if a.isTikTok() && ytCommentNeedsTranslation(cm.Text, a.ytCommentTarget()) {
+			label := a.ttCommentTranslateLabel(tr)
 			tb := ui.ButtonBase(c.Key("translate:" + cm.ID)).PaddingX(6).Height(26).Radius(6).Center().FocusRing(false).Label(tl(label))
 			tb.Children(func() {
 				ui.Text(c, tl(label)).FontSize(cmSmall).TextColor(onOff(tb.Hovered(), pal.text, pal.faint))
@@ -6041,6 +6149,7 @@ func (a *app) commentBody(c *ui.Context, sh *sheet, cm dy.Comment, size float32)
 			w, h = float32(bw)*s, float32(bh)*s
 		}
 		b := ui.ButtonBase(c.Key(fmt.Sprint("pic", i))).Size(w, h).Radius(8).Clip().Background(pal.hover).Margin(2, 0, 0, 0).FocusRing(false).Label(tl("查看评论图片"))
+		a.commentPicThumbMenu(b, cm, i)
 		b.Children(func() {
 			switch {
 			case player != nil:
@@ -6050,7 +6159,7 @@ func (a *app) commentBody(c *ui.Context, sh *sheet, cm dy.Comment, size float32)
 			}
 		})
 		if b.Clicked() {
-			a.openPicViewer(a.img, cm.Pics, i)
+			a.openCommentPicViewer(a.img, cm.Pics, i, commentPicSaveBase(cm.ID, i))
 		}
 	}
 }
@@ -6938,7 +7047,7 @@ func (a *app) notePanel(c *ui.Context, n *notes) {
 
 // dmPanel is the inbox beside the page: the chats, each its peer and last
 // message, and a chat's messages once one is clicked, the user's on the
-// right. Opening a conversation sends no read receipt.
+// right. Opening a conversation syncs its read state with Douyin.
 func (a *app) dmPanel(c *ui.Context, d *dms) {
 	if d.account == "" && a.me.ID != "" {
 		d.account = a.me.ID // the profile arrived after the inbox opened
@@ -6948,9 +7057,10 @@ func (a *app) dmPanel(c *ui.Context, d *dms) {
 		a.dms = nil
 		return
 	}
-	if a.dmWatch != nil && a.dmWatch.total > 0 {
-		if id := a.readingDM(); id != "" {
-			a.readDMs(id)
+	if id := a.readingDM(); id != "" {
+		a.readDMs(id)
+		if d.open >= 0 && d.open < len(d.chats) && d.chats[d.open].ID == id {
+			a.syncChatRead(d.chats[d.open], false)
 		}
 	}
 	hidden := a.hiddenDMs[d.account]
@@ -7070,7 +7180,6 @@ func (a *app) dmPanel(c *ui.Context, d *dms) {
 					a.restoreDMs(d.account)
 				}
 			}
-			ui.Text(c, tl("查看私信不会标为已读")).FontSize(11).TextColor(pal.faint).Margin(6, 16, 12, 16)
 		} else {
 			a.dmReplyInput(c, d, open)
 		}

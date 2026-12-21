@@ -54,6 +54,8 @@ struct ModeID: RawRepresentable, Hashable, Sendable, Codable, WireDefaultable, E
     var isVerticalFeed: Bool { content == .shortVideo }
     var isReaderMode: Bool { content == .reader }
     var isAudioMode: Bool { content == .audio }
+    var isComicMode: Bool { content == .comic }
+    var supportsComicSources: Bool { capabilities.contains(.comicSources) }
     var isWaterfallLayout: Bool { layout == .waterfall }
     /// Whether works are creators' uploads (short video, video and note communities) rather than
     /// productions with a cast.
@@ -76,6 +78,8 @@ enum ModeContent: Hashable, Sendable {
     case reader
     /// Albums and stations in the audio player (`audio`).
     case audio
+    /// Comics read chapter by chapter in the comic reader (`comic`).
+    case comic
 }
 
 /// How a mode's browse grid lays out cards (internal/plugin Manifest.Layout).
@@ -144,7 +148,16 @@ struct ModeDescriptor: Hashable, Sendable {
     init(plugin info: CoreModeInfo, iconURL: URL?) {
         let caps = PluginCapability.parse(info.capabilities)
         let layout = ModeLayout(rawValue: info.layout.lowercased()) ?? .standard
-        let content: ModeContent = caps.contains(.reader) ? .reader : caps.contains(.audio) ? .audio : .video
+        let content: ModeContent
+        if caps.contains(.comic) {
+            content = .comic
+        } else if caps.contains(.reader) {
+            content = .reader
+        } else if caps.contains(.audio) {
+            content = .audio
+        } else {
+            content = .video
+        }
         let label = info.label.isEmpty ? (info.name.isEmpty ? info.id.rawValue : info.name) : info.label
         self.id = info.id
         self.brandName = info.name.isEmpty ? label : info.name
@@ -181,7 +194,7 @@ struct ModeDescriptor: Hashable, Sendable {
     /// note communities are video communities, anything else is film and drama.
     static func fallbackGroup(content: ModeContent, layout: ModeLayout) -> ModeGroup {
         switch content {
-        case .reader, .audio: return .readListen
+        case .reader, .audio, .comic: return .readListen
         case .shortVideo, .drama, .video: return layout == .waterfall ? .videoCommunity : .vodDrama
         }
     }

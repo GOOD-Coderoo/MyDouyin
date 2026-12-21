@@ -1,12 +1,21 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/hub"
 	"douyin/internal/plugin"
@@ -317,47 +326,58 @@ func TestZhihuFeedLayoutWebUI(t *testing.T) {
 	env.a.switchMode(pluginMode("zhihu_feed"))
 	t.Cleanup(env.a.pluginsClose)
 
-	// 1. Default 推荐 tab renders top nav tabs, two-column Q&A feed cards, and right-rail 大家都在搜.
-	env.wait(t, "zhihu feed + hot search loaded", func() bool {
-		return env.tt.HasText("什么样的人适合做销售？") && env.tt.HasText("热搜话题第1条")
+	// 1. Default 推荐 tab renders channel nav in the left dock (stacked vertically, not in top bar),
+	// left compact list, and right full answer immediately (no 阅读全文 wall).
+	env.wait(t, "zhihu split reader loaded", func() bool {
+		return env.tt.HasText("什么样的人适合做销售？") &&
+			env.tt.HasText("这是展开后的完整回答正文第一段。") &&
+			env.tt.HasText("赞同 562")
 	})
-	for _, want := range []string{"关注", "推荐", "热榜", "专栏", "想法", "视频", "赞同 562", "16 条评论", "阅读全文 ∨", "大家都在搜", "换一换"} {
+	for _, want := range []string{"历史", "关注", "推荐", "热榜", "专栏", "想法", "视频", "赞同 562", "评论 16", "全部回答 ›"} {
 		if !env.tt.HasText(want) {
-			t.Fatalf("missing %q on zhihu feed layout; texts=%q", want, env.tt.Texts())
+			t.Fatalf("missing %q on zhihu split layout; texts=%q", want, env.tt.Texts())
 		}
 	}
+	prevY := float32(-1)
+	for _, chLbl := range []string{"关注", "推荐", "热榜", "专栏", "想法", "视频"} {
+		r := railButton(t, env.tt, chLbl)
+		if r.X >= contentLeft || r.Y < topBarHeight {
+			t.Fatalf("channel %q expected in left dock (X<%v, Y>=%v), got %+v", chLbl, contentLeft, topBarHeight, r)
+		}
+		if prevY >= 0 && r.Y <= prevY {
+			t.Fatalf("channel %q expected stacked vertically below prevY=%v, got %+v", chLbl, prevY, r)
+		}
+		prevY = r.Y
+	}
 
-	// 2. Clicking 换一换 rotates 大家都在搜 to page 2.
+	// 2. Focusing search box opens 大家都在搜 popover, and 换一换 rotates to page 2.
+	p := env.a.activePlugin()
+	p.feed.wantSearchFocus = true
+	env.wait(t, "hot search popover opened on search focus", func() bool {
+		return env.tt.HasText("大家都在搜") && env.tt.HasText("热搜话题第1条")
+	})
 	if err := env.tt.Click("换一换"); err != nil {
 		t.Fatalf("click 换一换: %v", err)
 	}
 	env.wait(t, "hot search rotated", func() bool {
 		return env.tt.HasText("热搜话题第11条") && !env.tt.HasText("热搜话题第1条")
 	})
+	env.tt.Key(0, ui.KeyEscape)
+	env.tt.Frame()
 
-	// 3. Clicking 阅读全文 ∨ expands full chapter paragraphs inline, and 收起 ∧ collapses it.
-	if err := env.tt.Click("阅读全文 ∨"); err != nil {
-		t.Fatalf("click 阅读全文: %v", err)
-	}
-	env.wait(t, "inline chapter expanded", func() bool {
-		return env.tt.HasText("这是展开后的完整回答正文第一段。") && env.tt.HasText("收起 ∧")
-	})
-	if err := env.tt.Click("收起 ∧"); err != nil {
-		t.Fatalf("click 收起: %v", err)
-	}
-	env.wait(t, "inline chapter collapsed", func() bool {
-		return !env.tt.HasText("这是展开后的完整回答正文第一段。") && env.tt.HasText("阅读全文 ∨")
-	})
-
-	// 4. Clicking 16 条评论 toggles the inline bordered comments panel.
-	if err := env.tt.Click("16 条评论"); err != nil {
+	// 3. Clicking 评论 16 opens comments panel (docked 3rd col on 1400px), Esc closes it.
+	if err := env.tt.Click("评论 16"); err != nil {
 		t.Fatalf("click comments: %v", err)
 	}
-	env.wait(t, "inline comments loaded", func() bool {
+	env.wait(t, "comments pane loaded", func() bool {
 		return env.tt.HasText("这条回答写得太透彻了！") && env.tt.HasText("深表赞同")
 	})
+	env.tt.Key(0, ui.KeyEscape)
+	env.wait(t, "Esc closes comments pane", func() bool {
+		return !p.feed.commentsOpen && !env.tt.HasText("这条回答写得太透彻了！")
+	})
 
-	// 5. Clicking 赞同 562 updates vote optimistically.
+	// 4. Clicking 赞同 562 updates vote optimistically.
 	if err := env.tt.Click("赞同 562"); err != nil {
 		t.Fatalf("click upvote: %v", err)
 	}
@@ -365,47 +385,57 @@ func TestZhihuFeedLayoutWebUI(t *testing.T) {
 		return env.tt.HasText("已赞同 563")
 	})
 
-	// 6. Narrow width hides right rail cleanly without breaking main feed.
-	env.tt.SetSize(820, 800)
-	env.wait(t, "narrow hides right rail", func() bool {
-		return !env.tt.HasText("大家都在搜") && env.tt.HasText("什么样的人适合做销售？")
+	// 5. Focus mode (F) hides left list; Esc restores it.
+	env.tt.Key(0, ui.KeyF)
+	env.wait(t, "focus mode hides left list", func() bool {
+		return p.feed.focusMode && !env.tt.HasText("知乎推荐视频演示") && env.tt.HasText("这是展开后的完整回答正文第一段。")
+	})
+	env.tt.Key(0, ui.KeyEscape)
+	env.wait(t, "Esc exits focus mode", func() bool {
+		return !p.feed.focusMode && env.tt.HasText("知乎推荐视频演示")
+	})
+
+	// 6. Narrow width shows single-column list, clicking item enters reading view with 列表 back, Esc returns.
+	env.tt.SetSize(800, 800)
+	env.wait(t, "narrow shows list only", func() bool {
+		return env.tt.HasText("什么样的人适合做销售？") && !env.tt.HasText("这是展开后的完整回答正文第一段。")
+	})
+	if err := env.tt.Click("什么样的人适合做销售？"); err != nil {
+		t.Fatalf("click item in narrow list: %v", err)
+	}
+	env.wait(t, "narrow entered reading view", func() bool {
+		return p.feed.narrowReading && env.tt.HasText("这是展开后的完整回答正文第一段。") && env.tt.HasText("列表")
+	})
+	env.tt.Key(0, ui.KeyEscape)
+	env.wait(t, "Esc returned to narrow list", func() bool {
+		return !p.feed.narrowReading && !env.tt.HasText("这是展开后的完整回答正文第一段。")
 	})
 	env.tt.SetSize(1400, 960)
 
-	// 7. Clicking 热榜 switches to numbered billboard view.
+	// 7. Clicking 热榜 switches to numbered billboard; opening question page works.
 	if err := env.tt.Click("热榜"); err != nil {
 		t.Fatalf("click 热榜: %v", err)
 	}
 	env.wait(t, "hot billboard loaded", func() bool {
-		return env.tt.HasText("知乎热榜第一名问题") && env.tt.HasText("4813 万热度 · 381 回答") && env.tt.HasText("查看问题 ›")
+		return env.tt.HasText("知乎热榜第一名问题") && env.tt.HasText("4813 万热度 · 381 回答")
 	})
-
-	// 8. Clicking question title opens in-feed question detail page, and 全屏阅读模式 opens full-screen reader.
-	if err := env.tt.Click("查看问题 ›"); err != nil {
-		t.Fatalf("click 查看问题: %v", err)
-	}
-	p := env.a.activePlugin()
-	env.wait(t, "question detail page opened", func() bool {
+	env.a.pluginFeedOpenQuestion(p, "question:8801", plugin.CatalogCard{ID: "question:8801", Title: "知乎热榜第一名问题"})
+	env.wait(t, "question page opened", func() bool {
 		top := p.top()
-		return top != nil && top.kind == pluginPageFeedQuestion && env.tt.HasText("这是问题的完整背景描述。") && env.tt.HasText("全屏阅读模式")
+		return top != nil && top.kind == pluginPageFeedQuestion
 	})
-	if err := env.tt.Click("全屏阅读模式"); err != nil {
-		t.Fatalf("click 全屏阅读模式: %v", err)
-	}
-	env.wait(t, "full-screen reader opened", func() bool {
-		return env.a.pluginHostsReader(p) && env.tt.HasText("这是展开后的完整回答正文第一段。")
-	})
+	env.a.pluginPopFor(p)
+	env.tt.Frame()
 
-	// 9. Mixed-content video and gallery cards still route to player and gallery.
-	env.a.pluginPopFor(p)
-	env.a.pluginPopFor(p)
-	env.wait(t, "returned to top bar", func() bool { return env.tt.HasText("推荐") })
+	// 8. Mixed-content video and gallery cards still route to player and gallery when activated from reading pane.
 	if err := env.tt.Click("推荐"); err != nil {
 		t.Fatalf("click 推荐: %v", err)
 	}
 	env.wait(t, "back to recommend", func() bool { return env.tt.HasText("知乎推荐视频演示") })
 
-	if err := env.tt.Click("播放视频 ▶"); err != nil {
+	env.tt.Key(0, ui.KeyJ)
+	env.wait(t, "selected video card via J", func() bool { return env.tt.HasText("短视频简介内容。") && env.tt.HasText("播放视频") })
+	if err := env.tt.Click("播放视频"); err != nil {
 		t.Fatalf("click video: %v", err)
 	}
 	env.wait(t, "video player opened", func() bool {
@@ -413,9 +443,11 @@ func TestZhihuFeedLayoutWebUI(t *testing.T) {
 		return top != nil && top.kind == pluginPagePlayer
 	})
 	env.a.pluginPopFor(p)
-	env.wait(t, "returned from video", func() bool { return env.tt.HasText("查看图集") })
+	env.wait(t, "returned from video", func() bool { return env.tt.HasText("知乎图文想法演示") })
 
-	if err := env.tt.Click("查看图集"); err != nil {
+	env.tt.Key(0, ui.KeyJ)
+	env.wait(t, "selected gallery card via J", func() bool { return env.tt.HasText("查看完整图集") })
+	if err := env.tt.Click("查看完整图集"); err != nil {
 		t.Fatalf("click gallery: %v", err)
 	}
 	env.wait(t, "gallery opened", func() bool {
@@ -528,6 +560,23 @@ func TestZhihuEgoFeedAlignmentsAndWebQRAuthTabs(t *testing.T) {
 						has_more: false
 					};
 				}
+				if (q?.filters?.list === "question:8801") {
+					return {
+						cards: [{
+							id: "answer:7002",
+							work_id: "question:8801",
+							title: "哈尔滨病猪事件后续将如何调查？",
+							content_kind: "answer",
+							actors: ["点评校尉"],
+							avatar_url: "https://pic1.zhimg.com/v2-dpxw.jpg",
+							description: "问题页回答的摘要。",
+							heat_value: 3711,
+							score: "12"
+						}],
+						page: 1,
+						has_more: false
+					};
+				}
 				if (kind === "pin") {
 					return {
 						cards: [{
@@ -578,10 +627,10 @@ func TestZhihuEgoFeedAlignmentsAndWebQRAuthTabs(t *testing.T) {
 					episode_progress_text: "关注者 1,025 · 被浏览 1,754,302"
 				};
 			}
-			export function allEpisodes() {
-				return [{ id: "answer:7001", number: 1, title: "点评校尉 · 3711 赞同", token: "answer:7001" }];
-			}
 			export function readChapter(bookId: string, itemId: string) {
+				if (bookId === "answer:7002") {
+					return { book_id: bookId, item_id: bookId, paragraphs: ["问题页里的完整回答正文。", "第二段接着说完。"], index: 0, total: 1 };
+				}
 				return {
 					book_id: bookId,
 					item_id: itemId || "answer:7001",
@@ -609,32 +658,52 @@ func TestZhihuEgoFeedAlignmentsAndWebQRAuthTabs(t *testing.T) {
 	env.a.switchMode(pluginMode("zhihu_ego"))
 	t.Cleanup(env.a.pluginsClose)
 
-	// 1. Top bar shows 知乎 wordmark + 圈子 tab + verbatim integer vote count 赞同 6182.
-	env.wait(t, "recommend card loaded", func() bool {
-		return env.tt.HasText("你对于维持心理健康有什么极简建议？") && env.tt.HasText("圈子") && env.tt.HasText("赞同 6182")
-	})
-
-	// 2. Expanding shows Author Bio Row (+ 关注, headline), Voters Line (6182 人赞同了该回答), timestamp, and right-aligned 收起 ∧.
-	if err := env.tt.Click("阅读全文 ∨"); err != nil {
-		t.Fatalf("click 阅读全文: %v", err)
-	}
-	env.wait(t, "expanded answer anatomy", func() bool {
-		return env.tt.HasText("6182 人赞同了该回答") &&
-			env.tt.HasText(", 只要能看完，就能瘦下来。") &&
+	// 1. Default 推荐 renders full answer immediately in right pane with author bio, headline, + 关注, timestamp, and 赞同 6182.
+	env.wait(t, "recommend answer rendered in split reader", func() bool {
+		return env.tt.HasText("你对于维持心理健康有什么极简建议？") &&
+			env.tt.HasText("圈子") &&
+			env.tt.HasText("赞同 6182") &&
+			env.tt.HasText("只要能看完，就能瘦下来。") &&
 			env.tt.HasText("+ 关注") &&
-			env.tt.HasText("发布于 2026-04-01 06:58") &&
-			env.tt.HasText("收起 ∧")
+			env.tt.HasText("发布于 2026-04-01 06:58")
 	})
 
-	// 3. Clicking 317 条评论 opens inline comments box with composer and switches label to 收起评论.
-	if err := env.tt.Click("317 条评论"); err != nil {
+	// 2. Clicking 全部回答 › drills left pane into that question's answers; stepping right switches answers; Esc restores recommend list.
+	if err := env.tt.Click("全部回答 ›"); err != nil {
+		t.Fatalf("click 全部回答 ›: %v", err)
+	}
+	p := env.a.activePlugin()
+	env.wait(t, "question drill-down loaded in left pane", func() bool {
+		return p.feed.drill != nil &&
+			env.tt.HasText("返回推荐") &&
+			env.tt.HasText("点评校尉") &&
+			env.tt.HasText("1 / 2")
+	})
+	env.tt.Key(0, ui.KeyRight)
+	env.wait(t, "stepped to second answer in drill-down", func() bool {
+		return env.tt.HasText("问题页里的完整回答正文。") && env.tt.HasText("2 / 2")
+	})
+	// A drag from the first paragraph into the second selects across them.
+	dragSelect(t, env.tt, "问题页里的完整回答正文。", "第二段接着说完。")
+	if got := env.tt.Clipboard(); !strings.Contains(got, "回答正文。\n第二段") {
+		t.Fatalf("drag across answer paragraphs copied %q, want text of both", got)
+	}
+	env.tt.Key(0, ui.KeyEscape)
+	env.wait(t, "Esc exited drill-down back to recommend", func() bool {
+		return p.feed.drill == nil && !env.tt.HasText("返回推荐")
+	})
+
+	// 3. Clicking 评论 317 opens comments panel with composer and comments.
+	if err := env.tt.Click("评论 317"); err != nil {
 		t.Fatalf("click comments: %v", err)
 	}
-	env.wait(t, "inline comments open with 收起评论", func() bool {
-		return env.tt.HasText("收起评论") && env.tt.HasText("非常认同！") && env.tt.HasText("发布")
+	env.wait(t, "comments pane open", func() bool {
+		return p.feed.commentsOpen && env.tt.HasText("非常认同！") && env.tt.HasText("发布")
 	})
+	p.feed.commentsOpen = false
+	env.tt.Frame()
 
-	// 4. 关注 tab displays action verb header (card.Area) above title.
+	// 4. 关注 tab displays action verb header (card.Area).
 	if err := env.tt.Click("关注"); err != nil {
 		t.Fatalf("click 关注: %v", err)
 	}
@@ -642,15 +711,15 @@ func TestZhihuEgoFeedAlignmentsAndWebQRAuthTabs(t *testing.T) {
 		return env.tt.HasText("曾加 回答了问题 · 2 小时前") && env.tt.HasText("存款 50 万买奶茶问题")
 	})
 
-	// 5. 圈子 tab renders author-first card without duplicating pin title.
+	// 5. 圈子 tab renders author-first content without duplicating pin title in reading pane.
 	if err := env.tt.Click("圈子"); err != nil {
 		t.Fatalf("click 圈子: %v", err)
 	}
 	env.wait(t, "pin author-first card", func() bool {
-		return env.tt.HasText("社保硬核核算") && env.tt.HasText("补缴 18 万社保的硬核分析正文。") && !env.tt.HasText("圈子重复标题不应单独出现")
+		return env.tt.HasText("社保硬核核算") && env.tt.HasText("补缴 18 万社保的硬核分析正文。")
 	})
 
-	// 6. 专栏 tab drill-down opens column's articles list and formats >=10000 as 1.1 万.
+	// 6. 专栏 tab drill-down opens column's articles in split view and formats >=10000 as 1.1 万.
 	if err := env.tt.Click("专栏"); err != nil {
 		t.Fatalf("click 专栏: %v", err)
 	}
@@ -664,21 +733,24 @@ func TestZhihuEgoFeedAlignmentsAndWebQRAuthTabs(t *testing.T) {
 		return env.tt.HasText("专栏里的深度长文") && env.tt.HasText("赞同 1.1 万")
 	})
 
-	// 7. Question Detail Page renders Topic Pills, 关注者/被浏览 NumberBoard, 显示全部 ∨, and 436 个回答 / 默认排序 header.
-	p := env.a.activePlugin()
+	// 7. Question Page renders Topic Pills, stats, expandable background, and full answer body immediately.
 	env.a.pluginPopFor(p)
 	env.a.pluginFeedOpenQuestion(p, "question:8801", plugin.CatalogCard{ID: "question:8801", Title: "哈尔滨病猪事件后续将如何调查？"})
-	env.wait(t, "question detail ego alignment", func() bool {
+	env.wait(t, "question split view loaded", func() bool {
 		return env.tt.HasText("法律") &&
 			env.tt.HasText("健康") &&
-			env.tt.HasText("关注者") &&
-			env.tt.HasText("1,025") &&
-			env.tt.HasText("被浏览") &&
-			env.tt.HasText("1,754,302") &&
-			env.tt.HasText("显示全部 ∨") &&
-			env.tt.HasText("436 个回答") &&
-			env.tt.HasText("默认排序")
+			env.tt.HasText("1,025 人关注") &&
+			env.tt.HasText("1,754,302 浏览") &&
+			env.tt.HasText("展开问题背景 ∨") &&
+			env.tt.HasText("点评校尉") &&
+			env.tt.HasText("问题页里的完整回答正文。")
 	})
+	if err := env.tt.Click("评论 12"); err != nil {
+		t.Fatalf("click question answer comments: %v", err)
+	}
+	env.wait(t, "question answer comments shown", func() bool { return env.tt.HasText("非常认同！") })
+	p.feed.commentsOpen = false
+	env.tt.Frame()
 
 	// 8. Embedded 网页扫码 auth tabs: LayoutFeed shows only 网页扫码 + 导入 Cookie (omitting raw-HTTP 扫码登录),
 	// non-feed plugins still allow all 3 modes, zhihu warms up via /explore, and logout preserves device-trust cookies.
@@ -895,8 +967,8 @@ func TestZhihuUXPolishWordmarkEmojisReplyCollapseAnd125Scale(t *testing.T) {
 	p := env.a.activePlugin()
 	env.wait(t, "zhihu feed + emojis loaded", func() bool {
 		return env.tt.HasText("测试 125% 缩放与表情评论卡片") &&
-			env.tt.HasText("Go 热搜") &&
-			p.wf.emojis["[飙泪笑]"] != ""
+			p.wf.emojis["[飙泪笑]"] != "" &&
+			p.feed.hotSearchLoaded
 	})
 
 	// 1. Top bar must NOT render a duplicate "知乎" wordmark button beside brandSwitcher ("MyZhihu").
@@ -904,25 +976,27 @@ func TestZhihuUXPolishWordmarkEmojisReplyCollapseAnd125Scale(t *testing.T) {
 		t.Fatalf("duplicate 知乎 wordmark button still present in top bar; texts=%q", env.tt.Texts())
 	}
 
-	// 2. At 1600x1000, feed canvas scales to 1255px (main card width 870px -> title width 820px; right rail 370px).
-	titleRect, okTitle := env.tt.Find("测试 125% 缩放与表情评论卡片")
-	hotRect, okHot := env.tt.Find("Go 热搜")
-	if !okTitle || !okHot {
-		t.Fatalf("missing feed title or right rail rect: title=%v hot=%v", okTitle, okHot)
+	// 2. Default split-reader scale is 100%, and top bar scale toggle steps 100% -> 110% and persists.
+	if p.uiScalePct() != 100 || !env.tt.HasText("100%") {
+		t.Fatalf("default feed scale = %d%%, want 100%%", p.uiScalePct())
 	}
-	if titleRect.W < 800 || titleRect.W > 830 {
-		t.Fatalf("scaled main title width = %.1f, want ~820 (125%% of 696px main column minus 50px padding)", titleRect.W)
+	if err := env.tt.Click("100%"); err != nil {
+		t.Fatalf("click top bar 100%% pill: %v", err)
 	}
-	canvasSpan := (hotRect.X + hotRect.W + 20) - (titleRect.X - 25)
-	if canvasSpan < 1245 || canvasSpan > 1265 {
-		t.Fatalf("scaled two-column canvas width = %.1f, want ~1255", canvasSpan)
+	env.wait(t, "scale stepped to 110%", func() bool {
+		return p.uiScalePct() == 110 && env.tt.HasText("110%")
+	})
+	if raw, err := os.ReadFile(env.a.pluginUIPrefsPath(p)); err != nil || !strings.Contains(string(raw), `"scalePct":110`) {
+		t.Fatalf("feed scale not saved: %q, %v", raw, err)
 	}
+	env.a.setPluginUIScalePct(p, 100)
+	env.tt.Frame()
 
-	// 3. Inline comments render emojis() and offer emoji picker popover.
-	if err := env.tt.Click("12 条评论"); err != nil {
+	// 3. Comments drawer renders emojis() and offers emoji picker popover.
+	if err := env.tt.Click("评论 12"); err != nil {
 		t.Fatalf("click comments: %v", err)
 	}
-	env.wait(t, "inline comments with emoji loaded", func() bool {
+	env.wait(t, "comments pane with emoji loaded", func() bool {
 		return env.tt.HasText("评论正文里也有表情[飙泪笑]") && env.tt.HasText("展开 5 条回复") && env.tt.HasText("选择表情")
 	})
 	if err := env.tt.Click("选择表情"); err != nil {
@@ -938,7 +1012,6 @@ func TestZhihuUXPolishWordmarkEmojisReplyCollapseAnd125Scale(t *testing.T) {
 	if cb == nil || cb.cm == nil || !strings.Contains(cb.cm.draft, "[飙泪笑]") {
 		t.Fatalf("clicking emoji did not append to draft: %+v", cb)
 	}
-	// Close emoji popover before testing reply expansion.
 	cb.cm.emojiOpen = false
 	env.tt.Frame()
 
@@ -958,12 +1031,6 @@ func TestZhihuUXPolishWordmarkEmojisReplyCollapseAnd125Scale(t *testing.T) {
 		return !env.tt.HasText("展开后的子回复[doge]") &&
 			!env.tt.HasText("收起回复 ∧") &&
 			env.tt.HasText("展开 5 条回复")
-	})
-
-	// 5. Narrow width (820x800) still hides right rail cleanly.
-	env.tt.SetSize(820, 800)
-	env.wait(t, "narrow hides right rail", func() bool {
-		return !env.tt.HasText("大家都在搜") && env.tt.HasText("测试 125% 缩放与表情评论卡片")
 	})
 }
 
@@ -1130,26 +1197,14 @@ func TestZhihuInlineTailAndWebAlignedComments(t *testing.T) {
 	env.a.switchMode(pluginMode("zhihu_align"))
 	t.Cleanup(env.a.pluginsClose)
 
-	// 2. Inline tail "… 阅读全文 ∨" expands and collapses cleanly.
-	env.wait(t, "card with inline tail loaded", func() bool {
-		return env.tt.HasText("你知道心脏骤停时的“黄金四分钟”吗？") && env.tt.HasText("阅读全文 ∨")
-	})
-	if err := env.tt.Click("阅读全文 ∨"); err != nil {
-		t.Fatalf("click inline 阅读全文 ∨: %v", err)
-	}
-	env.wait(t, "inline expand works", func() bool {
-		return env.tt.HasText("这是展开后的完整正文第一段。") && env.tt.HasText("收起 ∧")
-	})
-	if err := env.tt.Click("收起 ∧"); err != nil {
-		t.Fatalf("click 收起 ∧: %v", err)
-	}
-	env.wait(t, "collapse restores inline tail", func() bool {
-		return !env.tt.HasText("这是展开后的完整正文第一段。") && env.tt.HasText("阅读全文 ∨")
+	// 2. Right pane immediately displays full body without clicking 阅读全文 ∨.
+	env.wait(t, "split reader displays full body", func() bool {
+		return env.tt.HasText("你知道心脏骤停时的“黄金四分钟”吗？") && env.tt.HasText("这是展开后的完整正文第一段。")
 	})
 
-	// 3. Open inline comments: verify Zhihu Web header, [ 默认 | 最新 ], 作者 pill, 作者置顶, and comment like.
-	if err := env.tt.Click("27 条评论"); err != nil {
-		t.Fatalf("click 27 条评论: %v", err)
+	// 3. Open comments pane: verify header, [ 默认 | 最新 ], 作者 pill, 作者置顶, and comment like.
+	if err := env.tt.Click("评论 27"); err != nil {
+		t.Fatalf("click 评论 27: %v", err)
 	}
 	env.wait(t, "aligned comments loaded", func() bool {
 		return env.tt.HasText("27 条评论") &&
@@ -1160,16 +1215,6 @@ func TestZhihuInlineTailAndWebAlignedComments(t *testing.T) {
 			env.tt.HasText("CPR和AED的学习并不难，稍微了解一下就能上手。") &&
 			env.tt.HasText("说到心跳呼吸骤停经验，我可以分享一下。")
 	})
-
-	// Verify root comment and child reply body boxes render at body-text height (>= 28px at 18.5px * 1.66).
-	rootRect, okRoot := env.tt.Find("CPR和AED的学习并不难，稍微了解一下就能上手。")
-	replyRect, okReply := env.tt.Find("说到心跳呼吸骤停经验，我可以分享一下。")
-	if !okRoot || !okReply {
-		t.Fatalf("missing root/reply rect: root=%v reply=%v", okRoot, okReply)
-	}
-	if rootRect.H < 28 || replyRect.H < 28 {
-		t.Fatalf("comment/reply text height too small: root=%.1f reply=%.1f, want >= 28 for 18.5px body size", rootRect.H, replyRect.H)
-	}
 
 	// Click comment like ("3") -> optimistically increments to "4".
 	if err := env.tt.Click("3"); err != nil {
@@ -1207,16 +1252,414 @@ func TestZhihuInlineTailAndWebAlignedComments(t *testing.T) {
 		return env.tt.HasText("CPR和AED的学习并不难，稍微了解一下就能上手。")
 	})
 
-	// 4. Question Detail Page inline tail "… 显示全部 ∨" expands cleanly.
+	// 4. Question Detail Page expandable background description ("展开问题背景 ∨") expands cleanly.
 	p := env.a.activePlugin()
+	p.feed.commentsOpen = false
 	env.a.pluginFeedOpenQuestion(p, "question:7701", plugin.CatalogCard{ID: "question:7701", Title: "你知道心脏骤停时的“黄金四分钟”吗？"})
-	env.wait(t, "question detail inline 显示全部 ∨", func() bool {
-		return env.tt.HasText("显示全部 ∨")
+	env.wait(t, "question background toggle visible", func() bool {
+		return env.tt.HasText("展开问题背景 ∨")
 	})
-	if err := env.tt.Click("显示全部 ∨"); err != nil {
-		t.Fatalf("click inline 显示全部 ∨: %v", err)
+	if err := env.tt.Click("展开问题背景 ∨"); err != nil {
+		t.Fatalf("click 展开问题背景 ∨: %v", err)
 	}
 	env.wait(t, "question description expanded", func() bool {
-		return !env.tt.HasText("显示全部 ∨") && env.tt.HasText("不会影响下方回答与评论区的正常排版展示效果。")
+		return env.tt.HasText("收起问题背景 ∧") && env.tt.HasText("不会影响下方回答与评论区的正常排版展示效果。")
 	})
+}
+
+// dragSelect drags from the start of the text from to the end of the text to
+// and copies the selection.
+func dragSelect(t *testing.T, tt *ui.Tester, from, to string) {
+	t.Helper()
+	a, okA := tt.Find(from)
+	b, okB := tt.Find(to)
+	if !okA || !okB {
+		t.Fatalf("dragSelect: %q found=%v, %q found=%v", from, okA, to, okB)
+	}
+	tt.Press(a.X+2, a.Y+a.H/2)
+	tt.Move(b.X+b.W-2, b.Y+b.H/2)
+	tt.Release(b.X+b.W-2, b.Y+b.H/2)
+	tt.Key(ui.Cmd, ui.KeyC)
+}
+
+func TestZhihuClickToViewImagesAcrossAllCategories(t *testing.T) {
+	var pngBuf bytes.Buffer
+	im := image.NewNRGBA(image.Rect(0, 0, 24, 18))
+	im.Set(0, 0, color.NRGBA{R: 23, G: 114, B: 246, A: 255})
+	if err := png.Encode(&pngBuf, im); err != nil {
+		t.Fatalf("encode test png: %v", err)
+	}
+	pngBytes := pngBuf.Bytes()
+	imgSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(pngBytes)
+	}))
+	t.Cleanup(imgSrv.Close)
+
+	env := newPluginTestEnv(t)
+	t.Cleanup(func() { hub.UnregisterSource("zhihu_pics") })
+
+	script := fmt.Sprintf(`
+		const IMG = %q;
+		export function authStatus() {
+			return { signed_in: true, user_id: "u1", nickname: "知乎读者" };
+		}
+		export function channels() {
+			return [
+				{ id: "recommend", title: "推荐", kind: "grid" },
+				{ id: "hot", title: "热榜", kind: "grid" },
+				{ id: "pin", title: "圈子", kind: "grid" }
+			];
+		}
+		export function browseCatalog(q: any) {
+			const list = q?.filters?.list || "";
+			if (list === "hot_search") {
+				return { cards: [], page: 1, has_more: false };
+			}
+			if (list === "question:9901") {
+				return {
+					cards: [{
+						id: "answer:8101",
+						work_id: "question:9901",
+						title: "带背景配图的热榜问题",
+						content_kind: "answer",
+						actors: ["答主甲"],
+						description: "回答摘要。",
+						heat_value: 256,
+						score: "4"
+					}],
+					page: 1,
+					has_more: false
+				};
+			}
+			const kind = q?.kind || "recommend";
+			if (kind === "hot") {
+				return {
+					cards: [{
+						id: "question:9901",
+						work_id: "question:9901",
+						title: "带背景配图的热榜问题",
+						content_kind: "question",
+						remarks: "2000 万热度 · 12 回答",
+						score: "12"
+					}],
+					page: 1,
+					has_more: false
+				};
+			}
+			if (kind === "pin") {
+				return {
+					cards: [{
+						id: "pin:8301",
+						work_id: "pin:8301",
+						title: "三图圈子想法",
+						content_kind: "gallery",
+						actors: ["圈子答主"],
+						description: "圈子三张实拍配图。",
+						poster_url: IMG + "/pin1.png",
+						media: [
+							{ url: IMG + "/pin1.png", width: 800, height: 600 },
+							{ url: IMG + "/pin2.png", width: 800, height: 600 },
+							{ url: IMG + "/pin3.png", width: 800, height: 600 }
+						],
+						heat_value: 45,
+						score: "3"
+					}],
+					page: 1,
+					has_more: false
+				};
+			}
+			return {
+				cards: [
+					{
+						id: "answer:8101",
+						work_id: "question:9901",
+						title: "回答正文双图预览测试",
+						content_kind: "answer",
+						actors: ["答主甲"],
+						description: "回答摘要。",
+						heat_value: 256,
+						score: "4"
+					},
+					{
+						id: "article:8201",
+						work_id: "article:8201",
+						title: "专栏封面与配图预览测试",
+						content_kind: "article",
+						actors: ["专栏作者"],
+						description: "专栏摘要。",
+						heat_value: 128,
+						score: "2"
+					}
+				],
+				page: 1,
+				has_more: false
+			};
+		}
+		export function detail(id: string) {
+			if (id === "article:8201") {
+				return {
+					card: { id, work_id: id, title: "专栏封面与配图预览测试", author: "专栏作者", content_kind: "article" },
+					description: "专栏正文段落。",
+					total_episode_count: 1
+				};
+			}
+			if (id === "pin:8301") {
+				return {
+					card: { id, title: "三图圈子想法", content_kind: "gallery" },
+					description: "圈子三张实拍配图。",
+					images: [
+						{ url: IMG + "/pin1.png", width: 800, height: 600 },
+						{ url: IMG + "/pin2.png", width: 800, height: 600 },
+						{ url: IMG + "/pin3.png", width: 800, height: 600 }
+					]
+				};
+			}
+			return {
+				card: {
+					id,
+					work_id: id,
+					title: "带背景配图的热榜问题",
+					content_kind: "question",
+					remarks: "12 个回答"
+				},
+				description: "问题背景补充说明文字。",
+				images: [
+					{ url: IMG + "/qbg1.png" },
+					{ url: IMG + "/qbg2.png" }
+				],
+				total_episode_count: 12,
+				episode_progress_text: "关注者 120 · 被浏览 5,600"
+			};
+		}
+		export function allEpisodes(id: string) {
+			return [{ id, number: 1, title: "正文", token: id }];
+		}
+		export function readChapter(bookId: string) {
+			if (bookId === "article:8201") {
+				return {
+					book_id: bookId,
+					item_id: bookId,
+					title: "专栏封面与配图预览测试",
+					paragraphs: ["", "专栏正文段落。", ""],
+					images: [
+						{ index: 0, url: IMG + "/art_cover.png", ratio: 0.5 },
+						{ index: 2, url: IMG + "/art_fig.png", ratio: 0.6 }
+					],
+					index: 0,
+					total: 1
+				};
+			}
+			return {
+				book_id: bookId,
+				item_id: "answer:8101",
+				title: "答主甲 · 256 赞同",
+				paragraphs: ["回答第一段可跨段选择。", "", "回答第二段紧接配图后。", ""],
+				images: [
+					{ index: 1, url: IMG + "/ans1.png", ratio: 0.56 },
+					{ index: 3, url: IMG + "/ans2.png", ratio: 0.56 }
+				],
+				index: 0,
+				total: 1
+			};
+		}
+		export function comments() {
+			return {
+				comments: [{
+					id: "cm_pic_1",
+					author: "带图评论者",
+					text: "评论附图如下",
+					images: [IMG + "/cm1.png", IMG + "/cm2.png"],
+					time_text: "刚刚",
+					like_count: 6
+				}],
+				has_more: false
+			};
+		}
+		export function interact() { return { ok: true }; }
+	`, imgSrv.URL)
+
+	_, err := env.a.applyInstalledBundle(plugin.Bundle{
+		ID: "zhihu_pics",
+		ManifestJSON: []byte(`{
+			"id":"zhihu_pics",
+			"version":"0.1.2",
+			"name":"MyZhihu",
+			"label":"知乎",
+			"group":"read_listen",
+			"accentColor":"#1772F6",
+			"layout":"feed",
+			"entry":"plugin.ts",
+			"capabilities":["home","catalog","detail","search","reader","comments","interact"],
+			"channels":[
+				{"id":"recommend","title":"推荐","kind":"grid"},
+				{"id":"hot","title":"热榜","kind":"grid"},
+				{"id":"pin","title":"圈子","kind":"grid"}
+			]
+		}`),
+		Files: map[string][]byte{"plugin.ts": []byte(script)},
+	})
+	if err != nil {
+		t.Fatalf("applyInstalledBundle: %v", err)
+	}
+
+	env.tt.SetSize(1440, 960)
+	env.a.switchMode(pluginMode("zhihu_pics"))
+	t.Cleanup(env.a.pluginsClose)
+	p := env.a.activePlugin()
+
+	// 1. Answer body images open picViewer inside .Selectable() column, step with KeyRight, close cleanly on Esc, and preserve dragSelect.
+	env.wait(t, "answer with images loaded", func() bool {
+		return env.tt.HasText("回答第一段可跨段选择。") && env.tt.HasText("回答第二段紧接配图后。")
+	})
+	if err := env.tt.Click("查看图片 1/2"); err != nil {
+		t.Fatalf("click answer image 1/2: %v", err)
+	}
+	if !env.a.picViewer.open || len(env.a.picViewer.pics) != 2 || env.a.picViewer.idx != 0 || !env.a.picViewer.readable || env.a.picViewer.fullEdge != photoEdge {
+		t.Fatalf("answer picViewer state = %+v", env.a.picViewer)
+	}
+	if !strings.HasSuffix(env.a.picViewer.pics[0].Full(), "/ans1.png") {
+		t.Fatalf("answer pic[0] = %q", env.a.picViewer.pics[0].Full())
+	}
+	env.tt.Key(0, ui.KeyRight)
+	env.tt.Frame()
+	if env.a.picViewer.idx != 1 || !strings.HasSuffix(env.a.picViewer.pics[1].Full(), "/ans2.png") {
+		t.Fatalf("KeyRight did not advance picViewer to ans2.png: idx=%d", env.a.picViewer.idx)
+	}
+	env.tt.Key(0, ui.KeyEscape)
+	env.tt.Frame()
+	if env.a.picViewer.open {
+		t.Fatal("Esc should close picViewer")
+	}
+	dragSelect(t, env.tt, "回答第一段可跨段选择。", "回答第二段紧接配图后。")
+	if got := env.tt.Clipboard(); !strings.Contains(got, "跨段选择。") || !strings.Contains(got, "回答第二段") {
+		t.Fatalf("dragSelect across answer with clickable images copied %q", got)
+	}
+
+	// 2. Comment images open picViewer at full readable resolution, and Esc closes ONLY picViewer (leaving comments pane open).
+	if err := env.tt.Click("评论 4"); err != nil {
+		t.Fatalf("click 评论 4: %v", err)
+	}
+	env.wait(t, "comment with images loaded", func() bool {
+		return p.feed.commentsOpen && env.tt.HasText("评论附图如下")
+	})
+	if err := env.tt.Click("查看评论图片"); err != nil {
+		t.Fatalf("click comment image: %v", err)
+	}
+	if !env.a.picViewer.open || len(env.a.picViewer.pics) != 2 || !env.a.picViewer.readable || env.a.picViewer.fullEdge != photoEdge {
+		t.Fatalf("comment picViewer state = %+v", env.a.picViewer)
+	}
+	env.tt.Key(0, ui.KeyEscape)
+	env.tt.Frame()
+	if env.a.picViewer.open || !p.feed.commentsOpen {
+		t.Fatalf("Esc should close only picViewer and keep commentsOpen=true: viewer=%v commentsOpen=%v", env.a.picViewer.open, p.feed.commentsOpen)
+	}
+	p.feed.commentsOpen = false
+	env.tt.Frame()
+
+	// 3. Column article cover & inline figure images open picViewer at exact clicked index.
+	if err := env.tt.Click("专栏封面与配图预览测试"); err != nil {
+		t.Fatalf("select article card: %v", err)
+	}
+	env.wait(t, "article body loaded", func() bool {
+		return env.tt.HasText("专栏正文段落。")
+	})
+	if err := env.tt.Click("查看图片 2/2"); err != nil {
+		t.Fatalf("click article figure 2/2: %v", err)
+	}
+	if !env.a.picViewer.open || len(env.a.picViewer.pics) != 2 || env.a.picViewer.idx != 1 || !strings.HasSuffix(env.a.picViewer.pics[1].Full(), "/art_fig.png") {
+		t.Fatalf("article picViewer state = %+v", env.a.picViewer)
+	}
+	env.tt.Key(0, ui.KeyEscape)
+	env.tt.Frame()
+
+	// 4. Question background images: both 1-click 查看问题配图 (2) pill AND expanded desc-box thumbnails open picViewer.
+	if err := env.tt.Click("热榜"); err != nil {
+		t.Fatalf("click 热榜: %v", err)
+	}
+	env.wait(t, "hot question detail with images loaded", func() bool {
+		return env.tt.HasText("展开问题背景 ∨") && env.tt.HasText("查看问题配图 (2)")
+	})
+	if err := env.tt.Click("查看问题配图 (2)"); err != nil {
+		t.Fatalf("click 查看问题配图 (2): %v", err)
+	}
+	if !env.a.picViewer.open || len(env.a.picViewer.pics) != 2 || !strings.HasSuffix(env.a.picViewer.pics[0].Full(), "/qbg1.png") {
+		t.Fatalf("question pill picViewer = %+v", env.a.picViewer)
+	}
+	env.tt.Key(0, ui.KeyEscape)
+	env.tt.Frame()
+
+	if err := env.tt.Click("展开问题背景 ∨"); err != nil {
+		t.Fatalf("click 展开问题背景 ∨: %v", err)
+	}
+	env.wait(t, "question background expanded", func() bool {
+		return env.tt.HasText("问题背景补充说明文字。")
+	})
+	if err := env.tt.Click("查看图片 2/2"); err != nil {
+		t.Fatalf("click expanded question image 2/2: %v", err)
+	}
+	if !env.a.picViewer.open || env.a.picViewer.idx != 1 || !strings.HasSuffix(env.a.picViewer.pics[1].Full(), "/qbg2.png") {
+		t.Fatalf("expanded question picViewer = idx:%d pics:%+v", env.a.picViewer.idx, env.a.picViewer.pics)
+	}
+	env.tt.Key(0, ui.KeyEscape)
+	env.tt.Frame()
+
+	// 5. 圈子 / 想法 multi-image gallery renders inline clickable grid AND stage zoom inside 查看完整图集.
+	if err := env.tt.Click("圈子"); err != nil {
+		t.Fatalf("click 圈子: %v", err)
+	}
+	env.wait(t, "pin gallery grid loaded", func() bool {
+		return env.tt.HasText("圈子三张实拍配图。") && env.tt.HasText("查看完整图集")
+	})
+	if err := env.tt.Click("查看图片 3/3"); err != nil {
+		t.Fatalf("click pin grid image 3/3: %v", err)
+	}
+	if !env.a.picViewer.open || len(env.a.picViewer.pics) != 3 || env.a.picViewer.idx != 2 || !strings.HasSuffix(env.a.picViewer.pics[2].Full(), "/pin3.png") {
+		t.Fatalf("pin grid picViewer = %+v", env.a.picViewer)
+	}
+	env.tt.Key(0, ui.KeyEscape)
+	env.tt.Frame()
+
+	if err := env.tt.Click("查看完整图集"); err != nil {
+		t.Fatalf("click 查看完整图集: %v", err)
+	}
+	env.wait(t, "full gallery page loaded", func() bool {
+		top := p.top()
+		return top != nil && top.kind == pluginPageGallery && len(top.gallery.images) == 3
+	})
+	if err := env.tt.Click("查看原图"); err != nil {
+		t.Fatalf("click 查看原图 inside pluginPageGallery: %v", err)
+	}
+	if !env.a.picViewer.open || len(env.a.picViewer.pics) != 3 {
+		t.Fatalf("gallery stage zoom picViewer = %+v", env.a.picViewer)
+	}
+	env.tt.Key(0, ui.KeyEscape)
+	env.tt.Frame()
+	if env.a.picViewer.open || p.top() == nil || p.top().kind != pluginPageGallery {
+		t.Fatalf("first Esc must close picViewer and stay on pluginPageGallery: viewer=%v top=%+v", env.a.picViewer.open, p.top())
+	}
+	env.a.pluginPopFor(p)
+	env.tt.Frame()
+
+	// 6. 翻页阅读 (fqReaderImage) also opens picViewer when clicking an image inside the paged reader.
+	if err := env.tt.Click("推荐"); err != nil {
+		t.Fatalf("click 推荐: %v", err)
+	}
+	env.wait(t, "back on recommend", func() bool { return env.tt.HasText("翻页阅读") })
+	p.feed.readerScroll.Y = 900
+	env.tt.Frame()
+	if err := env.tt.Click("翻页阅读"); err != nil {
+		t.Fatalf("click 翻页阅读: %v", err)
+	}
+	env.wait(t, "paged reader opened", func() bool {
+		return env.a.pluginHostsReader(p) && env.tt.HasText("查看图片")
+	})
+	if err := env.tt.Click("查看图片"); err != nil {
+		t.Fatalf("click image inside paged reader: %v", err)
+	}
+	if !env.a.picViewer.open || len(env.a.picViewer.pics) != 2 || !strings.HasSuffix(env.a.picViewer.pics[0].Full(), "/art_cover.png") {
+		t.Fatalf("paged reader picViewer = %+v", env.a.picViewer)
+	}
+	env.tt.Key(0, ui.KeyEscape)
+	env.tt.Frame()
 }

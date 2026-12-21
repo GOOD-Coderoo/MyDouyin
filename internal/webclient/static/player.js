@@ -1,10 +1,12 @@
 import { api, back, button, el, image, toast } from './ui.js'
+import { openComic } from './comic.js'
 import { danmakuButton, mountMedia } from './media.js'
 import { openBook } from './reader.js'
 import { keepPrefs, loadPrefs, nextEpisode, onEnded, savePrefs, speeds } from './playback.js'
 
-export async function openItem(root, item, signal) {
+export async function openItem(root, item, signal, modeInfo = null) {
   const { source, id, extra } = item
+  const modeIsComic = Boolean(modeInfo?.capabilities?.includes('comic'))
   const title = el('h1', {}, item.title || '正在打开…')
   const heading = el('div', { class: 'row play-heading' }, button('返回', back), title)
   root.replaceChildren(heading, el('p', { class: 'muted' }, '正在加载详情…'))
@@ -14,13 +16,14 @@ export async function openItem(root, item, signal) {
     detail = await api(`/modes/${encodeURIComponent(source)}/detail?${query}`, { signal })
   } catch (err) {
     if (signal.aborted) return
-    if (source === 'fanqie') throw err
+    if (source === 'fanqie' || modeIsComic) throw err
     // Some live rooms and short videos can play even when metadata is unavailable.
     detail = { card: item, routes: [] }
     toast(err.message)
   }
   if (signal.aborted) return
   const card = { ...item, ...detail.card, extra: { ...extra, ...detail.card.extra } }
+  const isComic = modeIsComic || card.extra?.contentKind === 'comic'
   title.textContent = card.title || item.title || '详情'
   root.replaceChildren(heading)
   if (detail.postBody) {
@@ -35,6 +38,10 @@ export async function openItem(root, item, signal) {
   const summary = el('details', { class: 'play-info' }, el('summary', {}, '简介'),
     el('p', { class: 'muted' }, [card.author, detail.year, detail.area, ...(detail.tags || [])].filter(Boolean).join(' · ')),
     el('p', {}, detail.description || card.subtitle || '暂无简介'))
+  if (isComic) {
+    root.append(summary)
+    return openComic(root, source, detail, signal)
+  }
   if (source === 'fanqie') {
     root.append(el('div', { class: 'row' }, interactionButtons(card, detail, signal), summary))
     return openBook(root, detail, signal)
@@ -199,7 +206,7 @@ function trackProgress(video, session, card, episodeIndex, episode, signal) {
 }
 
 function interactionButtons({ source, id, authorId }, actions, signal) {
-  const collect = { fanqie: '加入书架', hongguo: '追剧', renren: '追剧' }[source] || '收藏'
+  const collect = { fanqie: '加入书架', comic: '加入书架', hongguo: '追剧', renren: '追剧' }[source] || '收藏'
   const result = []
   for (const [action, name, can, state] of [
     ['like', '点赞', 'canLike', 'liked'], ['collect', collect, 'canCollect', 'collected'], ['follow', '关注', 'canFollow', 'followed'],

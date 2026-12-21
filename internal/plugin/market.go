@@ -156,6 +156,18 @@ func SeedMarketItems() []MarketItem {
 			}
 		}
 	}
+	var comicPNG []byte
+	var comicCaps []string
+	comicVer := "0.1.0"
+	if sub, err := fs.Sub(builtinFS, "builtin/comic"); err == nil {
+		if m, merr := readManifestFromFS(sub, true, ""); merr == nil {
+			comicPNG = m.PNGBytes
+			comicCaps = slices.Clone(m.Capabilities)
+			if strings.TrimSpace(m.Version) != "" {
+				comicVer = strings.TrimSpace(m.Version)
+			}
+		}
+	}
 	return []MarketItem{
 		{
 			ID:            "dongpian",
@@ -300,6 +312,24 @@ func SeedMarketItems() []MarketItem {
 			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/ins-" + insVer + ".mdp",
 			Official:      true,
 			IconPNG:       insPNG,
+		},
+		{
+			ID:            "comic",
+			Name:          "MyComic",
+			Label:         "漫画",
+			LabelEn:       "Comics",
+			Version:       comicVer,
+			Author:        "MyDouyin Official",
+			Description:   "聚合漫画阅读器：支持订阅 Venera 漫源仓库与第三方 .js 漫画源，跨源搜索、统一追更书架、条漫瀑布流与日漫页漫阅读，支持图片反混淆解密",
+			DescriptionEn: "Multi-source comic reader supporting Venera JS comic source repos, cross-source search, unified bookshelf, vertical webtoon and RTL/LTR paged reading, and image descrambling",
+			Group:         GroupReadListen,
+			AccentColor:   "#F97316",
+			Capabilities:  comicCaps,
+			Tags:          []string{"官方精选", "漫画", "Venera 漫源", "条漫", "页漫", "追更书架"},
+			TagsEn:        []string{"Official", "Comics", "Venera Sources", "Webtoon", "Manga", "Bookshelf"},
+			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/comic-" + comicVer + ".mdp",
+			Official:      true,
+			IconPNG:       comicPNG,
 		},
 	}
 }

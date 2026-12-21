@@ -107,6 +107,7 @@ type settings struct {
 	FeedCardRatio         string        `json:"feedCardRatio,omitempty"`     // 推荐网格卡片比例: "" 3:4, "16:9" or "4:3" (#964)
 	PickPreview           string        `json:"pickPreview,omitempty"`       // 精选's previews: "" on, "hover" or "off" (#913)
 	DyCoverPreviewOff     bool          `json:"dyCoverPreviewOff,omitempty"` // a right click on a Douyin cover opens its menu, not the preview (#917)
+	DyCoverPreviewMouse   bool          `json:"dyCoverPreviewMouse,omitempty"`
 	BiliDockOrder         []string      `json:"biliDockOrder,omitempty"`
 	HiddenBiliDock        []string      `json:"hiddenBiliDock,omitempty"`
 	EdgeDockOff           bool          `json:"edgeDockOff,omitempty"` // the window's left edge brings no mode dock out
@@ -136,6 +137,7 @@ type settings struct {
 	AISubAutoCache        bool          `json:"aiSubAutoCache,omitempty"`        // AI 字幕识别完成后自动缓存为本地 .srt (#921)
 	ProxyURL              string        `json:"proxyUrl,omitempty"`              // TikTok's proxy, http(s):// or socks5://; "" finds the system's
 	TikTokRegion          string        `json:"tiktokRegion,omitempty"`          // e.g. "US", "JP", "GB"
+	TikTokAutoTranslate   *bool         `json:"tiktokAutoTranslate,omitempty"`   // nil or true auto-translates TikTok captions & comments (#1190)
 	Subtitles             *bool         `json:"subtitles,omitempty"`             // nil or true shows WebVTT subtitles on TikTok
 	SubTranslate          *bool         `json:"subTranslate,omitempty"`          // nil or true translates non-Chinese subtitles to Chinese
 	SubtitleSize          float32       `json:"subtitleSize,omitempty"`          // 字幕大小, a scale of subSizes; 0 for 标准
@@ -198,7 +200,8 @@ type settings struct {
 	AISubAuto             bool          `json:"aiSubAuto,omitempty"`             // 无自带字幕时自动启用 AI 字幕
 	Lang                  string        `json:"lang,omitempty"`                  // 界面语言: "" for Chinese, "en" for English (#228)
 
-	IsolatedSearch map[hub.Source]bool `json:"isolatedSearch,omitempty"`
+	IsolatedSearch      map[hub.Source]bool `json:"isolatedSearch,omitempty"`
+	SearchRetentionDays int                 `json:"searchRetentionDays,omitempty"` // 搜索历史保留天数: 0/365=1年, -1=长期保存 (#1252)
 
 	// CommentFind is 评论区查找's 加载更多 and 自动加载更多评论 (#1048).
 	CommentFind commentFindPrefs `json:"commentFind,omitzero"`
@@ -278,6 +281,8 @@ type settings struct {
 	BrowserSavedTabs       []browserSavedTab   `json:"browserSavedTabs,omitempty"`
 	BrowserSavedGroups     []browserSavedGroup `json:"browserSavedGroups,omitempty"`
 	BrowserSavedActive     int                 `json:"browserSavedActive,omitempty"`
+
+	PluginInputPrefs map[string]pluginInputPrefs `json:"pluginInputPrefs,omitempty"`
 }
 
 // biliAutoNext is B 站's 连播: 抖音's in a file from before it had its own.
@@ -332,6 +337,7 @@ func (s settings) equal(other settings) bool {
 		s.FollowLatest == other.FollowLatest &&
 		s.SearchVideos == other.SearchVideos &&
 		maps.Equal(s.IsolatedSearch, other.IsolatedSearch) &&
+		normalizeSearchRetentionDays(s.SearchRetentionDays) == normalizeSearchRetentionDays(other.SearchRetentionDays) &&
 		s.SkipLive == other.SkipLive &&
 		s.LiveStay == other.LiveStay &&
 		s.SkipAds == other.SkipAds &&
@@ -365,6 +371,7 @@ func (s settings) equal(other settings) bool {
 		maps.Equal(s.ModeSpeeds, other.ModeSpeeds) &&
 		slices.Equal(s.PluginMarketURLs, other.PluginMarketURLs) &&
 		s.PluginAutoUpdate == other.PluginAutoUpdate &&
+		maps.Equal(normalizePluginInputPrefs(s.PluginInputPrefs), normalizePluginInputPrefs(other.PluginInputPrefs)) &&
 		s.VolumeStepPercent == other.VolumeStepPercent &&
 		s.WheelVolumeStepPct == other.WheelVolumeStepPct &&
 		s.SeekStepSec == other.SeekStepSec &&
@@ -386,7 +393,7 @@ func (s settings) equal(other settings) bool {
 		slices.Equal(s.HiddenDouyinPickTabs, other.HiddenDouyinPickTabs) &&
 		s.PickLayout == other.PickLayout && s.FeedView == other.FeedView &&
 		normalizeFeedCardRatio(s.FeedCardRatio) == normalizeFeedCardRatio(other.FeedCardRatio) &&
-		s.PickPreview == other.PickPreview && s.DyCoverPreviewOff == other.DyCoverPreviewOff &&
+		s.PickPreview == other.PickPreview && s.DyCoverPreviewOff == other.DyCoverPreviewOff && s.DyCoverPreviewMouse == other.DyCoverPreviewMouse &&
 		slices.Equal(s.BiliDockOrder, other.BiliDockOrder) &&
 		slices.Equal(s.HiddenBiliDock, other.HiddenBiliDock) &&
 		s.EdgeDockOff == other.EdgeDockOff &&
@@ -412,6 +419,7 @@ func (s settings) equal(other settings) bool {
 		normalizeDanmakuFormat(s.DownloadDanmakuFormat) == normalizeDanmakuFormat(other.DownloadDanmakuFormat) &&
 		s.ProxyURL == other.ProxyURL &&
 		s.TikTokRegion == other.TikTokRegion &&
+		eqBoolPtr(s.TikTokAutoTranslate, other.TikTokAutoTranslate, true) &&
 		eqBoolPtr(s.Subtitles, other.Subtitles, true) &&
 		eqBoolPtr(s.SubTranslate, other.SubTranslate, true) &&
 		s.SubtitleSize == other.SubtitleSize &&
@@ -764,6 +772,7 @@ func (a *app) loadSettings(file string) {
 	a.biliAutoNext = s.biliAutoNext()
 	a.reverseNext, a.followLatest, a.searchVideos = s.ReverseNext, s.FollowLatest, s.SearchVideos
 	a.isolatedSearch = maps.Clone(s.IsolatedSearch)
+	a.setSearchRetentionDays(s.SearchRetentionDays)
 	a.dmOffBy = negated(s.DanmakuByMode)
 	a.setSkipLive(s.SkipLive)
 	a.liveStay = s.LiveStay
@@ -786,6 +795,7 @@ func (a *app) loadSettings(file string) {
 	a.setDanmakuBlock(s.DanmakuBlock)
 	a.pluginMarketURLs = slices.Clone(s.PluginMarketURLs)
 	a.pluginAutoUpdate = s.PluginAutoUpdate
+	a.pluginInputPrefs = normalizePluginInputPrefs(s.PluginInputPrefs)
 	a.browser.layout = normalizeBrowserTabLayout(s.BrowserTabLayout)
 	a.browser.openPosition = normalizeBrowserTabOpenPosition(s.BrowserTabOpenPosition)
 	a.browser.wheelKey = normalizeBrowserWheelKey(s.BrowserWheelSwitchKey)
@@ -827,6 +837,7 @@ func (a *app) loadSettings(file string) {
 	a.setPickLayout(pickLayout(s.PickLayout))
 	a.setGridPreview(gridPreview(s.PickPreview))
 	a.dyPreview.off = s.DyCoverPreviewOff
+	a.dyPreview.mouseZoom = s.DyCoverPreviewMouse
 	a.setFeedCardRatio(s.FeedCardRatio)
 	if s.FeedView != a.saved.FeedView { // read anew, as a restored backup is: the view it had before stays otherwise
 		a.setFeedGrid(s.FeedView == "grid")
@@ -951,6 +962,8 @@ func (a *app) loadSettings(file string) {
 	a.dmPrefs.normalize()
 	a.subtitlesOff = s.Subtitles != nil && !*s.Subtitles
 	a.subTranslateOff = s.SubTranslate != nil && !*s.SubTranslate
+	a.ttAutoTranslate = s.TikTokAutoTranslate == nil || *s.TikTokAutoTranslate
+	a.ttAutoTransSet = true
 	a.subSize = s.SubtitleSize
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
 	if slices.ContainsFunc(pipShapes, func(p struct{ value, label string }) bool { return p.value == s.PipShape }) {
@@ -1144,36 +1157,37 @@ func (a *app) current() settings {
 		browserSavedTabs, browserSavedGroups, browserSavedActive = a.browserExportSavedSession()
 	}
 	return settings{
-		AutoNext:         a.autoNext,
-		BiliAutoNext:     new(a.biliAutoNext),
-		ReverseNext:      a.reverseNext,
-		FollowLatest:     a.followLatest,
-		SearchVideos:     a.searchVideos,
-		IsolatedSearch:   maps.Clone(a.isolatedSearch),
-		SkipLive:         a.skipLive,
-		LiveStay:         a.liveStay,
-		SkipAds:          a.skipAds,
-		DouyinFilter:     a.dyf.rules,
-		QuietLikes:       a.quietLikes,
-		HideDouyinHot:    a.hideDouyinHot,
-		HideDouyinGuess:  a.hideGuess,
-		LoudnessNorm:     a.loudnessNorm,
-		Danmaku:          !a.dmOff,
-		DanmakuByMode:    negated(a.dmOffBy),
-		DanmakuSpeed:     dm.Speed,
-		DanmakuSize:      dm.Size,
-		DanmakuWeight:    dm.Weight,
-		DanmakuStroke:    dm.Stroke,
-		DanmakuOpacity:   dm.Opacity,
-		DanmakuArea:      dm.Area,
-		DanmakuMerge:     dmMerge,
-		DanmakuMergeText: a.dmMergeText,
-		DanmakuOverBars:  a.dmOverBars,
-		DanmakuBlock:     a.dmBlock,
-		Quality:          a.quality,
-		LiveQuality:      a.liveQuality,
-		Volume:           a.volume,
-		PlaybackSpeed:    playbackSpeed,
+		AutoNext:            a.autoNext,
+		BiliAutoNext:        new(a.biliAutoNext),
+		ReverseNext:         a.reverseNext,
+		FollowLatest:        a.followLatest,
+		SearchVideos:        a.searchVideos,
+		IsolatedSearch:      maps.Clone(a.isolatedSearch),
+		SearchRetentionDays: a.effectiveSearchRetentionDays(),
+		SkipLive:            a.skipLive,
+		LiveStay:            a.liveStay,
+		SkipAds:             a.skipAds,
+		DouyinFilter:        a.dyf.rules,
+		QuietLikes:          a.quietLikes,
+		HideDouyinHot:       a.hideDouyinHot,
+		HideDouyinGuess:     a.hideGuess,
+		LoudnessNorm:        a.loudnessNorm,
+		Danmaku:             !a.dmOff,
+		DanmakuByMode:       negated(a.dmOffBy),
+		DanmakuSpeed:        dm.Speed,
+		DanmakuSize:         dm.Size,
+		DanmakuWeight:       dm.Weight,
+		DanmakuStroke:       dm.Stroke,
+		DanmakuOpacity:      dm.Opacity,
+		DanmakuArea:         dm.Area,
+		DanmakuMerge:        dmMerge,
+		DanmakuMergeText:    a.dmMergeText,
+		DanmakuOverBars:     a.dmOverBars,
+		DanmakuBlock:        a.dmBlock,
+		Quality:             a.quality,
+		LiveQuality:         a.liveQuality,
+		Volume:              a.volume,
+		PlaybackSpeed:       playbackSpeed,
 		SystemMediaControls: func() *bool {
 			if !a.systemMediaControlsOff {
 				return nil
@@ -1209,6 +1223,7 @@ func (a *app) current() settings {
 		PickLayout:            string(a.pickLayout),
 		PickPreview:           string(a.gridPreview),
 		DyCoverPreviewOff:     a.dyPreview.off,
+		DyCoverPreviewMouse:   a.dyPreview.mouseZoom,
 		FeedView:              onOff(a.feedGrid(), "grid", ""),
 		FeedCardRatio:         a.feedRatio,
 		BiliDockOrder:         biliOrder,
@@ -1240,6 +1255,7 @@ func (a *app) current() settings {
 		AISubAutoCache:        a.subPanel.aiCache,
 		ProxyURL:              a.proxyURL,
 		TikTokRegion:          region,
+		TikTokAutoTranslate:   onOff(!a.ttAutoTransSet || a.ttAutoTranslate, (*bool)(nil), new(false)),
 		Subtitles:             subs,
 		SubTranslate:          subTr,
 		SubtitleSize:          a.subSize,
@@ -1345,6 +1361,7 @@ func (a *app) current() settings {
 		FQTTS:                  a.exportFQTTSSettings(),
 		PluginMarketURLs:       slices.Clone(a.pluginMarketURLs),
 		PluginAutoUpdate:       a.pluginAutoUpdate,
+		PluginInputPrefs:       normalizePluginInputPrefs(a.pluginInputPrefs),
 		BrowserMode:            a.browser.on,
 		BrowserTabLayout:       onOff(a.browserLayout() == browserTabsTop, "", string(a.browserLayout())),
 		BrowserTabOpenPosition: onOff(a.browserTabOpenPosition() == browserTabsAfterActive, "", string(a.browserTabOpenPosition())),
@@ -1708,6 +1725,10 @@ func (a *app) keyNote(id keyActionID) string {
 		return appMuteKeyNote
 	case actBrowserNextTab, actBrowserPrevTab:
 		return "右侧面板显示标签时，与右侧面板切换标签页相同的键归面板"
+	case actModeGroup1, actModeGroup2, actModeGroup3, actModeGroup4, actModeGroup5, actModeGroup6:
+		return "同组再按切换子频道"
+	case actWindowPin, actSeeThroughDown, actSeeThroughUp:
+		return "浏览器标签页模式下优先响应标签页快捷键"
 	}
 	return ""
 }
@@ -2583,6 +2604,12 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					a.subTranslateOff = !trOn
 				}
 			})
+			autoTr := a.ttAutoTranslate
+			s.row("标题与评论自动翻译", "在 TikTok 视频标题栏与评论区直接显示外语内容的译文，无需逐条点击翻译", func() {
+				if ui.Switch(c.Key("tt-autoTranslate"), &autoTr).Label(tl("TikTok 标题与评论自动翻译开关")).Changed() {
+					a.setTTAutoTranslate(autoTr)
+				}
+			})
 			proxyNote := "自动（系统代理）"
 			if strings.TrimSpace(a.proxyURL) != "" {
 				proxyNote = a.proxyURL
@@ -2878,6 +2905,7 @@ func (a *app) settingsChannelsBody(s *settingsUI, includeAccounts bool) {
 		})
 	})
 	s.group("搜索历史", func() {
+		a.settingsSearchRetentionRows(s)
 		s.disclosure("isolated-search", "独立搜索历史", "开启后只显示本模式的搜索记录，也不向其他模式共享", "", false, &a.hubUI.isolationOpen, func() {
 			for _, src := range a.allHubSources() {
 				label := a.hubSourceLabel(src)
@@ -3081,6 +3109,9 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 		s.row("播放画面鼠标中键（滚轮键）单击", "在播放画面上按一下滚轮键进入或退出全屏 / 网页全屏", func() {
 			s.pictureActionSeg("middleClickAction", "鼠标中键动作选择", "", a.middleClick, func(v pictureAction) { a.middleClick = v })
 		})
+		s.row("封面快捷预览右键 / 中键放大", "开启后，在抖音封面快捷预览中右键单击切换窗口内铺满，中键单击切换系统全屏放大；滚轮缩放、拖拽平移与双击还原始终可用", func() {
+			ui.Switch(c.Key("dyCoverPreviewMouse"), &a.dyPreview.mouseZoom).Label(tl("封面快捷预览右键中键放大开关"))
+		})
 		s.row("播放画面鼠标滚轮", "抖音与 TikTok 播放画面上滚动滚轮的作用，左右分控以画面中线为界；按住 Alt 滚动临时改为另一种操作，评论区等画面外的区域照常滚动", func() {
 			labels := make([]string, len(stageWheels))
 			for i, w := range stageWheels {
@@ -3108,6 +3139,17 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 	})
 
 	s.group("弹幕与 AI 字幕", func() {
+		s.row("弹幕字体大小", "调整播放画面中弹幕的字号，与播放栏「弹幕设置」中的字号同步", func() {
+			st := a.danmakuStyle()
+			size := float64(st.Size)
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				if ui.Slider(c.Key("danmakuSize"), &size, dmMinSize, dmMaxSize).Step(1).Width(150).Label(tl("弹幕字体大小调节")).Changed() {
+					st.Size = float32(size)
+					a.setDanmakuStyle(st)
+				}
+				ui.Text(c, fmt.Sprintf("%dpx", int(math.Round(float64(a.danmakuStyle().Size))))).FontSize(13).TextColor(pal.muted).Width(44)
+			})
+		})
 		merge := !a.dmMergeOff
 		s.row("合并重复弹幕", "刷屏内容折叠为单条，如「来了×12」", func() {
 			if ui.Switch(c.Key("dmMerge"), &merge).Label(tl("合并重复弹幕开关")).Changed() {
@@ -3633,6 +3675,19 @@ func (a *app) settingsKeysBody(s *settingsUI) {
 			}
 		})
 	}
+	if activeScope == "all" {
+		if manifests := a.pluginManifests(); len(manifests) > 0 && matches("插件快捷键与滚轮", "为已安装的插件单独设置播放时的 ↑/↓ 方向键与画面滚轮行为，默认跟随插件与全局设置") {
+			matchedAny = true
+			s.group("插件快捷键与滚轮", func() {
+				for _, m := range manifests {
+					m := m
+					s.row(pluginDisplayLabel(m), "为已安装的插件单独设置播放时的 ↑/↓ 方向键与画面滚轮行为，默认跟随插件与全局设置", func() {
+						a.pluginInputControlRow(c, "keys-plg-in-"+m.ID, m.ID)
+					})
+				}
+			})
+		}
+	}
 	if !matchedAny {
 		ui.Text(c, tl("没有匹配的快捷键")).FontSize(13).TextColor(pal.muted).Padding(24, 0, 24, 0)
 	}
@@ -3753,6 +3808,7 @@ func (a *app) settingsAboutBody(s *settingsUI) {
 	c := s.c
 	s.group("备份与同步", func() {
 		a.backupInlineRows(c, s.row, s.disclosure)
+		a.sessionVaultSettingsRow(c, s.row)
 	})
 	s.group("关于与更新", func() {
 		a.updateRows(c, s.row)
@@ -4112,6 +4168,11 @@ func (a *app) updateRows(c *ui.Context, row func(string, string, func())) {
 					a.openInBrowser("https://github.com/margbug01/MyDouyin")
 				}
 			})
+		})
+		row("赞助开发", "MyDouyin 免费开源，喜欢的话可以在爱发电支持开发", func() {
+			if ui.Button(c.Key("sponsor"), tl("爱发电")).Clicked() {
+				a.openInBrowser(sponsorURL)
+			}
 		})
 	}
 	u := &a.upd

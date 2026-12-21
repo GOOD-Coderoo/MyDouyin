@@ -144,6 +144,7 @@ import dev.margbug.mydouyin.tv.ui.designsystem.PhoneSwipeBackRulesEffect
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneIcons
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneText
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneTypography
+import dev.margbug.mydouyin.tv.ui.previousEpisodeInfo
 import dev.margbug.mydouyin.tv.ui.reservationOnly
 import dev.margbug.mydouyin.tv.ui.sleepTimerButtonLabel
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
@@ -505,11 +506,26 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             playPause = ::playPause,
             step = host.step,
         )
+        var holdingBoost by remember { mutableStateOf(false) }
+        LaunchedEffect(session?.sessionId, holdingBoost, live) {
+            if (holdingBoost && !live && session != null && !pb.boosted) pb.boost(true)
+        }
+        DisposableEffect(pb) {
+            onDispose {
+                if (holdingBoost) {
+                    holdingBoost = false
+                    pb.boost(false)
+                }
+            }
+        }
         // A hold on the rail is a hold on the quadrant of the picture under it.
         fun railHold(window: Offset) {
             val at = stageBounds.fromWindow(window)
             val action = at?.let { overlay.gestures.resolve(QuadrantGesture.LONG_PRESS, it, stageBounds.size) } ?: GestureAction.DEFAULT
-            if (!quadrantActions.run(action, at ?: Offset.Zero)) pb.boost(true)
+            if (!quadrantActions.run(action, at ?: Offset.Zero)) {
+                holdingBoost = true
+                pb.boost(true)
+            }
         }
         if (gestures) {
             StageGestures(
@@ -521,6 +537,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 quadrant = quadrantActions,
                 onSeek = ::seekTo,
                 onStep = host.step,
+                onHoldBoostChange = { holdingBoost = it },
                 stepsFrom = { at -> at.y >= stepBandPx },
                 slide = slide,
                 onSideways = sideways,
@@ -536,7 +553,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         // 自动隐藏控制栏 (#1118): a tap brings them back; pausing, scrubbing or a sheet keeps them.
         val autoHide = !douyinLandscape && autoHidesControls(look.autoHideControls, session)
         AutoHideControlsEffect(
-            running = autoHide && chrome && pb.isPlaying && scrubMs == null,
+            running = autoHide && chrome && pb.isPlaying && scrubMs == null && !pb.boosted,
             restart = if (autoHide) touches to session?.sessionId else null,
         ) { hidden = true }
         if (douyinLandscape && chrome) {
@@ -615,6 +632,10 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 onSeek = ::seekTo,
                 look = look,
                 onRailHold = ::railHold,
+                onRailRelease = {
+                    holdingBoost = false
+                    pb.boost(false)
+                },
                 onLock = {
                     lock = TouchLock.OPEN.iconTapped()
                     vm.showToast("已锁定屏幕")
@@ -776,6 +797,7 @@ private fun StageGestures(
     quadrant: QuadrantActions,
     onSeek: (Long) -> Unit,
     onStep: (Int) -> Unit,
+    onHoldBoostChange: (Boolean) -> Unit,
     stepsFrom: (Offset) -> Boolean,
     slide: ShortSlide,
     onSideways: ((SidewaysZone, Boolean) -> Unit)?,
@@ -788,13 +810,14 @@ private fun StageGestures(
     val toggleControls by rememberUpdatedState(onToggleControls)
     val like by rememberUpdatedState(onLike)
     val bound by rememberUpdatedState(quadrant)
+    val holdBoostChange by rememberUpdatedState(onHoldBoostChange)
     val gestures by rememberUpdatedState(vm.phoneOverlay.gestures)
     val tapToPause by rememberUpdatedState(vm.settings.tapToPause)
     val doubleTapLikes by rememberUpdatedState(vm.settings.doubleTapLike)
     val singleTapToggles by rememberUpdatedState(tapTogglesControls)
-    val sessionId = pb.session?.sessionId
+    val prevEpisode = previousEpisodeInfo(pb.session)
     Box(
-        modifier.pointerInput(pb, sessionId, live) {
+        modifier.pointerInput(pb, live) {
             var boosted = false
             fun tapped(double: Boolean, at: Offset) {
                 if (double && bound.run(gestures.resolve(QuadrantGesture.DOUBLE_TAP, at, size), at)) return
@@ -810,12 +833,15 @@ private fun StageGestures(
             detectTapGestures(
                 onTap = { at -> tapped(double = false, at) },
                 onDoubleTap = { at -> tapped(double = true, at) },
-                onLongPress = if (!live && sessionId != null) {
+                onLongPress = if (!live) {
                     { at ->
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        if (!bound.run(gestures.resolve(QuadrantGesture.LONG_PRESS, at, size), at)) {
-                            boosted = true
-                            pb.boost(true)
+                        if (pb.session != null) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (!bound.run(gestures.resolve(QuadrantGesture.LONG_PRESS, at, size), at)) {
+                                boosted = true
+                                holdBoostChange(true)
+                                pb.boost(true)
+                            }
                         }
                     }
                 } else null,
@@ -825,6 +851,7 @@ private fun StageGestures(
                     } finally {
                         if (boosted) {
                             boosted = false
+                            holdBoostChange(false)
                             pb.boost(false)
                         }
                     }
@@ -834,7 +861,11 @@ private fun StageGestures(
     ) {
         TouchStageGestures(
             pb, shortFeed = true, live = live, tapToPause = vm.settings.tapToPause,
-            onStep = onStep, onSeek = onSeek, stepsFrom = stepsFrom, slide = slide, onSideways = onSideways,
+            onStep = onStep, onSeek = onSeek,
+            previousEpisodeNumber = prevEpisode?.number ?: 0,
+            previousEpisodeDurationMs = prevEpisode?.durationMs ?: 0L,
+            onRewindPreviousEpisode = if (prevEpisode != null) vm::rewindToPreviousEpisode else null,
+            stepsFrom = stepsFrom, slide = slide, onSideways = onSideways,
             verticalPan = verticalPan,
         )
     }
@@ -857,6 +888,7 @@ private fun ShortBottomChrome(
     look: OverlayAppearance,
     /** A hold on the rail, with where it is in the window. */
     onRailHold: (Offset) -> Unit,
+    onRailRelease: () -> Unit,
     /** 锁屏 (#1119). */
     onLock: () -> Unit,
     modifier: Modifier,
@@ -951,7 +983,7 @@ private fun ShortBottomChrome(
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         onRailHold(window)
                     },
-                    onRelease = { vm.playback.boost(false) },
+                    onRelease = onRailRelease,
                 ),
             )
         }

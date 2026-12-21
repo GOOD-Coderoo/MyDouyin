@@ -1,4 +1,5 @@
 import {api, back, button, el, explain, image, toast} from './ui.js'
+import {openComicSources} from './comic.js'
 import {setTranscode} from './media.js'
 import {openItem} from './player.js'
 import {accounts, settings} from './settings.js'
@@ -10,6 +11,12 @@ const suggest = document.querySelector('#suggest')
 const modes = new Map()
 const params = data => new URLSearchParams(data).toString()
 const feedLink = (mode, channel = '', filter = {}) => '#feed?' + params({mode, channel, filter: params(filter)})
+const searchLink = (mode, q, filter = {}) => {
+  const clean = {}
+  for (const [k, v] of Object.entries(filter)) if (v) clean[k] = v
+  const f = params(clean)
+  return '#search?' + params(f ? {mode, q, filter: f} : {mode, q})
+}
 const label = mode => modes.get(mode)?.label || mode
 let page, previous
 
@@ -109,13 +116,38 @@ function filters(groups, mode, channel, current) {
   const row = el('div', {class: 'row filters'})
   for (const group of groups) {
     if (!group.options?.length) continue
+    const hasCurrent = Object.prototype.hasOwnProperty.call(current, group.key)
+    const rawVal = hasCurrent ? current[group.key] : undefined
+    const matched = rawVal !== undefined && (rawVal !== '' || group.options.some(o => o.value === ''))
+      ? group.options.find(o => o.value === rawVal)
+      : undefined
+    const activeVal = matched ? matched.value : group.options[0].value
     const select = el('select', {'aria-label': group.label}, group.options.map(o =>
-      el('option', {value: o.value, selected: current[group.key] === o.value}, o.label)))
+      el('option', {value: o.value, selected: o.value === activeVal}, o.label)))
+    select.value = activeVal
     select.onchange = () => {
       const next = {...current, [group.key]: select.value}
-      if (group.key === 'site') location.hash = feedLink(mode, channel, {site: select.value})
-      else if (group.key === 'type') location.hash = feedLink(mode, channel, {site: next.site || '', type: select.value})
-      else location.hash = feedLink(mode, channel, next)
+      if (group.key === 'site') {
+        location.hash = feedLink(mode, channel, {site: select.value})
+      } else if (group.key === 'source') {
+        delete next.tab
+        delete next.category
+        delete next.param
+        for (const key of Object.keys(next)) {
+          if (key.startsWith('opt')) delete next[key]
+        }
+        location.hash = feedLink(mode, channel, next)
+      } else if (group.key === 'category') {
+        delete next.param
+        for (const key of Object.keys(next)) {
+          if (key.startsWith('opt')) delete next[key]
+        }
+        location.hash = feedLink(mode, channel, next)
+      } else if (group.key === 'type') {
+        location.hash = feedLink(mode, channel, {site: next.site || '', type: select.value})
+      } else {
+        location.hash = feedLink(mode, channel, next)
+      }
     }
     row.append(el('label', {}, group.label, select))
   }
@@ -125,14 +157,22 @@ function filters(groups, mode, channel, current) {
 async function discover(root, mode, args, signal) {
   localStorage.platform = mode
   const path = '/modes/' + encodeURIComponent(mode)
+  const hasComicSources = Boolean(modes.get(mode)?.capabilities?.includes('comic_sources'))
+  const openSources = () => { location.hash = 'comic-sources?' + params({mode}) }
   root.append(el('div', {class: 'heading row'}, el('h1', {}, label(mode)),
-    button('刷新', () => render(), 'refresh')))
+    el('div', {class: 'row'},
+      hasComicSources && button('漫源管理', openSources),
+      button('刷新', () => render(), 'refresh'))))
   const {channels} = await api(path + '/channels', {signal})
   const channel = args.get('channel') || channels?.[0]?.id
-  if (!channel) return root.append(status('暂无频道，请尝试搜索'))
+  if (!channel) {
+    root.append(status('暂无频道，请尝试搜索'))
+    if (hasComicSources) root.append(el('div', {class: 'row empty-actions'}, button('漫源管理', openSources, 'primary')))
+    return
+  }
   const filter = args.get('filter') || ''
   root.append(el('nav', {class: 'tabs', 'aria-label': '频道'}, channels.map(ch =>
-    el('a', {href: ch.kind === 'sources' ? '#settings' : feedLink(mode, ch.id), class: ch.id === channel ? 'active' : ''}, ch.title))))
+    el('a', {href: ch.kind === 'sources' ? (hasComicSources ? '#comic-sources?' + params({mode}) : '#settings') : feedLink(mode, ch.id), class: ch.id === channel ? 'active' : ''}, ch.title))))
   const loading = status('正在加载…')
   root.append(loading)
   async function load(cursor = '') {
@@ -145,12 +185,20 @@ async function discover(root, mode, args, signal) {
       if (channel.startsWith('author:')) root.append(el('h2', {}, hero.title), el('p', {class: 'muted'}, hero.subtitle))
       else if (!result.items?.some(i => i.id === hero.id)) root.append(grid([hero]))
     }
+    const shelfIds = new Set()
     for (const shelf of result.shelves || []) {
-      if (shelf.items?.length) root.append(el('h2', {}, shelf.title), grid(shelf.items))
+      if (shelf.items?.length) {
+        for (const item of shelf.items) if (item?.id) shelfIds.add(item.id)
+        root.append(el('h2', {}, shelf.title), grid(shelf.items))
+      }
     }
-    if (result.items?.length) root.append(grid(result.items))
+    const extraItems = (result.items || []).filter(i => !i?.id || !shelfIds.has(i.id))
+    if (extraItems.length) root.append(grid(extraItems))
     if (result.hasMore && result.nextCursor) moreButton(root, () => load(result.nextCursor), signal)
-    else if (!root.querySelector('.tile')) root.append(status('这里还没有内容，试试其他频道或搜索'))
+    else if (!root.querySelector('.tile')) {
+      root.append(status(hasComicSources ? '这里还没有内容，请先添加漫画源或试试其他频道' : '这里还没有内容，试试其他频道或搜索'))
+      if (hasComicSources) root.append(el('div', {class: 'row empty-actions'}, button('漫源管理', openSources, 'primary')))
+    }
   }
   try { await load() } finally { loading.remove() }
 }
@@ -162,14 +210,41 @@ async function disk(root, args, signal) {
   root.append(entries.length ? grid(entries.map(e => ({...e, source: 'tvbox', title: e.name, extra: {sourceId, path: e.path, isDir: e.isDir}}))) : status('空目录'))
 }
 
-async function search(root, mode, q, signal) {
+function searchFilters(groups, mode, q, current) {
+  const row = el('div', {class: 'row filters'})
+  for (const group of groups) {
+    if (!group.options?.length) continue
+    const hasCurrent = Object.prototype.hasOwnProperty.call(current, group.key)
+    const rawVal = hasCurrent ? current[group.key] : undefined
+    const matched = rawVal !== undefined && (rawVal !== '' || group.options.some(o => o.value === ''))
+      ? group.options.find(o => o.value === rawVal)
+      : undefined
+    const activeVal = matched ? matched.value : group.options[0].value
+    const select = el('select', {'aria-label': group.label}, group.options.map(o =>
+      el('option', {value: o.value, selected: o.value === activeVal}, o.label)))
+    select.value = activeVal
+    select.onchange = () => {
+      location.hash = searchLink(mode, q, {...current, [group.key]: select.value})
+    }
+    row.append(el('label', {}, group.label, select))
+  }
+  return row
+}
+
+async function search(root, mode, q, filter, signal) {
   query.value = q
   scope.value = mode
   root.append(el('h1', {}, `“${q}” 的搜索结果`))
   const loading = status('搜索中…')
   root.append(loading)
+  const currentFilter = Object.fromEntries(new URLSearchParams(filter))
   async function load(cursor = '') {
-    const {sections} = await api('/search?' + params({q, mode, cursor}), {signal})
+    const queryParams = filter ? {q, mode, filter, cursor} : {q, mode, cursor}
+    const {sections} = await api('/search?' + params(queryParams), {signal})
+    if (!cursor && mode !== 'all') {
+      const groups = sections.find(s => s.filters?.length)?.filters
+      if (groups?.length) root.append(searchFilters(groups, mode, q, currentFilter))
+    }
     for (const section of sections) {
       if (!section.items?.length && !section.error) continue
       const heading = el('h2', {class: 'row'}, section.label || label(section.source))
@@ -219,7 +294,7 @@ async function render() {
   const args = new URLSearchParams(raw)
   const mode = args.get('mode') || localStorage.platform || 'bili'
   const selected = modes.has(mode) ? mode : modes.keys().next().value
-  const feed = !['accounts', 'settings', 'history', 'search', 'item', 'disk'].includes(view)
+  const feed = !['accounts', 'settings', 'history', 'search', 'item', 'disk', 'comic-sources'].includes(view)
   if (view === 'item' && page?.cacheable) {
     previous = page
     previous.y = scrollY
@@ -231,7 +306,7 @@ async function render() {
   const {root, controller: {signal}} = page
   document.querySelector('main').replaceWith(root)
   for (const link of document.querySelectorAll('.tools a, #platforms a')) {
-    const active = link.dataset.mode ? (feed || view === 'item' || view === 'disk') && link.dataset.mode === selected : link.hash === '#' + view
+    const active = link.dataset.mode ? (feed || view === 'item' || view === 'disk' || view === 'comic-sources') && link.dataset.mode === selected : link.hash === '#' + view
     link.classList.toggle('active', active)
     if (active) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
@@ -244,9 +319,13 @@ async function render() {
       case 'settings': return await settings(root, [...modes.values()], signal)
       case 'accounts': return await accounts(root, [...modes.values()], signal)
       case 'history': return await watchHistory(root, signal)
-      case 'search': return await search(root, mode, args.get('q'), signal)
+      case 'search': return await search(root, mode, args.get('q'), args.get('filter') || '', signal)
       case 'disk': return await disk(root, args, signal)
-      case 'item': return await openItem(root, history.state?.item || {source: selected, id: args.get('id')}, signal)
+      case 'comic-sources': return await openComicSources(root, selected, signal)
+      case 'item': {
+        const item = history.state?.item || {source: selected, id: args.get('id')}
+        return await openItem(root, item, signal, modes.get(item.source))
+      }
       default: return await discover(root, selected, args, signal)
     }
   } catch (e) {

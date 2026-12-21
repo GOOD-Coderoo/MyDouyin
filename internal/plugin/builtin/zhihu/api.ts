@@ -678,23 +678,25 @@ export async function fetchQuestionMeta(qid: string): Promise<any> {
   );
 }
 
+// fetchQuestionAnswers fetches a page of a question's answers: the first, or
+// the one at next, the paging.next of the page before. The feed pages by the
+// cursor in next; it ignores offset.
 export async function fetchQuestionAnswers(
   qid: string,
-  offset = 0,
   limit = 10,
   order = "default",
+  next = "",
 ): Promise<{ data: any[]; isEnd: boolean; next: string }> {
   const res = await zhihuRequest<any>(
-    "/api/v4/questions/" +
-      encodeURIComponent(qid) +
-      "/feeds?limit=" +
-      limit +
-      "&offset=" +
-      offset +
-      "&order=" +
-      encodeURIComponent(order) +
-      "&platform=desktop&include=" +
-      encodeURIComponent(QUESTION_FEEDS_INCLUDE),
+    next ||
+      "/api/v4/questions/" +
+        encodeURIComponent(qid) +
+        "/feeds?limit=" +
+        limit +
+        "&offset=0&order=" +
+        encodeURIComponent(order) +
+        "&platform=desktop&include=" +
+        encodeURIComponent(QUESTION_FEEDS_INCLUDE),
   );
   return {
     data: Array.isArray(res?.data) ? res.data : [],

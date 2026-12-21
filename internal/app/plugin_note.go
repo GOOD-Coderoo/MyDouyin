@@ -121,11 +121,20 @@ func (a *app) pluginNoteLayout(c *ui.Context, p *pluginApp, key string, card plu
 	panelW := min(float32(pluginNotePanelW), max(320, width*0.36))
 	typing := cm != nil && c.Focused(cm.inputBox)
 	if !typing && !p.authOpen {
-		if c.Shortcut(0, ui.KeyUp) {
-			a.pluginNoteStep(p, card.ID, -1)
-		}
-		if c.Shortcut(0, ui.KeyDown) {
-			a.pluginNoteStep(p, card.ID, 1)
+		if a.pluginUpDownOverrideFor(p) == pluginInputVolume {
+			if c.Shortcut(0, ui.KeyUp) {
+				a.nudgeVolume(a.volumeKeyDelta())
+			}
+			if c.Shortcut(0, ui.KeyDown) {
+				a.nudgeVolume(-a.volumeKeyDelta())
+			}
+		} else {
+			if c.Shortcut(0, ui.KeyUp) {
+				a.pluginNoteStep(p, card.ID, -1)
+			}
+			if c.Shortcut(0, ui.KeyDown) {
+				a.pluginNoteStep(p, card.ID, 1)
+			}
 		}
 	}
 	a.pluginEnsureEmojis(p)
@@ -141,7 +150,7 @@ func (a *app) pluginNoteLayout(c *ui.Context, p *pluginApp, key string, card plu
 			if dark { // the video stage fills it, and paints its own black
 				m.Column().AlignItems(ui.Stretch)
 			} else {
-				m.Center().Background(pal.well).HandleInput(a.pluginNoteWheel(p, card.ID))
+				m.Center().Background(pal.well).HandleInput(a.pluginNoteStageWheel(p, card.ID))
 			}
 			m.Children(func() {
 				media()
@@ -322,10 +331,13 @@ func (a *app) pluginNotePanel(c *ui.Context, p *pluginApp, key string, card plug
 			if st != nil {
 				at = st.social.AtUsers
 			}
-			a.pluginNoteText(c, p, key+"-title", title, noteText{size: 18, weight: 600, at: at, links: true}).LineHeight(1.4).TextColor(pal.strong)
-			if desc != "" && desc != title {
-				a.pluginNoteText(c, p, key+"-desc", desc, noteText{size: 15.5, at: at, links: true}).LineHeight(1.6).TextColor(pal.text)
-			}
+			// One selection over the title and the text, so a drag selects across them.
+			ui.Column(c.Key(key + "-body")).FillWidth().Gap(10).Selectable().Children(func() {
+				a.pluginNoteText(c, p, key+"-title", title, noteText{size: 18, weight: 600, at: at, links: true}).LineHeight(1.4).TextColor(pal.strong)
+				if desc != "" && desc != title {
+					a.pluginNoteText(c, p, key+"-desc", desc, noteText{size: 15.5, at: at, links: true}).LineHeight(1.6).TextColor(pal.text)
+				}
+			})
 			if st != nil {
 				if meta := strings.TrimSpace(st.social.TimeText + " " + st.social.Location); meta != "" {
 					rawText(c, meta).FontSize(13.5).TextColor(pal.faint)
@@ -387,7 +399,7 @@ func (a *app) pluginNoteCommentPics(c *ui.Context, p *pluginApp, key string, it 
 	ui.Row(c.Key(key+"-pics")).Gap(6).Wrap().Margin(2, 0, 0, 0).Children(func() {
 		for i, u := range it.Images {
 			b := ui.ButtonBase(c.Key(fmt.Sprintf("%s-pic:%d", key, i))).Size(side, side).Radius(8).Clip().
-				Background(pal.well).FocusRing(false).Label(tl("查看评论图片"))
+				Background(pal.well).Cursor(ui.CursorPointer).FocusRing(false).Label(tl("查看评论图片"))
 			b.Children(func() {
 				if bmp := p.img.getKeyed(fmt.Sprintf("@cmimg:%s:%d", it.ID, i), u, 320); bmp != nil {
 					ui.Image(c, bmp).Absolute().Top(0).Bottom(0).Left(0).Right(0).Fit(ui.Cover).PassThrough()
@@ -395,6 +407,11 @@ func (a *app) pluginNoteCommentPics(c *ui.Context, p *pluginApp, key string, it 
 			})
 			if b.Clicked() {
 				a.openPicViewer(p.img, pics, i)
+				if pluginIsFeed(p) {
+					a.picViewer.fullEdge = photoEdge
+					a.picViewer.readable = true
+					a.picViewer.saveBase = pluginFirstNonEmpty(p.id, "comment")
+				}
 			}
 		}
 	})
@@ -481,7 +498,7 @@ func (a *app) pluginNoteCommentBody(c *ui.Context, p *pluginApp, cm *pluginComme
 	if replyTo != "" {
 		text = tl("回复") + " " + replyTo + "：" + text
 	}
-	a.pluginNoteText(c, p, key+"-text", text, noteText{size: size, at: it.AtUsers, links: true}).LineHeight(1.5).TextColor(pal.strong)
+	a.pluginNoteText(c, p, key+"-text", text, noteText{size: size, at: it.AtUsers, links: true}).LineHeight(1.5).TextColor(pal.strong).Selectable()
 	a.pluginNoteCommentPics(c, p, key, it)
 	ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
 		if meta := strings.TrimSpace(it.TimeText + " " + it.Location); meta != "" {

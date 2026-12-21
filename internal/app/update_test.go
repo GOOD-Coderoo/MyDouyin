@@ -368,3 +368,22 @@ func TestUpdateRecheckSupersedesReadyAndDialogRefresh(t *testing.T) {
 		t.Fatalf("dialog did not switch to 0.3.12: %q", tt.Texts())
 	}
 }
+
+func TestUpdateDialogSponsorOpensAfdian(t *testing.T) {
+	var opened string
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}, openExternalURL: func(url string) error { opened = url; return nil }})
+	a.upd.found = &release{Version: "9.9.9", Notes: "- 修复"}
+	a.upd.dialogOpen = true
+	tt := newTester(a)
+	tt.Frame()
+	if err := tt.Click(tl("在爱发电赞助")); err != nil {
+		t.Fatalf("%v: %q", err, tt.Texts())
+	}
+	tt.Frame()
+	if opened != sponsorURL {
+		t.Fatalf("opened %q", opened)
+	}
+	if !a.upd.dialogOpen {
+		t.Fatal("sponsoring should not close the update dialog")
+	}
+}

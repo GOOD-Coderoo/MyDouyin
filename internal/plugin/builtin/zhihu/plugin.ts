@@ -84,6 +84,7 @@ interface CatalogCard {
   avatar_url?: string;
   author_id?: string;
   author_token?: string;
+  media?: GalleryImage[];
   read_at?: number;
 }
 
@@ -284,9 +285,16 @@ function fmtCommaInt(n: number): string {
 }
 
 function normalizeUrl(raw: string): string {
-  const u = str(raw);
-  if (!u) return "";
-  if (u.startsWith("//")) return "https:" + u;
+  let u = str(raw);
+  if (!u || /^data:/i.test(u)) return "";
+  if (u.startsWith("//")) u = "https:" + u;
+  if (/^https?:\/\/link\.zhihu\.com\//i.test(u)) {
+    const target = extractUrlQueryParam(u, "target");
+    if (target) {
+      u = target.trim();
+      if (u.startsWith("//")) u = "https:" + u;
+    }
+  }
   return u;
 }
 
@@ -478,34 +486,91 @@ function pinMediaInfo(pin: any): {
   poster: string;
   text: string;
 } {
-  const contents: any[] = Array.isArray(pin?.content) ? pin.content : [];
   const images: GalleryImage[] = [];
+  const seenImg: Record<string, boolean> = {};
+  const addImage = (rawUrl: string, w?: number, h?: number): void => {
+    const u = normalizeUrl(rawUrl);
+    if (!u || seenImg[u]) return;
+    seenImg[u] = true;
+    images.push({
+      url: u,
+      width: w && w > 0 ? w : undefined,
+      height: h && h > 0 ? h : undefined,
+    });
+  };
+
   const texts: string[] = [];
   let videoId = "";
   let poster = "";
 
-  for (const c of contents) {
-    if (!c || typeof c !== "object") continue;
-    const t = str(c.type).toLowerCase();
-    if (t === "image") {
-      const u = normalizeUrl(str(c.original_url || c.url || c.thumbnail));
-      if (u) {
-        images.push({
-          url: u,
-          width: num(c.width) || undefined,
-          height: num(c.height) || undefined,
-        });
+  if (Array.isArray(pin?.content)) {
+    for (const c of pin.content) {
+      if (!c || typeof c !== "object") continue;
+      const t = str(c.type).toLowerCase();
+      if (t === "image") {
+        addImage(
+          str(c.original_url || c.watermark_url || c.url || c.thumbnail),
+          num(c.width),
+          num(c.height),
+        );
+      } else if (t === "video") {
+        videoId = str(c.video_id || c.id || c.lens_id);
+        poster = normalizeUrl(str(c.thumbnail || c.cover_url || c.url));
+      } else if (t === "text") {
+        const rawHtml = str(c.content || c.own_text);
+        if (rawHtml.indexOf("<img") >= 0) {
+          const parsed = htmlToChapter(rawHtml);
+          for (const im of parsed.images) addImage(im.url);
+        }
+        const txt = stripHtml(rawHtml);
+        if (txt) texts.push(txt);
       }
-    } else if (t === "video") {
-      videoId = str(c.video_id || c.id || c.lens_id);
-      poster = normalizeUrl(str(c.thumbnail || c.cover_url || c.url));
-    } else if (t === "text") {
-      const txt = stripHtml(str(c.content || c.own_text));
-      if (txt) texts.push(txt);
     }
   }
-  const fallbackText = stripHtml(str(pin?.excerpt_title || pin?.content_html || ""));
-  const text = texts.join("\n").trim() || fallbackText;
+
+  const rawHtmlBody =
+    typeof pin?.content === "string" ? str(pin.content) : str(pin?.content_html || "");
+  if (rawHtmlBody && rawHtmlBody.indexOf("<img") >= 0) {
+    const parsed = htmlToChapter(rawHtmlBody);
+    for (const im of parsed.images) addImage(im.url);
+  }
+
+  const extraImgArrays = [pin?.images, pin?.image_list];
+  for (const arr of extraImgArrays) {
+    if (!Array.isArray(arr)) continue;
+    for (const it of arr) {
+      if (typeof it === "string") {
+        addImage(it);
+      } else if (it && typeof it === "object") {
+        addImage(
+          str(it.original_url || it.watermark_url || it.url || it.thumbnail),
+          num(it.width),
+          num(it.height),
+        );
+      }
+    }
+  }
+
+  const fallbackText = stripHtml(str(pin?.excerpt_title || rawHtmlBody || ""));
+  let text = texts.join("\n").trim() || fallbackText;
+
+  if (pin?.origin_pin && typeof pin.origin_pin === "object") {
+    const origin = pinMediaInfo(pin.origin_pin);
+    if (images.length === 0 && !videoId) {
+      for (const im of origin.images) addImage(im.url, im.width, im.height);
+      if (!videoId && origin.videoId) {
+        videoId = origin.videoId;
+        poster = origin.poster;
+      }
+    }
+    if (origin.text) {
+      const originAuthor = str(pin.origin_pin?.author?.name);
+      const quoted = (originAuthor ? "@" + originAuthor + "：" : "") + origin.text;
+      if (!text) text = quoted;
+      else if (text.indexOf(origin.text) < 0) text = text + "\n// " + quoted;
+    }
+  }
+
   if (images.length > 0) {
     return { kind: "gallery", images, videoId, poster: images[0].url, text };
   }
@@ -551,6 +616,10 @@ function mapTargetCard(rawTarget: any, highlight?: any): CatalogCard | null {
       ),
     );
     rememberBareKind(id, "answer");
+    if (str(rawTarget.content)) {
+      const cached = toCachedAnswer(rawTarget, qid, qTitle);
+      if (cached) cacheSet("zh_ans_" + cached.id, JSON.stringify(cached));
+    }
     return {
       id: "answer:" + id,
       work_id: qid ? "question:" + qid : "answer:" + id,
@@ -579,6 +648,9 @@ function mapTargetCard(rawTarget: any, highlight?: any): CatalogCard | null {
       str(rawTarget.image_url || rawTarget.title_image || rawTarget.thumbnail),
     );
     rememberBareKind(id, "article");
+    if (str(rawTarget.content)) {
+      cacheSet("zh_art_" + id, JSON.stringify(rawTarget));
+    }
     return {
       id: "article:" + id,
       work_id: "article:" + id,
@@ -635,12 +707,16 @@ function mapTargetCard(rawTarget: any, highlight?: any): CatalogCard | null {
     const info = pinMediaInfo(rawTarget);
     const title = (info.text || stripHtml(str(highlight?.title || rawTarget.excerpt_title))).slice(0, 64) || "知乎想法";
     rememberBareKind(id, "pin");
+    if (Array.isArray(rawTarget.content) && rawTarget.content.length > 0) {
+      cacheSet("zh_pin_" + id, JSON.stringify(rawTarget));
+    }
     return {
       id: "pin:" + id,
       work_id: "pin:" + id,
       title,
       content_kind: info.kind,
       poster_url: info.poster || undefined,
+      media: info.images.length > 0 ? info.images : undefined,
       remarks:
         [authorName, info.kind === "gallery" ? info.images.length + " 图" : "圈子", voteCount > 0 ? fmtCount(voteCount) + " 赞" : ""]
           .filter(Boolean)
@@ -1127,6 +1203,21 @@ export async function browseCatalog(q: {
     return { cards: mapFeedArray(combined), page, has_more: hasMore };
   }
 
+  // 2b. A question's answers ("question:<id>"), a page of 10 at a time, as feed
+  // cards; their bodies are cached so 阅读全文 opens without another request.
+  if (list.startsWith("question:")) {
+    if (isLiveGuest()) throwNeedLogin();
+    const qid = list.slice(9).trim();
+    if (!qid) return { cards: [], page, has_more: false };
+    const res = await questionAnswersPage(qid, page);
+    for (const item of res.data) {
+      const a = toCachedAnswer(item, qid);
+      if (a) cacheSet("zh_ans_" + a.id, JSON.stringify(a));
+    }
+    const cards = mapFeedArray(res.data);
+    return { cards, page, has_more: !res.isEnd && cards.length > 0 };
+  }
+
   // 3. Specific collection items ("favlist:<collectionId>")
   if (list.startsWith("favlist:")) {
     if (isLiveGuest()) throwNeedLogin();
@@ -1351,12 +1442,34 @@ function toCachedAnswer(raw: any, fallbackQid = "", fallbackTitle = ""): CachedA
   };
 }
 
+// questionNext holds, per question, the paging.next that fetches each page
+// after the first: questionNext[qid][page].
+const questionNext: Record<string, Record<number, string>> = {};
+
+// questionAnswersPage fetches page (from 1) of a question's answers, 10 to a
+// page, walking from the last page whose next it knows.
+async function questionAnswersPage(
+  qid: string,
+  page: number,
+): Promise<{ data: any[]; isEnd: boolean; next: string }> {
+  const nexts = (questionNext[qid] = questionNext[qid] || {});
+  let at = page;
+  while (at > 1 && !nexts[at]) at--;
+  for (;;) {
+    const res = await fetchQuestionAnswers(qid, 10, "default", at > 1 ? nexts[at] : "");
+    if (res.next && !res.isEnd) nexts[at + 1] = res.next;
+    if (at === page || res.isEnd || !res.next) {
+      return at === page ? res : { data: [], isEnd: true, next: "" };
+    }
+    at++;
+  }
+}
+
 async function fetchAndCacheQuestionAnswers(qid: string, questionTitle = ""): Promise<CachedAnswer[]> {
   const out: CachedAnswer[] = [];
   const seen: Record<string, boolean> = {};
-  let offset = 0;
-  for (let page = 0; page < 3; page++) {
-    const res = await fetchQuestionAnswers(qid, offset, 10, "default");
+  for (let page = 1; page <= 3; page++) {
+    const res = await questionAnswersPage(qid, page);
     if (!res.data.length) break;
     for (const item of res.data) {
       const a = toCachedAnswer(item, qid, questionTitle);
@@ -1365,7 +1478,6 @@ async function fetchAndCacheQuestionAnswers(qid: string, questionTitle = ""): Pr
         out.push(a);
       }
     }
-    offset += res.data.length;
     if (res.isEnd || out.length >= 25) break;
   }
   if (out.length > 0) {
@@ -1470,18 +1582,30 @@ export async function detail(variantId: string): Promise<WorkDetail> {
 
   if (p.kind === "question") {
     try {
-      const [metaRes, ansRes] = await Promise.allSettled([
-        fetchQuestionMeta(p.id),
-        fetchAndCacheQuestionAnswers(p.id),
-      ]);
-      const meta = metaRes.status === "fulfilled" ? metaRes.value : null;
-      const answers = ansRes.status === "fulfilled" ? ansRes.value : [];
+      // The answers come by the page (browseCatalog "question:<id>"); only
+      // when the question's own metadata fails do they stand in for it.
+      let meta: any = null;
+      let metaErr: unknown = null;
+      try {
+        meta = await fetchQuestionMeta(p.id);
+      } catch (e) {
+        metaErr = e;
+      }
+      const answers = meta
+        ? loadQuestionAnswers(p.id) || []
+        : await fetchAndCacheQuestionAnswers(p.id).catch(() => [] as CachedAnswer[]);
       if (!meta && answers.length === 0) {
-        throw metaRes.status === "rejected" ? metaRes.reason : new Error(AUTH_REQUIRED_MSG);
+        throw metaErr || new Error(AUTH_REQUIRED_MSG);
       }
       const hot = loadHotItem(p.id);
       const title = stripHtml(str(meta?.title)) || answers[0]?.questionTitle || hot?.title || "知乎问题";
-      const desc = stripHtml(str(meta?.detail || meta?.excerpt)) || hot?.excerpt || "";
+      const parsedDetail = htmlToChapter(str(meta?.detail || ""));
+      const qImages: GalleryImage[] = parsedDetail.images.map((im) => ({ url: im.url }));
+      const detailText = parsedDetail.paragraphs
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .join("\n");
+      const desc = detailText || stripHtml(str(meta?.detail || meta?.excerpt)) || hot?.excerpt || "";
       const total = Math.max(num(meta?.answer_count), answers.length);
       const loaded = answers.length;
       const topics: string[] = Array.isArray(meta?.topics)
@@ -1502,15 +1626,17 @@ export async function detail(variantId: string): Promise<WorkDetail> {
           work_id: "question:" + p.id,
           title,
           content_kind: "question",
-          poster_url: hot?.image || "",
+          poster_url: hot?.image || (qImages[0]?.url ?? ""),
+          media: qImages.length > 0 ? qImages : undefined,
           remarks: total > 0 ? total + " 个回答" : "知乎问答",
           description: desc,
           genres: topics.length > 0 ? topics : undefined,
           score: commentCount > 0 ? String(commentCount) : undefined,
           playable: false,
         },
+        images: qImages.length > 0 ? qImages : undefined,
         description: desc,
-        current_episode_count: loaded || 1,
+        current_episode_count: loaded || total || 1,
         total_episode_count: total || 1,
         episode_progress_text: progressText,
       };
@@ -1668,8 +1794,21 @@ export async function detail(variantId: string): Promise<WorkDetail> {
   }
 
   if (p.kind === "pin") {
-    const pin = await fetchPinDetail(p.id);
-    cacheSet("zh_pin_" + p.id, JSON.stringify(pin));
+    let pin: any = null;
+    try {
+      pin = await fetchPinDetail(p.id);
+      cacheSet("zh_pin_" + p.id, JSON.stringify(pin));
+    } catch (e) {
+      const cached = cacheGet("zh_pin_" + p.id);
+      if (cached) {
+        try {
+          pin = JSON.parse(cached);
+        } catch {
+          pin = null;
+        }
+      }
+      if (!pin) throw e;
+    }
     const info = pinMediaInfo(pin);
     const author = pin.author || {};
     const authorName = str(author.name) || "知乎用户";
@@ -1685,6 +1824,7 @@ export async function detail(variantId: string): Promise<WorkDetail> {
         title,
         content_kind: info.kind,
         poster_url: info.poster || authorAvatar,
+        media: info.images.length > 0 ? info.images : undefined,
         remarks: [authorName, info.kind === "gallery" ? info.images.length + " 图" : "圈子"].filter(Boolean).join(" · "),
         description: info.text,
         actors: [authorName],
@@ -2253,31 +2393,108 @@ async function resolveCommentTarget(
   throw new Error("暂不支持该类型的评论: " + workId);
 }
 
-function extractCommentMedia(rawHtml: string): { html: string; images: string[] } {
+function readTagAttr(tag: string, name: string): string {
+  const re = new RegExp(
+    "(?:^|\\s)" + name + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))",
+    "i",
+  );
+  const m = re.exec(tag);
+  return m ? (m[1] ?? m[2] ?? m[3] ?? "").trim() : "";
+}
+
+function isDirectZhihuImageUrl(u: string): boolean {
+  if (!u) return false;
+  return (
+    /\.(?:jpe?g|png|webp|gif)(?:[?#]|$)/i.test(u) ||
+    /\/\/[^/]*zhimg\.com\/v2-/i.test(u)
+  );
+}
+
+function extractCommentMedia(rawHtml: string, rawComment?: any): { html: string; images: string[] } {
   const images: string[] = [];
   const seen: Record<string, boolean> = {};
-  const cleaned = rawHtml.replace(
-    /<a\b([^>]*)>[\s\S]*?<\/a>/gi,
-    (full: string, attrs: string) => {
-      const clsMatch = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
-      const cls = (clsMatch && (clsMatch[1] || clsMatch[2])) || "";
-      if (!/comment_img|comment_sticker/i.test(cls)) {
+  const addImg = (candidate: string): boolean => {
+    const u = normalizeUrl(candidate);
+    if (!u || !/^https?:\/\//i.test(u)) return false;
+    if (!seen[u]) {
+      seen[u] = true;
+      images.push(u);
+    }
+    return true;
+  };
+
+  const pickImgTagUrl = (imgTag: string): string => {
+    const attrs = ["data-original", "data-actualsrc", "data-lazy-src", "data-src", "src"];
+    for (const a of attrs) {
+      const v = normalizeUrl(readTagAttr(imgTag, a));
+      if (v && /^https?:\/\//i.test(v)) return v;
+    }
+    return "";
+  };
+
+  let cleaned = rawHtml.replace(
+    /<a\b([^>]*)>([\s\S]*?)<\/a>/gi,
+    (full: string, attrs: string, inner: string) => {
+      const cls = readTagAttr(attrs, "class");
+      const href = normalizeUrl(readTagAttr(attrs, "href"));
+      const orig = normalizeUrl(readTagAttr(attrs, "data-original"));
+      const innerImg = /<img\b[^>]*>/i.exec(inner);
+      const innerUrl = innerImg ? pickImgTagUrl(innerImg[0]) : "";
+      const labelText = stripHtml(inner);
+      const isMediaLabel =
+        !labelText ||
+        /^\[?(?:查看图片|图片|表情|动画表情)\]?$/.test(labelText);
+      const isMediaAnchor =
+        /comment_img|comment_sticker/i.test(cls) ||
+        Boolean(innerUrl) ||
+        (isMediaLabel && isDirectZhihuImageUrl(orig || href));
+      if (!isMediaAnchor) {
         return full;
       }
-      const hrefMatch = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
-      const origMatch = /\bdata-original\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
-      const rawUrl =
-        (hrefMatch && (hrefMatch[1] || hrefMatch[2])) ||
-        (origMatch && (origMatch[1] || origMatch[2])) ||
-        "";
-      const u = normalizeUrl(rawUrl);
-      if (u && !seen[u]) {
-        seen[u] = true;
-        images.push(u);
-      }
+      addImg(innerUrl || orig || href);
       return "";
     },
   );
+
+  cleaned = cleaned.replace(/<img\b[^>]*>/gi, (imgTag: string) => {
+    const u = pickImgTagUrl(imgTag);
+    if (u) {
+      addImg(u);
+      return "";
+    }
+    return "";
+  });
+
+  if (rawComment && typeof rawComment === "object") {
+    const extras = [
+      rawComment.content_picture,
+      rawComment.picture,
+      rawComment.sticker,
+      ...(Array.isArray(rawComment.images) ? rawComment.images : []),
+      ...(Array.isArray(rawComment.pictures) ? rawComment.pictures : []),
+    ];
+    for (const ex of extras) {
+      if (!ex) continue;
+      if (typeof ex === "string") {
+        addImg(ex);
+      } else if (typeof ex === "object") {
+        addImg(
+          str(
+            ex.original_url ||
+              ex.watermark_url ||
+              ex.image_url ||
+              ex.url ||
+              ex.thumbnail,
+          ),
+        );
+      }
+    }
+  }
+
+  if (images.length > 0) {
+    cleaned = cleaned.replace(/\[(?:查看图片|图片)\]/g, "");
+  }
+
   return { html: cleaned, images };
 }
 
@@ -2294,7 +2511,7 @@ function mapZhihuComment(c: any): CommentItem | null {
       break;
     }
   }
-  const media = extractCommentMedia(str(c.content));
+  const media = extractCommentMedia(str(c.content), c);
   const out: CommentItem = {
     id,
     author: str(author.name) || "知乎用户",

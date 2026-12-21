@@ -34,7 +34,7 @@
 
 [![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/mydouyin)
 
-**[Download Desktop](https://github.com/margbug01/MyDouyin/releases/latest)** · **[Download Android APK / iOS IPA](https://github.com/margbug01/MyDouyin/releases/tag/mobile-latest)** · **[Website Mirror](https://mydouyin.pages.dev/#install)**<br>
+**[Download Desktop](https://github.com/margbug01/MyDouyin/releases/latest)** · **[Download Android APK / iOS IPA](https://github.com/margbug01/MyDouyin/releases/tag/mobile-latest)** · **[Website Mirror](https://mydouyin.pages.dev/#install)** · **[Sponsor on Afdian](https://afdian.com/a/margbug01)**<br>
 [Platforms](#platform-and-endpoint-compatibility) · [Modes & Guides](#supported-modes-and-guide-directory) · [Install](#quick-download-and-installation) · [Global Features](#global-features-and-shortcuts) · [Performance](#measured-performance-highlights) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 
 <br>

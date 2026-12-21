@@ -716,6 +716,7 @@ func (a *app) browserNewShortSession(m appMode) *shortTabSession {
 		live = &page{title: "直播", grid: true, liveOnly: true, covers: liveCovers}
 		drama = &page{title: "短剧", grid: true}
 	}
+	a.applyFeedGridPref(feed)
 	root := home
 	switch a.launchPage {
 	case "picks":
