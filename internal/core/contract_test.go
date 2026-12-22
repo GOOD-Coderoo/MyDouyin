@@ -693,6 +693,91 @@ func contractFixtures() map[string]any {
 			Mode:      "红果短剧（MyHongguo）",
 			UpdatedAt: 1797177600000,
 		},
+		"pluginSettings": PluginSettingsWire{
+			Title:      "Emby 服务器设置",
+			Status:     "已连接 · Home Emby (alice)",
+			StatusTone: "ok",
+			Sections: []PluginSettingsSectionWire{
+				{
+					ID:          "connection",
+					Title:       "连接设置",
+					Description: "配置家庭 Emby / Jellyfin 服务器地址与凭据",
+					Fields: []PluginSettingFieldWire{
+						{
+							Key:         "server_url",
+							Kind:        plugin.SettingKindText,
+							Label:       "服务器地址",
+							Placeholder: "http://192.168.1.50:8096",
+							Value:       "http://192.168.1.50:8096",
+						},
+						{
+							Key:         "password",
+							Kind:        plugin.SettingKindPassword,
+							Label:       "密码",
+							Placeholder: "留空保持不变",
+							HasSecret:   true,
+							Badge:       "已保存",
+						},
+						{
+							Key:       "direct_play",
+							Kind:      plugin.SettingKindToggle,
+							Label:     "优先直连原画",
+							BoolValue: true,
+							ActionID:  "toggle_direct_play",
+						},
+						{
+							Key:      "bitrate",
+							Kind:     plugin.SettingKindSelect,
+							Label:    "转码码率",
+							Value:    "20m",
+							Options:  []FilterOption{{Value: "auto", Label: "自动"}, {Value: "20m", Label: "20 Mbps"}},
+							ActionID: "set_bitrate",
+						},
+						{
+							Key:         "save",
+							Kind:        plugin.SettingKindButton,
+							Label:       "测试并保存",
+							ActionID:    "save_server",
+							ButtonLabel: "连接并保存",
+						},
+						{
+							Key:      "servers",
+							Kind:     plugin.SettingKindList,
+							Label:    "已保存服务器",
+							ActionID: "manage_servers",
+							Items: []PluginSettingListItemWire{
+								{
+									ID:        "srv-1",
+									Title:     "Home Emby",
+									Subtitle:  "http://192.168.1.50:8096",
+									Badge:     "当前",
+									Enabled:   true,
+									HasToggle: true,
+									Removable: true,
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		"pluginSettingActionRequest": PluginSettingActionRequest{
+			ActionID: "save_server",
+			Payload: map[string]string{
+				"server_url": "http://192.168.1.50:8096",
+				"username":   "alice",
+			},
+		},
+		"pluginSettingActionResult": PluginSettingActionResultWire{
+			Message: "已连接并保存服务器",
+			Reload:  true,
+			Schema: &PluginSettingsWire{
+				Title:      "Emby 服务器设置",
+				Status:     "已连接 · Home Emby (alice)",
+				StatusTone: "ok",
+				Sections:   []PluginSettingsSectionWire{},
+			},
+		},
 	}
 }
 

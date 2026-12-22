@@ -27,6 +27,7 @@ import dev.margbug.mydouyin.tv.core.AddSourceRequest
 import dev.margbug.mydouyin.tv.core.AuthStatus
 import dev.margbug.mydouyin.tv.core.CAP_COMIC
 import dev.margbug.mydouyin.tv.core.CAP_COMIC_SOURCES
+import dev.margbug.mydouyin.tv.core.CAP_SETTINGS
 import dev.margbug.mydouyin.tv.core.ChannelKind
 import dev.margbug.mydouyin.tv.core.ChannelTab
 import dev.margbug.mydouyin.tv.core.CollectFolder
@@ -69,6 +70,7 @@ import dev.margbug.mydouyin.tv.core.NativeReverseBridge
 import dev.margbug.mydouyin.tv.core.PairRequest
 import dev.margbug.mydouyin.tv.core.PlayRequest
 import dev.margbug.mydouyin.tv.core.PlaySession
+import dev.margbug.mydouyin.tv.core.PluginSettingsWire
 import dev.margbug.mydouyin.tv.core.PostBody
 import dev.margbug.mydouyin.tv.core.QrStart
 import dev.margbug.mydouyin.tv.core.QualityOption
@@ -106,6 +108,7 @@ import dev.margbug.mydouyin.tv.player.onMobileData
 import dev.margbug.mydouyin.tv.player.AudioPlaybackService
 import dev.margbug.mydouyin.tv.player.AudioTrack
 import dev.margbug.mydouyin.tv.player.PhoneAudioManager
+import dev.margbug.mydouyin.tv.player.EMBEDDED_AUDIO_TRACK_PREFIX
 import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.player.READER_AUDIO_DEFAULT_TONE_ID
 import dev.margbug.mydouyin.tv.player.READER_AUDIO_SPEEDS
@@ -1103,6 +1106,16 @@ private fun qualityLinesOf(label: String): Int? {
     }
 }
 
+private val HONGGUO_QUALITY_RESOLUTIONS = setOf(0, 1080, 720, 540, 480, 360)
+
+/** Maps a Hongguo player quality option id ("智能", "1080p", "720P", etc.) to [TvSettings.hongguoResolution]. */
+internal fun hongguoResolutionForQuality(id: String): Int? {
+    val trimmed = id.trim()
+    if (trimmed.isEmpty() || trimmed == "智能" || trimmed.equals("auto", ignoreCase = true)) return 0
+    val lines = qualityLinesOf(trimmed) ?: return null
+    return lines.takeIf { it in HONGGUO_QUALITY_RESOLUTIONS }
+}
+
 /**
  * The finest of an on-demand title's [qualities] with fewer lines than the active one, or null when
  * none is known to be lower. VOD lists come in each source's own order (Douyin puts 智能 first).
@@ -1784,6 +1797,10 @@ class AppViewModel internal constructor(
             }
             return false
         }
+        if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN && pluginSettings.open) {
+            closePluginSettings()
+            return true
+        }
         if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN && comicSources.open) {
             val active = comicSources.activePrompt
             if (active != null) {
@@ -1975,6 +1992,19 @@ class AppViewModel internal constructor(
                 viewModelScope.launch { refreshAuth() }
                 invalidateMode(event.mode)
             }
+            is CoreEvent.PluginSettingsUpdated -> {
+                if (pluginSettings.open && pluginSettings.mode == event.mode) {
+                    reloadPluginSettings()
+                }
+                if (event.reload) {
+                    onPluginSettingsReloaded(event.mode)
+                } else {
+                    viewModelScope.launch {
+                        loadModes()
+                        refreshAuth()
+                    }
+                }
+            }
             is CoreEvent.Toast -> showToast(event.message, event.level)
             is CoreEvent.DownloadUpdated -> downloads.onUpdated(event.download)
             is CoreEvent.Unknown -> Unit
@@ -1998,6 +2028,7 @@ class AppViewModel internal constructor(
         sleepTimer.dismissExpired()
         if (comicReader != null) closeComicReader()
         if (comicSources.open) closeComicSources()
+        if (pluginSettings.open) closePluginSettings()
         when (remote) {
             is RemoteState.LongPlayer, is RemoteState.ShortFeed -> intent(UiIntent.ClosePlayer)
             is RemoteState.Reader -> intent(UiIntent.CloseReader)
@@ -2285,12 +2316,39 @@ class AppViewModel internal constructor(
                 // Each category advertises different years, regions, styles and sort IDs.
                 mapOf(key to value)
             }
+            mode == Mode.FANQIE && ch == "discover" && key == "gender" && value != (old[key] ?: "") -> {
+                // Switching 男频 / 女频 / 全部 swaps the category list; keep status/score if chosen.
+                buildMap {
+                    if (value.isNotEmpty()) put("gender", value)
+                    old["status"]?.takeIf { it.isNotEmpty() }?.let { put("status", it) }
+                    old["score"]?.takeIf { it.isNotEmpty() }?.let { put("score", it) }
+                }
+            }
+            mode == Mode.FANQIE && ch == "discover" && key == "category" && value != (old[key] ?: "") -> {
+                // Switching category resets category-specific upstream filter keys while keeping gender/status/score.
+                buildMap {
+                    old["gender"]?.takeIf { it.isNotEmpty() }?.let { put("gender", it) }
+                    if (value.isNotEmpty()) put("category", value)
+                    old["status"]?.takeIf { it.isNotEmpty() }?.let { put("status", it) }
+                    old["score"]?.takeIf { it.isNotEmpty() }?.let { put("score", it) }
+                }
+            }
             else -> old + (key to value)
         }
         if (mode == Mode.YOUTUBE && ch == YOUTUBE_SUBS && key == "shorts") {
             modePreferences.edit().putBoolean(PREF_YOUTUBE_HIDE_SHORTS, value == "hide").apply()
         }
         loadFeed(mode, ch, next)
+    }
+
+    /** Switches a filter on the active creator profile (e.g. B站 UP主 投稿视频 / 动态, #1134). */
+    fun setCreatorFilter(key: String, value: String) {
+        val ui = creator ?: return
+        val feedKey = feedKey(ui.source, ui.channel)
+        val old = feeds[feedKey]?.filter ?: emptyMap()
+        val next = (old + (key to value)).filterValues { it.isNotEmpty() }
+        if (next == old) return
+        loadFeed(ui.source, ui.channel, next)
     }
 
     private fun FeedState.ready(key: String, page: FeedPage): FeedState {
@@ -2414,6 +2472,21 @@ class AppViewModel internal constructor(
             }
         }
         if (m == mode && page == Page.FEED) channelId?.let { ensureFeed(m, it) }
+    }
+
+    /**
+     * Invalidates only Fanqie's personal shelf/recent channels (and Hongguo's synced track shelf),
+     * leaving 推荐 (discover) and 排行 (rank) intact so returning from a book never auto-refreshes (#1308).
+     */
+    private fun invalidateFanqieShelves() {
+        feeds.remove(feedKey(Mode.FANQIE, "shelf"))
+        feeds.remove(feedKey(Mode.FANQIE, "recent"))
+        feeds.remove(feedKey(Mode.HONGGUO, "track"))
+        if (mode == Mode.HONGGUO && page == Page.FEED && channelId == "track") {
+            ensureFeed(Mode.HONGGUO, "track")
+        } else if (mode == Mode.FANQIE && page == Page.FEED && (channelId == "shelf" || channelId == "recent")) {
+            channelId?.let { ensureFeed(Mode.FANQIE, it) }
+        }
     }
 
     private fun invalidateAllModes() {
@@ -2802,8 +2875,8 @@ class AppViewModel internal constructor(
         private set
 
     fun openDetail(card: MediaCard) {
-        // A photo note has no episodes to play: its page is the note itself, from the shelves too (#1100).
-        if (card.isPhotoNote) return openDynamicPost(card)
+        // Dynamic posts and photo notes have no episodes to play: open the post sheet directly (#1100, #1134).
+        if (card.isDynamicPostCard) return openDynamicPost(card)
         beginPhoneRoute()
         val ui = DetailUi(card)
         detail = ui
@@ -3165,7 +3238,11 @@ class AppViewModel internal constructor(
             runCatching { c.interact(InteractRequest(card.source, card.id, action, target, card.authorId)) }
                 .onSuccess { a ->
                     detail = detail?.copy(load = Load.Ready(det.copy(collected = a.collected, followed = a.followed)))
-                    if (card.source == Mode.FANQIE || card.source == Mode.XIMALAYA || card.source == Mode.WEREAD || isComicMode(card.source)) invalidateMode(card.source)
+                    if (card.source == Mode.FANQIE) {
+                        invalidateFanqieShelves()
+                    } else if (card.source == Mode.XIMALAYA || card.source == Mode.WEREAD || isComicMode(card.source)) {
+                        invalidateMode(card.source)
+                    }
                     if (card.source == Mode.YOUTUBE && action == InteractAction.COLLECT) {
                         feeds.remove(feedKey(Mode.YOUTUBE, "library"))
                         showToast(actionToast(card.source, action, a))
@@ -3358,8 +3435,21 @@ class AppViewModel internal constructor(
             resetLiveRecoveryState()
         }
         if (r.source == Mode.DOUYIN) rememberDouyinQuality(id, isLive)
+        if (r.source == Mode.HONGGUO && !isLive) rememberHongguoQuality(id)
         val resumeSec = if (isLive) null else (playback.positionMs() / 1000).toInt()
         resolve(r.copy(quality = id), resumeSec)
+    }
+
+    /**
+     * A quality picked in a Hongguo player persists to [TvSettings.hongguoResolution] ("智能" / ""
+     * maps to 0), matching Douyin's preference persistence (#1273). Automatic decoder step-downs do
+     * not come here, so they never overwrite the preference.
+     */
+    private fun rememberHongguoQuality(id: String) {
+        val target = hongguoResolutionForQuality(id) ?: return
+        if (target != settings.hongguoResolution) {
+            updateSettings { it.copy(hongguoResolution = target) }
+        }
     }
 
     /**
@@ -3391,8 +3481,12 @@ class AppViewModel internal constructor(
         resolve(r.copy(audioQuality = id), resumeSec)
     }
 
-    /** Plays a dubbed video's other language from where it is (#758). */
+    /** Plays a dubbed video's other language from where it is (#758), or switches an embedded ExoPlayer audio track. */
     fun switchAudioTrack(id: String) {
+        if (id.startsWith(EMBEDDED_AUDIO_TRACK_PREFIX)) {
+            playback.selectEmbeddedAudioTrack(id)
+            return
+        }
         val r = playback.request ?: return
         resolve(r.copy(audioTrack = id), (playback.positionMs() / 1000).toInt())
     }
@@ -6005,10 +6099,119 @@ class AppViewModel internal constructor(
         readerNext = null
         viewModelScope.launch {
             saved?.join()
-            invalidateMode(Mode.FANQIE)
+            if (book == null || book.source == Mode.FANQIE) {
+                invalidateFanqieShelves()
+            } else {
+                invalidateMode(book.source)
+            }
             refreshHistory()
             val d = detail
             if (book != null && d != null && d.card.id == book.id) fetchDetail(d.card)
+        }
+    }
+
+    // ---------------------------------------------------------------- declarative plugin settings (Emby / configurable plugins)
+
+    fun modeSupportsPluginSettings(m: Mode = mode): Boolean = supportsPluginSettingsInfo(modeInfo(m))
+
+    var pluginSettings by mutableStateOf(PluginSettingsState())
+        private set
+
+    fun openPluginSettings(target: Mode = mode) {
+        pluginSettings = PluginSettingsState(
+            open = true,
+            mode = target,
+            load = Load.Loading,
+            schemaGen = pluginSettings.schemaGen + 1,
+        )
+        reloadPluginSettings()
+    }
+
+    fun closePluginSettings() {
+        pluginSettings = pluginSettings.copy(open = false, busy = false)
+    }
+
+    fun reloadPluginSettings() {
+        val target = pluginSettings.mode ?: mode
+        val c = client ?: return
+        val keepReady = pluginSettings.load is Load.Ready
+        if (!keepReady) pluginSettings = pluginSettings.copy(load = Load.Loading, error = "")
+        viewModelScope.launch {
+            val res = runCatching { c.pluginSettings(target) }
+            if (pluginSettings.mode != target) return@launch
+            res.fold(
+                onSuccess = { schema ->
+                    pluginSettings = pluginSettings.copy(
+                        load = Load.Ready(schema),
+                        error = "",
+                        schemaGen = pluginSettings.schemaGen + 1,
+                    )
+                },
+                onFailure = { e ->
+                    if (e is CancellationException) throw e
+                    val err = errorOf(e)
+                    pluginSettings = if (pluginSettings.load is Load.Ready) {
+                        pluginSettings.copy(error = err.message)
+                    } else {
+                        pluginSettings.copy(load = Load.Failed(err), error = err.message)
+                    }
+                },
+            )
+        }
+    }
+
+    fun callPluginSettingAction(actionId: String, payload: Map<String, String>) {
+        val trimmed = actionId.trim()
+        if (trimmed.isEmpty() || pluginSettings.busy) return
+        val target = pluginSettings.mode ?: mode
+        val c = client ?: return
+        pluginSettings = pluginSettings.copy(busy = true, error = "")
+        viewModelScope.launch {
+            val res = runCatching { c.pluginSettingAction(target, trimmed, payload) }
+            if (pluginSettings.mode != target) return@launch
+            res.fold(
+                onSuccess = { out ->
+                    val nextNotice = out.message.trim().ifEmpty { pluginSettings.notice }
+                    if (out.schema != null) {
+                        pluginSettings = pluginSettings.copy(
+                            load = Load.Ready(out.schema),
+                            busy = false,
+                            notice = nextNotice,
+                            error = "",
+                            schemaGen = pluginSettings.schemaGen + 1,
+                        )
+                    } else {
+                        pluginSettings = pluginSettings.copy(
+                            busy = false,
+                            notice = nextNotice,
+                            error = "",
+                        )
+                        reloadPluginSettings()
+                    }
+                    if (out.reload) {
+                        onPluginSettingsReloaded(target)
+                    }
+                },
+                onFailure = { e ->
+                    if (e is CancellationException) throw e
+                    pluginSettings = pluginSettings.copy(
+                        busy = false,
+                        error = errorOf(e).message,
+                    )
+                },
+            )
+        }
+    }
+
+    private fun onPluginSettingsReloaded(target: Mode) {
+        viewModelScope.launch {
+            loadModes()
+            refreshAuth()
+            invalidateAllModes()
+            if (target == mode) {
+                loadChannels(target)
+                if (page == Page.FEED) channelId?.let { ensureFeed(target, it) }
+            }
         }
     }
 
@@ -6683,6 +6886,19 @@ internal fun isComicModeInfo(info: ModeInfo?): Boolean = info.declares(CAP_COMIC
 
 /** True when [info] declares comic source/repo management (`"comic_sources"`). */
 internal fun supportsComicSourcesInfo(info: ModeInfo?): Boolean = info.declares(CAP_COMIC_SOURCES)
+
+/** True when [info] declares declarative plugin settings (`"settings"`). */
+internal fun supportsPluginSettingsInfo(info: ModeInfo?): Boolean = info.declares(CAP_SETTINGS)
+
+data class PluginSettingsState(
+    val open: Boolean = false,
+    val mode: Mode? = null,
+    val load: Load<PluginSettingsWire> = Load.Loading,
+    val busy: Boolean = false,
+    val notice: String = "",
+    val error: String = "",
+    val schemaGen: Int = 0,
+)
 
 /**
  * Computes the next feed filter map for comic modes (`explore` multi-tab & `category` dynamic options):

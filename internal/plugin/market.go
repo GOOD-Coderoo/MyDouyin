@@ -168,6 +168,18 @@ func SeedMarketItems() []MarketItem {
 			}
 		}
 	}
+	var embyPNG []byte
+	var embyCaps []string
+	embyVer := "0.1.0"
+	if sub, err := fs.Sub(builtinFS, "builtin/emby"); err == nil {
+		if m, merr := readManifestFromFS(sub, true, ""); merr == nil {
+			embyPNG = m.PNGBytes
+			embyCaps = slices.Clone(m.Capabilities)
+			if strings.TrimSpace(m.Version) != "" {
+				embyVer = strings.TrimSpace(m.Version)
+			}
+		}
+	}
 	return []MarketItem{
 		{
 			ID:            "dongpian",
@@ -330,6 +342,24 @@ func SeedMarketItems() []MarketItem {
 			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/comic-" + comicVer + ".mdp",
 			Official:      true,
 			IconPNG:       comicPNG,
+		},
+		{
+			ID:            "emby",
+			Name:          "MyEmby",
+			Label:         "Emby",
+			LabelEn:       "Emby",
+			Version:       embyVer,
+			Author:        "MyDouyin Official",
+			Description:   "纯原生 Emby 媒体库客户端：支持账号密码与 API 密钥直连、继续观看/接下来播放与动态媒体库频道、多版本 4K 原片直连与转码回退、外挂多语言特效字幕、多音轨切换、弹弹play 弹幕匹配、TMDB 元数据补全与播放进度双向同步",
+			DescriptionEn: "Native Emby client with password & API key auth, Continue Watching, Next Up, dynamic library channels, multi-version 4K DirectPlay & HLS transcode fallback, external multi-format subtitles, multi-audio tracks, Dandanplay danmaku, TMDB enrichment, and playback progress sync",
+			Group:         GroupVODDrama,
+			AccentColor:   "#52B54B",
+			Capabilities:  embyCaps,
+			Tags:          []string{"官方精选", "Emby", "NAS 媒体库", "原片直连", "弹幕", "进度同步"},
+			TagsEn:        []string{"Official", "Emby", "NAS Media", "DirectPlay", "Danmaku", "Progress Sync"},
+			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/emby-" + embyVer + ".mdp",
+			Official:      true,
+			IconPNG:       embyPNG,
 		},
 	}
 }

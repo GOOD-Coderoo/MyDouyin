@@ -1192,17 +1192,6 @@ func (a *app) pluginTimelineView(c *ui.Context, p *pluginApp) {
 						a.pluginTimelineAutoTranslateToggle(c, p, prefix+"-autotrans")
 						a.pluginScaleToggle(c, p, prefix+"-scale")
 					}
-					refBtn := tlPx(36, s)
-					rb := ui.ButtonBase(c.Key(prefix+"-ch-refresh:me")).Size(refBtn, refBtn).Radius(refBtn / 2).Center().FocusRing(false).Label(tl("刷新"))
-					rb.Background(onOff(rb.Hovered(), pal.hover, ui.Transparent)).Children(func() {
-						spinningRefresh(c, rb, iconRefresh, tlPx(16, s)).TextColor(onOff(rb.Hovered(), pluginTimelineAccent(p), pal.muted))
-					})
-					if rb.Clicked() {
-						if p.tl.selfProf != nil {
-							a.pluginLoadUserProfile(p, p.tl.selfProf)
-						}
-						a.pluginWaterfallRefresh(p, ch)
-					}
 				})
 				return
 			}
@@ -1232,14 +1221,6 @@ func (a *app) pluginTimelineView(c *ui.Context, p *pluginApp) {
 				if !wide {
 					a.pluginTimelineAutoTranslateToggle(c, p, prefix+"-autotrans")
 					a.pluginScaleToggle(c, p, prefix+"-scale")
-				}
-				refBtn := tlPx(36, s)
-				rb := ui.ButtonBase(c.Key(prefix+"-ch-refresh:"+ch.ID)).Size(refBtn, refBtn).Radius(refBtn / 2).Center().FocusRing(false).Label(tl("刷新"))
-				rb.Background(onOff(rb.Hovered(), pal.hover, ui.Transparent)).Children(func() {
-					spinningRefresh(c, rb, iconRefresh, tlPx(16, s)).TextColor(onOff(rb.Hovered(), pluginTimelineAccent(p), pal.muted))
-				})
-				if rb.Clicked() {
-					a.pluginWaterfallRefresh(p, ch)
 				}
 			})
 		},
@@ -1570,7 +1551,7 @@ func (a *app) pluginTimelineMediaBlock(c *ui.Context, p *pluginApp, key string, 
 		btn.Children(func() {
 			if p.img != nil && card.PosterURL != "" {
 				if bmp := p.img.getKeyed("@tlfull:"+card.PosterURL, timelinePhotoDisplayURL(card.PosterURL), commentFullEdge); bmp != nil {
-					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade).PassThrough()
+					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp)).PassThrough()
 				}
 			}
 			// Centered #1D9BF0 play circle with white ring.
@@ -1629,7 +1610,7 @@ func (a *app) pluginTimelineMediaBlock(c *ui.Context, p *pluginApp, key string, 
 					edge = commentFullEdge
 				}
 				if bmp := p.img.getKeyed(cacheKey, timelinePhotoDisplayURL(u), edge); bmp != nil {
-					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade).PassThrough()
+					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp)).PassThrough()
 				}
 			}
 		})
@@ -2627,7 +2608,7 @@ func (a *app) pluginTimelineProfileHero(c *ui.Context, p *pluginApp, prefix stri
 			Background(bannerFallback).Children(func() {
 			if p.img != nil && strings.TrimSpace(banner) != "" {
 				if bmp := p.img.getKeyed("@tlfull:"+banner, timelinePhotoDisplayURL(banner), commentFullEdge); bmp != nil {
-					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 				}
 			}
 		})

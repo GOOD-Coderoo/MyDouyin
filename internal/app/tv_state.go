@@ -387,7 +387,6 @@ type tvApp struct {
 	editUABox     ui.Handle
 	subScroll     ui.ScrollState
 	siteMenuOpen  bool
-	siteMenuX     float32
 	siteScroll    ui.ScrollState
 
 	player *tvPlayer
@@ -622,8 +621,6 @@ func (a *app) tvEscape() bool {
 		return true
 	case a.theater || a.fullScreen():
 		a.setFullScreen(false)
-		return true
-	case a.tvPlayerEscape():
 		return true
 	case len(t.stack) > 0:
 		a.tvPop()

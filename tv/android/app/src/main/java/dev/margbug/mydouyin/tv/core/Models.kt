@@ -792,7 +792,16 @@ val MediaCard.isUserCard: Boolean
 
 /** True when this card represents a non-video dynamic post (picture, text, or forwarded post), a photo note included. */
 val MediaCard.isDynamicPostCard: Boolean
-    get() = extra["kind"]?.jsonPrimitive?.contentOrNull == "dynamic" || id.startsWith("dyn:") || isPhotoNote
+    get() {
+        val kind = extra["kind"]?.jsonPrimitive?.contentOrNull
+        val contentKind = extra["contentKind"]?.jsonPrimitive?.contentOrNull
+        return kind.equals("dynamic", ignoreCase = true) ||
+            contentKind.equals("dynamic", ignoreCase = true) ||
+            contentKind.equals("post", ignoreCase = true) ||
+            id.startsWith("dyn:") ||
+            id.startsWith("opus:") ||
+            isPhotoNote
+    }
 
 /** A note community plugin's photo note (小红书图文): its pictures come from the detail, it has no stream (#1100). */
 val MediaCard.isPhotoNote: Boolean
@@ -1403,9 +1412,11 @@ data class DiagnosticsSnapshot(
 
 // ------------------------------------------------------------------ comic (Plan C / Venera)
 
-/** Mode capability flags declared by comic plugins (`internal/plugin/types.go`). */
+/** Mode capability flags declared by comic & configurable plugins (`internal/plugin/types.go`). */
 const val CAP_COMIC = "comic"
 const val CAP_COMIC_SOURCES = "comic_sources"
+const val CAP_SETTINGS = "settings"
+const val CAP_PLAY_PROGRESS = "play_progress"
 
 /** One page image in a comic chapter (`ComicPageWire`). */
 @Serializable
@@ -1627,4 +1638,63 @@ data class ComicPromptReply(
     val cancelled: Boolean = false,
     val value: String = "",
     val index: Int = 0,
+)
+
+// ------------------------------------------------------------------ plugin settings (declarative schema)
+
+@Serializable
+data class PluginSettingListItemWire(
+    val id: String,
+    val title: String = "",
+    val subtitle: String = "",
+    val badge: String = "",
+    val enabled: Boolean = false,
+    val hasToggle: Boolean = false,
+    val removable: Boolean = false,
+)
+
+@Serializable
+data class PluginSettingFieldWire(
+    val key: String,
+    val kind: String,
+    val label: String = "",
+    val description: String = "",
+    val placeholder: String = "",
+    val value: String = "",
+    val hasSecret: Boolean = false,
+    val badge: String = "",
+    val boolValue: Boolean = false,
+    val options: List<FilterOption> = emptyList(),
+    val actionId: String = "",
+    val buttonLabel: String = "",
+    val items: List<PluginSettingListItemWire> = emptyList(),
+)
+
+@Serializable
+data class PluginSettingsSectionWire(
+    val id: String = "",
+    val title: String = "",
+    val description: String = "",
+    val fields: List<PluginSettingFieldWire> = emptyList(),
+)
+
+@Serializable
+data class PluginSettingsWire(
+    val title: String = "",
+    val status: String = "",
+    val statusTone: String = "",
+    val sections: List<PluginSettingsSectionWire> = emptyList(),
+)
+
+@Serializable
+data class PluginSettingActionRequest(
+    val actionId: String,
+    val payload: Map<String, String> = emptyMap(),
+)
+
+@Serializable
+data class PluginSettingActionResultWire(
+    val message: String = "",
+    val reload: Boolean = false,
+    val schema: PluginSettingsWire? = null,
 )

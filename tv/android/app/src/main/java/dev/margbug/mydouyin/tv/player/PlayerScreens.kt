@@ -1097,7 +1097,11 @@ internal fun drawerEpisodes(s: PlaySession, tab: DrawerTab): DrawerEpisodes {
 }
 
 /** [touch] adds the phone-only tabs: 简介 is read and copied by hand, not with a remote. */
-internal fun drawerTabs(s: PlaySession, touch: Boolean = false) = buildList {
+internal fun drawerTabs(
+    s: PlaySession,
+    touch: Boolean = false,
+    embeddedAudioTracks: List<dev.margbug.mydouyin.tv.core.QualityOption> = emptyList(),
+) = buildList {
     if (hasBiliCollectionTab(s)) {
         if (drawerEpisodes(s, DrawerTab.EPISODES).episodes.size > 1) add(DrawerTab.EPISODES)
         add(DrawerTab.COLLECTION)
@@ -1108,7 +1112,7 @@ internal fun drawerTabs(s: PlaySession, touch: Boolean = false) = buildList {
     if (!s.isLive && s.chapters.isNotEmpty()) add(DrawerTab.CHAPTERS)
     if (s.qualities.isNotEmpty()) add(DrawerTab.QUALITY)
     if (s.audioQualities.isNotEmpty()) add(DrawerTab.AUDIO_QUALITY)
-    if (s.audioTracks.size > 1) add(DrawerTab.AUDIO_TRACK)
+    if (s.audioTracks.size > 1 || embeddedAudioTracks.size > 1) add(DrawerTab.AUDIO_TRACK)
     if (!s.isLive) add(DrawerTab.SPEED)
     if (s.subtitles.isNotEmpty()) add(DrawerTab.SUBTITLES)
     if (s.danmaku.supported) add(DrawerTab.DANMAKU)
@@ -1189,7 +1193,8 @@ internal fun currentEpisodeListIndex(episodes: List<Episode>, currentEpisodeInde
 private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, initialTab: DrawerTab? = null) {
     val isTv = LocalIsTv.current
     val pb = vm.playback
-    val tabs = drawerTabs(s, touch = !isTv)
+    val effectiveAudioTracks = if (s.audioTracks.size > 1) s.audioTracks else pb.embeddedAudioTracks
+    val tabs = drawerTabs(s, touch = !isTv, embeddedAudioTracks = pb.embeddedAudioTracks)
     var tab by rememberSaveable { mutableStateOf(initialTab ?: tabs.firstOrNull() ?: DrawerTab.SPEED) }
     val activeTab = tab.takeIf { it in tabs } ?: tabs.firstOrNull() ?: DrawerTab.SPEED
     val first = remember { FocusRequester() }
@@ -1333,7 +1338,7 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                     DrawerTab.ROUTES -> itemsIndexed(s.routes, key = { i, r -> "${r.id}:$i" }) { _, r -> PillButton(r.name, { vm.switchRoute(r.id); picked() }, selected = r.active) }
                     DrawerTab.QUALITY -> itemsIndexed(s.qualities, key = { i, q -> "${q.id}:$i" }) { _, q -> PillButton(q.label, { vm.switchQuality(q.id); picked() }, selected = q.active) }
                     DrawerTab.AUDIO_QUALITY -> itemsIndexed(s.audioQualities, key = { i, q -> "${q.id}:$i" }) { _, q -> PillButton(q.label, { if (!q.active) vm.switchAudioQuality(q.id); picked() }, selected = q.active) }
-                    DrawerTab.AUDIO_TRACK -> itemsIndexed(s.audioTracks, key = { i, t -> "${t.id}:$i" }) { _, t -> PillButton(t.label, { if (!t.active) vm.switchAudioTrack(t.id); picked() }, selected = t.active) }
+                    DrawerTab.AUDIO_TRACK -> itemsIndexed(effectiveAudioTracks, key = { i, t -> "${t.id}:$i" }) { _, t -> PillButton(t.label, { if (!t.active) vm.switchAudioTrack(t.id); picked() }, selected = t.active) }
                     DrawerTab.SPEED -> items(PlaybackController.SPEEDS) { sp ->
                         PillButton(speedText(sp), { pb.setPlaybackSpeed(sp); picked() }, selected = pb.speed == sp)
                     }
@@ -2720,10 +2725,11 @@ private fun PlaybackOptionsPanel(vm: AppViewModel, s: PlaySession, modifier: Mod
                 }
             }
         }
-        if (s.audioTracks.size > 1) {
+        val quickAudioTracks = if (s.audioTracks.size > 1) s.audioTracks else pb.embeddedAudioTracks
+        if (quickAudioTracks.size > 1) {
             Text("音轨", style = MaterialTheme.typography.titleMedium, color = TvColors.text)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                s.audioTracks.forEach { t ->
+                quickAudioTracks.forEach { t ->
                     PillButton(t.label, { if (!t.active) vm.switchAudioTrack(t.id); picked() }, selected = t.active)
                 }
             }

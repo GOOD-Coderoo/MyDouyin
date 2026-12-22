@@ -1801,7 +1801,7 @@ func (a *app) orbitCards(c *ui.Context, w, h float32) {
 		small := r.w < 200 // a little card, its text smaller
 		b.Children(func() {
 			if bmp := a.img.getSized(v.Cover, coverEdge); bmp != nil {
-				ui.Image(c.Key("cover"), bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+				ui.Image(c.Key("cover"), bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 			}
 			if v.Live != nil {
 				liveBadge(c)

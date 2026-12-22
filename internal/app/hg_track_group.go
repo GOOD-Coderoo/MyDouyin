@@ -1004,7 +1004,7 @@ func (a *app) hgTrackGroupListCard(c *ui.Context, h *hgApp, tab int, g hgSeasonG
 				openBtn.Children(func() {
 					ui.Box(c).Size(56, 76).Radius(8).Clip().Background(pal.well).Children(func() {
 						if bmp := h.img.getSized(ps.CoverURL, thumbEdge); bmp != nil {
-							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 						}
 					})
 					ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
@@ -1079,7 +1079,7 @@ func (a *app) hgTrackSeasonSubRow(c *ui.Context, h *hgApp, tab int, m hgSeasonMe
 		openBtn.Children(func() {
 			ui.Box(c).Size(30, 40).Radius(5).Clip().Background(pal.bg).Children(func() {
 				if bmp := h.img.getSized(s.CoverURL, thumbEdge); bmp != nil {
-					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 				}
 			})
 			hgTag(c, seasonBadge, onOff(m.IsPrimary, pal.accent, pal.muted))
@@ -1153,7 +1153,7 @@ func (a *app) hgResGroupListCard(c *ui.Context, h *hgApp, g hgSeasonGroup[hgRese
 				openBtn.Children(func() {
 					ui.Box(c).Size(56, 76).Radius(8).Clip().Background(pal.well).Children(func() {
 						if bmp := h.img.getSized(ps.CoverURL, thumbEdge); bmp != nil {
-							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 						}
 					})
 					ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
@@ -1228,7 +1228,7 @@ func (a *app) hgResSeasonSubRow(c *ui.Context, h *hgApp, m hgSeasonMember[hgRese
 		openBtn.Children(func() {
 			ui.Box(c).Size(30, 40).Radius(5).Clip().Background(pal.bg).Children(func() {
 				if bmp := h.img.getSized(s.CoverURL, thumbEdge); bmp != nil {
-					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 				}
 			})
 			hgTag(c, seasonBadge, onOff(it.Online, pal.accent, ui.Hex("#e08b36")))
@@ -1349,7 +1349,7 @@ func (a *app) hgTrackWaterfallCard(c *ui.Context, h *hgApp, tab int, g hgSeasonG
 		coverBtn.Children(func() {
 			ui.Box(c).FillWidth().AspectRatio(3.0 / 4.0).Clip().Background(pal.well).Children(func() {
 				if bmp := h.img.getSized(ps.CoverURL, coverEdge); bmp != nil {
-					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 				}
 				if coverBtn.Hovered() {
 					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(255, 255, 255, 0.06))
@@ -1556,7 +1556,7 @@ func (a *app) hgResWaterfallCard(c *ui.Context, h *hgApp, g hgSeasonGroup[hgRese
 		coverBtn.Children(func() {
 			ui.Box(c).FillWidth().AspectRatio(3.0 / 4.0).Clip().Background(pal.well).Children(func() {
 				if bmp := h.img.getSized(ps.CoverURL, coverEdge); bmp != nil {
-					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 				}
 				if primary.Playable && coverBtn.Hovered() {
 					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(255, 255, 255, 0.06))

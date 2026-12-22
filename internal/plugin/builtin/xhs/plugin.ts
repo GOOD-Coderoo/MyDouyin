@@ -1305,6 +1305,62 @@ export async function interact(workID: string, action: string, on: boolean): Pro
   resetNotes(); // 关注会同时改变同一作者的多条笔记
 }
 
+export interface CollectionBoard {
+  id: string;
+  name: string;
+  count?: number;
+  private?: boolean;
+}
+
+// collectionBoards：读取当前登录账号的自定义收藏夹（专辑 / board）。
+// 接口 GET /api/sns/web/v1/board/user?user_id=<uid>&page=1&num=30。
+export async function collectionBoards(): Promise<CollectionBoard[]> {
+  const auth = await apiAuthStatus();
+  if (!auth.authenticated) throw new Error("xhs: 请先登录小红书");
+  const uid = trimStr(kvGet("sess_user_id")) || trimStr(auth.userId);
+  if (!uid) throw new Error("xhs: 无法获取当前账号信息");
+  const data = await signedJSON("GET", "/api/sns/web/v1/board/user", {
+    query: { user_id: uid, page: 1, num: 30 },
+  }).catch((e) => { throw mapErr(e); });
+  const rawList = Array.isArray(data?.boards) ? data.boards
+    : Array.isArray(data?.board_list) ? data.board_list
+    : Array.isArray(data?.items) ? data.items : [];
+  const out: CollectionBoard[] = [];
+  const seen = new Set<string>();
+  for (const b of rawList) {
+    const id = trimStr(b?.id ?? b?.board_id);
+    const name = trimStr(b?.name ?? b?.title);
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+    const count = parseCount(b?.total ?? b?.note_count ?? b?.count);
+    const priv = b?.privacy === 1 || b?.privacy === "private" || b?.is_private === true;
+    out.push({
+      id,
+      name,
+      count: count || undefined,
+      private: priv || undefined,
+    });
+  }
+  return out;
+}
+
+// collectToBoard：收藏笔记到默认收藏（boardID 为空）或指定自定义收藏夹（boardID 非空）。
+// 小红书网页端收藏到专辑时先确保笔记已收藏，再调用 /api/sns/web/v1/board/add_notes。
+export async function collectToBoard(workID: string, boardID: string): Promise<void> {
+  if (!(await apiAuthStatus()).authenticated) throw new Error("xhs: 请先登录小红书");
+  const { noteID } = decodeNoteID(workID);
+  const bid = trimStr(boardID);
+  await signedJSON("POST", "/api/sns/web/v1/note/collect", {
+    data: { note_id: noteID },
+  }).catch((e) => { throw mapErr(e); });
+  if (bid) {
+    await signedJSON("POST", "/api/sns/web/v1/board/add_notes", {
+      data: { board_id: bid, note_ids: [noteID] },
+    }).catch((e) => { throw mapErr(e); });
+  }
+  resetNotes();
+}
+
 // emojis：评论和正文里 [微笑R] 这类表情名对应的图片，取自网页同款 /api/im/redmoji/detail
 // （data.emoji.tabs[].collection[].emoji[] 的 image_name → image，访客也能拿，2026-12-17 实测 166 个）。
 // 存 kv 一天，各 worker 共用。

@@ -1148,6 +1148,100 @@
     "isPlugin": true,
     "layout": "waterfall"
   },
+  "pluginSettingActionRequest": {
+    "actionId": "save_server",
+    "payload": {
+      "server_url": "http://192.168.1.50:8096",
+      "username": "alice"
+    }
+  },
+  "pluginSettingActionResult": {
+    "message": "已连接并保存服务器",
+    "reload": true,
+    "schema": {
+      "title": "Emby 服务器设置",
+      "status": "已连接 · Home Emby (alice)",
+      "statusTone": "ok",
+      "sections": []
+    }
+  },
+  "pluginSettings": {
+    "title": "Emby 服务器设置",
+    "status": "已连接 · Home Emby (alice)",
+    "statusTone": "ok",
+    "sections": [
+      {
+        "id": "connection",
+        "title": "连接设置",
+        "description": "配置家庭 Emby / Jellyfin 服务器地址与凭据",
+        "fields": [
+          {
+            "key": "server_url",
+            "kind": "text",
+            "label": "服务器地址",
+            "placeholder": "http://192.168.1.50:8096",
+            "value": "http://192.168.1.50:8096"
+          },
+          {
+            "key": "password",
+            "kind": "password",
+            "label": "密码",
+            "placeholder": "留空保持不变",
+            "hasSecret": true,
+            "badge": "已保存"
+          },
+          {
+            "key": "direct_play",
+            "kind": "toggle",
+            "label": "优先直连原画",
+            "boolValue": true,
+            "actionId": "toggle_direct_play"
+          },
+          {
+            "key": "bitrate",
+            "kind": "select",
+            "label": "转码码率",
+            "value": "20m",
+            "options": [
+              {
+                "value": "auto",
+                "label": "自动"
+              },
+              {
+                "value": "20m",
+                "label": "20 Mbps"
+              }
+            ],
+            "actionId": "set_bitrate"
+          },
+          {
+            "key": "save",
+            "kind": "button",
+            "label": "测试并保存",
+            "actionId": "save_server",
+            "buttonLabel": "连接并保存"
+          },
+          {
+            "key": "servers",
+            "kind": "list",
+            "label": "已保存服务器",
+            "actionId": "manage_servers",
+            "items": [
+              {
+                "id": "srv-1",
+                "title": "Home Emby",
+                "subtitle": "http://192.168.1.50:8096",
+                "badge": "当前",
+                "enabled": true,
+                "hasToggle": true,
+                "removable": true
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
   "progressReport": {
     "sessionId": "sess-1",
     "source": "bili",

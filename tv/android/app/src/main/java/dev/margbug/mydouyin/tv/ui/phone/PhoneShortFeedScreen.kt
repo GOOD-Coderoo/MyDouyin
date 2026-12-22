@@ -556,8 +556,13 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             running = autoHide && chrome && pb.isPlaying && scrubMs == null && !pb.boosted,
             restart = if (autoHide) touches to session?.sessionId else null,
         ) { hidden = true }
+        val controlsOpacity = look.effectiveControlsAlpha()
         if (douyinLandscape && chrome) {
-            LandscapePlayPauseKey(paused = userPaused || !pb.isPlaying && pb.player?.playWhenReady == false, ::playPause, Modifier.align(Alignment.Center))
+            LandscapePlayPauseKey(
+                paused = userPaused || !pb.isPlaying && pb.player?.playWhenReady == false,
+                onClick = ::playPause,
+                modifier = Modifier.align(Alignment.Center).alpha(controlsOpacity),
+            )
         } else if (userPaused && !listening && !inPip) {
             PhoneIcon(PhoneIcons.Play, "已暂停", Modifier.align(Alignment.Center).size(64.dp), tint = Color(0xCCFFFFFF))
         }
@@ -572,7 +577,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                     .padding(start = 14.dp, end = 10.dp, bottom = 4.dp)
-                    .alpha(look.controlsAlpha),
+                    .alpha(controlsOpacity),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -601,7 +606,8 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                     { setClean(false) },
                     Modifier.align(Alignment.BottomCenter)
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                        .padding(bottom = 24.dp),
+                        .padding(bottom = 24.dp)
+                        .alpha(controlsOpacity),
                 )
             }
         } else if (chrome && session != null) {
@@ -614,7 +620,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                     followed = session.actions.followed,
                     onFollow = { vm.interact(InteractAction.FOLLOW) },
                     onOpen = if (canOpenCreatorPage(session, card)) vm::openCurrentPlayerCreator else null,
-                    modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = topChrome),
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = topChrome).alpha(controlsOpacity),
                 )
             }
             ShortBottomChrome(
@@ -652,7 +658,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                     Modifier.align(Alignment.TopEnd)
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))
                         .padding(12.dp)
-                        .alpha(look.controlsAlpha),
+                        .alpha(controlsOpacity),
                     size = 40.dp,
                     containerColor = Color(0x66000000),
                     borderColor = Color(0x47FFFFFF),
@@ -900,6 +906,7 @@ private fun ShortBottomChrome(
     var chatOn by rememberSaveable(session.sessionId) { mutableStateOf(true) }
     val chat = remember(session.sessionId) { ShortLiveChat() }
     val haptics = LocalHapticFeedback.current
+    val controlsOpacity = look.effectiveControlsAlpha()
     Column(
         modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000))))
@@ -910,7 +917,11 @@ private fun ShortBottomChrome(
             Column(Modifier.weight(1f).padding(end = 12.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (verticalLive && chatOn) LiveChatStream(vm, session, chat)
                 if (verticalLive) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.alpha(controlsOpacity),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         LiveChatToggle(chatOn) { chatOn = !chatOn }
                         LiveCommentBar(
                             vm, session, onVideo = true,
@@ -923,7 +934,7 @@ private fun ShortBottomChrome(
                     }
                 }
                 Row(
-                    Modifier.testTag(SHORT_PILLS_TAG).alpha(look.controlsAlpha),
+                    Modifier.testTag(SHORT_PILLS_TAG).alpha(controlsOpacity),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -953,14 +964,19 @@ private fun ShortBottomChrome(
                     }
                 }
                 if (drama) {
-                    if (session.source == Mode.HONGGUO) DramaPills(session, vm::collectFromPlayer)
-                    DramaBar(
-                        session = session,
-                        embedded = host.embedded,
-                        onEpisodes = { if (host.embedded) vm.openDramaBinge() else host.openDrawer(ShortDrawerTab.EPISODES) },
-                        onOptions = host.openOptions,
-                        onDetail = vm::openCurrentPlayerDetail,
-                    )
+                    Column(
+                        Modifier.testTag(SHORT_DRAMA_BAR_TAG).alpha(controlsOpacity),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (session.source == Mode.HONGGUO) DramaPills(session, vm::collectFromPlayer)
+                        DramaBar(
+                            session = session,
+                            embedded = host.embedded,
+                            onEpisodes = { if (host.embedded) vm.openDramaBinge() else host.openDrawer(ShortDrawerTab.EPISODES) },
+                            onOptions = host.openOptions,
+                            onDetail = vm::openCurrentPlayerDetail,
+                        )
+                    }
                 }
             }
             if (look.railShown) PhoneShortRail(

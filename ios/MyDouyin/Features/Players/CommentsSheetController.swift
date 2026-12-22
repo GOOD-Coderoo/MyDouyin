@@ -150,10 +150,10 @@ final class CommentsSheetController: UIViewController {
         refreshBackground()
         loadPage(for: activeScope, reset: true)
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: CommentsSheetController, _) in
-            self.refreshHeaderChromeColors()
-            self.refreshHeaderTabs(animated: false)
-            self.tableView.reloadData()
+        observeUserInterfaceStyleChange { vc in
+            vc.refreshHeaderChromeColors()
+            vc.refreshHeaderTabs(animated: false)
+            vc.tableView.reloadData()
         }
     }
 

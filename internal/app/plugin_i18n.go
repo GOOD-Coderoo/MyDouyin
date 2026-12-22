@@ -558,6 +558,7 @@ func init() {
 
 	enText["正在加载帖子…"] = "Loading posts…"
 	enText["暂无帖子"] = "No posts yet"
+	enText["关注账户后，这里会显示他们的最新动态"] = "Follow accounts to see their latest posts here"
 	enText["登录后继续浏览更多内容"] = "Sign in to continue browsing"
 	enText["共找到 %d 条相关帖子"] = "Found %d matching posts"
 	enText["正在搜索帖子…"] = "Searching posts…"

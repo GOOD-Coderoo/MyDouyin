@@ -830,7 +830,7 @@ func (s *Service) Chapter(ctx context.Context, sourceID, bookID, itemID string, 
 	if !refresh && bookID != "" {
 		if cached, ok, err := s.cache.GetChapter(srcID, bookID, itemID); err != nil {
 			return nil, err
-		} else if ok && (cached.SourceName != SourceApp || cached.Format >= chapterFormat) {
+		} else if ok && ((cached.SourceName != SourceApp && cached.SourceName != SourceWeb) || cached.Format >= chapterPicturesFormat) {
 			return cached, nil
 		}
 	}

@@ -19,7 +19,7 @@ type palette struct {
 	hairline            ui.Color
 	hover, press        ui.Color
 	accent              ui.Color
-	danger              ui.Color // error text (pal.accent doubles as it in a few mode UIs)
+	danger              ui.Color          // error text (pal.accent doubles as it in a few mode UIs)
 	veil                []ui.GradientStop // 引力场's backdrop
 
 	searchTint, searchFocus, searchBorder, focusBorder, searchInset, searchShadow ui.Color
@@ -226,19 +226,38 @@ func (a *app) orbitIsDark() bool {
 	}
 }
 
-// applyThemeSource has the native parts (menus, scroll bars) follow the choice.
+// linuxGTKTitlebarButtonCSS keeps GTK3 titlebar window control buttons sized at
+// 18px across normal, :hover, and :active states. Under KDE Breeze, :hover and
+// :active swap in a 36x36 SVG without repeating background-size, causing the
+// hover circle to zoom and clip (#1274). On macOS and Windows SetGTKCSS is a no-op.
+const linuxGTKTitlebarButtonCSS = `headerbar.mygo-window-controls button.titlebutton,
+headerbar.mygo-window-controls button.titlebutton:hover,
+headerbar.mygo-window-controls button.titlebutton:active {
+	background-size: 18px 18px;
+	background-repeat: no-repeat;
+	background-position: center;
+}`
+
+var (
+	applyNativeThemeSource = func(src mygo.ThemeSource) { mygo.Theme.SetSource(src) }
+	applyNativeGTKCSS      = func(css string) error { return mygo.Theme.SetGTKCSS(css) }
+)
+
+// applyThemeSource has the native parts (menus, scroll bars) follow the choice
+// and applies the Linux GTK titlebutton CSS constraint.
 func (a *app) applyThemeSource() {
 	if a.win == nil {
 		return
 	}
 	switch a.orbit.theme {
 	case "dark":
-		mygo.Theme.SetSource(mygo.ThemeDark)
+		applyNativeThemeSource(mygo.ThemeDark)
 	case "light":
-		mygo.Theme.SetSource(mygo.ThemeLight)
+		applyNativeThemeSource(mygo.ThemeLight)
 	default:
-		mygo.Theme.SetSource(mygo.ThemeSystem)
+		applyNativeThemeSource(mygo.ThemeSystem)
 	}
+	_ = applyNativeGTKCSS(linuxGTKTitlebarButtonCSS)
 }
 
 func (a *app) toggleOrbitTheme() {

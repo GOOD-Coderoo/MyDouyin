@@ -51,8 +51,10 @@ import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.SourceEntry
 import dev.margbug.mydouyin.tv.core.authorAvatarUrl
+import dev.margbug.mydouyin.tv.core.isDynamicPostCard
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.CompactTouchWidth
+import dev.margbug.mydouyin.tv.ui.DynamicTextCardSurface
 import dev.margbug.mydouyin.tv.ui.LocalCoverUrl
 import dev.margbug.mydouyin.tv.ui.designsystem.ArtworkBadge
 import dev.margbug.mydouyin.tv.ui.designsystem.AvatarBadgeView
@@ -371,11 +373,18 @@ internal fun LandscapeVideoCard(vm: AppViewModel, card: MediaCard, cover: String
             val progress = card.progressFraction().takeIf { it > 0f }
             val youtube = card.source == Mode.YOUTUBE
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f)) {
-                MediaArtworkView(
-                    cover, "${card.source.id}/${card.id}", Modifier.fillMaxSize(), title = card.title,
-                    shape = RoundedCornerShape(topStart = MyDouyinRadius.tile, topEnd = MyDouyinRadius.tile),
-                    progress = progress.takeUnless { youtube },
-                )
+                if (card.isDynamicPostCard && cover.isBlank()) {
+                    DynamicTextCardSurface(
+                        card,
+                        Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = MyDouyinRadius.tile, topEnd = MyDouyinRadius.tile)),
+                    )
+                } else {
+                    MediaArtworkView(
+                        cover, "${card.source.id}/${card.id}", Modifier.fillMaxSize(), title = card.title,
+                        shape = RoundedCornerShape(topStart = MyDouyinRadius.tile, topEnd = MyDouyinRadius.tile),
+                        progress = progress.takeUnless { youtube },
+                    )
+                }
                 Box(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(28.dp)
                         .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000)))),

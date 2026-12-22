@@ -43,11 +43,61 @@ func (s *pluginSettingsState) applySchema(schema plugin.SettingsSchema) {
 	}
 	for _, sec := range schema.Sections {
 		for _, f := range sec.Fields {
-			if strings.EqualFold(strings.TrimSpace(f.Kind), plugin.SettingKindText) {
+			switch strings.ToLower(strings.TrimSpace(f.Kind)) {
+			case plugin.SettingKindPassword:
+				s.drafts[f.Key] = ""
+			case plugin.SettingKindText, plugin.SettingKindSelect:
 				s.drafts[f.Key] = f.Value
 			}
 		}
 	}
+}
+
+func (s *pluginSettingsState) fullDraftPayload(buttonKey string) map[string]string {
+	payload := make(map[string]string, len(s.drafts)+1)
+	for _, sec := range s.schema.Sections {
+		for _, sf := range sec.Fields {
+			if sf.Key == "" {
+				continue
+			}
+			switch strings.ToLower(strings.TrimSpace(sf.Kind)) {
+			case plugin.SettingKindText, plugin.SettingKindSelect:
+				if v, ok := s.drafts[sf.Key]; ok {
+					if v != "" {
+						payload[sf.Key] = v
+					}
+				} else if sf.Value != "" {
+					payload[sf.Key] = sf.Value
+				}
+			case plugin.SettingKindPassword:
+				if v := s.drafts[sf.Key]; v != "" {
+					payload[sf.Key] = v
+				}
+			}
+		}
+	}
+	for k, v := range s.drafts {
+		if k != "" && v != "" {
+			if _, exists := payload[k]; !exists {
+				payload[k] = v
+			}
+		}
+	}
+	payload["key"] = buttonKey
+	return payload
+}
+
+func (a *app) pluginOpenSettings(p *pluginApp) {
+	if p == nil || !p.hasCap(plugin.CapSettings) {
+		return
+	}
+	if _, ok := p.inst.(plugin.Configurable); !ok {
+		return
+	}
+	p.settings.open = true
+	p.settings.err = ""
+	p.settings.notice = ""
+	a.pluginLoadSettingsSchema(p)
 }
 
 func (s *pluginSettingsState) inputFocused(c *ui.Context) bool {
@@ -206,6 +256,26 @@ func (a *app) pluginSettingsDialog(c *ui.Context, p *pluginApp) {
 					}
 				})
 
+				if status := strings.TrimSpace(p.settings.schema.Status); status != "" {
+					var stBg, stBd, stFg ui.Color
+					switch strings.ToLower(strings.TrimSpace(p.settings.schema.StatusTone)) {
+					case "ok":
+						cOk := ui.Hex("#10B981")
+						stBg, stBd, stFg = cOk.Alpha(0.12), cOk.Alpha(0.35), cOk
+					case "warn":
+						cWarn := ui.Hex("#F59E0B")
+						stBg, stBd, stFg = cWarn.Alpha(0.12), cWarn.Alpha(0.35), cWarn
+					case "error":
+						stBg, stBd, stFg = pal.danger.Alpha(0.12), pal.danger.Alpha(0.35), pal.danger
+					default:
+						stBg, stBd, stFg = pal.hover, pal.hairline, pal.muted
+					}
+					ui.Row(c.Key(prefix+"-status")).Padding(8, 12).Radius(8).
+						Background(stBg).Border(1, stBd).Children(func() {
+						rawText(c, status).FontSize(12).FontWeight(500).TextColor(stFg).Grow(1)
+					})
+				}
+
 				if p.settings.notice != "" {
 					ui.Row(c.Key(prefix+"-notice")).Padding(8, 12).Radius(8).
 						Background(pal.accent.Alpha(0.12)).Border(1, pal.accent.Alpha(0.32)).Children(func() {
@@ -263,6 +333,20 @@ func (a *app) pluginRenderSettingsSection(c *ui.Context, p *pluginApp, secKey st
 	})
 }
 
+func pluginRenderSettingLabel(c *ui.Context, f plugin.SettingField) {
+	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		rawText(c, pluginFirstNonEmpty(f.Label, f.Key)).FontSize(13).FontWeight(500).TextColor(pal.text)
+		if badge := strings.TrimSpace(f.Badge); badge != "" {
+			ui.Box(c).Padding(2, 6).Radius(5).Background(pal.accent.Alpha(0.14)).Children(func() {
+				rawText(c, badge).FontSize(10.5).FontWeight(600).TextColor(pal.accent).SingleLine()
+			})
+		}
+	})
+	if strings.TrimSpace(f.Description) != "" {
+		rawText(c, f.Description).FontSize(11.5).LineHeight(1.4).TextColor(pal.muted)
+	}
+}
+
 func (a *app) pluginRenderSettingField(c *ui.Context, p *pluginApp, fKey string, f plugin.SettingField) {
 	actionID := pluginFirstNonEmpty(f.ActionID, f.Key)
 	kind := strings.ToLower(strings.TrimSpace(f.Kind))
@@ -271,10 +355,7 @@ func (a *app) pluginRenderSettingField(c *ui.Context, p *pluginApp, fKey string,
 	case plugin.SettingKindToggle:
 		ui.Row(c.Key(fKey)).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				rawText(c, pluginFirstNonEmpty(f.Label, f.Key)).FontSize(13).FontWeight(500).TextColor(pal.text)
-				if strings.TrimSpace(f.Description) != "" {
-					rawText(c, f.Description).FontSize(11.5).LineHeight(1.4).TextColor(pal.muted)
-				}
+				pluginRenderSettingLabel(c, f)
 			})
 			val := f.BoolValue
 			if ui.Switch(c.Key(fKey+"-sw"), &val).Label(rawStr(pluginFirstNonEmpty(f.Label, f.Key) + tl("开关"))).
@@ -289,10 +370,7 @@ func (a *app) pluginRenderSettingField(c *ui.Context, p *pluginApp, fKey string,
 	case plugin.SettingKindSelect:
 		ui.Column(c.Key(fKey)).Gap(8).Children(func() {
 			ui.Column(c).Gap(2).Children(func() {
-				rawText(c, pluginFirstNonEmpty(f.Label, f.Key)).FontSize(13).FontWeight(500).TextColor(pal.text)
-				if strings.TrimSpace(f.Description) != "" {
-					rawText(c, f.Description).FontSize(11.5).LineHeight(1.4).TextColor(pal.muted)
-				}
+				pluginRenderSettingLabel(c, f)
 			})
 			ui.Row(c.Key(fKey + "-opts")).Gap(6).Wrap().Children(func() {
 				for oi, opt := range f.Options {
@@ -333,10 +411,7 @@ func (a *app) pluginRenderSettingField(c *ui.Context, p *pluginApp, fKey string,
 		box := p.settings.boxes[f.Key]
 		ui.Column(c.Key(fKey)).Gap(6).Children(func() {
 			ui.Column(c).Gap(2).Children(func() {
-				rawText(c, pluginFirstNonEmpty(f.Label, f.Key)).FontSize(13).FontWeight(500).TextColor(pal.text)
-				if strings.TrimSpace(f.Description) != "" {
-					rawText(c, f.Description).FontSize(11.5).LineHeight(1.4).TextColor(pal.muted)
-				}
+				pluginRenderSettingLabel(c, f)
 			})
 			ui.Row(c.Key(fKey + "-row")).Gap(8).AlignItems(ui.Center).Children(func() {
 				focused := c.Focused(box)
@@ -371,13 +446,61 @@ func (a *app) pluginRenderSettingField(c *ui.Context, p *pluginApp, fKey string,
 			})
 		})
 
+	case plugin.SettingKindPassword:
+		if p.settings.drafts == nil {
+			p.settings.drafts = map[string]string{}
+		}
+		if p.settings.boxes == nil {
+			p.settings.boxes = map[string]ui.Handle{}
+		}
+		draft := p.settings.drafts[f.Key]
+		box := p.settings.boxes[f.Key]
+		placeholder := strings.TrimSpace(f.Placeholder)
+		if f.HasSecret && draft == "" {
+			placeholder = pluginFirstNonEmpty(f.Placeholder, tl("已保存密钥（留空保持不变）"))
+		}
+		ui.Column(c.Key(fKey)).Gap(6).Children(func() {
+			ui.Column(c).Gap(2).Children(func() {
+				pluginRenderSettingLabel(c, f)
+			})
+			ui.Row(c.Key(fKey + "-row")).Gap(8).AlignItems(ui.Center).Children(func() {
+				focused := c.Focused(box)
+				submitted := false
+				ui.Row(c.Key(fKey+"-wrap")).Grow(1).MinWidth(0).Height(34).PaddingX(10).Radius(8).AlignItems(ui.Center).
+					Background(pal.searchTint).Border(1, onOff(focused, pal.focusBorder, pal.searchBorder)).Children(func() {
+					in := ui.TextInputBase(c.Key(fKey+"-in"), &draft).Bind(&box).Grow(1).MinWidth(0).
+						Password().Placeholder(rawStr(placeholder)).FontSize(12.5).
+						Label(rawStr(pluginFirstNonEmpty(f.Label, f.Key)))
+					submitted = in.Submitted()
+				})
+				p.settings.drafts[f.Key] = draft
+				p.settings.boxes[f.Key] = box
+
+				btnLbl := strings.TrimSpace(f.ButtonLabel)
+				if btnLbl == "" {
+					btnLbl = tl("保存")
+				} else {
+					btnLbl = rawStr(btnLbl)
+				}
+				saveBtn := ui.ButtonBase(c.Key(fKey + "-submit")).Height(34).PaddingX(14).Radius(8).Center().
+					FocusRing(false).Disabled(p.settings.busy).Label(rawStr(btnLbl))
+				saveBtn.Background(onOff(saveBtn.Hovered(), pal.accent.Alpha(0.88), pal.accent))
+				saveBtn.Children(func() {
+					rawText(c, btnLbl).FontSize(12.5).FontWeight(600).TextColor(white).SingleLine()
+				})
+				if (submitted || saveBtn.Clicked()) && !p.settings.busy {
+					a.pluginCallSettingAction(p, actionID, map[string]string{
+						"key":   f.Key,
+						"value": draft,
+					})
+				}
+			})
+		})
+
 	case plugin.SettingKindButton:
 		ui.Row(c.Key(fKey)).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				rawText(c, pluginFirstNonEmpty(f.Label, f.Key)).FontSize(13).FontWeight(500).TextColor(pal.text)
-				if strings.TrimSpace(f.Description) != "" {
-					rawText(c, f.Description).FontSize(11.5).LineHeight(1.4).TextColor(pal.muted)
-				}
+				pluginRenderSettingLabel(c, f)
 			})
 			btnLbl := strings.TrimSpace(f.ButtonLabel)
 			if btnLbl == "" {
@@ -391,19 +514,15 @@ func (a *app) pluginRenderSettingField(c *ui.Context, p *pluginApp, fKey string,
 				rawText(c, btnLbl).FontSize(12.5).FontWeight(600).TextColor(pal.accent).SingleLine()
 			})
 			if btn.Clicked() {
-				a.pluginCallSettingAction(p, actionID, map[string]string{
-					"key": f.Key,
-				})
+				payload := p.settings.fullDraftPayload(f.Key)
+				a.pluginCallSettingAction(p, actionID, payload)
 			}
 		})
 
 	case plugin.SettingKindList:
 		ui.Column(c.Key(fKey)).Gap(8).Children(func() {
 			ui.Column(c).Gap(2).Children(func() {
-				rawText(c, pluginFirstNonEmpty(f.Label, f.Key)).FontSize(13).FontWeight(500).TextColor(pal.text)
-				if strings.TrimSpace(f.Description) != "" {
-					rawText(c, f.Description).FontSize(11.5).LineHeight(1.4).TextColor(pal.muted)
-				}
+				pluginRenderSettingLabel(c, f)
 			})
 			if len(f.Items) == 0 {
 				ui.Text(c, tl("暂无条目")).FontSize(12).TextColor(pal.muted)

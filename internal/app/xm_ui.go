@@ -608,6 +608,18 @@ func (a *app) xmEnsureMaintain() {
 	}()
 }
 
+func (a *app) xmRefreshKey() {
+	x := a.xm
+	if x == nil || x.top() != nil {
+		return
+	}
+	if x.root == xmRootSub {
+		a.xmSelectSubTab(x.subTab)
+		return
+	}
+	a.xmSelectRoot(x.root)
+}
+
 func (a *app) xmSelectRoot(root xmRootKind) {
 	x := a.ensureXM()
 	same := len(x.stack) == 0 && x.root == root
@@ -2766,9 +2778,6 @@ func (a *app) xmRecommendView(c *ui.Context, x *xmApp) {
 	ui.Row(c.Key("xm-rec-hdr")).Padding(10, inset+barGutter, 6, inset).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, tl("发现与推荐")).FontSize(20).FontWeight(700).TextColor(pal.strong).SingleLine()
 		ui.Spacer(c)
-		if refreshIconButton(c.Key("xm-rec-refresh"), 14, pal.muted, "刷新推荐").Clicked() {
-			a.xmLoadHomeFeed(true)
-		}
 	})
 
 	if len(x.channels) > 0 {
@@ -3010,9 +3019,6 @@ func (a *app) xmSubView(c *ui.Context, x *xmApp) {
 				x.subTab = tb
 				x.subList = ui.ListState{}
 			}
-		}
-		if refreshIconButton(c.Key("xm-sub-refresh"), 14, pal.muted, "刷新订阅").Clicked() {
-			a.xmEnsureSubLoaded(true)
 		}
 	})
 
@@ -3956,7 +3962,7 @@ func (a *app) xmAlbumCard(c *ui.Context, x *xmApp, al xm.Album, rankNum int) ui.
 func (a *app) xmCoverImage(c *ui.Context, x *xmApp, coverURL, title string, maxEdge int) {
 	if x != nil && x.img != nil && strings.TrimSpace(coverURL) != "" {
 		if bmp := x.img.getSized(xm.NormalizeImageURL(coverURL), maxEdge); bmp != nil {
-			ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+			ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 			return
 		}
 	}

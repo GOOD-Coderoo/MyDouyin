@@ -536,6 +536,14 @@ private fun EmptyFeed(vm: AppViewModel, tab: ChannelTab, filter: Map<String, Str
         )
         return
     }
+    if (vm.modeSupportsPluginSettings(vm.mode)) {
+        StatusMessage(
+            "还没有可用内容，请先在插件设置中完成配置",
+            actionLabel = "打开插件设置",
+            onAction = { vm.openPluginSettings(vm.mode) },
+        )
+        return
+    }
     val empty = gridEmptyState(vm.mode, tab.id, filter, vm.isSignedIn(Mode.FANQIE))
     if (empty.showFanqieLoginActions) {
         StatusMessage(
@@ -674,6 +682,15 @@ private fun TabletChannelStrip(vm: AppViewModel) {
                 label = "漫源管理",
                 onClick = { vm.openComicSources() },
                 leadingIcon = PhoneIcons.Sliders,
+                height = 34.dp,
+            )
+            Spacer(Modifier.width(6.dp))
+        }
+        if (vm.modeSupportsPluginSettings(vm.mode)) {
+            PhoneSecondaryButton(
+                label = "插件设置",
+                onClick = { vm.openPluginSettings(vm.mode) },
+                leadingIcon = PhoneIcons.Settings,
                 height = 34.dp,
             )
             Spacer(Modifier.width(6.dp))

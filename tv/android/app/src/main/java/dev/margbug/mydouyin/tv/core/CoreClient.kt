@@ -283,6 +283,16 @@ class CoreClient(
     suspend fun installPlugin(id: String) { post<Map<String, String>, Unit>(v1("plugins", "market", id, "install"), emptyMap()) }
     suspend fun uninstallPlugin(id: String) { send<Unit>("DELETE", v1("plugins", id)) }
 
+    suspend fun pluginSettings(mode: Mode): PluginSettingsWire =
+        get(v1("modes", mode.id, "settings"))
+
+    suspend fun pluginSettingAction(
+        mode: Mode,
+        actionId: String,
+        payload: Map<String, String> = emptyMap(),
+    ): PluginSettingActionResultWire =
+        post(v1("modes", mode.id, "settings", "action"), PluginSettingActionRequest(actionId, payload))
+
     // --- playback ---
 
     suspend fun play(request: PlayRequest): PlaySession {

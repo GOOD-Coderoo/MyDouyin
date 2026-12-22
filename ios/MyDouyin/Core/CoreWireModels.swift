@@ -477,6 +477,7 @@ struct CorePlayRequest: Codable, Sendable, Hashable {
     @Lenient var episodeId: String = ""
     @Lenient var quality: String = ""
     @Lenient var audioQuality: String = ""
+    @Lenient var audioTrack: String = ""
     @Lenient var extra: [String: JSONValue] = [:]
     /// Keeps an earlier live session open alongside this one (multi-live grid).
     var keepLive: Bool? = nil
@@ -559,6 +560,7 @@ struct CorePlaySession: Codable, Sendable, Hashable {
     @Lenient var skipOutroSec: Int = 0
     @Lenient var qualities: [CoreQuality] = []
     @Lenient var audioQualities: [CoreQuality] = []
+    @Lenient var audioTracks: [CoreQuality] = []
     @Lenient var routes: [CoreRouteRef] = []
     @Lenient var episodes: [CoreEpisode] = []
     @Lenient var currentEpisodeIndex: Int = 0
@@ -698,6 +700,13 @@ struct CoreLiveGroups: Codable, Sendable, Hashable {
 
 // MARK: - Fanqie (internal/core/mode_fanqie.go)
 
+struct CoreReadImage: Codable, Sendable, Hashable {
+    @Lenient var index: Int = 0
+    @Lenient var url: String = ""
+    /// Height over width (0 when unknown).
+    @Lenient var ratio: Double = 0
+}
+
 struct CoreReadChapter: Codable, Sendable, Hashable {
     @Lenient var bookId: String = ""
     @Lenient var bookTitle: String = ""
@@ -712,6 +721,7 @@ struct CoreReadChapter: Codable, Sendable, Hashable {
     @Lenient var paragraph: Int = 0
     @Lenient var locked: Bool = false
     @Lenient var notice: String = ""
+    @Lenient var images: [CoreReadImage] = []
 }
 
 struct CoreReadProgress: Codable, Sendable, Hashable {
@@ -1260,7 +1270,61 @@ struct CoreEvent: Codable, Sendable, Hashable {
     static let companionStatus = "companion.status"
     static let authUpdated = "auth.updated"
     static let downloadUpdated = "download.updated"
+    static let pluginSettingsUpdated = "plugin.settings_updated"
     static let toast = "toast"
+}
+
+// MARK: - Plugin settings (internal/core/model.go PluginSettingsWire)
+
+struct CorePluginSettingListItem: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var title: String = ""
+    @Lenient var subtitle: String = ""
+    @Lenient var badge: String = ""
+    @Lenient var enabled: Bool = false
+    @Lenient var hasToggle: Bool = false
+    @Lenient var removable: Bool = false
+}
+
+struct CorePluginSettingField: Codable, Sendable, Hashable {
+    @Lenient var key: String = ""
+    @Lenient var kind: String = ""
+    @Lenient var label: String = ""
+    @Lenient var description: String = ""
+    @Lenient var placeholder: String = ""
+    @Lenient var value: String = ""
+    @Lenient var hasSecret: Bool = false
+    @Lenient var badge: String = ""
+    @Lenient var boolValue: Bool = false
+    @Lenient var options: [CoreFilterOption] = []
+    @Lenient var actionId: String = ""
+    @Lenient var buttonLabel: String = ""
+    @Lenient var items: [CorePluginSettingListItem] = []
+}
+
+struct CorePluginSettingsSection: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var title: String = ""
+    @Lenient var description: String = ""
+    @Lenient var fields: [CorePluginSettingField] = []
+}
+
+struct CorePluginSettings: Codable, Sendable, Hashable {
+    @Lenient var title: String = ""
+    @Lenient var status: String = ""
+    @Lenient var statusTone: String = ""
+    @Lenient var sections: [CorePluginSettingsSection] = []
+}
+
+struct CorePluginSettingActionRequest: Codable, Sendable, Hashable {
+    var actionId: String
+    @Lenient var payload: [String: String] = [:]
+}
+
+struct CorePluginSettingActionResult: Codable, Sendable, Hashable {
+    @Lenient var message: String = ""
+    @Lenient var reload: Bool = false
+    var schema: CorePluginSettings? = nil
 }
 
 /// A request the core sends down WS /api/v1/native/bridge.

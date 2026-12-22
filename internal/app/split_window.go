@@ -329,8 +329,7 @@ func (a *app) splitTogglePicker() {
 }
 
 func (a *app) splitWindowEscape() {
-	if a.split.menu != sideMenuNone {
-		a.split.menu = sideMenuNone
+	if a.split.winMenus.dismiss() { // a bar's menu first (#1296)
 		a.redraw()
 		return
 	}
@@ -348,6 +347,7 @@ func (a *app) splitWindowEscape() {
 
 // splitWindowView renders the detached secondary window (#431).
 func (a *app) splitWindowView(c *ui.Context) {
+	a.beginMenus(&a.split.winMenus)
 	prevPal := pal
 	defer func() { pal = prevPal }()
 

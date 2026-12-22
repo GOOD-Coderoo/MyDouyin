@@ -993,6 +993,7 @@ func (a *app) releaseIdleWebViews() {
 		a.ytWeb.destroy()
 	}
 	a.destroyGuestLiveSignerIfIdle()
+	cctvH5E.destroyIfIdle()
 }
 
 // scheduleHeapTrim coalesces an asynchronous FreeOSMemory pass after dropping

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -194,6 +195,11 @@ func FallbackGroup(selectableGroups []string) string {
 	return "未分组"
 }
 
+func IsDefaultGroup(name string) bool {
+	name = strings.TrimSpace(name)
+	return name != "" && name != "全部" && slices.Contains(DefaultGroups, name)
+}
+
 func VisibleGroups(customGroups, hiddenDefaultGroups []string, channels []Channel) []string {
 	hidden := make(map[string]struct{}, len(hiddenDefaultGroups))
 	for _, g := range hiddenDefaultGroups {
@@ -207,6 +213,9 @@ func VisibleGroups(customGroups, hiddenDefaultGroups []string, channels []Channe
 		if g == "" || g == "全部" {
 			return
 		}
+		if _, isHidden := hidden[g]; isHidden {
+			return
+		}
 		if _, ok := seen[g]; ok {
 			return
 		}
@@ -214,17 +223,13 @@ func VisibleGroups(customGroups, hiddenDefaultGroups []string, channels []Channe
 		out = append(out, g)
 	}
 	for _, g := range DefaultGroups {
-		if _, isHidden := hidden[g]; !isHidden {
-			add(g)
-		}
+		add(g)
 	}
 	for _, g := range customGroups {
 		add(g)
 	}
 	for _, ch := range channels {
-		if _, isHidden := hidden[ch.Group]; !isHidden {
-			add(ch.Group)
-		}
+		add(ch.Group)
 	}
 	return out
 }
@@ -650,6 +655,163 @@ func (st *FollowStore) SetCustomGroups(groups []string) error {
 	return st.saveLocked()
 }
 
+func (st *FollowStore) HiddenDefaultGroups() []string {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	out := make([]string, len(st.hiddenDefaultGroups))
+	copy(out, st.hiddenDefaultGroups)
+	return out
+}
+
+func (st *FollowStore) SetHiddenDefaultGroups(groups []string) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	prev := st.hiddenDefaultGroups
+	st.hiddenDefaultGroups = dedupGroups(groups)
+	if err := st.saveLocked(); err != nil {
+		st.hiddenDefaultGroups = prev
+		return err
+	}
+	return nil
+}
+
+func (st *FollowStore) AddGroup(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" || name == "全部" {
+		return nil
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	prevCustom := append([]string(nil), st.customGroups...)
+	prevHidden := append([]string(nil), st.hiddenDefaultGroups...)
+	st.hiddenDefaultGroups = slices.DeleteFunc(append([]string(nil), st.hiddenDefaultGroups...), func(g string) bool {
+		return g == name
+	})
+	if !IsDefaultGroup(name) && !slices.Contains(st.customGroups, name) {
+		st.customGroups = append(append([]string(nil), st.customGroups...), name)
+	}
+	if err := st.saveLocked(); err != nil {
+		st.customGroups = prevCustom
+		st.hiddenDefaultGroups = prevHidden
+		return err
+	}
+	return nil
+}
+
+func (st *FollowStore) RenameGroup(oldName, newName string) error {
+	oldName = strings.TrimSpace(oldName)
+	newName = strings.TrimSpace(newName)
+	if oldName == "" || oldName == "全部" || newName == "" || newName == "全部" || oldName == newName {
+		return nil
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	prevCustom := append([]string(nil), st.customGroups...)
+	prevHidden := append([]string(nil), st.hiddenDefaultGroups...)
+	prevChannels := append([]Channel(nil), st.channels...)
+
+	nextHidden := slices.DeleteFunc(append([]string(nil), st.hiddenDefaultGroups...), func(g string) bool {
+		return g == newName
+	})
+	if IsDefaultGroup(oldName) && !slices.Contains(nextHidden, oldName) {
+		nextHidden = append(nextHidden, oldName)
+	}
+	st.hiddenDefaultGroups = dedupGroups(nextHidden)
+
+	nextCustom := make([]string, 0, len(st.customGroups)+1)
+	replaced := false
+	for _, g := range st.customGroups {
+		if g == oldName {
+			if !IsDefaultGroup(newName) {
+				nextCustom = append(nextCustom, newName)
+			}
+			replaced = true
+		} else {
+			nextCustom = append(nextCustom, g)
+		}
+	}
+	if !replaced && !IsDefaultGroup(newName) {
+		nextCustom = append(nextCustom, newName)
+	}
+	st.customGroups = dedupGroups(nextCustom)
+
+	for i := range st.channels {
+		if st.channels[i].Group == oldName {
+			st.channels[i].Group = newName
+		}
+	}
+	if err := st.saveLocked(); err != nil {
+		st.customGroups = prevCustom
+		st.hiddenDefaultGroups = prevHidden
+		st.channels = prevChannels
+		return err
+	}
+	return nil
+}
+
+func (st *FollowStore) DeleteGroup(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" || name == "全部" {
+		return nil
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	prevCustom := append([]string(nil), st.customGroups...)
+	prevHidden := append([]string(nil), st.hiddenDefaultGroups...)
+	prevChannels := append([]Channel(nil), st.channels...)
+
+	st.customGroups = dedupGroups(slices.DeleteFunc(append([]string(nil), st.customGroups...), func(g string) bool {
+		return g == name
+	}))
+	if IsDefaultGroup(name) && !slices.Contains(st.hiddenDefaultGroups, name) {
+		st.hiddenDefaultGroups = dedupGroups(append(append([]string(nil), st.hiddenDefaultGroups...), name))
+	}
+
+	remainingChans := make([]Channel, 0, len(st.channels))
+	for _, ch := range st.channels {
+		if ch.Group != name {
+			remainingChans = append(remainingChans, ch)
+		}
+	}
+	var selectable []string
+	for _, g := range VisibleGroups(st.customGroups, st.hiddenDefaultGroups, remainingChans) {
+		if g != "" && g != "全部" && g != name {
+			selectable = append(selectable, g)
+		}
+	}
+	fallback := ""
+	if len(selectable) > 0 {
+		fallback = FallbackGroup(selectable)
+	}
+	for i := range st.channels {
+		if st.channels[i].Group == name {
+			st.channels[i].Group = fallback
+		}
+	}
+	if err := st.saveLocked(); err != nil {
+		st.customGroups = prevCustom
+		st.hiddenDefaultGroups = prevHidden
+		st.channels = prevChannels
+		return err
+	}
+	return nil
+}
+
+func (st *FollowStore) RestoreDefaultGroups() error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if len(st.hiddenDefaultGroups) == 0 {
+		return nil
+	}
+	prev := st.hiddenDefaultGroups
+	st.hiddenDefaultGroups = nil
+	if err := st.saveLocked(); err != nil {
+		st.hiddenDefaultGroups = prev
+		return err
+	}
+	return nil
+}
+
 func (st *FollowStore) Add(ch Channel) (Channel, bool, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -759,7 +921,19 @@ func (st *FollowStore) ImportBackup(data []byte) (MergeResult, error) {
 	prevGroups := st.customGroups
 	st.channels = append(append([]Channel(nil), st.channels...), res.ToAdd...)
 	if len(groups) > 0 {
-		st.customGroups = dedupGroups(append(append([]string(nil), st.customGroups...), groups...))
+		hidden := make(map[string]struct{}, len(st.hiddenDefaultGroups))
+		for _, g := range st.hiddenDefaultGroups {
+			hidden[g] = struct{}{}
+		}
+		filtered := make([]string, 0, len(groups))
+		for _, g := range groups {
+			if _, isHidden := hidden[g]; !isHidden && !IsDefaultGroup(g) {
+				filtered = append(filtered, g)
+			}
+		}
+		if len(filtered) > 0 {
+			st.customGroups = dedupGroups(append(append([]string(nil), st.customGroups...), filtered...))
+		}
 	}
 	if err := st.saveLocked(); err != nil {
 		st.channels = prevChannels

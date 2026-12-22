@@ -129,7 +129,18 @@ final class MediaDetailViewController: UIViewController {
     private var activeSeasonEpisodes: [EpisodeItem] {
         if let season = activeSeason {
             if !season.seriesId.isEmpty, let cached = loadedSeasonDetails[season.seriesId] {
+                if let routeEps = cached.routes.first(where: { $0.id == "season:\(season.seriesId)" })?.episodes, !routeEps.isEmpty {
+                    return routeEps
+                }
                 return cached.routes.first?.episodes ?? season.episodes
+            }
+            if !season.seriesId.isEmpty,
+               let matchingRoute = detail.routes.first(where: { $0.id == "season:\(season.seriesId)" }),
+               !matchingRoute.episodes.isEmpty {
+                return matchingRoute.episodes
+            }
+            if !season.episodes.isEmpty {
+                return season.episodes
             }
             if detail.routes.count > 1 && selectedSeasonIndex == detail.activeSeasonIndex {
                 return currentRoute?.episodes ?? season.episodes
@@ -155,7 +166,7 @@ final class MediaDetailViewController: UIViewController {
         let moods: [ArtworkMood] = [.slateCobalt, .crimsonGold, .forestJade, .warmOchre, .violetNoir]
         let defaultRole: String
         switch card.source.content {
-        case .reader, .comic: defaultRole = "作者"
+        case .reader, .comic, .feed: defaultRole = "作者"
         case .audio: defaultRole = "主播"
         case .shortVideo, .drama, .video: defaultRole = card.source.isCreatorCommunity ? "创作者" : "主演"
         }
@@ -174,6 +185,7 @@ final class MediaDetailViewController: UIViewController {
         switch card.source.content {
         case .reader: return "章"
         case .comic: return "话"
+        case .feed: return "篇"
         case .audio: return "期"
         case .shortVideo, .drama, .video: return "集"
         }
@@ -429,8 +441,8 @@ final class MediaDetailViewController: UIViewController {
         refreshMoreMenu()
         loadDetail()
 
-        registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: MediaDetailViewController, _) in
-            self.updateHeroStageHeightForTraits()
+        observeHorizontalSizeClassChange { vc in
+            vc.updateHeroStageHeightForTraits()
         }
 
         NotificationCenter.default.addObserver(
@@ -1259,7 +1271,7 @@ final class MediaDetailViewController: UIViewController {
         let sectionName: String
         switch card.source.content {
         case .audio: sectionName = "主播"
-        case .reader, .comic: sectionName = "作者"
+        case .reader, .comic, .feed: sectionName = "作者"
         case .shortVideo, .drama, .video: sectionName = card.source.isCreatorCommunity ? "创作者" : "演职员"
         }
         castSection.addArrangedSubview(makeSectionTitleLabel(sectionName))
@@ -1944,7 +1956,10 @@ final class MediaDetailViewController: UIViewController {
 
     private func rebuildRoutes() {
         routesStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let showRoutes = detail.routes.count > 1 && (detail.seasons.isEmpty || selectedSeasonIndex == detail.activeSeasonIndex)
+        let isHongguoMultiSeasonRoutes = card.source == .hongguo && detail.seasons.count > 1
+        let showRoutes = !isHongguoMultiSeasonRoutes
+            && detail.routes.count > 1
+            && (detail.seasons.isEmpty || selectedSeasonIndex == detail.activeSeasonIndex)
         routesSection.isHidden = !showRoutes
         guard showRoutes else { return }
 

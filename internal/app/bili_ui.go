@@ -376,7 +376,11 @@ func (a *app) biliDock(c *ui.Context, b *biliApp, winH float32) {
 	}
 
 	watchLaterActive := len(b.stack) == 0 && b.root == biliRootMine && b.mine != nil && b.mine.tab == biliMineTabWatchLater
-	dock, look := a.dockFrame(c, "bili-dock", winH, len(items), divs)
+	rows := len(items)
+	if !a.biliSidebar.hidden["hist"] {
+		rows++
+	}
+	dock, look := a.dockFrame(c, "bili-dock", winH, rows, divs)
 	dock.Children(func() {
 		for i, it := range items {
 			if i > 0 && items[i-1].isPage != it.isPage {
@@ -386,7 +390,7 @@ func (a *app) biliDock(c *ui.Context, b *biliApp, winH float32) {
 			click := func() { a.openBiliDockRoot(b, it.root) }
 			switch it.id {
 			case "hist":
-				on, click = a.hubUI.open, a.openHubHistory
+				on, click = a.hubUI.open && a.hubUI.mode != hubPanelBookmarks, a.openHubHistory
 			case "watchlater":
 				on, click = watchLaterActive, func() { a.biliOpenMineTab(biliMineTabWatchLater) }
 			case "downloads":
@@ -394,6 +398,11 @@ func (a *app) biliDock(c *ui.Context, b *biliApp, winH float32) {
 			}
 			if dockRow(c, "bili-dock:"+it.id, it.icon, it.label, on, pal.accent, look, "") {
 				click()
+			}
+			if it.id == "hist" {
+				if dockRow(c, "bili-dock:local-fav", iconStar, "本地收藏", a.hubUI.open && a.hubUI.mode == hubPanelBookmarks, pal.accent, look, "") {
+					a.openHubBookmarks()
+				}
 			}
 		}
 	})
@@ -820,16 +829,6 @@ func (a *app) biliPopularView(c *ui.Context, b *biliApp) {
 		ui.Text(c, tl("当前全站热度飙升视频")).FontSize(12.5).TextColor(pal.faint).Grow(1).SingleLine()
 		a.biliFilterManageButton(c, b, "popular")
 		a.biliGridDensityBar(c, "popular")
-		rb := ui.ButtonBase(c.Key("bili-popular-refresh")).Height(32).PaddingX(12).Gap(5).Radius(16).
-			AlignItems(ui.Center).FocusRing(false).Label(tl("刷新热门"))
-		rb.Background(onOff(rb.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder)
-		rb.Children(func() {
-			spinningRefresh(c, rb, iconRefresh, 13).TextColor(pal.text)
-			ui.Text(c, tl("刷新")).FontSize(12.5).FontWeight(500).TextColor(pal.text).SingleLine()
-		})
-		if rb.Clicked() {
-			a.biliLoadPopular(true)
-		}
 	})
 
 	l := b.popular
@@ -958,7 +957,7 @@ func (a *app) biliWideCardView(c *ui.Context, b *biliApp, wc biliWideCard) bool 
 			a.browserCardInput(coverBtn, openInTab)
 			coverBtn.Children(func() {
 				if bmp := b.gridCover(wc.video.Cover); bmp != nil {
-					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 				}
 				if hov {
 					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(255, 255, 255, 0.05)).PassThrough()
@@ -1448,7 +1447,7 @@ func (a *app) biliVideoCardWithOpen(c *ui.Context, b *biliApp, v bili.Video, spe
 					return
 				}
 				if bmp := b.gridCover(v.Cover); bmp != nil {
-					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 				}
 				if v.Invalid {
 					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(0, 0, 0, 0.38)).PassThrough()

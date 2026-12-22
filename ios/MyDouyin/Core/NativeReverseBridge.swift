@@ -209,7 +209,7 @@ final class NativeReverseBridge: NSObject {
                 }
             }
             Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(max(ms, 1)))
+                try? await Task.sleepCompat(milliseconds: max(ms, 1))
                 if settle(.failure(NativeBridgeError.timeout(ms))) {
                     work.cancel()
                     self.failPageWaiters(NativeBridgeError.timeout(ms))

@@ -177,7 +177,9 @@ final class CreatorProfileNavigationTests: XCTestCase {
         let router = AppRouter(store: store)
         let shell = MainShellController(store: store, router: router, defaults: defaults)
         router.shell = shell
-        shell.traitOverrides.horizontalSizeClass = .compact
+        if #available(iOS 17.0, *) {
+            shell.traitOverrides.horizontalSizeClass = .compact
+        }
 
         let window = UIWindow(frame: CGRect(origin: .zero, size: phoneSize))
         window.rootViewController = shell
@@ -321,7 +323,9 @@ final class DouyinFeedLayoutAndSwitcher1269Tests: XCTestCase {
         let router = AppRouter(store: store)
         let shell = MainShellController(store: store, router: router, defaults: defaults)
         router.shell = shell
-        shell.traitOverrides.horizontalSizeClass = .compact
+        if #available(iOS 17.0, *) {
+            shell.traitOverrides.horizontalSizeClass = .compact
+        }
 
         let window = UIWindow(frame: CGRect(origin: .zero, size: phoneSize))
         window.rootViewController = shell
@@ -332,6 +336,207 @@ final class DouyinFeedLayoutAndSwitcher1269Tests: XCTestCase {
         }
         settle(shell)
         return (shell, router, window)
+    }
+
+    private func settle(_ vc: UIViewController) {
+        vc.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.75))
+        vc.view.layoutIfNeeded()
+    }
+}
+
+
+/// Verifies Douyin short feed preserves the user's watched video index and scroll offset when
+/// switching to Hongguo and returning on both compact (iPhone) and regular (iPad) layouts (#1290).
+@MainActor
+final class DouyinModeSwitchAndResume1290Tests: XCTestCase {
+
+    private let phoneSize = CGSize(width: 393, height: 852)
+    private let padSize = CGSize(width: 1024, height: 768)
+
+    func testDouyinFeedPreservesVideoIndexAcrossHongguoModeSwitchOnPhone() throws {
+        try assertDouyinIndexPreservedAcrossHongguo(horizontalSizeClass: .compact, windowSize: phoneSize)
+    }
+
+    func testDouyinFeedPreservesVideoIndexAcrossHongguoModeSwitchOnRegularLayout() throws {
+        try assertDouyinIndexPreservedAcrossHongguo(horizontalSizeClass: .regular, windowSize: padSize)
+    }
+
+    private func assertDouyinIndexPreservedAcrossHongguo(
+        horizontalSizeClass: UIUserInterfaceSizeClass,
+        windowSize: CGSize
+    ) throws {
+        let suite = "DouyinModeSwitchAndResume1290Tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+
+        let store = AppStore(repository: MockMediaRepository.shared, defaults: defaults)
+        store.attachCore(state: .unavailable, client: nil, repository: nil)
+        store.selectMode(.douyin)
+        let router = AppRouter(store: store)
+        let shell = MainShellController(store: store, router: router, defaults: defaults)
+        router.shell = shell
+        if #available(iOS 17.0, *) {
+            shell.traitOverrides.horizontalSizeClass = horizontalSizeClass
+        }
+
+        let window = UIWindow(frame: CGRect(origin: .zero, size: windowSize))
+        window.rootViewController = shell
+        window.makeKeyAndVisible()
+        addTeardownBlock { @MainActor in
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        settle(shell)
+
+        let browseVC = try XCTUnwrap(shell.activeNavigationController.topViewController as? BrowseViewController)
+        let douyinFeed = try XCTUnwrap(browseVC.children.compactMap { $0 as? ShortFeedViewController }.first)
+        let douyinItems = MockMediaRepository.shared.feed(mode: .douyin, channelId: "recommend", filterChip: nil).gridItems
+        let targetIndex = min(4, max(1, douyinItems.count - 1))
+
+        douyinFeed.scrollToPage(targetIndex, animated: false)
+        settle(shell)
+        XCTAssertEqual(douyinFeed.currentPageIndex, targetIndex)
+
+        // 1. Switch to Hongguo (immersive 刷剧) via the same sequence ModeDeckSheetController uses.
+        store.selectMode(.hongguo)
+        router.switchToTab(.discover)
+        settle(shell)
+        XCTAssertEqual(store.activeMode, .hongguo)
+
+        // 2. Also switch inside Hongguo to a non-immersive browse tab so the embedded feed detaches.
+        if let gridChannel = MockMediaRepository.shared.channels(for: .hongguo).first(where: { !$0.kind.isImmersiveSwipe }) {
+            store.selectChannel(gridChannel.id, for: .hongguo)
+            browseVC.syncWithStoreIfNeeded()
+            settle(shell)
+        }
+
+        // 3. Switch back to Douyin and verify we resume at targetIndex instead of resetting to 0.
+        store.selectMode(.douyin)
+        router.switchToTab(.discover)
+        settle(shell)
+
+        let resumedFeed = try XCTUnwrap(browseVC.children.compactMap { $0 as? ShortFeedViewController }.first)
+        let feedCollectionView = try XCTUnwrap(firstCollectionView(in: resumedFeed.view))
+        XCTAssertEqual(resumedFeed.currentPageIndex, targetIndex, "returning to Douyin must preserve the watched index")
+        let expectedOffsetY = CGFloat(targetIndex) * feedCollectionView.bounds.height
+        XCTAssertEqual(
+            feedCollectionView.contentOffset.y,
+            expectedOffsetY,
+            accuracy: 1.0,
+            "returning to Douyin must align collectionView offset to the watched video instead of index 0"
+        )
+    }
+
+    private func settle(_ vc: UIViewController) {
+        vc.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+        vc.view.layoutIfNeeded()
+    }
+
+    private func firstCollectionView(in root: UIView) -> UICollectionView? {
+        if let cv = root as? UICollectionView { return cv }
+        for subview in root.subviews {
+            if let found = firstCollectionView(in: subview) { return found }
+        }
+        return nil
+    }
+}
+
+
+/// Verifies double-tapping the already-selected top channel tab refreshes the Douyin feed and
+/// scrolls back to top, while single-tapping an active tab does not accidentally reload and
+/// tapping another tab switches channels cleanly (#1291).
+@MainActor
+final class DouyinTopChannelDoubleTapRefresh1291Tests: XCTestCase {
+
+    private let phoneSize = CGSize(width: 393, height: 852)
+
+    func testDoubleTappingActiveDouyinImmersiveTabRefreshesAndScrollsToTop() throws {
+        let (shell, store, _) = makeCompactShell(mode: .douyin)
+        let browseVC = try XCTUnwrap(shell.activeNavigationController.topViewController as? BrowseViewController)
+        let shortFeedVC = try XCTUnwrap(browseVC.children.compactMap { $0 as? ShortFeedViewController }.first)
+
+        shortFeedVC.scrollToPage(2, animated: false)
+        settle(shell)
+        XCTAssertEqual(shortFeedVC.currentPageIndex, 2)
+
+        let baselineResets = browseVC.feedResetLoadCount
+
+        // 1. Single tap on the already-selected top tab arms double-tap without reloading or resetting index.
+        XCTAssertEqual(browseVC.handleChannelTabTap(at: 0, now: 10.0), .armedDoubleTap)
+        settle(shell)
+        XCTAssertEqual(browseVC.feedResetLoadCount, baselineResets, "single tap on active tab must not reload")
+        XCTAssertEqual(shortFeedVC.currentPageIndex, 2, "single tap on active tab must keep current video")
+
+        // 2. A second tap after the double-tap window expires only re-arms without reloading.
+        XCTAssertEqual(browseVC.handleChannelTabTap(at: 0, now: 10.65), .armedDoubleTap)
+        settle(shell)
+        XCTAssertEqual(browseVC.feedResetLoadCount, baselineResets, "slow second tap must not reload")
+        XCTAssertEqual(shortFeedVC.currentPageIndex, 2)
+
+        // 3. A second tap within the double-tap interval triggers refresh and resets to top (index 0).
+        XCTAssertEqual(browseVC.handleChannelTabTap(at: 0, now: 10.90), .refreshed)
+        settle(shell)
+        XCTAssertEqual(browseVC.feedResetLoadCount, baselineResets + 1, "double-tap must trigger feed reload")
+        let refreshedFeed = try XCTUnwrap(browseVC.children.compactMap { $0 as? ShortFeedViewController }.first)
+        XCTAssertEqual(refreshedFeed.currentPageIndex, 0, "double-tap refresh must scroll back to top")
+
+        // 4. An immediate third tap does not double-fire refresh; it re-arms cleanly.
+        XCTAssertEqual(browseVC.handleChannelTabTap(at: 0, now: 11.05), .armedDoubleTap)
+        XCTAssertEqual(browseVC.feedResetLoadCount, baselineResets + 1)
+        XCTAssertEqual(store.activeChannelId(for: .douyin), MockMediaRepository.shared.channels(for: .douyin).first?.id)
+    }
+
+    func testSwitchingTopChannelTabAndDoubleTappingBrowseTabRefreshes() throws {
+        let (shell, store, _) = makeCompactShell(mode: .douyin)
+        let browseVC = try XCTUnwrap(shell.activeNavigationController.topViewController as? BrowseViewController)
+        let channels = MockMediaRepository.shared.channels(for: .douyin)
+        XCTAssertGreaterThan(channels.count, 1)
+
+        // 1. Single-tapping a different tab switches to it without arming double-tap refresh.
+        XCTAssertEqual(browseVC.handleChannelTabTap(at: 1, now: 20.0), .switched)
+        settle(shell)
+        XCTAssertEqual(store.activeChannelId(for: .douyin), channels[1].id)
+
+        let baselineResets = browseVC.feedResetLoadCount
+
+        // 2. Immediately tapping the newly selected tab once only arms double-tap (no accidental reload).
+        XCTAssertEqual(browseVC.handleChannelTabTap(at: 1, now: 20.20), .armedDoubleTap)
+        XCTAssertEqual(browseVC.feedResetLoadCount, baselineResets)
+
+        // 3. Second tap within the double-tap window refreshes the active browse tab.
+        XCTAssertEqual(browseVC.handleChannelTabTap(at: 1, now: 20.42), .refreshed)
+        settle(shell)
+        XCTAssertEqual(browseVC.feedResetLoadCount, baselineResets + 1)
+    }
+
+    private func makeCompactShell(mode: ModeID) -> (MainShellController, AppStore, UIWindow) {
+        let suite = "DouyinTopChannelDoubleTapRefresh1291Tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+
+        let store = AppStore(repository: MockMediaRepository.shared, defaults: defaults)
+        store.attachCore(state: .unavailable, client: nil, repository: nil)
+        store.selectMode(mode)
+        let router = AppRouter(store: store)
+        let shell = MainShellController(store: store, router: router, defaults: defaults)
+        router.shell = shell
+        if #available(iOS 17.0, *) {
+            shell.traitOverrides.horizontalSizeClass = .compact
+        }
+
+        let window = UIWindow(frame: CGRect(origin: .zero, size: phoneSize))
+        window.rootViewController = shell
+        window.makeKeyAndVisible()
+        addTeardownBlock { @MainActor in
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        settle(shell)
+        return (shell, store, window)
     }
 
     private func settle(_ vc: UIViewController) {

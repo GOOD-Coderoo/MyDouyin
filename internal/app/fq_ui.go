@@ -186,6 +186,19 @@ func (a *app) fqView(c *ui.Context) {
 	})
 }
 
+func (a *app) fqRefreshKey() {
+	f := a.fq
+	if f == nil || f.top() != nil {
+		return
+	}
+	switch f.root {
+	case fqRootMall:
+		a.fqReloadMallTab()
+	case fqRootRank:
+		a.fqLoadRanks(true)
+	}
+}
+
 func (a *app) fqDock(c *ui.Context, f *fqApp, winH float32) {
 	dock, look := a.dockFrame(c, "fq-dock", winH, len(fqRoots), 0)
 	dock.Children(func() {
@@ -648,7 +661,7 @@ func (a *app) fqVideoCoverImage(c *ui.Context, f *fqApp, h *hgApp, coverURL, tit
 		}
 		if h != nil && h.img != nil {
 			if bmp := h.img.getSized(coverURL, maxEdge); bmp != nil {
-				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 				return
 			}
 			fqCoverPlaceholder(c, title)
@@ -681,9 +694,6 @@ func (a *app) fqMallView(c *ui.Context, f *fqApp) {
 			}
 		}
 		ui.Spacer(c)
-		if refreshIconButton(c.Key("fq-mall-refresh"), 14, pal.muted, "刷新").Clicked() {
-			a.fqReloadMallTab()
-		}
 	})
 
 	switch f.mallTab {
@@ -780,9 +790,6 @@ func (a *app) fqRankView(c *ui.Context, f *fqApp) {
 				}
 			}
 		})
-		if refreshIconButton(c.Key("fq-rank-refresh"), 14, pal.muted, "刷新").Clicked() {
-			a.fqLoadRanks(true)
-		}
 	})
 
 	if rk.loading && len(rk.boards) == 0 && len(rk.categories) == 0 {
@@ -1586,7 +1593,7 @@ func (a *app) fqWideBookCard(c *ui.Context, f *fqApp, b fq.BookSummary, rankNum 
 func (a *app) fqCoverImage(c *ui.Context, f *fqApp, coverURL, title string, maxEdge int) {
 	if f != nil && f.img != nil && coverURL != "" {
 		if bmp := f.img.getSized(coverURL, maxEdge); bmp != nil {
-			ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
+			ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 			return
 		}
 	}

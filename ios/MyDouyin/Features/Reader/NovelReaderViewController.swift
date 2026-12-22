@@ -1562,11 +1562,7 @@ final class NovelReaderViewController: UIViewController {
         }
         let nav = UINavigationController(rootViewController: tocVC)
         if let sheet = nav.sheetPresentationController {
-            let tocDetent = UISheetPresentationController.Detent.custom(identifier: .init("novelTOCSheet")) { context in
-                context.maximumDetentValue * 0.72
-            }
-            sheet.detents = [tocDetent]
-            sheet.selectedDetentIdentifier = tocDetent.identifier
+            sheet.applyCompatCustomDetent(identifier: "novelTOCSheet", fraction: 0.72)
             sheet.prefersGrabberVisible = true
             sheet.preferredCornerRadius = Theme.Radius.sheet
             sheet.prefersScrollingExpandsWhenScrolledToEdge = false

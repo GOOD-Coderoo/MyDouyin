@@ -54,7 +54,7 @@ enum BackupFile: CaseIterable, Sendable {
 final class CoreClient: Sendable {
     let endpoint: CoreEndpoint
     let apiBaseURL: URL
-    private let sessionLock: OSAllocatedUnfairLock<URLSession>
+    private let sessionLock: UnfairLock<URLSession>
     let onLoopbackTransportError: (@Sendable () async -> CoreClient?)?
 
     var session: URLSession {
@@ -73,7 +73,7 @@ final class CoreClient: Sendable {
         }
         self.endpoint = endpoint
         self.apiBaseURL = base
-        self.sessionLock = OSAllocatedUnfairLock(initialState: URLSession(configuration: Self.loopbackConfiguration(configuration)))
+        self.sessionLock = UnfairLock(initialState: URLSession(configuration: Self.loopbackConfiguration(configuration)))
         self.onLoopbackTransportError = onLoopbackTransportError
     }
 
@@ -246,6 +246,22 @@ final class CoreClient: Sendable {
         try await send("DELETE", ["plugins", id])
     }
 
+    func pluginSettings(mode: ModeID) async throws -> CorePluginSettings {
+        try await get(["modes", mode.rawValue, "settings"])
+    }
+
+    func pluginSettingAction(
+        mode: ModeID,
+        actionId: String,
+        payload: [String: String] = [:]
+    ) async throws -> CorePluginSettingActionResult {
+        try await send(
+            "POST",
+            ["modes", mode.rawValue, "settings", "action"],
+            body: CorePluginSettingActionRequest(actionId: actionId, payload: payload)
+        )
+    }
+
     // MARK: - Playback
 
     func play(request: CorePlayRequest) async throws -> CorePlaySession {
@@ -262,6 +278,19 @@ final class CoreClient: Sendable {
 
     func interact(_ interaction: CoreInteraction) async throws -> CorePlayActions {
         try await send("POST", ["play", "interact"], body: interaction)
+    }
+
+    func interactRaw(source: ModeID, id: String, authorId: String, action: String, on: Bool) async throws -> CorePlayActions {
+        struct RawInteraction: Encodable {
+            let source: ModeID
+            let id: String
+            let authorId: String
+            let action: String
+            let on: Bool
+        }
+        return try await send("POST", ["play", "interact"], body: RawInteraction(
+            source: source, id: id, authorId: authorId, action: action, on: on
+        ))
     }
 
     /// One danmaku segment; `endpoint` is the session's relative or absolute endpoint.
@@ -627,9 +656,21 @@ final class CoreClient: Sendable {
     }
 
     private func url(_ segments: [String], query: [String: String] = [:]) throws -> URL {
-        var url = apiBaseURL.appending(path: "api/v1")
+        var url = apiBaseURL.appendingPathComponent("api/v1")
         for segment in segments {
-            url = url.appending(component: segment)
+            if #available(iOS 16.0, *) {
+                url = url.appending(component: segment)
+            } else {
+                let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+                let encoded = segment.addingPercentEncoding(withAllowedCharacters: allowed) ?? segment
+                if var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+                    let prefix = comps.percentEncodedPath.hasSuffix("/") ? comps.percentEncodedPath : comps.percentEncodedPath + "/"
+                    comps.percentEncodedPath = prefix + encoded
+                    url = comps.url ?? url.appendingPathComponent(segment)
+                } else {
+                    url = url.appendingPathComponent(segment)
+                }
+            }
         }
         guard !query.isEmpty else { return url }
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {

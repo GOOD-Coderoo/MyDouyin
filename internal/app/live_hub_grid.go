@@ -71,6 +71,7 @@ type liveCell struct {
 
 	pl               players
 	surface          nativeSurface
+	rotation         videoRotation
 	videoFit         string      // "contain" or "cover"
 	zoom             dyZoomState // Ctrl/Cmd+Wheel or a pinch, panned by a drag (#933)
 	activeURL        string
@@ -88,10 +89,8 @@ type liveCell struct {
 	autoReconnects  int
 	lastReconnectAt time.Time
 
-	volume     float64
-	muted      bool
-	volumeRect ui.Rect
-	volumeHeld bool
+	volume float64
+	muted  bool
 
 	paused            bool
 	pausedAt          time.Time
@@ -317,6 +316,7 @@ func (cell *liveCell) clearRoom() {
 	cell.echoed = nil
 	cell.menuOpen = ""
 	cell.zoom = dyZoomState{}
+	cell.rotation = videoRotation{}
 }
 
 const liveMaxVolume = media.MaxVolumeGain
@@ -373,12 +373,26 @@ func (l *liveApp) resetSplitRatios() {
 	l.rowPct = 50
 }
 
+func (a *app) liveActiveBrowserTab(l *liveApp) *browserTab {
+	if !a.browser.on || l == nil {
+		return nil
+	}
+	t := a.browserActiveTab()
+	if t != nil && t.kind == browserTabMode && t.mode == modeLive && (t.ml == l || l == a.ml) {
+		return t
+	}
+	return nil
+}
+
 func (a *app) liveEffectiveCellMuted(l *liveApp, slotIdx int) bool {
 	if l == nil || slotIdx < 0 || slotIdx >= len(l.cells) {
 		return true
 	}
 	_, paneMuted := a.sound(modeLive)
 	if paneMuted || l.globalMuted {
+		return true
+	}
+	if t := a.liveActiveBrowserTab(l); t != nil && t.muted {
 		return true
 	}
 	if l.soloSlot >= 0 {
@@ -391,13 +405,16 @@ func (a *app) liveEffectiveCellGain(l *liveApp, slotIdx int) (float64, bool) {
 	if l == nil || slotIdx < 0 || slotIdx >= len(l.cells) {
 		return 0, true
 	}
-	muted := a.liveEffectiveCellMuted(l, slotIdx)
-	if muted {
+	if a.liveEffectiveCellMuted(l, slotIdx) {
 		return 0, true
 	}
-	paneGain, _ := a.sound(modeLive)
 	vol := max(0, min(liveMaxVolume, l.cells[slotIdx].volume))
-	return paneGain * vol, false
+	if t := a.liveActiveBrowserTab(l); t != nil {
+		vol *= browserTabVolumeScale(t)
+	} else if a.split.on && a.split.side == modeLive && a.split.sideVolumeSet {
+		vol *= a.split.sideVolume
+	}
+	return vol, false
 }
 
 func (a *app) liveGainForCell(cell *liveCell) (float64, bool) {
@@ -1012,6 +1029,7 @@ func (a *app) liveOpenBroadcastForCell(cell *liveCell, room liveChanDrag) {
 	}
 	if !sameRoom {
 		cell.zoom = dyZoomState{}
+		cell.rotation = videoRotation{}
 		cell.category = ""
 		cell.state = livepkg.StateUnknown
 		cell.plan = livepkg.StreamPlan{}
@@ -2351,6 +2369,8 @@ func (a *app) liveCellPane(c *ui.Context, l *liveApp, slotIdx int) {
 
 func (a *app) liveCellStage(c *ui.Context, l *liveApp, cell *liveCell, paneKey string) {
 	slotIdx, hasRoom, lw := cell.idx, cell.hasRoom(), cell.owner
+	cell.rotation.show(rotationTarget{item: cell}, cell.pl.vp)
+	cell.surface.rotation = &cell.rotation
 	inFullScreen := lw == nil && a.fullScreen() && hasRoom
 	stage := ui.Box(c.Key(paneKey + "-stage")).Grow(1).MinHeight(0).Clip()
 	bounds := stage.Bounds()
@@ -2792,12 +2812,7 @@ func (a *app) liveCellBar(c *ui.Context, l *liveApp, cell *liveCell, paneKey str
 			if !narrow {
 				open := cell.menuOpen == "dmset"
 				a.danmakuSettingsButton(c, paneKey+"-dm-set", &open, func() { l.focusCell(cell) })
-				switch {
-				case open:
-					cell.menuOpen = "dmset"
-				case cell.menuOpen == "dmset":
-					cell.menuOpen = ""
-				}
+				cell.showMenu("dmset", open)
 			}
 			if lw == nil && !inPip && w >= 300 {
 				a.liveCellSubtitleMenu(c, l, cell, paneKey)
@@ -2936,6 +2951,7 @@ func (a *app) liveCellMenu(m *ui.Menu, slotIdx int) {
 	}
 	a.liveStreamMenu(m, cell)
 	a.liveDelaySubmenu(m, cell)
+	liveOrientationSubmenu(m, cell)
 	m.Separator()
 	full := a.fullScreen()
 	if m.Item(tl(onOff(full, "退出全屏", "全屏播放"))).Shortcut(0, ui.KeyF).Chosen() {
@@ -2982,6 +2998,20 @@ func (a *app) liveStreamMenu(m *ui.Menu, cell *liveCell) {
 			}
 		})
 	}
+}
+
+func liveOrientationSubmenu(m *ui.Menu, cell *liveCell) {
+	if cell == nil || !cell.hasRoom() {
+		return
+	}
+	m.Submenu(tl("镜像与旋转"), func(m *ui.Menu) {
+		for _, o := range orientChoices {
+			if m.Item(tl(o.label)).Chosen() {
+				cell.rotation.show(rotationTarget{item: cell}, cell.pl.vp)
+				o.do(&cell.rotation.orientation)
+			}
+		}
+	})
 }
 
 // livePickQuality plays a cell at quality q; one locked behind signing in
@@ -3114,47 +3144,36 @@ func (a *app) liveCellQualityMenu(c *ui.Context, l *liveApp, cell *liveCell, pan
 	})
 	if btn.Clicked() {
 		l.focusCell(cell)
-		cell.menuOpen = onOff(cell.menuOpen == "quality", "", "quality")
 	}
 	open := cell.menuOpen == "quality"
-	ui.PopoverBase(c.Key(paneKey+"-qmenu"), btn, &open, func(panel ui.Element) {
-		if cell.owner != nil {
-			panel.AttachTo(btn, ui.AnchorTopRight, ui.AnchorBottomRight).Margin(0, 0, 4, 0)
-		} else {
-			panel.AttachTo(btn, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0)
-		}
-		panel.Padding(5).Gap(2).
-			Width(156).Radius(10).Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 24, -6, pal.cardShadow)
-		panel.Children(func() {
-			for _, q := range cell.plan.Qualities {
-				opt := q
-				// A locked one is no dead end: it opens the platform's 扫码.
-				item := ui.ButtonBase(c.Key(paneKey + "-q:" + opt.ID)).Row().Height(28).PaddingX(8).Gap(6).Radius(6).
-					AlignItems(ui.Center).FocusRing(false).Label(rawStr(opt.Label))
-				if opt.Active {
-					item.Background(pal.accent.Alpha(0.14))
-				} else if item.Hovered() {
-					item.Background(pal.popoverHover)
-				}
-				item.Children(func() {
-					rawText(c, opt.Label).FontSize(12).FontWeight(onOff(opt.Active, 700, 500)).
-						TextColor(onOff(opt.Active, pal.accent, onOff(opt.Locked, pal.muted, pal.text))).Grow(1).SingleLine()
-					if opt.Locked {
-						ui.Text(c, tl("扫码解锁")).FontSize(10.5).FontWeight(600).TextColor(pal.accent).SingleLine()
-					}
-					if opt.Active {
-						ui.Icon(c, iconCheck).Size(12, 12).TextColor(pal.accent)
-					}
-				})
-				if item.Clicked() {
-					a.livePickQualityForCell(cell, opt)
-				}
+	a.liveCellPicker(c, cell, paneKey+"-qmenu", btn, &open, 156, func() {
+		for _, q := range cell.plan.Qualities {
+			opt := q
+			// A locked one is no dead end: it opens the platform's 扫码.
+			item := ui.ButtonBase(c.Key(paneKey + "-q:" + opt.ID)).Row().Height(28).PaddingX(8).Gap(6).Radius(6).
+				AlignItems(ui.Center).FocusRing(false).Label(rawStr(opt.Label))
+			if opt.Active {
+				item.Background(pal.accent.Alpha(0.14))
+			} else if item.Hovered() {
+				item.Background(pal.popoverHover)
 			}
-		})
+			item.Children(func() {
+				rawText(c, opt.Label).FontSize(12).FontWeight(onOff(opt.Active, 700, 500)).
+					TextColor(onOff(opt.Active, pal.accent, onOff(opt.Locked, pal.muted, pal.text))).Grow(1).SingleLine()
+				if opt.Locked {
+					ui.Text(c, tl("扫码解锁")).FontSize(10.5).FontWeight(600).TextColor(pal.accent).SingleLine()
+				}
+				if opt.Active {
+					ui.Icon(c, iconCheck).Size(12, 12).TextColor(pal.accent)
+				}
+			})
+			if item.Clicked() {
+				open = false
+				a.livePickQualityForCell(cell, opt)
+			}
+		}
 	})
-	if !open && cell.menuOpen == "quality" {
-		cell.menuOpen = ""
-	}
+	cell.showMenu("quality", open)
 }
 
 func (a *app) liveCellLineMenu(c *ui.Context, l *liveApp, cell *liveCell, paneKey string) {
@@ -3165,44 +3184,64 @@ func (a *app) liveCellLineMenu(c *ui.Context, l *liveApp, cell *liveCell, paneKe
 	})
 	if btn.Clicked() {
 		l.focusCell(cell)
-		cell.menuOpen = onOff(cell.menuOpen == "line", "", "line")
 	}
 	open := cell.menuOpen == "line"
-	ui.PopoverBase(c.Key(paneKey+"-lmenu"), btn, &open, func(panel ui.Element) {
-		if cell.owner != nil {
-			panel.AttachTo(btn, ui.AnchorTopRight, ui.AnchorBottomRight).Margin(0, 0, 4, 0)
-		} else {
-			panel.AttachTo(btn, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0)
-		}
-		panel.Padding(5).Gap(2).
-			Width(172).Radius(10).Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 24, -6, pal.cardShadow)
-		panel.Children(func() {
-			for _, ln := range cell.plan.Lines {
-				opt := ln
-				opt.Active = cell.lineActive(ln)
-				item := ui.ButtonBase(c.Key(paneKey + "-ln:" + opt.ID)).Row().Height(28).PaddingX(8).Gap(6).Radius(6).
-					AlignItems(ui.Center).FocusRing(false).Label(rawStr(opt.Label))
-				if opt.Active {
-					item.Background(pal.accent.Alpha(0.14))
-				} else if item.Hovered() {
-					item.Background(pal.popoverHover)
-				}
-				item.Children(func() {
-					rawText(c, opt.Label).FontSize(12).FontWeight(onOff(opt.Active, 700, 500)).
-						TextColor(onOff(opt.Active, pal.accent, pal.text)).Grow(1).SingleLine()
-					if opt.Active {
-						ui.Icon(c, iconCheck).Size(12, 12).TextColor(pal.accent)
-					}
-				})
-				if item.Clicked() {
-					cell.lineID = opt.ID
-					cell.menuOpen = ""
-					a.liveLoadStreamForCell(cell, true)
-				}
+	a.liveCellPicker(c, cell, paneKey+"-lmenu", btn, &open, 172, func() {
+		for _, ln := range cell.plan.Lines {
+			opt := ln
+			opt.Active = cell.lineActive(ln)
+			item := ui.ButtonBase(c.Key(paneKey + "-ln:" + opt.ID)).Row().Height(28).PaddingX(8).Gap(6).Radius(6).
+				AlignItems(ui.Center).FocusRing(false).Label(rawStr(opt.Label))
+			if opt.Active {
+				item.Background(pal.accent.Alpha(0.14))
+			} else if item.Hovered() {
+				item.Background(pal.popoverHover)
 			}
+			item.Children(func() {
+				rawText(c, opt.Label).FontSize(12).FontWeight(onOff(opt.Active, 700, 500)).
+					TextColor(onOff(opt.Active, pal.accent, pal.text)).Grow(1).SingleLine()
+				if opt.Active {
+					ui.Icon(c, iconCheck).Size(12, 12).TextColor(pal.accent)
+				}
+			})
+			if item.Clicked() {
+				cell.lineID = opt.ID
+				open = false
+				a.liveLoadStreamForCell(cell, true)
+			}
+		}
+	})
+	cell.showMenu("line", open)
+}
+
+// liveCellPicker is a picker of a cell's bar, width wide, rising from btn
+// or, in a window of its own, dropping from it, as hoverOpen opens it.
+func (a *app) liveCellPicker(c *ui.Context, cell *liveCell, key string, btn ui.Element, open *bool, width float32, items func()) {
+	rect := a.hoverOpen(c, key, btn, open)
+	a.barPopover(c, key, open, func() ui.Element {
+		return ui.PopoverBase(c.Key(key), btn, open, func(panel ui.Element) {
+			if cell.owner != nil {
+				panel.AttachTo(btn, ui.AnchorTopRight, ui.AnchorBottomRight).Margin(0, 0, 4, 0)
+			} else {
+				panel.AttachTo(btn, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(4, 0, 0, 0)
+			}
+			panel.Padding(5).Gap(2).
+				Width(width).Radius(10).Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 24, -6, pal.cardShadow)
+			if rect != nil && panel.Bounds().W > 0 {
+				*rect = panel.Bounds()
+			}
+			panel.Children(items)
 		})
 	})
-	if !open && cell.menuOpen == "line" {
+}
+
+// showMenu has the cell's open menu be kind while open, or none once kind
+// closed.
+func (cell *liveCell) showMenu(kind string, open bool) {
+	switch {
+	case open:
+		cell.menuOpen = kind
+	case cell.menuOpen == kind:
 		cell.menuOpen = ""
 	}
 }
@@ -3220,16 +3259,11 @@ func (a *app) liveCellVolumeControl(c *ui.Context, l *liveApp, cell *liveCell, p
 		l.focusCell(cell)
 		a.liveToggleMuteForCell(cell)
 	}
-	open := volumeHovered(b, cell.volumeRect, cell.volumeHeld)
-	if open {
-		cell.menuOpen = "volume"
-	} else {
-		cell.volumeRect, cell.volumeHeld = ui.Rect{}, false
-	}
+	open := cell.menuOpen == "volume"
 	a.volumeMenu(c, paneKey+"-vmenu", b, &open, nudge, func() {
 		v := onOff(silent, 0, cell.volume)
 		ui.Text(c, fmt.Sprintf("%d%%", int(math.Round(v*100)))).FontSize(12).TextColor(vid.text).AlignSelf(ui.Center).Margin(4, 0)
-		if volumeSlider(c.Key(paneKey+"-vslider"), &v, liveMaxVolume, 0.05, "画面音量", &cell.volumeHeld) {
+		if volumeSlider(c.Key(paneKey+"-vslider"), &v, liveMaxVolume, 0.05, "画面音量", &a.bar().held) {
 			l.focusCell(cell)
 			a.liveSetVolumeForCell(cell, v)
 		}
@@ -3242,10 +3276,8 @@ func (a *app) liveCellVolumeControl(c *ui.Context, l *liveApp, cell *liveCell, p
 			l.focusCell(cell)
 			a.liveSetVolumeForCell(cell, 1)
 		}
-	}, &cell.volumeRect)
-	if !open && cell.menuOpen == "volume" {
-		cell.menuOpen = ""
-	}
+	})
+	cell.showMenu("volume", open)
 }
 
 // --- Cross-Mode Split Side Pane Integration (split.go & split_picker.go) ---
