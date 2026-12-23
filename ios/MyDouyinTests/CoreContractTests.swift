@@ -157,6 +157,28 @@ final class CoreContractTests: XCTestCase {
         let error = try decode(CoreErrorEnvelope.self, "errorBody").error
         XCTAssertEqual(error.code, "need_login")
         XCTAssertEqual(error.action, .login)
+        XCTAssertNil(error.verify)
+
+        let held = try decode(CoreErrorEnvelope.self, "errorVerifyBody").error
+        XCTAssertEqual(held.code, "need_verify")
+        XCTAssertEqual(held.verify?.pageUrl, "https://www.douyin.com/user/self")
+        XCTAssertTrue(held.verify?.probeUrl.contains("/aweme/v1/web/comment/list/reply/") == true)
+    }
+
+    @MainActor
+    func testDouyinVerificationPassesOnlyOnARealAnswer() {
+        let passed = { (status: Int, header: String, body: String) in
+            DouyinVerifyProbe.passed(status: status, verifyHeader: header, body: body)
+        }
+        XCTAssertTrue(passed(200, "", #"{"status_code":0,"comments":[]}"#))
+        XCTAssertTrue(passed(200, "", #"{"status_code":0,"verify_data":{},"nil_info":{"search_nil_type":"no_result"}}"#))
+        XCTAssertFalse(passed(403, "", #"{"status_code":0}"#))
+        XCTAssertFalse(passed(200, "{\"code\":1}", #"{"status_code":0}"#))
+        XCTAssertFalse(passed(200, "", ""))
+        XCTAssertFalse(passed(200, "", #"{"comments":[]}"#))
+        XCTAssertFalse(passed(200, "", #"{"status_code":8}"#))
+        XCTAssertFalse(passed(200, "", #"{"status_code":0,"verify_data":{"code":"10000"}}"#))
+        XCTAssertFalse(passed(200, "", #"{"status_code":0,"search_nil_info":{"search_nil_type":"verify_check"}}"#))
     }
 
     func testLifecycleEventsAndBridgeFramesDecode() throws {
@@ -527,6 +549,50 @@ final class CoreContractTests: XCTestCase {
         XCTAssertFalse(written.hideTvboxDisk, "网盘 shows again (#1152)")
         XCTAssertEqual(written.danmakuBlock, ["剧透"], "fields the app does not show survive")
         XCTAssertEqual(CoreMediaRepository.appSettings(from: written, local: edited), edited, "app → core → app keeps every field")
+    }
+
+    /// 设置 hides 抖音's top tabs one by one through the core's hiddenDouyinChannels (#1342).
+    @MainActor
+    func testHidingTheOpenDouyinChannelMovesToTheFirstOneShown() async throws {
+        let suite = "CoreContractTests.douyinChannels.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func route(hidden: [String]) throws {
+            let all = [("recommend", "推荐"), ("app", "App 推荐"), ("follow", "关注")]
+            func wire(_ tabs: [(String, String)]) -> [[String: String]] {
+                tabs.map { ["id": $0.0, "title": $0.1, "kind": $0.0 == "follow" ? "grid" : "short_feed"] }
+            }
+            let body: [String: Any] = ["channels": wire(all.filter { !hidden.contains($0.0) }), "all": wire(all)]
+            MockURLProtocol.route("/api/v1/modes/douyin/channels", 200, try JSONSerialization.data(withJSONObject: body))
+            var settings = try CoreJSON.decoder().decode(CoreSettings.self, from: Data("{}".utf8))
+            settings.hiddenDouyinChannels = hidden
+            MockURLProtocol.route("/api/v1/settings", 200, try CoreJSON.encoder().encode(settings))
+        }
+        MockURLProtocol.reset()
+        try route(hidden: [])
+        let client = try makeClient()
+        let store = AppStore(repository: MockMediaRepository.shared, defaults: defaults)
+        store.attachCore(state: .stopped, client: client, repository: CoreMediaRepository(client: client))
+        await store.refreshAll()
+        await store.loadDouyinChannelCatalog()
+        _ = try await store.loadChannels(for: .douyin)
+        XCTAssertEqual(store.douyinChannelCatalog.map(\.title), ["推荐", "App 推荐", "关注"])
+        store.setLaunchChannel("follow", for: .douyin)
+        store.selectChannel("recommend", for: .douyin)
+
+        XCTAssertTrue(store.setDouyinChannel("recommend", visible: false))
+        try route(hidden: ["recommend"])
+        try await store.saveSettingsToCore()
+        let put = try XCTUnwrap(MockURLProtocol.captured(path: "/api/v1/settings").last { $0.request.httpMethod == "PUT" })
+        XCTAssertEqual(try CoreJSON.decoder().decode(CoreSettings.self, from: put.body).hiddenDouyinChannels, ["recommend"])
+        XCTAssertEqual(store.channels(for: .douyin).map(\.id), ["app", "follow"])
+        XCTAssertEqual(store.activeChannelId(for: .douyin), "app", "the first one still shown, not the launch tab")
+
+        XCTAssertTrue(store.setDouyinChannel("app", visible: false))
+        XCTAssertFalse(store.setDouyinChannel("follow", visible: false), "one always stays")
+        XCTAssertEqual(store.settings.hiddenDouyinChannels, ["recommend", "app"])
+        XCTAssertTrue(store.setDouyinChannel("recommend", visible: true))
+        XCTAssertEqual(store.settings.hiddenDouyinChannels, ["app"])
     }
 
     // MARK: - Runtime and bridge
@@ -995,7 +1061,8 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
         }
     }
 
-    /// Answers requests to `path` with this reply instead of the default one.
+    /// Answers requests to `path` with this reply instead of the default one; `path?cursor=x` answers
+    /// only those for that page.
     static func route(_ path: String, _ status: Int, _ body: Data) {
         state.withLock { $0.routes[path] = (status, body) }
     }
@@ -1023,10 +1090,13 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let body = request.httpBody ?? Self.read(request.httpBodyStream)
         let path = request.url?.path ?? ""
+        let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
+        let page = path + "?cursor=" + (query.first { $0.name == "cursor" }?.value ?? "")
         let (status, data, delay) = Self.state.withLock { state -> (Int, Data, TimeInterval) in
             state.captured.append(Captured(request: request, body: body))
-            let (status, data) = state.routes[path] ?? (state.status, state.body)
-            return (status, data, state.delays[path] ?? 0)
+            let route = state.routes[page] == nil ? path : page
+            let (status, data) = state.routes[route] ?? (state.status, state.body)
+            return (status, data, state.delays[route] ?? 0)
         }
         let response = HTTPURLResponse(
             url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",

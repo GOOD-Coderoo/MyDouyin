@@ -117,6 +117,10 @@ type Config struct {
 	// in-memory store when nil.
 	Secrets SecretStore
 
+	// Paused reports 无痕模式 (#1151). While it is on, reading keeps its place
+	// in memory only: the shelf file and the cloud hear nothing of it.
+	Paused func() bool
+
 	// Sidecar configures an optional external HTTP chapter resolver.
 	Sidecar SidecarConfig
 
@@ -239,15 +243,16 @@ type ChapterMeta struct {
 
 // Directory holds the parsed table of contents for a book.
 type Directory struct {
-	BookID      string        `json:"book_id"`
-	SourceID    string        `json:"source_id,omitempty"`
-	AllItemIDs  []string      `json:"all_item_ids,omitempty"`
-	VolumeNames []string      `json:"volume_names,omitempty"`
-	Volumes     []Volume      `json:"volumes,omitempty"`
-	Chapters    []ChapterMeta `json:"chapters"`
-	FetchedAt   time.Time     `json:"fetched_at,omitempty"`
-	Cached      bool          `json:"cached,omitempty"`
-	SourceName  string        `json:"source_name,omitempty"`
+	BookID         string        `json:"book_id"`
+	SourceID       string        `json:"source_id,omitempty"`
+	CreationStatus string        `json:"creation_status,omitempty"`
+	AllItemIDs     []string      `json:"all_item_ids,omitempty"`
+	VolumeNames    []string      `json:"volume_names,omitempty"`
+	Volumes        []Volume      `json:"volumes,omitempty"`
+	Chapters       []ChapterMeta `json:"chapters"`
+	FetchedAt      time.Time     `json:"fetched_at,omitempty"`
+	Cached         bool          `json:"cached,omitempty"`
+	SourceName     string        `json:"source_name,omitempty"`
 }
 
 // ChapterContent holds sanitized plain-text paragraphs for a single chapter.

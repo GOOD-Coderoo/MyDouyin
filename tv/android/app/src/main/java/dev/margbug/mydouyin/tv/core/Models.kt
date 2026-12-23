@@ -135,6 +135,8 @@ class Mode private constructor(
     }
 }
 
+const val LAYOUT_FEED = "feed"
+
 @Serializable
 data class ModeInfo(
     val id: Mode,
@@ -150,7 +152,10 @@ data class ModeInfo(
     val capabilities: List<String> = emptyList(),
     val iconUrl: String = "",
     val isPlugin: Boolean = false,
-)
+    val layout: String = "",
+) {
+    val isFeedLayout: Boolean get() = layout.equals(LAYOUT_FEED, ignoreCase = true)
+}
 
 @Serializable
 data class ModesResponse(val modes: List<ModeInfo> = emptyList())
@@ -246,6 +251,44 @@ data class DmInbox(val conversations: List<DmConversation> = emptyList())
 /** A conversation's messages, oldest first. */
 @Serializable
 data class DmThread(val conversation: DmConversation, val messages: List<DmMessage> = emptyList())
+
+/** A friend or group chat offered by Douyin's share panel (#1340). */
+@Serializable
+data class DouyinShareFriend(
+    val id: String,
+    val uid: String = "",
+    val name: String = "",
+    val nickname: String = "",
+    val avatar: String = "",
+    val group: Boolean = false,
+) {
+    /** Stable key separating a user ID from a group short ID. */
+    val cacheKey: String get() = if (group) "g|$id" else "u|$id"
+}
+
+/** `GET /api/v1/douyin/share/friends`. */
+@Serializable
+data class DouyinShareFriends(val friends: List<DouyinShareFriend> = emptyList())
+
+/** `POST /api/v1/douyin/share`. */
+@Serializable
+data class DouyinShareRequest(
+    val videoId: String,
+    val targetId: String,
+    val name: String,
+    val avatar: String = "",
+    val group: Boolean = false,
+    val note: String = "",
+)
+
+/** Returned by `POST /api/v1/douyin/share`. */
+@Serializable
+data class DouyinShareResult(
+    val ok: Boolean = false,
+    val unconfirmed: Boolean = false,
+    val noteError: String = "",
+    val message: String = "",
+)
 
 @Serializable
 data class ChannelTab(val id: String, val title: String, val kind: ChannelKind = ChannelKind.SHELVES)
@@ -786,6 +829,16 @@ data class DanmakuItem(
 /** The 1-based episode number a card carries (0 = none) as the 0-based index [PlayRequest] wants. */
 val MediaCard.episodeIndex: Int get() = (episode - 1).coerceAtLeast(0)
 
+/** A plugin's episode as the core words it, 第2季 第1集, on an episode or on a history card; "" where it has none. */
+val Episode.episodeLabel: String get() = extra["episodeLabel"]?.jsonPrimitive?.contentOrNull.orEmpty()
+val MediaCard.episodeLabel: String get() = extra["episodeLabel"]?.jsonPrimitive?.contentOrNull.orEmpty()
+
+/** [episodeLabel] without the season, for a list that already names it. */
+val Episode.shortTitle: String get() = extra["shortTitle"]?.jsonPrimitive?.contentOrNull.orEmpty()
+
+/** True when the episode's number alone does not say which it is, as its season counts from 1 again. */
+val Episode.hasSeason: Boolean get() = episodeLabel != shortTitle
+
 /** True when this card represents a creator/user profile (e.g. Douyin user search). */
 val MediaCard.isUserCard: Boolean
     get() = extra["kind"]?.jsonPrimitive?.contentOrNull == "user" || id.startsWith("user:")
@@ -994,6 +1047,8 @@ data class ReadChapter(
     val notice: String = "",
     /** The chapter's pictures, each in the empty paragraph at its index (微信读书插图、漫画, #1104). */
     val images: List<ReadImage> = emptyList(),
+    /** "已完结" or "连载中" when the source reports it; empty when unknown (#1319). */
+    val bookStatus: String = "",
 )
 
 /** A chapter picture behind the core's image proxy; [ratio] is its height over its width (0 = unknown). */
@@ -1215,6 +1270,10 @@ data class TvSettings(
     val backgroundPlayback: Boolean = false,
     /** 无痕模式 (#1151): plays leave no record and 继续观看 / 观看记录 hide what is there until it is off again. */
     val incognito: Boolean = false,
+    /** 更新线路: the one of [releaseSources] updates and plugins are asked of first, "" for 自动 (#1200). */
+    val releaseSource: String = "",
+    /** The hosts [releaseSource] may be, from the core. */
+    val releaseSources: List<String> = emptyList(),
     /** 抖音, 红果短剧 and TikTok load anew each time one is switched to, not where they were left (#1154). */
     val refreshOnEnter: Boolean = false,
     /** B站空降助手 (#1140): Core asks [biliSponsorServer], a SponsorBlock-compatible server, for the segments to skip. */

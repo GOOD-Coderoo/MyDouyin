@@ -163,6 +163,11 @@ final class CoreClient: Sendable {
         try await (get(["modes", mode.rawValue, "channels"]) as CoreChannelsResponse).channels
     }
 
+    /// The mode's tabs, hidden ones too; only 抖音 lists them.
+    func allChannels(mode: ModeID) async throws -> [CoreChannelTab] {
+        try await (get(["modes", mode.rawValue, "channels"]) as CoreChannelsResponse).all
+    }
+
     func feed(mode: ModeID, channel: String, cursor: String = "", filter: [String: String] = [:]) async throws -> CoreFeedPage {
         try await get(["modes", mode.rawValue, "feed"], query: [
             "channel": channel, "cursor": cursor, "filter": Self.encodeFilter(filter),
@@ -170,7 +175,8 @@ final class CoreClient: Sendable {
     }
 
     /// `episodesOnly` asks for what a player needs, the episodes and where to resume (#1148).
-    func detail(card: CoreMediaCard, episodesOnly: Bool = false) async throws -> CoreDetail {
+    /// `refresh` asks the core to bypass cached catalog/metadata where supported (#1319).
+    func detail(card: CoreMediaCard, episodesOnly: Bool = false, refresh: Bool = false) async throws -> CoreDetail {
         var extraJSON = ""
         if !card.extra.isEmpty {
             extraJSON = String(decoding: try CoreJSON.encoder().encode(card.extra), as: UTF8.self)
@@ -181,6 +187,7 @@ final class CoreClient: Sendable {
             "extra": extraJSON,
         ]
         if episodesOnly { query["episodesOnly"] = "1" }
+        if refresh { query["refresh"] = "1" }
         return try await get(["modes", card.source.rawValue, "detail"], query: query)
     }
 
@@ -374,9 +381,11 @@ final class CoreClient: Sendable {
     // MARK: - Fanqie & Hongguo
 
     /// A reader mode's chapter (番茄, or a plugin declaring `reader`). An empty `item` is where
-    /// the book was left, else its first chapter.
-    func readChapter(mode: ModeID, book: String, item: String = "") async throws -> CoreReadChapter {
-        try await get(["modes", mode.rawValue, "chapter"], query: ["book": book, "item": item])
+    /// the book was left, else its first chapter. Pass `refresh: true` to force a live catalog check (#1319).
+    func readChapter(mode: ModeID, book: String, item: String = "", refresh: Bool = false) async throws -> CoreReadChapter {
+        var query = ["book": book, "item": item]
+        if refresh { query["refresh"] = "1" }
+        return try await get(["modes", mode.rawValue, "chapter"], query: query)
     }
 
     func saveReadProgress(mode: ModeID, _ progress: CoreReadProgress) async throws {
@@ -538,6 +547,33 @@ final class CoreClient: Sendable {
         try await send("POST", ["hongguo", "sync"], body: [String: String]())
     }
 
+    // MARK: - Douyin share to friends
+
+    func douyinShareFriends() async throws -> [CoreDouyinShareFriend] {
+        try await (get(["douyin", "share", "friends"]) as CoreDouyinShareFriendsResponse).friends
+    }
+
+    /// Sends a Douyin video or live room card to a friend or group chat; uses an extended timeout
+    /// because Go's `ShareTo` drives the site's share panel via the native WebView bridge.
+    func shareDouyinVideo(_ request: CoreDouyinShareRequest) async throws -> CoreDouyinShareResult {
+        try await send("POST", ["douyin", "share"], body: request, timeout: 110)
+    }
+
+    func dmInbox(refresh: Bool = false) async throws -> CoreDMInbox {
+        try await get(["douyin", "dms"], query: refresh ? ["refresh": "1"] : [:])
+    }
+
+    /// Conversation `id`'s messages; reading them marks it read.
+    func dmThread(id: String, refresh: Bool = false) async throws -> CoreDMThread {
+        try await get(["douyin", "dms", id], query: refresh ? ["refresh": "1"] : [:])
+    }
+
+    /// Sends `text` once, through the site's own page as a share goes, and answers with the
+    /// conversation holding it.
+    func sendDM(id: String, text: String) async throws -> CoreDMThread {
+        try await send("POST", ["douyin", "dms", id], body: ["text": text], timeout: 110)
+    }
+
     // MARK: - Accounts
 
     func authStatus() async throws -> CoreAuthStatus {
@@ -559,6 +595,11 @@ final class CoreClient: Sendable {
 
     func logout(mode: ModeID) async throws {
         try await send("POST", ["auth", mode.rawValue, "logout"], body: [String: String]())
+    }
+
+    /// Tells the core the user passed a local verification challenge (`POST /api/v1/auth/{mode}/verified`).
+    func verified(mode: ModeID) async throws {
+        try await send("POST", ["auth", mode.rawValue, "verified"], body: [String: String]())
     }
 
     // MARK: - Settings & native

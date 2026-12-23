@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -17,13 +18,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"douyin/internal/netproxy"
 )
 
 const (
-	// DefaultMarketURL is the official MyDouyin Plugin Market index on R2 CDN.
-	DefaultMarketURL = "https://dl.imclawd.tech/mydouyin/plugins/index.json"
-	// GitHubMarketURL is the official GitHub plugin repository index fallback.
-	GitHubMarketURL = "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/index.json"
+	// DefaultMarketURL is the official MyDouyin Plugin Market index.
+	DefaultMarketURL = "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/index.json"
 
 	maxMarketIndexBytes = 2 << 20 // 2 MiB
 	marketFetchTimeout  = 15 * time.Second
@@ -195,7 +196,7 @@ func SeedMarketItems() []MarketItem {
 			Capabilities:  dpCaps,
 			Tags:          []string{"官方精选", "AI 找片", "竖屏短剧", "追剧周表", "弹幕"},
 			TagsEn:        []string{"Official", "AI Finder", "Short Dramas", "Schedule", "Danmaku"},
-			DownloadURL:   "https://dl.imclawd.tech/mydouyin/plugins/dongpian.mdp",
+			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/dongpian-" + dpVer + ".mdp",
 			Official:      true,
 			IconPNG:       dpPNG,
 		},
@@ -365,7 +366,8 @@ func SeedMarketItems() []MarketItem {
 }
 
 // NewMarketHTTPClient builds an HTTP client for market index and bundle pulls,
-// honoring optional proxyURL for non-loopback targets.
+// honoring optional proxyURL for non-loopback targets. The official plugins
+// come through the release mirrors.
 func NewMarketHTTPClient(proxyURL string) *http.Client {
 	trimmed := strings.TrimSpace(proxyURL)
 	var parsed *url.URL
@@ -376,6 +378,12 @@ func NewMarketHTTPClient(proxyURL string) *http.Client {
 		parsed, _ = url.Parse(trimmed)
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = (&net.Dialer{
+		Timeout:   5 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}).DialContext
+	tr.TLSHandshakeTimeout = 5 * time.Second
+	tr.ResponseHeaderTimeout = 6 * time.Second
 	tr.Proxy = func(req *http.Request) (*url.URL, error) {
 		if req == nil || req.URL == nil || isLoopbackHost(req.URL.Hostname()) {
 			return nil, nil
@@ -386,7 +394,7 @@ func NewMarketHTTPClient(proxyURL string) *http.Client {
 		return http.ProxyFromEnvironment(req)
 	}
 	return &http.Client{
-		Transport: tr,
+		Transport: netproxy.WithReleaseMirror(tr),
 		Timeout:   marketFetchTimeout,
 	}
 }
@@ -445,15 +453,13 @@ func FetchMarket(ctx context.Context, client *http.Client, extraSources []string
 	if !testing.Testing() {
 		if idx, err := FetchMarketIndex(ctx, hc, DefaultMarketURL); err == nil {
 			merge(idx.Plugins)
-		} else if idx, gerr := FetchMarketIndex(ctx, hc, GitHubMarketURL); gerr == nil {
-			merge(idx.Plugins)
 		}
 	}
 
 	var firstExtraErr error
 	for _, src := range extraSources {
 		src = strings.TrimSpace(src)
-		if src == "" || src == DefaultMarketURL || src == GitHubMarketURL {
+		if src == "" || src == DefaultMarketURL {
 			continue
 		}
 		idx, err := FetchMarketIndex(ctx, hc, src)
@@ -522,13 +528,12 @@ func pullBundleWithSHA(ctx context.Context, client *http.Client, rawURL, wantSHA
 	if wantSHA256 == "" {
 		return PullBundleFromURL(ctx, client, rawURL)
 	}
-	raw, _, err := fetchURLBytes(ctx, client, rawURL, maxBundleArchiveBytes)
+	raw, _, err := fetchURLBytes(netproxy.ExpectSHA256(ctx, wantSHA256), client, rawURL, maxBundleArchiveBytes)
 	if err != nil {
 		return Bundle{}, err
 	}
 	sum := sha256.Sum256(raw)
-	got := hex.EncodeToString(sum[:])
-	if got != wantSHA256 {
+	if got := hex.EncodeToString(sum[:]); got != wantSHA256 {
 		return Bundle{}, fmt.Errorf("plugin: sha256 mismatch for %s (got %s, want %s)", rawURL, got, wantSHA256)
 	}
 	return BundleFromZipBytes(raw)

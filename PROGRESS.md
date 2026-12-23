@@ -1,5 +1,89 @@
 # PROGRESS
 
+## iOS 抖音合集、私信与主页定位（#1389 #1386 #1390）的已知局限（2026-12-23）
+
+- **合集**：要读完整部才显示，几百集时会先看到加载动画。图文集不列出。没有做「相关推荐」标签。
+- **私信**：只能发文字。每 60 秒读一次，只在私信页打开且 App 在前台时读。未读数从 App 启动后算起，和安卓一样。没有给真实用户发过，也没遇到过抖音的风控验证。
+- **主页定位**：内核的 `author:<id>` 接受 `at=<视频 id>`，用 `prevCursor` 往上读；安卓不传，仍从最新开始。
+- 只在模拟器上用假数据看过，没有真机和真实账号。
+
+## 桌面抖音：评论区、图集与主页定位（#1386 #1388 #1390）的已知局限（2026-12-23）
+
+- **作者主页定位（#1390）**：只有从正在看的视频进去才定位，搜索结果、评论者和关注列表仍从最新开始。视频已删除、读取失败、按最热排序时回到最新。TikTok 的分页游标不是时间，没有支持。
+- **图集手动翻页后停住（#1388）**：只在桌面。安卓和 iOS 的抖音列表目前不显示图文（`shortCards` 会跳过）。
+- **私信和通知（#1386）**：仍在侧栏里，没有做成弹窗。
+
+## 桌面开播头像与 PGS 字幕、安卓本地收藏与备份（#1385 #1355 #1344 #1195 #758）的已知局限（2026-12-23）
+
+- **开播头像（#1385）**：推荐接口自带作者的直播间号；相关推荐、App 推荐没有，只对看满 3 秒的当前视频查作者主页，至少隔 30 秒一次。关注、作者作品等要登录的列表带不带这个字段没核实。
+- **PGS 字幕（#1355）**：只有原片直连的 MKV 有，服务器转码没有。拖到一条字幕中间、而它从还没读到的前一段开始时，要等下一条才显示。「字幕大小」对它不起作用。没试过真实蓝光原盘、真实 Emby 和 Windows。
+- **无痕模式**：插件视频的「继续观看」在桌面无痕时仍会写入。
+- **安卓本地收藏（#1195）**：只在本机，不随伴侣或 WebDAV 同步，和桌面一致。
+- **安卓设置备份（#758）**：和桌面用同一种文件，弹幕字号和 B 站的名字在 `internal/core/backup.go` 里换算；两端各自独有的设置不会带过去。云端存为 `mydouyin-android-settings.json`，不和桌面的混在一起。
+
+## 安卓离线下载、电台与只听声音（#1383 #1382 #1380 #1321 #1357）的已知局限（2026-12-23）
+
+- **离线下载**：下载记录没有总集数，剧卡只写已下载几集；没下载过的集不会列出来。暂停、断点继续和限速没做，要新的内核接口。HLS 下载不能导出。
+- **只听声音**：B 站音视频分开的线路会停止下载视频；合在一起的线路（部分备用线路、直播）只是不解码，省不了流量，界面也没写省流量。多路直播不支持。
+- **电台**：听过的和收藏的只在本机，不随伴侣或 WebDAV 同步。
+- 都只跑了 Robolectric 和单元测试，没有真机。
+
+## 更新源（#1200 #1317）的做法与已知局限（2026-12-22）
+
+- **怎么取**：`internal/netproxy/mirror.go`。小文件（清单、插件）几条线路并行问，第一份对得上的算数；安装包按速度换线路，断了或太慢就从断点接着下。`docs/mydouyin/release-index.json` 是用更新密钥签名的索引，写着镜像列表和每份清单的 SHA-256，放在官网、GitHub Pages、jsDelivr 和各镜像上。
+- **镜像挂了怎么办**：`scripts/publish-release-index.sh --mirrors <新列表>`，不用发版。「更新线路」里能选的几个是程序内置的，不随索引变。
+- **发版后必须跑** `scripts/publish-release-index.sh`（三个发布脚本最后会自动跑），推送 mydouyin-plugins 之后也要跑：否则只能连上镜像的用户拿不到新的插件列表和 TVBox 引擎。
+- **不要拿自己的域名放安装包**：`imclawd.tech` 就是这样被 Spamhaus 列为恶意域名后停用的。
+- **旧版本**：桌面端 0.3.32、移动端 0.4.11 及更早只会退到 GitHub，连不上 GitHub 的用户要手动装一次。
+- **没实测**：国内各家运营商的真实网络。只在一台能直连 GitHub 的 Mac 上，把 GitHub 的下载主机改成连不上试过。
+
+## MyEmby 集数、类型与线路文字（#1351 #1352 #1353）的已知局限（2026-12-22）
+
+- 没在真实 Emby 服务器上试过；杜比视界只按 `VideoRange`、`VideoRangeType`、`DisplayTitle` 识别。
+- 旧历史没存季数的只能写「第N集」；「片源 N」分得清规格相同的版本，但看不出哪个是导演剪辑版。
+- 首页和列表会为单集多发一次请求，批量查所属剧集的类型；失败就按「电视剧」显示。
+- 安卓和 iOS 只编译和跑了单元测试，没有在真机上看界面。
+
+## iOS 抖音栏目、本地视频缩略图与 Emby 字幕（#1342 #1368 #1363）的已知局限（2026-12-22）
+
+- **本地视频缩略图**：由系统生成（macOS QuickLook、Windows 资源管理器），系统不认的格式（macOS 上的 MKV 等）没有画面，除非旁边有同名图片；Linux 只显示同名图片。Windows 只过了编译和 vet，没有实机跑过。
+- **Emby 字幕**：PGS 图形字幕仍不支持（#1355）；没有在真实 Emby 服务器和 `.strm` 片源上试过。
+- **iOS 发现页**：只在模拟器上看过。
+
+## 片库收藏、无痕模式与多账号同步（#1366 #1151 #758）的已知局限（2026-12-22）
+
+- **无痕模式**：番茄看书仍会写进「最近在读」，关闭无痕后会出现；Emby「接下来播放」没有隐藏；iOS 没有无痕开关。
+- **B 站收藏**：片库只取第一个收藏夹的第一页（20 条）；收藏的合集在应用里还不能取消收藏。
+- **多账号同步**：旧版应用再次上传 WebDAV 会丢掉云端的账号列表，所有设备都要升级；在一台设备上移除的账号，下次同步可能又回来。
+- **未实测**：真机锁屏后长时间播放、真实 WebDAV 服务器与真实账号。
+
+## 抖音「App 推荐」与 A1/A2/A4/A5/A6 五组 issue 的已知局限（2026-12-22）
+
+- **App 推荐（`internal/dy/appfeed.go`，opendy SDK）**：
+  - 只用匿名会话实测过（18 条不重复，视频地址都是 206）。登录后是否真的个性化、直播卡片能不能播，没用真账号验证。直播卡片没有 `web_rid`，流地址过期后不能重新取。
+  - 图文只有桌面能看。手机、TV、iOS 和网页版共用的内核 `shortCards` 会丢掉图文。
+  - 抖音对 App 接口要求验证时没有验证页可走：网页的验证不作用于 App 接口，只提示稍后再试。
+  - App 给的各档画质全是 H.265。没有 HEVC 硬解的机器和网页版只剩主地址那一档 H.264。
+  - 几个标签页的列表各自独立，但共用一个 App 会话，所以不会互相重复。
+  - `opendy/signer`（Java 签名服务）应用没有用到，不入库。
+- **MyEmby 走 CDN 的线路（#1362）**：只用本地假服务器验证，没连真实 Emby 或 CDN。本机查不到的域名仍交给代理解析，代理若解析到内网发现不了。内网 Emby 跳转到另一个没配置过的内网地址仍会被拒绝。
+- **博主备注（#1350）**：`remark_name` 来自关注列表，字段名是按私信用户资料推断的，没用真账号确认；不符时只是不显示。在手机上改了备注，要等下次载入关注列表才更新。
+- **私信卡片（#1376）**：语音、位置、红包等字段来自 PR 和构造的消息，没有对照真实私信。
+- **启动静音、时钟、多窗口、标签页、漫画缩放**：都没在 Windows 真机上点过。时钟固定在左上角时会盖住部分播放器的返回键，点击能穿透。快速频道面板的显示个数固定为 5。
+- **Windows 滚轮（#1359）**：`go.mod` 已指向 mygo 的 `fix/mydouyin-wheel-1359`。系统设置变更和整屏滚动只用模拟输入验证过，没在 Windows 真机上试手感。
+
+## PR 自动检查恢复可用（2026-12-22）
+
+- **播放进度可能倒退**：每次上报各开一个协程，旧进度可能后写入。现在同一模式的上报按顺序执行（`internal/core/server.go` `reportInOrder`，入口是 `POST /api/v1/play/progress`）。
+- **插件退出登录后又显示已登录**：退出前发出的登录状态检查晚到时会盖掉退出结果，新的检查又被跳过。现在登录、退出会作废路上的检查（`authTurned`）。
+- **宽字体下的布局**：Linux 英文界面里，红果刷剧的「追剧」被挤出画面，现在放不下就分两行（`hgStageTopOverlay`）；直播顶栏和侧栏的「弹出副窗」会收缩并省略。抖音「画面」菜单开着时不再弹缩放提示，提示条会盖住菜单、吃掉点击（`setVideoZoom`）。
+- **测试内存从 20.9 GB（4 核 Linux）降到 4.6 GB（macOS）**：四张按 `*app` 存的全局表改成了 `app` 的字段，`TestUnusedAppIsFreed` 防止再出现。属于某个 `app` 的状态不要放进包级 map。
+- 测试里后台写盘会写完再返回（`diskWritesWait`），不再和删除临时目录撞上。安卓的 Robolectric 依赖有缓存。
+- 测试等异步结果时用 `giveUp`（30 秒）做放弃上限，条件一满足就返回；协程里做的事不能在下一帧就断言。
+- `docs/` 整个会发布到官网，开发笔记放 `guides/dev`。
+- Linux 的窗口按钮和更宽的界面字体会改变布局，设置页加行后，后面的选项可能落到屏幕外：点之前用 `clickScrolled`。
+- 已知局限：安卓单测偶尔会卡满 60 秒，原因未查明。2026-12-22 本机全量跑，`PluginMarketTest` 的两个电视用例卡过一次，之后连续 9 遍没有再现；CI 上 `touchSearchRetainsCursorAndCardsAcrossVerification[28]` 也在 20 秒上限时超时过一次，不确定是不是同一个原因。`awaitMain` 超时时会报出当时屏幕上的文字，下次先看它：没有弹窗就是点击没点中，停在「正在加载」就是请求没有回音。
+
 ## MyXHS 评论滚到底自动加载下一页（2026-12-17）
 
 - 笔记页的评论不用再点「展开更多评论」：滚到底部附近会自动加载下一页，和网页一样。用的是瀑布流同一套 `autoPager`（底部进入视口 300ms 后请求，空页连续几次就停）。按钮还保留，加载失败或停下来时可以手动点（`pluginNoteComments`，`pluginComments.auto`）。楼中楼的「展开 N 条回复」还是手动点，网页也是这样。测试 `TestWaterfallNoteCommentsLoadAsTheyScroll`：三页评论只靠滚动就全部加载完；去掉这个改动就失败。
@@ -188,7 +272,7 @@
 
 ## 小红书（MyXHS）插件：Web 端签名栈还原 + 扫码登录契约（2026-12-16）
 
-- 新增内置插件 `internal/plugin/builtin/xhs`（市场按需安装，不在首启预装列表）：`crypto.ts`（CRC32/gens9、xxHash32、murmur3_32、SHA-1、RC4、XXTEA、AES-128-ECB 可换 S 盒、AES-256-GCM 解密、X25519 BigInt、gzip 存储块、自定义 Base64/58 字母表）、`sign.ts`（144 字节明文帧、dsf、MNS 0101/0201/0301 三档签名、`XYS_` 信封、x-s-common、xy-direction、`x-rap-param` 指纹模板、XYW_ 回退；signVersion 4.4.3 / webBuild 6.57.6 常量内嵌）、`api.ts`（a1/webId 本地生成、`_dsl`/b1 会话自举、webSsk X25519+AES-256-GCM 激活、riskHeaders、签名请求与错误映射）、`plugin.ts`（契约 hooks）。完整算法与常量基线见 `docs/xhs-web-signing-spec.md`。
+- 新增内置插件 `internal/plugin/builtin/xhs`（市场按需安装，不在首启预装列表）：`crypto.ts`（CRC32/gens9、xxHash32、murmur3_32、SHA-1、RC4、XXTEA、AES-128-ECB 可换 S 盒、AES-256-GCM 解密、X25519 BigInt、gzip 存储块、自定义 Base64/58 字母表）、`sign.ts`（144 字节明文帧、dsf、MNS 0101/0201/0301 三档签名、`XYS_` 信封、x-s-common、xy-direction、`x-rap-param` 指纹模板、XYW_ 回退；signVersion 4.4.3 / webBuild 6.57.6 常量内嵌）、`api.ts`（a1/webId 本地生成、`_dsl`/b1 会话自举、webSsk X25519+AES-256-GCM 激活、riskHeaders、签名请求与错误映射）、`plugin.ts`（契约 hooks）。完整算法与常量基线见 `guides/dev/xhs-web-signing-spec.md`。
 - 内容侧：推荐首页 cursor 翻页；视频频道走 `short_feed` 沉浸式播单；搜索走 `so.xiaohongshu.com` 的 `search/notes`（综合/最新/最热/评论最多/收藏最多排序 + 全部/视频/图文类型筛选 + `search/hint_list` 联想）；详情区分视频笔记（`video.media.stream.h264/h265/av1` 多码率流 + `origin_video_key` 兜底）与图文笔记（`content_kind="gallery"` 图集，优先 `ci.xiaohongshu.com` 无水印原图）。note_id 编码为 `xhs:<id>:<xsecToken>`，搜索框可直开 `xiaohongshu.com` 链接。
 - 契约扩展：`plugin/types.go` 新增 `CapQRLogin` + 可选接口 `QRAuthenticator`（`QRSessionStart/QRSessionPoll`），`scriptInstance` 实现两个新 hook（`qrStart`/`qrPoll`），`pluginMode.Auth/QRStart/QRPoll` 据此暴露扫码登录——小红书 App 扫一扫 `qrcode/create`+`status` 轮询，确认后 `web_session` 落盘；Cookie 导入仍是兜底通道（461/471/`-1` 风控时建议走扫码助手/桌面伴侣导入）。
 - 验证：`TestXHSSignGoldenVector` 用固定输入（version/ts/loadts/seq/envConst/a1）复现抓包 golden vector 的 x-s 与 x3（逐字节一致）；`TestXHSCryptoPrimitives` 校验 CRC32/gens9/xxHash32/murmur3 参考值；`TestXHSWireSearchAndDetail` 用 httptest 假服务端验证签名头（x-s/x-s-common/x-rap-param/xy-direction）+ 搜索/信息流/详情/联想的 wire 行为；`TestXHSBundleInstallAndOpen` 走市场安装链路。全仓 `go test -short . ./internal/...` 通过。
@@ -607,12 +691,6 @@
 - **装好后不马上重启时**：mygo 的 `Install` 不影响正在运行的 App。macOS 是退出后由辅助进程换包；Windows 是运行中就把文件换掉，旧进程继续跑。Windows 上换完文件后长时间继续播放有没有问题，没实测。
 - **双击切剧场会先闪一下暂停（#130）**：第一下单击照常暂停，第二下恢复播放再切剧场，和 YouTube 网页一样。测试里的 Tester 只发单击，双击没在真窗口里点过。
 - **固定 2K、4K 要有 AV1 硬解**：没有 AV1 硬解的电脑选不到 2K、4K，固定成 4K 时按 1080P 播，画质菜单里会写「本片没有 4K，已回退到 1080P」。
-
-## R2 连不上时回退 GitHub 的已知局限（2026-12-04，#87）
-
-- **只在连接出错时回退**：更新检查、更新下载、引擎清单和引擎安装包连 `dl.imclawd.tech` 出错（如运营商 reset）时，改从 GitHub Release 的 `latest/download/<同名文件>` 再取一次（`internal/netproxy/mirror.go`）。R2 返回 4xx/5xx 不回退；连接被吞、一直没响应时，mygo 30 秒的响应头超时可能先到，也不回退。本机用造出来的 reset 验证过：清单和 12 MB 安装包都从 GitHub 取到，大小与清单一致。报告者那边的运营商没实测，GitHub 在他那边能不能直连不知道。
-- **取的是 GitHub 最新 Release**：R2 先发、GitHub 后发的那几分钟里，两边版本可能对不上，这时回退会 404，下次检查再取。
-- **引擎回退要求 xiugou-tv 有 Release**：`publish-tvbox-engine.sh` 从 1.3.3 起同时在 `margbug01/xiugou-tv` 建 Release；1.3.2 及更早只在 R2 上。红果播放配置 `hg-playback.json` 不回退，取不到用内置默认值。
 
 ## 红果搜索与抖音互动（2026-12-03，#73 #72）
 

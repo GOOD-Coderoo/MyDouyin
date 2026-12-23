@@ -142,10 +142,17 @@ struct CoreErrorAction: RawRepresentable, WireDefaultable, Sendable, Expressible
 
 // MARK: - Errors (internal/core/errors.go)
 
+/// A read the platform held back for its verification (internal/core/errors.go VerifyChallenge).
+struct CoreVerifyChallenge: Codable, Sendable, Hashable {
+    @Lenient var pageUrl: String = ""
+    @Lenient var probeUrl: String = ""
+}
+
 struct CoreErrorDetail: Codable, Sendable, Hashable {
     @Lenient var code: String = ""
     @Lenient var message: String = ""
     @Lenient var action: CoreErrorAction = .none
+    var verify: CoreVerifyChallenge? = nil
 }
 
 struct CoreErrorEnvelope: Codable, Sendable, Hashable {
@@ -243,6 +250,8 @@ struct CoreChannelTab: Codable, Sendable, Hashable {
 
 struct CoreChannelsResponse: Codable, Sendable, Hashable {
     @Lenient var channels: [CoreChannelTab] = []
+    /// 抖音 only: every tab, hidden ones too.
+    @Lenient var all: [CoreChannelTab] = []
 }
 
 struct CoreFilterOption: Codable, Sendable, Hashable {
@@ -272,6 +281,8 @@ struct CoreFeedPage: Codable, Sendable, Hashable {
     @Lenient var filters: [CoreFilterGroup] = []
     @Lenient var nextCursor: String = ""
     @Lenient var hasMore: Bool = false
+    /// Reads the items before these, in a list opened part way down.
+    @Lenient var prevCursor: String = ""
 }
 
 struct CoreEpisode: Codable, Sendable, Hashable {
@@ -722,6 +733,8 @@ struct CoreReadChapter: Codable, Sendable, Hashable {
     @Lenient var locked: Bool = false
     @Lenient var notice: String = ""
     @Lenient var images: [CoreReadImage] = []
+    /// "已完结" or "连载中" when the source reports it; empty when unknown (#1319).
+    @Lenient var bookStatus: String = ""
 }
 
 struct CoreReadProgress: Codable, Sendable, Hashable {
@@ -1353,6 +1366,73 @@ struct CoreWebEvalParams: Codable, Sendable, Hashable {
 struct CoreWebEvalResult: Codable, Sendable, Hashable {
     var value: String
     var cookies: [CoreCookie]
+}
+
+// MARK: - Douyin share to friends (internal/core/mode_douyin_dm.go)
+
+struct CoreDouyinShareFriend: Codable, Sendable, Hashable {
+    var id: String
+    @Lenient var uid: String = ""
+    @Lenient var name: String = ""
+    @Lenient var nickname: String = ""
+    @Lenient var avatar: String = ""
+    @Lenient var group: Bool = false
+}
+
+struct CoreDouyinShareFriendsResponse: Codable, Sendable, Hashable {
+    @Lenient var friends: [CoreDouyinShareFriend] = []
+}
+
+struct CoreDouyinShareRequest: Codable, Sendable, Hashable {
+    var videoId: String
+    var targetId: String
+    var name: String
+    @Lenient var avatar: String = ""
+    @Lenient var group: Bool = false
+    @Lenient var note: String = ""
+}
+
+struct CoreDouyinShareResult: Codable, Sendable, Hashable {
+    @Lenient var ok: Bool = false
+    @Lenient var unconfirmed: Bool = false
+    @Lenient var noteError: String = ""
+    @Lenient var message: String = ""
+}
+
+// MARK: - Douyin 私信 (internal/core/mode_douyin_dm.go)
+
+struct CoreDMConversation: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var name: String = ""
+    @Lenient var avatar: String = ""
+    @Lenient var group: Bool = false
+    @Lenient var lastText: String = ""
+    /// Unix ms, 0 with no message.
+    @Lenient var lastAt: Int64 = 0
+    @Lenient var unread: Int = 0
+}
+
+struct CoreDMInbox: Codable, Sendable, Hashable {
+    @Lenient var conversations: [CoreDMConversation] = []
+}
+
+struct CoreDMMessage: Codable, Sendable, Hashable {
+    /// "text", "tip", "sticker", "share" or "picture".
+    @Lenient var kind: String = ""
+    @Lenient var mine: Bool = false
+    @Lenient var sender: String = ""
+    @Lenient var senderAvatar: String = ""
+    @Lenient var text: String = ""
+    @Lenient var image: String = ""
+    var share: CoreMediaCard?
+    /// Unix ms.
+    @Lenient var at: Int64 = 0
+}
+
+/// A conversation's messages, oldest first.
+struct CoreDMThread: Codable, Sendable, Hashable {
+    var conversation: CoreDMConversation
+    @Lenient var messages: [CoreDMMessage] = []
 }
 
 // MARK: - Coding

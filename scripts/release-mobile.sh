@@ -28,7 +28,7 @@ repo=${MYDOUYIN_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 bucket=${R2_BUCKET:-almago-releases}
 prefix=${R2_PREFIX:-mydouyin}
-public_url=${R2_PUBLIC_URL:-https://dl.imclawd.tech/mydouyin}
+public_url=${R2_PUBLIC_URL:-https://mydouyin.pages.dev/mydouyin}
 gh_repo=${GH_REPO:-margbug01/MyDouyin}
 r2_jobs=${R2_JOBS:-8}
 
@@ -437,7 +437,7 @@ body = (m.get("notes") or "").strip() or f"MyDouyin Mobile v{ver}"
 footer = (
     "\n\n---\n"
     "iOS 未签名 `.ipa` 适用于 TrollStore / SideStore / AltStore / Sideloadly 侧载安装。\n"
-    f"Cloudflare R2 加速源：`{url}/mobile-latest.json`\n"
+    f"国内非 CF 备用直连（无代理可用）：`https://wget.la/https://github.com/{gh_repo}/releases/download/mobile-latest/mydouyin-tv-{ver}-universal.apk`（官网 [多线路下载](https://mydouyin.pages.dev/#install) 支持一键切换）\n"
 )
 notes_file.write_text(header + body + footer, encoding="utf-8")
 rolling_file.write_text(
@@ -456,6 +456,16 @@ if [[ $github_only -eq 0 ]]; then
 fi
 if [[ $r2_only -eq 0 ]]; then
   publish_github
+fi
+
+# Last: the index lists the manifests uploaded above.
+if [[ $r2_only -eq 0 ]]; then
+  if [[ $dry_run -eq 1 ]]; then
+    printf '[dry-run] sign and publish the release index\n'
+  else
+    "$repo/scripts/publish-release-index.sh" ||
+      printf 'release-mobile: the release is out, but its index or a mirror is not right; run scripts/publish-release-index.sh again\n' >&2
+  fi
 fi
 
 if [[ $close_issues -eq 1 ]]; then

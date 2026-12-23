@@ -327,7 +327,7 @@ final class ShortFeedViewController: UIViewController {
         switch kind {
         case .shortVideo: added = fresh.map { .shortVideo($0) }
         case .dramaRecommend: added = fresh.map { .dramaRecommend($0) }
-        case .dramaBinge: return
+        case .dramaBinge, .mix: return
         }
         guard !added.isEmpty else { return }
         let start = pages.count
@@ -391,6 +391,12 @@ final class ShortFeedViewController: UIViewController {
         if currentIndex == playingIndex {
             nextPaused ? pool.activeEngine?.pause() : pool.activeEngine?.play()
         }
+    }
+
+    /// Invokes the active page's Share trigger directly (for unit tests verifying mode-specific share presentation).
+    func triggerShareForCurrentPageForTesting() {
+        guard pages.indices.contains(currentIndex) else { return }
+        presentShareActions(pages[currentIndex], from: view)
     }
 
     /// Shows the top refreshing capsule (e.g. when tapping the already-selected Discover tab at page 0).
@@ -546,7 +552,7 @@ final class ShortFeedViewController: UIViewController {
 
     private func configureData(items: [MediaCard], kind: SwipeFeedKind, startIndex: Int) {
         switch kind {
-        case .shortVideo:
+        case .shortVideo, .mix:
             let sourceItems = items.isEmpty
                 ? store.repository.feed(mode: .douyin, channelId: "recommend", filterChip: nil).gridItems
                 : items
@@ -834,8 +840,12 @@ final class ShortFeedViewController: UIViewController {
             centerModePill.isHidden = false
             centerBingePill.isHidden = true
             ModeIcon.apply(card.source, to: centerModeIconView)
-            let suffix = card.source == .tiktok ? "For You" : "推荐"
-            centerModeTitleLabel.text = "\(card.source.label) · \(suffix)"
+            if case .mix(let mix) = kind {
+                centerModeTitleLabel.text = "\(mix.name) · \(card.mixEpisodeLabel)"
+            } else {
+                let suffix = card.source == .tiktok ? "For You" : "推荐"
+                centerModeTitleLabel.text = "\(card.source.label) · \(suffix)"
+            }
 
         case .dramaRecommend(let card):
             centerModePill.isHidden = false
@@ -1444,6 +1454,10 @@ final class ShortFeedViewController: UIViewController {
                 return
             }
         }
+        if case .mix = kind, store.settings.autoplayNext, currentIndex + 1 < pages.count {
+            scrollToPage(currentIndex + 1, animated: UIApplication.shared.applicationState == .active)
+            return
+        }
         if isListening, pages.indices.contains(currentIndex), case .shortVideo = pages[currentIndex], currentIndex + 1 < pages.count {
             scrollToPage(currentIndex + 1, animated: UIApplication.shared.applicationState == .active)
             return
@@ -1451,6 +1465,22 @@ final class ShortFeedViewController: UIViewController {
         // Short videos and the drama recommend feed loop like the apps they come from.
         pool.activeEngine?.seek(to: 0, exact: true)
         pool.activeEngine?.play()
+    }
+
+    /// The page of the author of the video on screen; 抖音's opens at that video (#1390). A live room,
+    /// a 合集 card and a 私信 video (`live:`, `mix:`, `dmvideo:`) are not among the author's works.
+    private func openCreator(of card: MediaCard) {
+        router.openCreator(of: card, at: card.source == .douyin && !card.id.contains(":") ? card.id : "", from: self)
+    }
+
+    /// Moves within the 合集 playing here; from any other feed it opens over it, so 返回 finds that feed where it was.
+    private func playEpisode(at index: Int, of episodes: [MediaCard], in mix: DouyinMix) {
+        if case .mix(let playing) = kind, playing.id == mix.id,
+           let page = pages.firstIndex(where: { $0.card.id == episodes[index].id }) {
+            scrollToPage(page, animated: false)
+        } else {
+            router.openShortFeed(items: episodes, startIndex: index, kind: .mix(mix), from: self)
+        }
     }
 
     private func switchBingeSeason(card: MediaCard, detail: MediaDetailData?, episodeIndex: Int) {
@@ -1658,7 +1688,7 @@ final class ShortFeedViewController: UIViewController {
         case .creatorProfile:
             if let card = currentCreatorCard, (translationX < -72 || velocityX < -550) {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                router.openCreator(of: card, from: self)
+                openCreator(of: card)
             }
         case .channelSwitch:
             if abs(translationX) > 56 || abs(velocityX) > 450 {
@@ -1705,7 +1735,7 @@ final class ShortFeedViewController: UIViewController {
             case .creatorProfile:
                 if let card = currentCreatorCard, (translation.x < -72 || velocity.x < -550) {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    router.openCreator(of: card, from: self)
+                    openCreator(of: card)
                 }
             case .channelSwitch:
                 if abs(translation.x) > 56 || abs(velocity.x) > 450 {
@@ -1800,9 +1830,14 @@ final class ShortFeedViewController: UIViewController {
         }
     }
 
-    /// The share / more rail sheet: quality, playback speed, clean screen, offline download, share, and dislike.
+    /// The share / more rail sheet: Douyin opens the in-app friend share sheet (#1340);
+    /// other modes keep the action sheet (quality, playback speed, clean screen, offline download, share, dislike).
     private func presentShareActions(_ page: PageItem, from sourceView: UIView) {
         let card = page.card
+        if card.source == .douyin {
+            presentDouyinShareSheet(page, from: sourceView)
+            return
+        }
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
 
         if let session = pool.activeEngine?.state.session, session.qualities.count > 1 {
@@ -1927,12 +1962,108 @@ final class ShortFeedViewController: UIViewController {
         }
     }
 
+    private func presentDouyinShareSheet(_ page: PageItem, from sourceView: UIView) {
+        let card = page.card
+        var extraActions: [DouyinShareUtilityAction] = []
+
+        if let session = pool.activeEngine?.state.session, session.qualities.count > 1 {
+            let activeLabel = session.qualities.first(where: \.active)?.label ?? session.qualities.first?.label ?? "默认"
+            extraActions.append(DouyinShareUtilityAction(
+                id: "quality",
+                title: activeLabel,
+                systemImage: "sparkles.tv"
+            ) { [weak self] in
+                self?.presentQualityPicker(keepPosition: !card.isLive, from: sourceView)
+            })
+        }
+
+        if !card.isLive {
+            let speedText = Self.formatSpeed(pool.playbackRate)
+            extraActions.append(DouyinShareUtilityAction(
+                id: "speed",
+                title: "倍速 \(speedText)",
+                systemImage: "gauge.medium"
+            ) { [weak self] in
+                self?.presentSpeedPicker(from: sourceView)
+            })
+        }
+
+        extraActions.append(DouyinShareUtilityAction(
+            id: "clean_screen",
+            title: isCleanScreen ? "退出清屏" : "清屏模式",
+            systemImage: isCleanScreen ? "eye" : "eye.slash"
+        ) { [weak self] in
+            self?.toggleCleanScreen()
+        })
+
+        if !card.isLive && !store.usesMockData {
+            extraActions.append(DouyinShareUtilityAction(
+                id: "download",
+                title: "离线下载",
+                systemImage: "arrow.down.circle"
+            ) { [weak self] in
+                self?.download(page)
+            })
+        }
+
+        if !card.isLive, !store.usesMockData,
+           case .shortVideo = page,
+           let actions = actionsById[card.id],
+           PlayAction.dislike.isOffered(by: actions, source: card.source) {
+            extraActions.append(DouyinShareUtilityAction(
+                id: "dislike",
+                title: "不感兴趣",
+                systemImage: "hand.thumbsdown",
+                isDestructive: true
+            ) { [weak self] in
+                self?.interact(.dislike, card: card, fallback: {}) { [weak self] _ in
+                    guard let self else { return }
+                    self.dropPage(of: card)
+                    ToastPresenter.show(PlayAction.dislike.toast(on: true), in: self)
+                }
+            })
+        }
+
+        let mediaStore = store
+        let signedIn = store.usesMockData || (store.modeStatuses[.douyin]?.signedIn == true)
+        let shareSheet = DouyinShareSheetController(
+            card: card,
+            isSignedIn: signedIn,
+            interfaceStyle: store.settings.appearance.resolvedInterfaceStyle,
+            extraActions: extraActions,
+            loadFriends: {
+                try await mediaStore.media().douyinShareFriends()
+            },
+            sendShare: { friend, note in
+                try await mediaStore.media().shareDouyinVideo(videoId: card.id, to: friend, note: note)
+            },
+            onSystemShare: { [weak self] in
+                self?.sharePage(page, from: sourceView)
+            },
+            onRequestSignIn: { [weak self] in
+                guard let self else { return }
+                self.router.openAccounts(highlighting: .douyin, from: self)
+            }
+        )
+        if let sheet = shareSheet.sheetPresentationController {
+            sheet.applyCompatCustomDetent(identifier: "douyinShareSheet", fraction: 0.50, maxHeight: 430)
+            sheet.prefersGrabberVisible = true
+            sheet.preferredCornerRadius = Theme.Radius.sheet
+            sheet.prefersScrollingExpandsWhenScrolledToEdge = false
+        }
+        present(shareSheet, animated: true)
+    }
+
     private func sharePage(_ page: PageItem, from sourceView: UIView) {
         let card = page.card
         let text: String
         switch page {
         case .shortVideo:
-            text = "\(card.title) — @\(card.author) (\(card.source.label))"
+            if card.source == .douyin {
+                text = DouyinShareSheetController.systemShareText(for: card)
+            } else {
+                text = "\(card.title) — @\(card.author) (\(card.source.label))"
+            }
         case .dramaRecommend:
             text = "《\(card.title)》全 \(max(card.totalEpisodes, 1)) 集 · \(card.source.label)"
         case .dramaBingeEpisode(_, _, let episode, let totalEpisodes, _):
@@ -2061,8 +2192,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
                 })
             }
             cell.onOpenCreator = { [weak self] in
-                guard let self else { return }
-                self.router.openCreator(of: card, from: self)
+                self?.openCreator(of: card)
             }
             cell.onToggleFollow = { [weak self, weak cell] in
                 guard let self else { return }
@@ -2232,7 +2362,14 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
                 }
                 self.router.openComments(for: card, episode: activeEp, defaultToEpisode: false, from: self)
             case .shortVideo:
-                self.router.openComments(for: card, from: self)
+                guard let session = self.pool.activeEngine?.state.session, session.card.id == card.id,
+                      let mix = DouyinMix(session: session) else {
+                    self.router.openComments(for: card, from: self)
+                    return
+                }
+                self.router.openComments(for: card, mix: mix, onPick: { [weak self] episodes, index in
+                    self?.playEpisode(at: index, of: episodes, in: mix)
+                }, from: self)
             }
         }
         cell.onShare = { [weak self] anchorView in

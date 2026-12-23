@@ -112,6 +112,7 @@ func NewService(cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	store.paused = cfg.Paused
 	limitBytes, err := cacheLimitMBToBytes(cfg.CacheLimitMB)
 	if err != nil {
 		if cfg.CacheLimitMB < 0 {
@@ -810,6 +811,19 @@ func (s *Service) Directory(ctx context.Context, sourceID, bookID string, refres
 	return dir, nil
 }
 
+// StaleDirectory returns a disk-cached Directory regardless of TTL so callers
+// can fall back to the last known TOC when a live refresh fails offline.
+func (s *Service) StaleDirectory(sourceID, bookID string) (*Directory, bool) {
+	if s == nil || s.cache == nil {
+		return nil, false
+	}
+	dir, ok, err := s.cache.GetStaleDirectory(normalizeSourceID(sourceID), bookID)
+	if err != nil || !ok || dir == nil || len(dir.Chapters) == 0 {
+		return nil, false
+	}
+	return dir, true
+}
+
 // Chapter retrieves sanitized chapter paragraphs using the chain:
 // disk cache -> (if built-in & sidecar enabled) sidecar -> anonymous app
 // channel -> Web SSR fallback. Locked previews are not written to disk cache
@@ -1348,7 +1362,11 @@ func (s *Service) UploadCloudProgress(ctx context.Context, req CloudProgressUplo
 
 // UploadCloudProgressAsync dispatches a tracked best-effort cloud progress
 // upload so Close() can wait briefly for it before tearing down HTTP pools.
+// In 无痕模式 it sends nothing.
 func (s *Service) UploadCloudProgressAsync(req CloudProgressUpload, timeout time.Duration, onDone func(error)) {
+	if s.store.incognito() {
+		return
+	}
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}

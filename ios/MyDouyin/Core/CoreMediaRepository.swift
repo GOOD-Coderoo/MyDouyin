@@ -1,12 +1,37 @@
 import Foundation
 import UIKit
 
+/// A Douyin friend or group chat offered by Douyin's in-app share panel.
+struct DouyinShareFriendItem: Identifiable, Hashable, Sendable {
+    let id: String
+    let uid: String
+    let name: String
+    let nickname: String
+    let avatarURL: URL?
+    let rawAvatarURL: String
+    let isGroup: Bool
+    let artworkMood: ArtworkMood
+
+    var cacheKey: String {
+        (isGroup ? "g:" : "u:") + id
+    }
+}
+
+/// Outcome of sending a Douyin video share card to a friend or group chat.
+struct DouyinShareSendResult: Hashable, Sendable {
+    let ok: Bool
+    let unconfirmed: Bool
+    let noteError: String
+    let message: String
+}
+
 /// The app's data, fetched from the Go core: the async counterpart of `MediaRepository`.
 protocol AsyncMediaRepository: Sendable {
     func modeStatuses() async throws -> [ModeID: ModeStatusInfo]
     func channels(for mode: ModeID) async throws -> [ChannelTab]
     func feed(mode: ModeID, channelId: String, cursor: String, filter: [String: String]) async throws -> PagedFeedResult
     func detail(for card: MediaCard) async throws -> MediaDetailData
+    func detail(for card: MediaCard, refresh: Bool) async throws -> MediaDetailData
     /// The episodes and where to resume, as a player needs them: no wait on what only the detail
     /// page shows (#1148).
     func playerDetail(for card: MediaCard) async throws -> MediaDetailData
@@ -21,6 +46,7 @@ protocol AsyncMediaRepository: Sendable {
     func emotePanel(for card: MediaCard) async throws -> [EmotePackageItem]
     /// An empty `itemId` opens where the book was left.
     func chapter(mode: ModeID, bookId: String, itemId: String) async throws -> ReadChapterData
+    func chapter(mode: ModeID, bookId: String, itemId: String, refresh: Bool) async throws -> ReadChapterData
     func search(query: String, mode: ModeID?, cursor: String) async throws -> [SearchSectionData]
     func hotKeywords(for mode: ModeID) async throws -> [String]
     func history(limit: Int) async throws -> [MediaCard]
@@ -32,6 +58,26 @@ protocol AsyncMediaRepository: Sendable {
     /// The core's settings over `local`, which keeps what only the iOS app has (appearance, reader).
     func settings(local: AppSettings) async throws -> AppSettings
     func saveSettings(_ settings: AppSettings) async throws -> AppSettings
+    func douyinShareFriends() async throws -> [DouyinShareFriendItem]
+    func shareDouyinVideo(videoId: String, to friend: DouyinShareFriendItem, note: String) async throws -> DouyinShareSendResult
+}
+
+extension AsyncMediaRepository {
+    func detail(for card: MediaCard, refresh: Bool) async throws -> MediaDetailData {
+        try await detail(for: card)
+    }
+
+    func chapter(mode: ModeID, bookId: String, itemId: String, refresh: Bool) async throws -> ReadChapterData {
+        try await chapter(mode: mode, bookId: bookId, itemId: itemId)
+    }
+
+    func douyinShareFriends() async throws -> [DouyinShareFriendItem] {
+        await MainActor.run { MockMediaRepository.shared.douyinShareFriends() }
+    }
+
+    func shareDouyinVideo(videoId: String, to friend: DouyinShareFriendItem, note: String) async throws -> DouyinShareSendResult {
+        DouyinShareSendResult(ok: true, unconfirmed: false, noteError: "", message: "")
+    }
 }
 
 /// `AsyncMediaRepository` over `CoreClient`: wire DTOs in, domain models out.
@@ -69,7 +115,11 @@ final class CoreMediaRepository: AsyncMediaRepository {
     }
 
     func detail(for card: MediaCard) async throws -> MediaDetailData {
-        detail(try await client.detail(card: wireCard(card)))
+        try await detail(for: card, refresh: false)
+    }
+
+    func detail(for card: MediaCard, refresh: Bool) async throws -> MediaDetailData {
+        detail(try await client.detail(card: wireCard(card), refresh: refresh))
     }
 
     func playerDetail(for card: MediaCard) async throws -> MediaDetailData {
@@ -133,7 +183,11 @@ final class CoreMediaRepository: AsyncMediaRepository {
     }
 
     func chapter(mode: ModeID, bookId: String, itemId: String) async throws -> ReadChapterData {
-        chapter(try await client.readChapter(mode: mode, book: bookId, item: itemId), source: mode)
+        try await chapter(mode: mode, bookId: bookId, itemId: itemId, refresh: false)
+    }
+
+    func chapter(mode: ModeID, bookId: String, itemId: String, refresh: Bool) async throws -> ReadChapterData {
+        chapter(try await client.readChapter(mode: mode, book: bookId, item: itemId, refresh: refresh), source: mode)
     }
 
     // MARK: - Comic
@@ -313,6 +367,43 @@ final class CoreMediaRepository: AsyncMediaRepository {
         let base = try await client.settings()
         let saved = try await client.saveSettings(Self.coreSettings(from: settings, base: base))
         return Self.appSettings(from: saved, local: settings)
+    }
+
+    func douyinShareFriends() async throws -> [DouyinShareFriendItem] {
+        try await client.douyinShareFriends().map(douyinShareFriend)
+    }
+
+    func shareDouyinVideo(videoId: String, to friend: DouyinShareFriendItem, note: String) async throws -> DouyinShareSendResult {
+        let avatar = friend.rawAvatarURL.isEmpty ? client.rawImageURL(friend.avatarURL) : friend.rawAvatarURL
+        let result = try await client.shareDouyinVideo(CoreDouyinShareRequest(
+            videoId: videoId,
+            targetId: friend.id,
+            name: friend.name,
+            avatar: avatar,
+            group: friend.isGroup,
+            note: note
+        ))
+        return DouyinShareSendResult(
+            ok: result.ok,
+            unconfirmed: result.unconfirmed,
+            noteError: result.noteError,
+            message: result.message
+        )
+    }
+
+    func douyinShareFriend(_ wire: CoreDouyinShareFriend) -> DouyinShareFriendItem {
+        let avatarURL = resolveCardImageURL(wire.avatar, source: ModeID.douyin.rawValue)
+        let rawAvatar = client.rawImageURL(avatarURL)
+        return DouyinShareFriendItem(
+            id: wire.id,
+            uid: wire.uid,
+            name: wire.name.isEmpty ? (wire.nickname.isEmpty ? "抖音用户" : wire.nickname) : wire.name,
+            nickname: wire.nickname,
+            avatarURL: avatarURL,
+            rawAvatarURL: rawAvatar,
+            isGroup: wire.group,
+            artworkMood: Self.mood(seed: "douyin-friend/\(wire.group ? "g" : "u")/\(wire.id)")
+        )
     }
 
     // MARK: - Cards
@@ -524,7 +615,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
             shelves: shelves,
             gridItems: gridItems
         )
-        return PagedFeedResult(snapshot: snapshot, filters: filters, nextCursor: page.nextCursor, hasMore: page.hasMore)
+        return PagedFeedResult(snapshot: snapshot, filters: filters, nextCursor: page.nextCursor, hasMore: page.hasMore, prevCursor: page.prevCursor)
     }
 
     func detail(_ wire: CoreDetail) -> MediaDetailData {
@@ -533,7 +624,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
             MediaRoute(id: route.id, name: route.name, qualityHint: "", episodes: route.episodes.map { episode in
                 EpisodeItem(
                     index: episode.index, id: episode.id, title: episode.title, durationSec: episode.durationSec,
-                    isCurrent: route.id == wire.resumeRouteId && episode.index == wire.resumeEpisodeIndex, badge: ""
+                    isCurrent: route.id == wire.resumeRouteId && episode.index == wire.resumeEpisodeIndex, badge: "",
+                    label: episode.extra["episodeLabel"]?.stringValue ?? "", shortTitle: episode.extra["shortTitle"]?.stringValue ?? ""
                 )
             })
         }
@@ -839,7 +931,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
             images: wire.images.compactMap { img in
                 guard let url = URL(string: img.url) else { return nil }
                 return ReadChapterImage(index: img.index, url: url, ratio: img.ratio)
-            }
+            },
+            bookStatus: wire.bookStatus
         )
     }
 
@@ -910,7 +1003,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
             episodes: wire.episodes.map { episode in
                 EpisodeItem(
                     index: episode.index, id: episode.id, title: episode.title, durationSec: episode.durationSec,
-                    isCurrent: episode.index == wire.currentEpisodeIndex, badge: ""
+                    isCurrent: episode.index == wire.currentEpisodeIndex, badge: "",
+                    label: episode.extra["episodeLabel"]?.stringValue ?? "", shortTitle: episode.extra["shortTitle"]?.stringValue ?? ""
                 )
             },
             currentEpisodeIndex: wire.currentEpisodeIndex,
@@ -1063,7 +1157,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
         app.preferredQuality = core.preferredQuality.isEmpty ? automaticQuality : core.preferredQuality
         app.biliAudioTier = biliAudioTiers.first { $0.wire == core.biliAudioQuality }?.label ?? biliAudioTiers[0].label
         app.skipLiveInShortFeed = core.skipLive
-        app.hideDouyinPicks = core.hiddenDouyinChannels.contains("picks")
+        app.hiddenDouyinChannels = core.hiddenDouyinChannels
         app.tiktokRegion = core.tiktokRegion
         app.overseasProxyURL = core.proxyUrl
         app.tvboxUseProxy = core.tvboxUseProxy
@@ -1101,8 +1195,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
             core.biliAudioQuality = tier.wire
         }
         core.skipLive = app.skipLiveInShortFeed
-        core.hiddenDouyinChannels.removeAll { $0 == "picks" }
-        if app.hideDouyinPicks { core.hiddenDouyinChannels.append("picks") }
+        core.hiddenDouyinChannels = app.hiddenDouyinChannels
         core.tiktokRegion = app.tiktokRegion
         core.proxyUrl = app.overseasProxyURL
         core.tvboxUseProxy = app.tvboxUseProxy

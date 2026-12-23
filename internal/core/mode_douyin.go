@@ -53,9 +53,14 @@ type dyAPI interface {
 	SearchUsers(keyword string) ([]dy.User, error)
 	Profile(secUID string) (dy.User, error)
 	Posts(secUID string) dy.Pager[dy.Video]
+	PostsFrom(secUID string, cursor int64) dy.Pager[dy.Video]
+	PostsNewer(secUID string, afterMs, ceilMs, hintSpanMs int64) func() ([]dy.Video, bool, error)
 	SetFollowed(uid, secUID string, on bool) (int, error)
 	PublishComment(req dy.PublishCommentReq) (dy.Comment, error)
 	Chats() ([]dy.Chat, error)
+	ShareFriends() ([]dy.Sharee, error)
+	ShareTo(v dy.Video, to dy.Sharee, dry bool) error
+	SendDirectMessage(ch dy.Chat, text string) (dy.Message, error)
 }
 
 type dyQRStage int
@@ -116,7 +121,7 @@ type dyMode struct {
 	pages     *cursorPages[dy.Video]
 	userPages *cursorPages[dy.User]
 	mixPages  *cursorPages[dy.CollectedMix]
-	mixes     *adaptCache[Detail]
+	mixes     *adaptCache[dyMix]
 	notes     *cursorPages[dy.Comment]
 	videos    *videoCache
 	users     *userCache
@@ -160,7 +165,7 @@ func newDYMode(e *env) (adapter, error) {
 		pages:     newCursorPages[dy.Video](),
 		userPages: newCursorPages[dy.User](),
 		mixPages:  newCursorPages[dy.CollectedMix](),
-		mixes:     newAdaptCache[Detail](8),
+		mixes:     newAdaptCache[dyMix](8),
 		notes:     newCursorPages[dy.Comment](),
 		videos:    newVideoCache(),
 		users:     newUserCache(),
@@ -247,6 +252,7 @@ func dyErr(err error) error {
 
 var dyChannels = []ChannelTab{
 	{ID: "recommend", Title: "推荐", Kind: "short_feed"},
+	{ID: "app", Title: "App 推荐", Kind: "short_feed"},
 	{ID: "picks", Title: "精选", Kind: "grid"},
 	{ID: "follow", Title: "关注", Kind: "grid"},
 	{ID: "follow_live", Title: "关注直播", Kind: "live"},
@@ -314,7 +320,10 @@ func dyPicksTab(tabs []dy.Tab, raw string) int {
 
 func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	if secUID, ok := strings.CutPrefix(q.Channel, "author:"); ok {
-		return m.authorFeed(ctx, strings.TrimSpace(secUID), q.Cursor)
+		return m.authorFeed(ctx, strings.TrimSpace(secUID), q.Cursor, q.Filter.Get("at"))
+	}
+	if id, ok := strings.CutPrefix(q.Channel, "mix:"); ok {
+		return m.mixFeed(ctx, id)
 	}
 	if q.Channel == "mine" {
 		return m.mineFeed(ctx, q)
@@ -337,6 +346,8 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	switch q.Channel {
 	case "", "recommend":
 		start = func() dy.Pager[dy.Video] { return m.api().Feed }
+	case "app":
+		start = m.c.AppRecommend
 	case "picks":
 		tabs := dy.VisibleTabs(m.settings().HiddenDouyinPickTabs)
 		tabID := dyPicksTab(tabs, q.Filter.Get("tab"))
@@ -372,7 +383,7 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 			vs[i].AuthorFollow = max(vs[i].AuthorFollow, 1)
 		}
 	}
-	recommended := q.Channel == "" || q.Channel == "recommend" || q.Channel == "picks"
+	recommended := q.Channel == "" || q.Channel == "recommend" || q.Channel == "app" || q.Channel == "picks"
 	items := shortCards(m.e, ModeDouyin, m.videos, vs, recommended && m.e.settings.Get().SkipLive)
 	if recommended {
 		m.mu.Lock()
@@ -890,9 +901,50 @@ func (m *dyMode) collectVideoPages(ctx context.Context, key, cursor string, star
 	return out, cur, nil
 }
 
-func (m *dyMode) authorFeed(ctx context.Context, secUID, cursor string) (FeedPage, error) {
+// dyNewerPosts starts the cursors that read an author's posts upward.
+const dyNewerPosts = "newer-posts:"
+
+// authorPostsAt is secUID's posts from video at down, with the cursors of the
+// older and the newer ones, or nothing where no page read from its publish
+// time holds it: Douyin has a pinned video only atop the newest posts, and a
+// deleted one nowhere.
+func (m *dyMode) authorPostsAt(ctx context.Context, secUID, at string) (cards []MediaCard, next, prev string) {
+	v, _, _, err := m.lookupVideo(ctx, at)
+	if err != nil || v.Created.IsZero() {
+		return nil, "", ""
+	}
+	// The cursor is exclusive: a second later, the video itself comes first.
+	vs, next, err := m.pages.page(ctx, "author:"+secUID, "", func() dy.Pager[dy.Video] {
+		return m.api().PostsFrom(secUID, v.Created.UnixMilli()+1000)
+	})
+	if err != nil || !slices.ContainsFunc(vs, func(p dy.Video) bool { return p.ID == at }) {
+		return nil, "", ""
+	}
+	top, bottom := vs[0].Created.UnixMilli(), vs[len(vs)-1].Created.UnixMilli()
+	newer := m.api().PostsNewer(secUID, top, 0, top-bottom)
+	prev = m.pages.hold(dyNewerPosts+secUID, &pagerSlot[dy.Video]{next: func() ([]dy.Video, error) {
+		for {
+			vs, more, err := newer()
+			if err != nil || len(vs) > 0 || !more {
+				return vs, err
+			}
+		}
+	}})
+	return shortCards(m.e, ModeDouyin, m.videos, vs, false), next, prev
+}
+
+// authorFeed is a creator's page. at opens the posts at that video instead of
+// the newest (#1390); without it, or when it is on no page, they start there.
+func (m *dyMode) authorFeed(ctx context.Context, secUID, cursor, at string) (FeedPage, error) {
 	if secUID == "" {
 		return FeedPage{}, errBadRequest("缺少作者 ID")
+	}
+	if strings.HasPrefix(cursor, dyNewerPosts) {
+		vs, prev, err := m.pages.page(ctx, dyNewerPosts+secUID, cursor, nil)
+		if err != nil {
+			return FeedPage{}, dyErr(err)
+		}
+		return FeedPage{Items: shortCards(m.e, ModeDouyin, m.videos, vs, false), PrevCursor: prev}, nil
 	}
 	key := "author:" + secUID
 	start := func() dy.Pager[dy.Video] { return m.api().Posts(secUID) }
@@ -909,6 +961,7 @@ func (m *dyMode) authorFeed(ctx context.Context, secUID, cursor string) (FeedPag
 		profErr error
 		cards   []MediaCard
 		next    string
+		prev    string
 		postErr error
 		wg      sync.WaitGroup
 	)
@@ -919,7 +972,12 @@ func (m *dyMode) authorFeed(ctx context.Context, secUID, cursor string) (FeedPag
 	}()
 	go func() {
 		defer wg.Done()
-		cards, next, postErr = m.collectVideoPages(ctx, key, "", start, 1, 2)
+		if at != "" {
+			cards, next, prev = m.authorPostsAt(ctx, secUID, at)
+		}
+		if len(cards) == 0 {
+			cards, next, postErr = m.collectVideoPages(ctx, key, "", start, 1, 2)
+		}
 	}()
 	wg.Wait()
 
@@ -951,7 +1009,7 @@ func (m *dyMode) authorFeed(ctx context.Context, secUID, cursor string) (FeedPag
 	if cards == nil {
 		cards = []MediaCard{}
 	}
-	return FeedPage{Hero: hero, Shelves: shelves, Items: cards, NextCursor: next, HasMore: next != ""}, nil
+	return FeedPage{Hero: hero, Shelves: shelves, Items: cards, NextCursor: next, HasMore: next != "", PrevCursor: prev}, nil
 }
 
 func (m *dyMode) Suggest(_ context.Context, q string) ([]string, error) { return m.c.Suggest(q) }
@@ -1064,9 +1122,31 @@ func (m *dyMode) mixCard(mix dy.CollectedMix) MediaCard {
 		TotalEpisodes: max(mix.Total, mix.Updated), Extra: map[string]any{}}
 }
 
+// dyMix is a series read whole: its detail, and its playable episodes as the
+// cards a feed has, in the same order.
+type dyMix struct {
+	detail Detail
+	cards  []MediaCard
+}
+
 func (m *dyMode) mixDetail(ctx context.Context, id string) (Detail, error) {
+	mix, err := m.mix(ctx, id)
+	return mix.detail, err
+}
+
+// mixFeed is the feed channel mix:<id> (#1389): the whole series in one page,
+// each card's number in extra["mixEpisode"].
+func (m *dyMode) mixFeed(ctx context.Context, id string) (FeedPage, error) {
+	mix, err := m.mix(ctx, id)
+	if err != nil {
+		return FeedPage{}, err
+	}
+	return FeedPage{Items: mix.cards}, nil
+}
+
+func (m *dyMode) mix(ctx context.Context, id string) (dyMix, error) {
 	if id == "" {
-		return Detail{}, errBadRequest("缺少合集 ID")
+		return dyMix{}, errBadRequest("缺少合集 ID")
 	}
 	if d, ok := m.mixes.get(id); ok {
 		return d, nil
@@ -1075,13 +1155,14 @@ func (m *dyMode) mixDetail(ctx context.Context, id string) (Detail, error) {
 	var card MediaCard
 	var eps []Episode
 	seen := map[string]bool{}
+	cards := map[string]MediaCard{}
 	for {
 		if err := ctx.Err(); err != nil {
-			return Detail{}, err
+			return dyMix{}, err
 		}
 		vs, err := next()
 		if err != nil {
-			return Detail{}, dyErr(err)
+			return dyMix{}, dyErr(err)
 		}
 		if len(vs) == 0 {
 			break
@@ -1104,19 +1185,28 @@ func (m *dyMode) mixDetail(ctx context.Context, id string) (Detail, error) {
 				Index: number, ID: v.ID, Ref: ref, Title: fmt.Sprintf("第%d集", number),
 				DurationSec: int(v.Duration.Seconds()), Extra: map[string]any{},
 			})
+			if !v.IsAlbum() { // Play has nothing for a 图文
+				c := shortCard(m.e, ModeDouyin, v)
+				c.Extra["mixEpisode"] = number
+				cards[v.ID] = c
+			}
 		}
 	}
 	if len(eps) == 0 {
-		return Detail{}, errNotFound("合集内没有可播放的视频")
+		return dyMix{}, errNotFound("合集内没有可播放的视频")
 	}
 	// The player indexes the available episodes from zero, even when a number is missing.
 	slices.SortStableFunc(eps, func(a, b Episode) int { return cmp.Compare(a.Index, b.Index) })
+	mix := dyMix{cards: make([]MediaCard, 0, len(cards))}
 	for i := range eps {
 		eps[i].Index = i
+		if c, ok := cards[eps[i].ID]; ok {
+			mix.cards = append(mix.cards, c)
+		}
 	}
-	d := collectionDetail(card, eps)
-	m.mixes.put(id, d)
-	return d, nil
+	mix.detail = collectionDetail(card, eps)
+	m.mixes.put(id, mix)
+	return mix, nil
 }
 
 func (m *dyMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) {
@@ -1204,7 +1294,7 @@ func (m *dyMode) Emotes(_ context.Context) ([]EmotePackage, error) {
 // app shows the verification and retries (#761). Pointing the user at a
 // desktop or the official app left them nowhere to pass it.
 func (m *dyMode) readErr(err error) error {
-	if ve, ok := errors.AsType[*dy.VerifyError](err); ok && m.e.dyPageHere() {
+	if ve, ok := errors.AsType[*dy.VerifyError](err); ok && m.e != nil && m.e.dyPageHere() {
 		return &Error{
 			Status:  http.StatusServiceUnavailable,
 			Code:    "need_verify",
@@ -1281,6 +1371,9 @@ func (m *dyMode) PostComment(_ context.Context, req CommentPostRequest) (Comment
 
 func (m *dyMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (PlaySession, error) {
 	videoID := req.ID
+	if vidID, ok := strings.CutPrefix(videoID, dmVideoPrefix); ok {
+		return m.playDMVideo(ctx, scope, vidID)
+	}
 	var collection Detail
 	var ep Episode
 	mixID, mix := strings.CutPrefix(req.ID, "mix:")
@@ -1301,7 +1394,10 @@ func (m *dyMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 	}
 	v, cachedAt, refreshed, err := m.lookupVideo(ctx, videoID)
 	if err != nil {
-		return PlaySession{}, dyErr(err)
+		return PlaySession{}, m.readErr(err)
+	}
+	if v.IsAlbum() {
+		return PlaySession{}, ErrUnsupported("这个作品是图文，暂不支持直接播放")
 	}
 	if v.Live != nil {
 		rid := firstNonEmptyString(v.Live.WebRID, strings.TrimPrefix(cardID(v), "live:"), v.Live.RoomID)
@@ -2114,16 +2210,21 @@ func (p *cursorPages[T]) page(ctx context.Context, key, cursor string, start fun
 	if len(a.items) == 0 {
 		return a.items, "", nil
 	}
-	next = key + "#" + randHex(6)
+	return a.items, p.hold(key, slot), nil
+}
+
+// hold keeps slot for the cursor it returns.
+func (p *cursorPages[T]) hold(key string, slot *pagerSlot[T]) string {
+	cursor := key + "#" + randHex(6)
 	p.mu.Lock()
-	p.m[next] = slot
-	p.order = append(p.order, next)
+	defer p.mu.Unlock()
+	p.m[cursor] = slot
+	p.order = append(p.order, cursor)
 	for len(p.order) > keepPagers {
 		delete(p.m, p.order[0])
 		p.order = p.order[1:]
 	}
-	p.mu.Unlock()
-	return a.items, next, nil
+	return cursor
 }
 
 func (p *cursorPages[T]) clear() {

@@ -55,16 +55,18 @@ func TestReleaseConfigInvariants(t *testing.T) {
 	if cfg.Updates.Deltas != 1 {
 		t.Errorf("mygo.json updates.deltas = %d, want 1 (avoid fetching many historical full archives)", cfg.Updates.Deltas)
 	}
-	// This fork publishes to its own GitHub Releases (updates.github), not to
-	// the author's R2 bucket: the update source is either a GitHub repository
-	// or the R2 URL with its bucket and prefix. An R2 source still has to
-	// match the publish script defaults below.
-	usesR2 := cfg.Updates.URL != ""
+	// This fork publishes to its own GitHub Releases, not to the author's R2
+	// bucket: updates.url points at the fork's latest GitHub Release (so update
+	// checks and downloads can use the GitHub mirrors), updates.github names
+	// that repository, or an R2 URL carries its bucket and prefix. An R2
+	// source still has to match the publish script defaults below.
+	forkGitHubRelease := strings.HasPrefix(cfg.Updates.URL, "https://github.com/GOOD-Coderoo/MyDouyin/releases/")
+	usesR2 := cfg.Updates.URL != "" && !forkGitHubRelease
 	if usesR2 {
 		if cfg.Updates.S3.Bucket == "" || cfg.Updates.S3.Prefix == "" {
 			t.Fatalf("mygo.json missing R2 update settings: %+v", cfg.Updates)
 		}
-	} else if cfg.Updates.GitHub == "" {
+	} else if !forkGitHubRelease && cfg.Updates.GitHub == "" {
 		t.Fatalf("mygo.json updates has neither url nor github: %+v", cfg.Updates)
 	}
 

@@ -39,6 +39,8 @@ enum ChannelKind: String, Hashable, Sendable {
 enum SwipeFeedKind: Sendable {
     case shortVideo
     case dramaRecommend
+    /// A 抖音 合集, one short video per episode; 自动连播 goes on to the next (#1389).
+    case mix(DouyinMix)
     /// Without a `detail` the player opens at once on the card and loads its episodes (#1148);
     /// without a `startEpisode` it starts where the series was left off.
     case dramaBinge(card: MediaCard, detail: MediaDetailData?, startEpisode: Int?)
@@ -287,6 +289,12 @@ struct EpisodeItem: Hashable, Sendable {
     let durationSec: Int
     let isCurrent: Bool
     let badge: String
+    /// A plugin's episode as the core words it, 第2季 第1集, and without its season; "" where it has none.
+    var label: String = ""
+    var shortTitle: String = ""
+
+    /// The number alone does not say which episode this is: its season counts from 1 again.
+    var hasSeason: Bool { label != shortTitle }
 }
 
 struct MediaRoute: Hashable, Sendable {
@@ -394,7 +402,7 @@ struct CreatorProfile: Hashable, Sendable {
     let followed: Bool
     let liveRoomCard: MediaCard?
     let artworkMood: ArtworkMood
-    let works: [MediaCard]
+    var works: [MediaCard]
     var followingText: String = ""
 }
 
@@ -490,6 +498,8 @@ struct ReadChapterData: Hashable, Sendable {
     var locked: Bool = false
     var notice: String = ""
     var images: [ReadChapterImage] = []
+    /// "已完结" or "连载中" when the source reports it; empty when unknown (#1319).
+    var bookStatus: String = ""
 }
 
 struct AudioTrackState: Hashable, Sendable {
@@ -560,6 +570,8 @@ struct PagedFeedResult: Hashable, Sendable {
     let filters: [FilterGroupItem]
     let nextCursor: String
     let hasMore: Bool
+    /// Reads the items before these, in a list opened part way down; "" at its top.
+    var prevCursor: String = ""
 }
 
 struct PagedCommentResult: Hashable, Sendable {
@@ -808,7 +820,8 @@ struct AppSettings: Hashable, Sendable {
     var preferredQuality: String = "智能"
     var biliAudioTier: String = "无损（跳过杜比）"
     var skipLiveInShortFeed: Bool = false
-    var hideDouyinPicks: Bool = false
+    /// 抖音's top tabs left out, by channel ID; one always stays (#1342).
+    var hiddenDouyinChannels: [String] = []
     var tiktokRegion: String = "US"
     var overseasProxyURL: String = "http://127.0.0.1:7890"
     var tvboxUseProxy: Bool = false

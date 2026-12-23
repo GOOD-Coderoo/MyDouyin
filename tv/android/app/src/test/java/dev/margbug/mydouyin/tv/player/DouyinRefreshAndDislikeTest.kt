@@ -122,7 +122,7 @@ class DouyinRefreshAndDislikeTest {
         server.shutdown()
     }
 
-    private fun await(condition: () -> Boolean) = compose.awaitMain(5_000) { condition() }
+    private fun await(condition: () -> Boolean) = compose.awaitMain { condition() }
 
     private fun open(tv: Boolean, channel: String = "recommend", cards: List<MediaCard> = old) {
         vm.openCard(cards.first(), cards, "douyin/$channel")
@@ -179,6 +179,20 @@ class DouyinRefreshAndDislikeTest {
         assertEquals("douyin/picks", vm.playbackQueue?.feedKey)
         assertEquals(listOf("d", "e"), ids("picks"))
         assertEquals(listOf("b", "c"), ids("recommend"))
+    }
+
+    /** App 推荐 keeps to its own list: 不感兴趣 leaves it, and 刷新推荐 does not load the web's 推荐 instead. */
+    @Test fun appRecommendDislikesAndRefreshesInItsOwnList() {
+        vm.feeds["douyin/app"] = FeedState(Load.Ready(FeedPage(items = old)))
+        open(tv = false, channel = "app")
+        compose.runMain { vm.dislikeDouyinVideo() }
+        await { vm.playback.session?.id == "b" }
+        assertEquals(listOf("b", "c"), ids("app"))
+        compose.runMain { vm.refreshDouyinRecommend() }
+        await { vm.playback.session?.id == "d" }
+        assertEquals(listOf("app||"), feeds)
+        assertEquals(listOf("d", "e"), ids("app"))
+        assertEquals("douyin/app", vm.playbackQueue?.feedKey)
     }
 
     @Test fun dislikeAtEndGoesBackAndLoadsMore() {

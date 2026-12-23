@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"douyin/internal/companion"
+	"douyin/internal/davsync"
 	"douyin/internal/dy"
 	"douyin/internal/fq"
 	"douyin/internal/hub"
@@ -719,7 +720,7 @@ func (c *Core) updateCompanionSnapshotCaps(peerID string, caps []string) {
 
 func isAdditiveOrSettingsPath(rel string) bool {
 	return rel == "Douyin/settings.json" || rel == "Douyin/live-follows.json" || rel == "Douyin/fanqie/fanqie-shelf.json" ||
-		rel == douyinLoginsPath || rel == tvboxStatePath
+		davsync.IsAccountList(rel) || rel == tvboxStatePath || companion.IsPluginAuthOrStatePath(rel)
 }
 
 // tvboxStatePath holds the TVBox sources and the network-drive libraries a
@@ -860,6 +861,10 @@ func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDeskto
 		c.profileMu.Unlock()
 	}()
 	c.resetModes()
+	valid = davsync.MergeAccountLists(valid, func(rel string) []byte {
+		b, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		return b
+	})
 
 	for _, rel := range staleManaged {
 		clean, ok := importPath(rel)
@@ -925,10 +930,33 @@ func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDeskto
 				return n, managed, setProxy, setTTS, err
 			}
 		}
-		if err := writeFileAtomic(filepath.Join(root, filepath.FromSlash(rel)), f.Data); err != nil {
+		dest := filepath.Join(root, filepath.FromSlash(rel))
+		if pluginID, ok := companion.PluginSessionIDFromPath(rel); ok {
+			if !companion.InspectPluginSession(pluginID, f.Data).LoggedIn {
+				continue
+			}
+			if err := writeFileAtomic(dest, f.Data); err != nil {
+				return n, managed, setProxy, setTTS, err
+			}
+			n++
+			continue
+		}
+		if _, ok := companion.PluginSecretsIDFromPath(rel); ok {
+			if !companion.HasPluginSecrets(f.Data) {
+				continue
+			}
+			if err := writeFileAtomic(dest, f.Data); err != nil {
+				return n, managed, setProxy, setTTS, err
+			}
+			n++
+			continue
+		}
+		if err := writeFileAtomic(dest, f.Data); err != nil {
 			return n, managed, setProxy, setTTS, err
 		}
-		managed = append(managed, rel)
+		if !isAdditiveOrSettingsPath(rel) {
+			managed = append(managed, rel)
+		}
 		n++
 	}
 	if !sawSettings && (ds.HasSettings || clearManagedProxy || clearManagedTTS) {

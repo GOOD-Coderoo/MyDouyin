@@ -467,11 +467,7 @@ func (a *app) pluginTopRight(c *ui.Context, nameW float32) {
 	if p == nil {
 		return
 	}
-	if p.hasCap(plugin.CapSettings) {
-		if _, ok := p.inst.(plugin.Configurable); ok {
-			a.pluginSettingsTopRight(c, p)
-		}
-	}
+	a.pluginSettingsTopRight(c, p)
 	if p.hasCap(plugin.CapComicSources) {
 		a.pluginComicTopRight(c, p)
 	}
@@ -975,7 +971,7 @@ func (a *app) pluginPosterCardWithAspect(
 			} else if isRadio {
 				renderRadioProceduralCover(c, key, card, cardW, false)
 			}
-			if kindLbl := pluginKindLabel(card.ContentKind); kindLbl != "" {
+			if kindLbl := pluginCardKindLabel(card); kindLbl != "" {
 				ui.Row(c).Absolute().Top(8).Left(8).Height(20).PaddingX(7).Radius(5).
 					AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.62)).Children(func() {
 					ui.Text(c, tl(kindLbl)).FontSize(10.5).FontWeight(600).TextColor(white).SingleLine()
@@ -1030,6 +1026,7 @@ func (a *app) pluginPosterCardWithAspect(
 					}
 				})
 			}
+			a.pluginCardHoverPreview(c, p, poster, card)
 		})
 
 		rawText(c, title).FontSize(13.5).FontWeight(600).
@@ -1091,7 +1088,8 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 		}
 
 		if reader {
-			if sec := pluginReadingSection(p.hist.List(), p.homeSections, p.readSync.cards); len(sec.Cards) > 0 {
+			// 无痕模式 hides it with the other records (#1151).
+			if sec := pluginReadingSection(p.hist.List(), p.homeSections, p.readSync.cards); len(sec.Cards) > 0 && !a.incognito {
 				a.pluginTiles(c, p, prefix+"-home-reading", sec, innerW)
 			}
 		} else if entries := p.hist.List(); len(entries) > 0 {
@@ -1219,6 +1217,19 @@ func (a *app) pluginHomeHead(c *ui.Context, p *pluginApp) {
 	})
 }
 
+// homeKindLabel is the type the home page shows for a work, for history saved
+// before entries kept their own.
+func (p *pluginApp) homeKindLabel(id string) string {
+	for _, sec := range p.homeSections {
+		for _, card := range sec.Cards {
+			if card.ID == id || card.WorkID == id {
+				return card.KindLabel
+			}
+		}
+	}
+	return ""
+}
+
 func (a *app) pluginContinueWatchingRail(c *ui.Context, p *pluginApp, entries []plugin.HistoryEntry, cardW float32) {
 	prefix := "pl-" + p.id
 	railTitle := onOff(isRadioPlugin(p), "最近收听", "继续观看")
@@ -1234,18 +1245,19 @@ func (a *app) pluginContinueWatchingRail(c *ui.Context, p *pluginApp, entries []
 				wrap := ui.Box(c.Key(key + ":wrap")).Width(cardW)
 				hovered := wrap.Hovered()
 				wrap.Children(func() {
-					badge := e.EpisodeTitle
-					if badge == "" && e.EpisodeNum > 0 {
-						badge = fmt.Sprintf("第%d集", e.EpisodeNum)
+					badge := e.EpisodeText()
+					if e.EpisodeTitle == "" && e.ContentKind != "movie" {
+						badge = plugin.EpisodeRef{Number: e.EpisodeNum}.Short()
 					}
 					if e.PositionSec > 0 {
-						badge = strings.TrimSpace(badge + " · " + clock(pluginSecDuration(e.PositionSec)))
+						badge = strings.Join(rrNonEmpty(badge, clock(pluginSecDuration(e.PositionSec))), " · ")
 					}
 					card := plugin.CatalogCard{
 						ID:          e.VariantID,
 						Title:       title,
 						PosterURL:   e.PosterURL,
 						ContentKind: e.ContentKind,
+						KindLabel:   pluginFirstNonEmpty(e.KindLabel, p.homeKindLabel(e.VariantID)),
 						Remarks:     e.Remarks,
 					}
 					a.pluginPosterCard(c, p, key, card, cardW, badge, func(_ plugin.CatalogCard) {

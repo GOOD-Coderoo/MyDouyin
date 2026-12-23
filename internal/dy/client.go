@@ -63,6 +63,9 @@ type Client struct {
 	liveTTWIDMu  sync.Mutex
 	liveTTWID    string
 	liveTTWIDExp time.Time
+
+	appFeedMu sync.Mutex
+	appFeed   *appFeed // the App's recommendations (appfeed.go), built on first use
 }
 
 const replyPageCooldown = 10 * time.Minute
@@ -124,6 +127,7 @@ type Video struct {
 	AuthorUID        string // the numeric ID, which Watched takes
 	AuthorHandle     string // uniqueId / @handle (TikTok profile fallback)
 	AuthorFollow     int    // 0: not following, 1: following, 2: mutual
+	AuthorRoom       string `json:"-"` // the room the author was live in as the list came, "0" for none; "" where the list does not say
 	Size             int64
 	PlayURL          string   // carries audio unless ReplayAudioURLs supplies a separate track
 	PlayBackupURLs   []string // backup HTTP(S) CDN addresses for PlayURL, tried on preflight failure
@@ -1220,6 +1224,8 @@ func matchQualityClass(w, h int) (qualityClass, bool) {
 // of at least 540p; dash gears have no audio. 2K and up accept muxed H.265 mp4
 // when no H.264 gear exists for that resolution and hevc says this machine
 // decodes it: without a decoder Windows fails it with 0xc00d5212 (#127).
+// The App's gears are H.265 throughout, with play_addr its one H.264 stream:
+// there every definition takes H.265, and play_addr is its own definition.
 func playURL(top addr, gears []struct {
 	Name   string `json:"gear_name"`
 	H265   int    `json:"is_h265"`
@@ -1239,6 +1245,10 @@ func playURL(top addr, gears []struct {
 			return cand.Size > 0
 		}
 		return cand.Size > 0 && cand.Size < have.Size
+	}
+	onlyHEVC := len(gears) > 0
+	for _, g := range gears {
+		onlyHEVC = onlyHEVC && g.H265 != 0
 	}
 	bestSize := int64(0)
 	h264ByClass := map[string]addr{}
@@ -1262,7 +1272,7 @@ func playURL(top addr, gears []struct {
 			if have, exists := h264ByClass[cl.name]; !exists || smaller(g.Addr, have) {
 				h264ByClass[cl.name] = g.Addr
 			}
-		} else if hevc && cl.allowH265 && g.Format == "mp4" {
+		} else if hevc && (cl.allowH265 || onlyHEVC) && g.Format == "mp4" {
 			if have, exists := h265ByClass[cl.name]; !exists || smaller(g.Addr, have) {
 				h265ByClass[cl.name] = g.Addr
 			}
@@ -1270,6 +1280,9 @@ func playURL(top addr, gears []struct {
 	}
 	if bestSize == 0 {
 		best = top
+		if cl, ok := matchQualityClass(top.W, top.H); ok && onlyHEVC && find(top) != "" {
+			h264ByClass[cl.name] = top
+		}
 	}
 	for _, cl := range qualityClasses {
 		if a, ok := h264ByClass[cl.name]; ok {
@@ -1345,6 +1358,10 @@ type aweme struct {
 		SecUID       string `json:"sec_uid"`
 		Avatar       addr   `json:"avatar_thumb"`
 		FollowStatus int    `json:"follow_status"`
+		// RoomID is the author's room on air, else 0. 推荐 gives it (read
+		// 2026-12-22: 3 of some 60 videos, each a room their profile had on
+		// air too); 相关推荐 leaves it out.
+		RoomID flexID `json:"room_id"`
 	}
 	Video struct {
 		Duration int    `json:"duration"`
@@ -1530,7 +1547,7 @@ func videos(list []aweme) []Video {
 			mix = Mix{ID: string(a.Series.ID), Name: a.Series.Name, Episode: a.Series.Stats.Episode, Updated: a.Series.Stats.Updated, IsSeries: true}
 		}
 		public := a.Visibility.Private == "0" && (a.Visibility.Part == "" || a.Visibility.Part == "0" || a.Visibility.Part == "false")
-		v := Video{Mix: mix, Public: public, ID: a.ID, AwemeType: a.Type, Ad: a.Ads, Desc: a.Desc, Author: a.Author.Nickname, AuthorID: a.Author.SecUID, AuthorUID: a.Author.UID, AuthorFollow: a.Author.FollowStatus,
+		v := Video{Mix: mix, Public: public, ID: a.ID, AwemeType: a.Type, Ad: a.Ads, Desc: a.Desc, Author: a.Author.Nickname, AuthorID: a.Author.SecUID, AuthorUID: a.Author.UID, AuthorFollow: a.Author.FollowStatus, AuthorRoom: string(a.Author.RoomID),
 			Likes: a.Stats.Likes, Comments: a.Stats.Comments, Collects: a.Stats.Collects, Shares: a.Stats.Shares,
 			Cover: a.Video.Cover.first(), Poster: firstNonEmpty(a.Video.Origin.first(), a.Video.Cover.first()), WideCover: a.Video.Wide.first(),
 			Avatar: a.Author.Avatar.first(), Created: time.Unix(a.Created, 0),
@@ -1685,9 +1702,15 @@ func (c *Client) getJSON(path, extra string, v interface{ code() int }) error {
 }
 
 // getJSONOrPage is getJSON that asks the app's page (pageGet) when the client
-// is answered empty, or held back for Douyin's verification while reads go
-// through the page (onPage).
+// is answered empty, refused by Douyin's gateway for a signed-in login lacking
+// page cookies (e.g. Android WebView sign-in without UIFID, #862/#1324), or
+// held back for Douyin's verification while reads go through the page (onPage).
 func (c *Client) getJSONOrPage(path, q string, v interface{ code() int }) error {
+	_, err := c.getJSONOrPageTracked(path, q, v)
+	return err
+}
+
+func (c *Client) getJSONOrPageTracked(path, q string, v interface{ code() int }) (usedPage bool, err error) {
 	l := c.requestCookies()
 	b, err := c.callWithLogin(l, "GET", path, q, "")
 	_, forbidden := errors.AsType[*VideoForbiddenError](err)
@@ -1697,22 +1720,25 @@ func (c *Client) getJSONOrPage(path, q string, v interface{ code() int }) error 
 	verified := c.web != nil && c.onPage()
 	switch {
 	case verified && (blocked || empty):
+		usedPage = true
 		b, err = c.pageGet(path, q)
-	case gateway && c.web != nil:
+	case (gateway || (forbidden && hasLoggedInOrTicketGuardCookie(l.cookie))) && c.web != nil:
 		// The gateway refuses a login whose cookies lack what the official
 		// page adds (UIFID on an Android WebView sign-in, #862); the page
 		// signs and sends its own cookies.
+		usedPage = true
 		b, err = c.pageGet(path, q)
 	case path == videoDetailPath && (blocked || empty) && !hasLoggedInOrTicketGuardCookie(l.cookie):
 		c.refreshAnonymous(l)
 		b, err = c.callWithLogin(c.cookies(), "GET", path, q, "")
 	case empty && c.web != nil:
+		usedPage = true
 		b, err = c.pageGet(path, q)
 	}
 	if err == nil && path == videoDetailPath && len(b) == 0 {
-		return ErrVerify
+		return usedPage, ErrVerify
 	}
-	return decodeReply(path, b, err, v)
+	return usedPage, decodeReply(path, b, err, v)
 }
 
 // callJSON calls an endpoint with a form body, if any, and decodes the reply into v.
@@ -2295,6 +2321,7 @@ type profile struct {
 	ShortID      string          `json:"short_id"`
 	Place        string          `json:"ip_location"`
 	FollowStatus int             `json:"follow_status"`
+	Remark       string          `json:"remark_name"`
 	LiveStatus   int             `json:"live_status"`
 	RoomID       string          `json:"room_id_str"`
 	RoomData     json.RawMessage `json:"room_data"`
@@ -2307,7 +2334,7 @@ func (p profile) user() User {
 	}
 	u := User{ID: p.SecUID, Name: p.Nickname, Signature: p.Signature, Avatar: p.Avatar.first(), Works: p.Works, Saves: p.Saves,
 		Following: p.Following, Followers: p.Followers, Liked: p.Liked, UID: p.UID,
-		Handle: handle, Place: strings.TrimPrefix(p.Place, "IP属地："), FollowStatus: p.FollowStatus}
+		Handle: handle, Place: strings.TrimPrefix(p.Place, "IP属地："), FollowStatus: p.FollowStatus, Remark: strings.TrimSpace(p.Remark), OnAir: p.LiveStatus == 1}
 	if p.LiveStatus != 1 || len(p.RoomData) == 0 {
 		return u
 	}
@@ -2604,10 +2631,12 @@ type User struct {
 	Handle, Place               string // 抖音号 and IP属地, which the same fill in
 	FollowStatus                int    // 0: not following, 1: following, 2: mutual
 	Live                        *Video // a room the account is broadcasting in now
+	OnAir                       bool   // broadcasting now, also when its room could not be read (Live nil)
 
 	// Nickname is, in a chat, the account's own name, where Name is the
 	// user's remark for it if they gave one (#830).
 	Nickname string
+	Remark   string // the user's remark for an account they follow, which Following fills in (#1350)
 }
 
 // Self returns the logged-in user.
@@ -2879,31 +2908,33 @@ func (c *Client) RepliesAt(videoID, commentID, target string) Pager[Comment] {
 		}
 		defer func() { err = heldBack(err, path, q) }()
 		var b []byte
+		usedPage := false
 		for try := 0; try < 2 && len(b) == 0; try++ {
 			if c.onPage() {
 				var err error
 				if b, err = c.pageGet(path, q); err != nil {
 					return nil, false, err
 				}
+				usedPage = true
 				break
 			}
 			h, err := c.guardHeaders(path, c.now())
 			if err == nil {
 				if b, err = c.call("GET", path, q, "", h); err != nil {
-					if !errors.Is(err, ErrVerify) || c.web == nil {
+					_, gateway := errors.AsType[*GatewayForbiddenError](err)
+					if (!errors.Is(err, ErrVerify) && !gateway) || c.web == nil {
 						return nil, false, err
 					}
 					// Douyin holds back every reply the client asks once it wants
 					// its verification (2026-12-06: 6 of 6, verifyFp or not), and
-					// gives them to the page that passed it, in this run or one
-					// before: the page is asked, and only held back there too is
-					// it ErrVerify, the verification shown (#256). A captcha
-					// that comes up in the hidden page is no harm: pageGet tells
-					// it, and verify shows a page of its own.
-					c.KeepReplyPage()
+					// refuses logins lacking UIFID with 403 (#862), while giving
+					// them to the page that passed it: the page is asked, and only
+					// held back there too is it ErrVerify, the verification shown
+					// (#256, #1325). KeepReplyPage is set only once the page answers.
 					if b, err = c.pageGet(path, q); err != nil {
 						return nil, false, err
 					}
+					usedPage = true
 					break
 				}
 			} else if !errors.Is(err, errNoGuard) {
@@ -2912,10 +2943,10 @@ func (c *Client) RepliesAt(videoID, commentID, target string) Pager[Comment] {
 			if len(b) == 0 && try == 0 {
 				if err := c.RefreshGuard(); err != nil {
 					if c.web != nil {
-						c.KeepReplyPage()
 						if b, err = c.pageGet(path, q); err != nil {
 							return nil, false, err
 						}
+						usedPage = true
 						break
 					}
 					return nil, false, err
@@ -2923,26 +2954,33 @@ func (c *Client) RepliesAt(videoID, commentID, target string) Pager[Comment] {
 			}
 		}
 		if len(b) == 0 && c.web != nil {
-			c.KeepReplyPage()
 			var err error
 			if b, err = c.pageGet(path, q); err != nil {
 				return nil, false, err
 			}
+			usedPage = true
 		}
 		if len(b) == 0 {
 			return nil, false, errors.New("抖音没给回复，可能要重新扫码登录")
 		}
 		var r struct {
 			status
-			List    []comment `json:"comments"`
-			Cursor  int       `json:"cursor"`
-			HasMore int       `json:"has_more"`
+			List       []comment       `json:"comments"`
+			Cursor     int             `json:"cursor"`
+			HasMore    int             `json:"has_more"`
+			VerifyData json.RawMessage `json:"verify_data"`
 		}
 		if err := json.Unmarshal(b, &r); err != nil {
 			return nil, false, fmt.Errorf("dy: %s: %w", path, err)
 		}
+		if hasVerifyData(r.VerifyData) || r.Code == 2154 {
+			return nil, false, ErrVerify
+		}
 		if r.Code != 0 {
 			return nil, false, fmt.Errorf("dy: %s: status %d", path, r.Code)
+		}
+		if usedPage {
+			c.KeepReplyPage()
 		}
 		out := make([]Comment, len(r.List))
 		for i, x := range r.List {
@@ -2952,6 +2990,16 @@ func (c *Client) RepliesAt(videoID, commentID, target string) Pager[Comment] {
 		cursor = r.Cursor
 		return out, more, nil
 	})
+}
+
+func hasVerifyData(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	switch s {
+	case "", "null", `""`, "false", "0", "{}", "[]":
+		return false
+	default:
+		return true
+	}
 }
 
 // Tab is a category of 精选, as its row of tabs names them.
@@ -3497,12 +3545,28 @@ func (c *Client) Video(id string) (Video, error) {
 		}
 		return v, nil
 	}
-	var r struct {
+	type detailResp struct {
 		status
 		Aweme *aweme `json:"aweme_detail"`
 	}
-	if err := c.getJSONOrPage(videoDetailPath, "aweme_id="+id, &r); err != nil {
-		return Video{}, err
+	q := "aweme_id=" + url.QueryEscape(id)
+	var r detailResp
+	usedPage, err := c.getJSONOrPageTracked(videoDetailPath, q, &r)
+	if !usedPage && c.web != nil && hasLoggedInOrTicketGuardCookie(c.cookies().cookie) {
+		_, forbidden := errors.AsType[*VideoForbiddenError](err)
+		if (err == nil && r.Aweme == nil) || (err != nil && !errors.Is(err, ErrVerify) && !forbidden) {
+			if pb, perr := c.pageGet(videoDetailPath, q); perr == nil {
+				var pr detailResp
+				if decodeReply(videoDetailPath, pb, nil, &pr) == nil && pr.Aweme != nil {
+					r, err = pr, nil
+				}
+			} else if errors.Is(perr, ErrVerify) {
+				err = perr
+			}
+		}
+	}
+	if err != nil {
+		return Video{}, heldBack(err, videoDetailPath, q)
 	}
 	if r.Aweme == nil {
 		return Video{}, fmt.Errorf("dy: video %s not found", id)
@@ -4163,21 +4227,32 @@ func (c *Client) LiveRoomsContext(ctx context.Context) Pager[Video] {
 // Image fetches a picture Douyin serves (a cover, an avatar), whose CDN wants
 // the page's Referer as its videos' does.
 func (c *Client) Image(u string) ([]byte, error) {
-	req, err := http.NewRequest("GET", u, nil)
+	return c.FetchMedia(context.Background(), u, 8<<20)
+}
+
+// FetchMedia downloads a Douyin CDN media asset (cover or direct DM video)
+// using the client's transport and required Referer/User-Agent headers.
+func (c *Client) FetchMedia(ctx context.Context, u string, limit int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", ua)
 	req.Header.Set("Referer", "https://www.douyin.com/")
-	resp, err := c.http.Do(req)
+	var tr http.RoundTripper
+	if c.http != nil {
+		tr = c.http.Transport
+	}
+	client := &http.Client{Timeout: 60 * time.Second, Transport: tr}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("dy: image %s", resp.Status)
+		return nil, fmt.Errorf("dy: media %s", resp.Status)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	return io.ReadAll(io.LimitReader(resp.Body, limit))
 }
 
 // Download saves a video to dst, telling progress, when not nil, how much

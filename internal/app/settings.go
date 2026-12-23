@@ -25,6 +25,7 @@ import (
 	"douyin/internal/fq"
 	"douyin/internal/hub"
 	livepkg "douyin/internal/live"
+	"douyin/internal/netproxy"
 	"douyin/internal/plugin"
 	"douyin/internal/yt"
 	"github.com/egoist/mygo"
@@ -92,9 +93,11 @@ type settings struct {
 	BoostRate             float64       `json:"boostRate,omitempty"`          // 长按前进倍速 while → is held (#518)
 	HoldForward           string        `json:"holdForward,omitempty"`        // 长按前进键行为: "" boosts, "seek" keeps seeking (#1045)
 	Muted                 bool          `json:"muted"`
+	MuteOnStartup         bool          `json:"muteOnStartup,omitempty"`
 	AutoUpdate            bool          `json:"autoUpdate"`
 	AutoDownloadUpdate    bool          `json:"autoDownloadUpdate,omitempty"`
-	Theme                 string        `json:"theme,omitempty"` // "", "light", or "dark"
+	ReleaseSource         string        `json:"releaseSource,omitempty"` // 更新线路: the host asked first, "" for 自动
+	Theme                 string        `json:"theme,omitempty"`         // "", "light", or "dark"
 	Mode                  string        `json:"mode,omitempty"`
 	StartPage             string        `json:"startPage,omitempty"`   // 抖音's launch page: "" for 引力场, "picks" or "feed" (#257)
 	ModeOrder             []string      `json:"modeOrder,omitempty"`   // the modes' order in the lists, by appMode.String; nil for appMode's (#197)
@@ -178,6 +181,7 @@ type settings struct {
 	MiddleClickAction     string        `json:"middleClickAction,omitempty"`     // 播放画面鼠标中键单击, as RightClickAction (#963)
 	StageWheel            string        `json:"stageWheel,omitempty"`            // 播放画面鼠标滚轮: "", "volume", "leftVideo" or "leftVolume" (#972)
 	StageClock            string        `json:"stageClock,omitempty"`            // 播放画面时间显示: "", "fullScreen" or "always" (#1077)
+	StageClockFixed       bool          `json:"stageClockFixed,omitempty"`       // 固定时间位置 (#1365)
 	StageClockLeft        bool          `json:"stageClockLeft,omitempty"`        // the time at the top left, not the top right (#1077)
 	StageClockSeconds     bool          `json:"stageClockSeconds,omitempty"`     // 精确到秒 (#1177)
 	StageClockDate        bool          `json:"stageClockDate,omitempty"`        // 显示日期 (#1177)
@@ -220,6 +224,7 @@ type settings struct {
 
 	BiliWatchLayout       string         `json:"biliWatchLayout,omitempty"` // MyBili watch page layout: "" (classic wide) or "immersive"
 	BiliWindowMode        string         `json:"biliWindowMode,omitempty"`  // MyBili window mode: "" (single window) or "multi" (independent video windows, #541)
+	BiliPauseOnSwitch     bool           `json:"biliPauseOnSwitch,omitempty"`
 	BiliFocusMainOnReturn bool           `json:"biliFocusMainOnReturn,omitempty"`
 	BiliNoHoverPreview    bool           `json:"biliNoHoverPreview,omitempty"`
 	BiliReplyAutoLoad     bool           `json:"biliReplyAutoLoad,omitempty"` // 楼中楼回复自动加载 (#1164); off, a thread pages by 加载更多回复
@@ -240,6 +245,7 @@ type settings struct {
 	FQCommentScale       int    `json:"fqCommentScale,omitempty"` // 评论字号 in percent (#946); 0 is 100
 	FQLineHeight         int    `json:"fqLineHeight,omitempty"`   // line-height percent 130..240 (1.30..2.40); 0 for default 175
 	FQPageWidth          int    `json:"fqPageWidth,omitempty"`
+	ComicWheelZoom       bool   `json:"comicWheelZoom,omitempty"`       // 漫画滚轮缩放 (#1361)
 	ComicWebtoonWidthPct int    `json:"comicWebtoonWidthPct,omitempty"` // 条漫阅读宽度百分比 (35..100); 0 for default 65 (#1300)
 	FQPaperTheme         string `json:"fqPaperTheme,omitempty"`         // "", "follow", "paper", "sepia", "green", "night"
 	FQReaderFont         string `json:"fqReaderFont,omitempty"`
@@ -284,11 +290,14 @@ type settings struct {
 	BrowserAutoPip         bool                `json:"browserAutoPip,omitempty"`
 	BrowserSleepMinutes    int                 `json:"browserSleepMinutes,omitempty"`
 	BrowserDirectPreview   bool                `json:"browserDirectPreview,omitempty"`
+	BrowserQuickPins       []string            `json:"browserQuickPins,omitempty"` // channels pinned in +'s 快速打开频道, by appMode.String (#1346)
+	ChannelUses            map[string]int      `json:"channelUses,omitempty"`      // times each channel was opened, by appMode.String (#1346)
 	BrowserSavedTabs       []browserSavedTab   `json:"browserSavedTabs,omitempty"`
 	BrowserSavedGroups     []browserSavedGroup `json:"browserSavedGroups,omitempty"`
 	BrowserSavedActive     int                 `json:"browserSavedActive,omitempty"`
 
 	PluginInputPrefs map[string]pluginInputPrefs `json:"pluginInputPrefs,omitempty"`
+	PluginThemes     map[string]string           `json:"pluginThemes,omitempty"` // per-plugin theme override: "light" or "dark"; absent means follow global (#1326)
 }
 
 // biliAutoNext is B 站's 连播: 抖音's in a file from before it had its own.
@@ -378,6 +387,7 @@ func (s settings) equal(other settings) bool {
 		slices.Equal(s.PluginMarketURLs, other.PluginMarketURLs) &&
 		s.PluginAutoUpdate == other.PluginAutoUpdate &&
 		maps.Equal(normalizePluginInputPrefs(s.PluginInputPrefs), normalizePluginInputPrefs(other.PluginInputPrefs)) &&
+		maps.Equal(normalizePluginThemes(s.PluginThemes), normalizePluginThemes(other.PluginThemes)) &&
 		s.VolumeStepPercent == other.VolumeStepPercent &&
 		s.WheelVolumeStepPct == other.WheelVolumeStepPct &&
 		s.SeekStepSec == other.SeekStepSec &&
@@ -386,9 +396,10 @@ func (s settings) equal(other settings) bool {
 		normalizeVolumeMax(s.VolumeMax) == normalizeVolumeMax(other.VolumeMax) &&
 		s.SpeedStep == other.SpeedStep &&
 		normalizeBoostRate(s.BoostRate) == normalizeBoostRate(other.BoostRate) &&
-		s.Muted == other.Muted &&
+		s.Muted == other.Muted && s.MuteOnStartup == other.MuteOnStartup &&
 		s.AutoUpdate == other.AutoUpdate &&
 		s.AutoDownloadUpdate == other.AutoDownloadUpdate &&
+		s.ReleaseSource == other.ReleaseSource &&
 		s.Theme == other.Theme &&
 		s.Mode == other.Mode &&
 		s.StartPage == other.StartPage &&
@@ -468,6 +479,7 @@ func (s settings) equal(other settings) bool {
 		s.MiddleClickAction == other.MiddleClickAction &&
 		s.StageWheel == other.StageWheel &&
 		s.StageClock == other.StageClock && s.StageClockLeft == other.StageClockLeft &&
+		s.StageClockFixed == other.StageClockFixed &&
 		s.StageClockSeconds == other.StageClockSeconds && s.StageClockDate == other.StageClockDate &&
 		s.StageClockHideYear == other.StageClockHideYear &&
 		parseStageClockTZ(s.StageClockTZ) == parseStageClockTZ(other.StageClockTZ) &&
@@ -496,6 +508,7 @@ func (s settings) equal(other settings) bool {
 		s.BiliDynamicGridDensity == other.BiliDynamicGridDensity &&
 		s.BiliWatchLayout == other.BiliWatchLayout &&
 		normalizeBiliWindowMode(s.BiliWindowMode) == normalizeBiliWindowMode(other.BiliWindowMode) &&
+		s.BiliPauseOnSwitch == other.BiliPauseOnSwitch &&
 		s.BiliFocusMainOnReturn == other.BiliFocusMainOnReturn &&
 		s.BiliNoHoverPreview == other.BiliNoHoverPreview &&
 		s.BiliReplyAutoLoad == other.BiliReplyAutoLoad &&
@@ -509,6 +522,7 @@ func (s settings) equal(other settings) bool {
 		normalizeFQCommentScale(s.FQCommentScale) == normalizeFQCommentScale(other.FQCommentScale) &&
 		clampFQLineHeightPct(s.FQLineHeight) == clampFQLineHeightPct(other.FQLineHeight) &&
 		clampFQPageWidth(s.FQPageWidth) == clampFQPageWidth(other.FQPageWidth) &&
+		s.ComicWheelZoom == other.ComicWheelZoom &&
 		clampComicWebtoonWidthPct(s.ComicWebtoonWidthPct) == clampComicWebtoonWidthPct(other.ComicWebtoonWidthPct) &&
 		normalizeFQPaperTheme(s.FQPaperTheme) == normalizeFQPaperTheme(other.FQPaperTheme) &&
 		s.FQReaderFont == other.FQReaderFont && s.FQPageAnimation == other.FQPageAnimation &&
@@ -536,6 +550,8 @@ func (s settings) equal(other settings) bool {
 		s.BrowserAutoPip == other.BrowserAutoPip &&
 		normalizeBrowserSleepMinutes(s.BrowserSleepMinutes) == normalizeBrowserSleepMinutes(other.BrowserSleepMinutes) &&
 		s.BrowserDirectPreview == other.BrowserDirectPreview &&
+		slices.Equal(s.BrowserQuickPins, other.BrowserQuickPins) &&
+		maps.Equal(s.ChannelUses, other.ChannelUses) &&
 		slices.Equal(s.BrowserSavedTabs, other.BrowserSavedTabs) &&
 		slices.Equal(s.BrowserSavedGroups, other.BrowserSavedGroups) &&
 		s.BrowserSavedActive == other.BrowserSavedActive &&
@@ -780,6 +796,7 @@ func (a *app) loadSettings(file string) {
 	a.autoNext, a.dmOff, a.quality, a.liveQuality, a.upd.auto = s.AutoNext, !s.Danmaku, s.Quality, s.LiveQuality, s.AutoUpdate
 	a.systemMediaControlsOff = s.SystemMediaControls != nil && !*s.SystemMediaControls
 	a.upd.autoDownload = s.AutoDownloadUpdate
+	a.setReleaseSource(s.ReleaseSource)
 	a.biliAutoNext = s.biliAutoNext()
 	a.reverseNext, a.followLatest, a.searchVideos = s.ReverseNext, s.FollowLatest, s.SearchVideos
 	a.isolatedSearch = maps.Clone(s.IsolatedSearch)
@@ -807,6 +824,7 @@ func (a *app) loadSettings(file string) {
 	a.pluginMarketURLs = slices.Clone(s.PluginMarketURLs)
 	a.pluginAutoUpdate = s.PluginAutoUpdate
 	a.pluginInputPrefs = normalizePluginInputPrefs(s.PluginInputPrefs)
+	a.pluginThemes = normalizePluginThemes(s.PluginThemes)
 	a.browser.layout = normalizeBrowserTabLayout(s.BrowserTabLayout)
 	a.browser.openPosition = normalizeBrowserTabOpenPosition(s.BrowserTabOpenPosition)
 	a.browser.wheelKey = normalizeBrowserWheelKey(s.BrowserWheelSwitchKey)
@@ -816,6 +834,8 @@ func (a *app) loadSettings(file string) {
 	a.browser.autoPip = s.BrowserAutoPip
 	a.browser.sleepMinutes = normalizeBrowserSleepMinutes(s.BrowserSleepMinutes)
 	a.browser.dyDirectPreview = s.BrowserDirectPreview
+	a.browser.quickPins = slices.Clone(s.BrowserQuickPins)
+	a.browser.channelUses = maps.Clone(s.ChannelUses)
 	a.browserClearPendingRestore()
 	reg := a.initPluginRegistryForSettingsFile(file, s.ProxyURL)
 	a.orbit.theme = s.Theme
@@ -900,6 +920,10 @@ func (a *app) loadSettings(file string) {
 	a.loudnessNorm = s.LoudnessNorm
 	loudnessNormNow.Store(a.loudnessNorm)
 	a.volumeBoost, a.volumeMaxPct = s.VolumeBoost, normalizeVolumeMax(s.VolumeMax)
+	a.muteOnStartup = s.MuteOnStartup
+	if a.settingsFile == "" { // first load only, not a backup restore
+		a.globalMute = a.muteOnStartup
+	}
 	a.setVolume(s.Volume, s.Muted)
 	a.pluginSpeeds = nil
 	for i := range modeCount {
@@ -1015,6 +1039,7 @@ func (a *app) loadSettings(file string) {
 	a.setRightClick(right)
 	a.middleClick = parsePictureAction(s.MiddleClickAction)
 	a.stageWheel = parseStageWheel(s.StageWheel)
+	a.stageClockFixed = s.StageClockFixed
 	a.stageClock, a.stageClockLeft = parseStageClock(s.StageClock), s.StageClockLeft
 	a.stageClockSeconds, a.stageClockDate, a.stageClockHideYear = s.StageClockSeconds, s.StageClockDate, s.StageClockHideYear
 	a.stageClockTZ = parseStageClockTZ(s.StageClockTZ)
@@ -1049,6 +1074,7 @@ func (a *app) loadSettings(file string) {
 	a.biliWatchLayout = normalizeBiliWatchLayout(s.BiliWatchLayout)
 	a.settingsSave.biliWindowMode = normalizeBiliWindowMode(s.BiliWindowMode)
 	a.settingsSave.biliFocusMainOnReturn = s.BiliFocusMainOnReturn
+	a.settingsSave.biliPauseOnSwitch = s.BiliPauseOnSwitch
 	a.settingsSave.biliNoHoverPreview = s.BiliNoHoverPreview
 	a.settingsSave.biliReplyAutoLoad = s.BiliReplyAutoLoad
 	a.settingsSave.liveWindowSize = s.LiveWindowSize
@@ -1059,6 +1085,7 @@ func (a *app) loadSettings(file string) {
 	a.fqCommentScalePct = normalizeFQCommentScale(s.FQCommentScale)
 	a.fqLineHeightPct = clampFQLineHeightPct(s.FQLineHeight)
 	a.fqPageWidth = clampFQPageWidth(s.FQPageWidth)
+	a.comicWheelZoom = s.ComicWheelZoom && a.browser.wheelKey != browserWheelCtrl
 	a.comicWebtoonWidthPct = clampComicWebtoonWidthPct(s.ComicWebtoonWidthPct)
 	a.fqPaperTheme = normalizeFQPaperTheme(s.FQPaperTheme)
 	a.fqReaderFont = fqChoiceValue(fqReaderFonts, s.FQReaderFont)
@@ -1226,8 +1253,10 @@ func (a *app) current() settings {
 		SpeedStep:             a.playSpeedStep(),
 		BoostRate:             onOff(boostRate == defaultBoostRate, 0, boostRate),
 		Muted:                 a.muted,
+		MuteOnStartup:         a.muteOnStartup,
 		AutoUpdate:            a.upd.auto,
 		AutoDownloadUpdate:    a.upd.autoDownload,
+		ReleaseSource:         a.upd.source,
 		Theme:                 a.orbit.theme,
 		Mode:                  a.mode.String(),
 		StartPage:             a.launchPage,
@@ -1316,6 +1345,7 @@ func (a *app) current() settings {
 		StageWheel:            string(a.stageWheel),
 		StageClock:            string(a.stageClock),
 		StageClockLeft:        a.stageClockLeft,
+		StageClockFixed:       a.stageClockFixed,
 		StageClockSeconds:     a.stageClockSeconds,
 		StageClockDate:        a.stageClockDate,
 		StageClockHideYear:    a.stageClockHideYear,
@@ -1352,6 +1382,7 @@ func (a *app) current() settings {
 		BiliWatchLayout:       normalizeBiliWatchLayout(a.biliWatchLayout),
 		BiliWindowMode:        a.biliWindowModeValue(),
 		BiliFocusMainOnReturn: a.settingsSave.biliFocusMainOnReturn,
+		BiliPauseOnSwitch:     a.settingsSave.biliPauseOnSwitch,
 		BiliNoHoverPreview:    a.settingsSave.biliNoHoverPreview,
 		BiliReplyAutoLoad:     a.settingsSave.biliReplyAutoLoad,
 		LiveWindowSize:        a.settingsSave.liveWindowSize,
@@ -1366,6 +1397,7 @@ func (a *app) current() settings {
 		FQCommentScale:         onOff(normalizeFQCommentScale(a.fqCommentScalePct) == 100, 0, normalizeFQCommentScale(a.fqCommentScalePct)),
 		FQLineHeight:           onOff(fqLine == fqDefaultLineHeightPct, 0, fqLine),
 		FQPageWidth:            onOff(fqWidth == fqDefaultPageWidth, 0, fqWidth),
+		ComicWheelZoom:         a.comicWheelZoom,
 		ComicWebtoonWidthPct:   onOff(comicWebtoonWidth == comicWebtoonWidthDefaultPct, 0, comicWebtoonWidth),
 		FQPaperTheme:           onOff(fqTheme == fqDefaultPaperTheme, "", fqTheme),
 		FQReaderFont:           a.fqReaderFont,
@@ -1384,6 +1416,7 @@ func (a *app) current() settings {
 		PluginMarketURLs:       slices.Clone(a.pluginMarketURLs),
 		PluginAutoUpdate:       a.pluginAutoUpdate,
 		PluginInputPrefs:       normalizePluginInputPrefs(a.pluginInputPrefs),
+		PluginThemes:           normalizePluginThemes(a.pluginThemes),
 		BrowserMode:            a.browser.on,
 		BrowserTabLayout:       onOff(a.browserLayout() == browserTabsTop, "", string(a.browserLayout())),
 		BrowserTabOpenPosition: onOff(a.browserTabOpenPosition() == browserTabsAfterActive, "", string(a.browserTabOpenPosition())),
@@ -1394,6 +1427,8 @@ func (a *app) current() settings {
 		BrowserAutoPip:         a.browser.autoPip,
 		BrowserSleepMinutes:    normalizeBrowserSleepMinutes(a.browser.sleepMinutes),
 		BrowserDirectPreview:   a.browser.dyDirectPreview,
+		BrowserQuickPins:       a.browser.quickPins,
+		ChannelUses:            a.browser.channelUses,
 		BrowserSavedTabs:       browserSavedTabs,
 		BrowserSavedGroups:     browserSavedGroups,
 		BrowserSavedActive:     browserSavedActive,
@@ -1429,6 +1464,7 @@ type settingsWriter struct {
 	// Bilibili video window mode persisted across restarts (#541).
 	biliWindowMode        string
 	biliFocusMainOnReturn bool
+	biliPauseOnSwitch     bool
 	biliNoHoverPreview    bool
 	biliReplyAutoLoad     bool
 	liveWindowSize        [2]int
@@ -1527,6 +1563,8 @@ func (a *app) saveSettings() {
 	s.KeyBindings = maps.Clone(s.KeyBindings)
 	s.MutedVideos = slices.Clone(s.MutedVideos)
 	s.LiveRoomDelays = maps.Clone(s.LiveRoomDelays)
+	s.BrowserQuickPins = slices.Clone(s.BrowserQuickPins)
+	s.ChannelUses = maps.Clone(s.ChannelUses)
 	s.BrowserSavedTabs = slices.Clone(s.BrowserSavedTabs)
 	s.BrowserSavedGroups = slices.Clone(s.BrowserSavedGroups)
 	a.saved = s
@@ -1757,7 +1795,7 @@ func (a *app) keyNote(id keyActionID) string {
 
 func keyGroupScope(title string) string {
 	switch title {
-	case "窗口", "浏览器标签页", "快速打开分区 / 模式":
+	case "窗口", "浏览器标签页", quickModeGroup:
 		return "window"
 	case "静音":
 		return "player"
@@ -2747,6 +2785,9 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 						a.settingsSave.biliFocusMainOnReturn = v == "关"
 					})
 				})
+				s.row("切换窗口时暂停", "切到 MyDouyin 的其他窗口时暂停播放，切回来后手动继续", func() {
+					ui.Switch(c.Key("biliPauseOnSwitch"), &a.settingsSave.biliPauseOnSwitch).Label(tl("切换窗口时暂停开关"))
+				})
 			}
 			a.defaultSpeedRow(s, modeBili, "biliDefaultSpeed", "B 站全局倍速选择", "每条视频、分 P 与剧集起播时的默认倍速，临时调速仅对当前视频生效，直播保持原速")
 			s.row("默认最高音质", "不支持杜比解码的设备可选「无损」或「192K」，也可在每个视频播放栏单独切换音质", func() {
@@ -2948,6 +2989,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 			cardTitle := fmt.Sprintf("%s（%s）", pluginDisplayLabel(pm), pluginDisplayTitle(pm))
 			a.settingsModeCard(s, m, cardTitle, isCurrent, collapsible, func() {
 				a.pluginAccountRow(c, pm, s.row)
+				a.pluginThemeSettingRow(s, pm.ID)
 				if pm.HasCapability(plugin.CapReader) {
 					s.row("书架与阅读", "首页同步书架，点书直接阅读；字号和行距在阅读页顶部调整", nil)
 				} else if pm.ID == "dongpian" || pm.HasCapability(plugin.CapAISearch) {
@@ -3015,6 +3057,9 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 			if ui.Switch(c.Key("dramaAutoLine"), &on).Label(tl("影视剧集自动换线路开关")).Changed() {
 				a.dramaAutoLineOff = !on
 			}
+		})
+		s.row("启动时静音", "每次启动时静音所有播放器，取消静音后恢复各自的音量", func() {
+			ui.Switch(c.Key("muteOnStartup"), &a.muteOnStartup).Label(tl("启动时静音开关"))
 		})
 		s.row("音量均衡", "自动平衡不同视频和直播间的响度差异", func() {
 			on := a.loudnessNorm
@@ -3356,6 +3401,7 @@ func (a *app) settingsLookBody(s *settingsUI) {
 			}
 		})
 		a.wheelZoomRows(s)
+		a.comicWheelZoomRow(s)
 		fontDesc := "优化文字显示清晰度，支持选择常用字体或输入系统已安装的自定义字体"
 		if res := a.resolveCurrentUIFont(); res.missing {
 			fontDesc = "未安装所选字体，暂用系统字体。安装后重启应用即可使用"
@@ -3690,8 +3736,12 @@ func (a *app) settingsKeysBody(s *settingsUI) {
 			}
 		}
 		var acts []keyActionID
-		for _, id := range g.acts {
-			if matches(g.title, keyActions[id].what, a.keyNote(id), a.bound(id).name) {
+		groupActs := g.acts
+		if g.title == quickModeGroup {
+			groupActs = a.quickModeActions()
+		}
+		for _, id := range groupActs {
+			if matches(g.title, keyActionOf(id).what, a.keyNote(id), a.bound(id).name) {
 				acts = append(acts, id)
 			}
 		}
@@ -3704,7 +3754,7 @@ func (a *app) settingsKeysBody(s *settingsUI) {
 				s.row(k.what, "", func() { pill(ui.Row(c), k.name, pal.hairline) })
 			}
 			for _, id := range acts {
-				act := keyActions[id]
+				act := keyActionOf(id)
 				r := a.keyRec
 				if r == nil || r.id != id {
 					s.row(act.what, a.keyNote(id), func() {
@@ -3762,7 +3812,7 @@ func (a *app) settingsKeysBody(s *settingsUI) {
 // keyPills are action id's keys in 快捷键, one pill each: a click records a
 // key in its place, × takes it away and + records one more (#1209).
 func (a *app) keyPills(c *ui.Context, id keyActionID, pill func(ui.Element, string, ui.Color)) {
-	act := keyActions[id]
+	act := keyActionOf(id)
 	keys := a.bound(id).combos
 	record := func(slot int) { a.keyRec = &keyRecording{id: id, slot: slot, focus: true, other: actNone} }
 	// It wraps, each key with its ×, rather than push past the row.
@@ -4296,6 +4346,23 @@ func (a *app) updateRows(c *ui.Context, row func(string, string, func())) {
 			return
 		}
 		checkBtn()
+	})
+	if u.checkErr != "" || u.err != "" {
+		row("手动下载", "下载后直接安装，设置和登录都会保留", func() { a.manualUpdateButtons(c) })
+	}
+	row("更新线路", "更新、插件和 TVBox 引擎从哪里下载；除 GitHub 外都是国内镜像，选中的不通会自动换", func() {
+		cur, labels := releaseSourceLabel(u.source), []string{releaseSourceLabel("")}
+		for _, host := range netproxy.ReleaseSources() {
+			labels = append(labels, releaseSourceLabel(host))
+		}
+		if trSelect(c.Key("releaseSource"), &cur, labels).Width(176).Label(tl("更新线路选择")).Changed() {
+			a.setReleaseSource("")
+			for _, host := range netproxy.ReleaseSources() {
+				if releaseSourceLabel(host) == cur {
+					a.setReleaseSource(host)
+				}
+			}
+		}
 	})
 	row("自动检查更新", "启动时及每 6 小时", func() {
 		ui.Switch(c.Key("autoUpdate"), &u.auto).Label(tl("自动检查更新"))

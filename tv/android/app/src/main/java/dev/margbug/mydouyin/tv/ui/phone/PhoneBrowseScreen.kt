@@ -83,6 +83,7 @@ import dev.margbug.mydouyin.tv.ui.LocalTouchLayout
 import dev.margbug.mydouyin.tv.ui.Page
 import dev.margbug.mydouyin.tv.ui.StatusMessage
 import dev.margbug.mydouyin.tv.ui.TouchLayout
+import dev.margbug.mydouyin.tv.ui.DOUYIN_RECOMMEND_CHANNELS
 import dev.margbug.mydouyin.tv.ui.canShowDouyinDislike
 import dev.margbug.mydouyin.tv.ui.cardSupportsCreatorMenu
 import dev.margbug.mydouyin.tv.ui.cardSupportsDetailMenu
@@ -171,6 +172,11 @@ internal fun phoneBrowseSections(
     }
     fun grid(title: String?, style: PhoneCardStyle) {
         if (items.isNotEmpty()) result += PhoneBrowseSection.Grid(title, style, items)
+    }
+
+    if (mode.id == "twitter" && tab.id == "home") {
+        grid(null, PhoneCardStyle.SHORT_VIDEO)
+        return result
     }
 
     // A swipe channel shown as cards (before the embedded swipe feed takes it over) is just its cards.
@@ -309,7 +315,7 @@ internal fun PhoneBrowseScreen(
 }
 
 /** Swiping across the content steps to the neighbouring channel; rails and the banner keep their own swipes. */
-private fun Modifier.channelSwipe(vm: AppViewModel, enabled: Boolean): Modifier = if (!enabled) this else pointerInput(vm.mode, vm.channelId) {
+internal fun Modifier.channelSwipe(vm: AppViewModel, enabled: Boolean): Modifier = if (!enabled) this else pointerInput(vm.mode, vm.channelId) {
     val threshold = 72.dp.toPx()
     var total = 0f
     detectHorizontalDragGestures(
@@ -455,7 +461,7 @@ private fun EditorialFeed(vm: AppViewModel, tab: ChannelTab) {
                             mode == Mode.YOUTUBE && section.style == PhoneCardStyle.LANDSCAPE && vm.youtubeList -> 1
                             douyinGrid && section.style == PhoneCardStyle.SHORT_VIDEO -> douyinGridColumns(aspect, contentWidth)
                             // Douyin 推荐's grid keeps title, author, likes and duration legible on a phone (#936).
-                            douyinGrid && contentWidth < CompactTouchWidth -> 2
+                            (douyinGrid || mode.id == "twitter") && contentWidth < CompactTouchWidth -> 2
                             section.style == PhoneCardStyle.SHORT_VIDEO && contentWidth < CompactTouchWidth -> if (vm.shortCoversLarge) 2 else 3
                             else -> phoneGridColumns(section.style, contentWidth)
                         }
@@ -637,7 +643,7 @@ private fun PhoneTvboxLive(vm: AppViewModel) {
  * in the shell header; the tablet sidebar's 搜索 searches every platform).
  */
 @Composable
-private fun TabletChannelStrip(vm: AppViewModel) {
+internal fun TabletChannelStrip(vm: AppViewModel) {
     val channels = vm.channels.valueOrNull.orEmpty()
     val tokens = MyDouyinColors.current
     val accent = LocalAccent.current
@@ -709,7 +715,7 @@ private fun TabletChannelStrip(vm: AppViewModel) {
 /** Douyin 推荐's switch between the single-video swipe feed and the grid of videos (#936), in its top bar. */
 @Composable
 internal fun DouyinRecommendViewToggle(vm: AppViewModel) {
-    if (vm.mode != Mode.DOUYIN || vm.channelId != "recommend") return
+    if (vm.mode != Mode.DOUYIN || vm.channelId !in DOUYIN_RECOMMEND_CHANNELS) return
     val tokens = MyDouyinColors.current
     val grid = vm.douyinRecommendGrid
     PhoneIconButton(
@@ -750,6 +756,7 @@ internal enum class PhoneCardAction(val icon: ImageVector, val destructive: Bool
     PLAY(PhoneIcons.Play),
     DETAIL(PhoneIcons.More),
     COLLECT(PhoneIcons.Star),
+    BOOKMARK(PhoneIcons.Star),
     CREATOR(PhoneIcons.User),
     COVER(PhoneIcons.Download),
     DISLIKE(PhoneIcons.EyeOff),
@@ -769,6 +776,7 @@ internal fun phoneCardActionsFor(
     if (!card.isUserCard && !card.isDynamicPostCard && !reservation) add(PhoneCardAction.PLAY)
     if (cardSupportsDetailMenu(card) && !reservation) add(PhoneCardAction.DETAIL)
     if (!card.isUserCard && (!card.isDynamicPostCard || card.isPhotoNote) && !card.isLive && !reservation) add(PhoneCardAction.COLLECT)
+    if (!card.isUserCard && !reservation) add(PhoneCardAction.BOOKMARK)
     if (cardSupportsCreatorMenu(card)) add(PhoneCardAction.CREATOR)
     if (card.cover.isNotBlank()) add(PhoneCardAction.COVER)
     if (canDislike && card.source == Mode.DOUYIN && openActionFor(card) == OpenAction.SHORT_FEED) add(PhoneCardAction.DISLIKE)
@@ -782,8 +790,13 @@ internal fun phoneCardActionsFor(
 }
 
 internal fun phoneCardActionLabel(action: PhoneCardAction, card: MediaCard, collected: Boolean): String = when (action) {
-    PhoneCardAction.PLAY -> if (card.source == Mode.FANQIE) "立即阅读" else "立即播放"
+    PhoneCardAction.PLAY -> when {
+        card.source == Mode.FANQIE -> "立即阅读"
+        dev.margbug.mydouyin.tv.ui.isFeedLayoutMode(card.source) -> "阅读全文"
+        else -> "立即播放"
+    }
     PhoneCardAction.DETAIL -> "查看详情"
+    PhoneCardAction.BOOKMARK -> if (collected) "取消本地收藏" else "加入本地收藏"
     PhoneCardAction.COLLECT -> when (card.source) {
         Mode.FANQIE -> if (collected) "移出书架" else "加入书架"
         Mode.HONGGUO, Mode.RENREN, Mode.TVBOX, Mode.DONGPIAN -> if (collected) "取消追剧" else "加入追剧"
@@ -827,9 +840,10 @@ internal fun PhoneCardActionSheet(vm: AppViewModel, target: CardMenuTarget, onDi
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     val color = if (action.destructive) tokens.danger else tokens.textPrimary
-                    val icon = if (action == PhoneCardAction.COLLECT && collected) PhoneIcons.StarFilled else action.icon
+                    val saved = if (action == PhoneCardAction.BOOKMARK) vm.bookmarked(card) else collected
+                    val icon = if ((action == PhoneCardAction.COLLECT || action == PhoneCardAction.BOOKMARK) && saved) PhoneIcons.StarFilled else action.icon
                     PhoneIcon(icon, null, Modifier.size(18.dp), tint = color)
-                    PhoneText(phoneCardActionLabel(action, card, collected), style = PhoneTypography.body, color = color, maxLines = 1)
+                    PhoneText(phoneCardActionLabel(action, card, saved), style = PhoneTypography.body, color = color, maxLines = 1)
                 }
             }
         }
@@ -842,6 +856,7 @@ private fun runCardAction(vm: AppViewModel, action: PhoneCardAction, target: Car
         PhoneCardAction.PLAY -> vm.playCardImmediately(card, target.list, target.feedKey)
         PhoneCardAction.DETAIL -> vm.openDetail(card)
         PhoneCardAction.COLLECT -> vm.toggleCollectCard(card)
+        PhoneCardAction.BOOKMARK -> vm.toggleBookmark(card)
         PhoneCardAction.CREATOR -> vm.openCreator(card)
         PhoneCardAction.COVER -> vm.downloadCover(vm.coverUrl(card))
         PhoneCardAction.DISLIKE -> vm.dislikeDouyinVideo(card)

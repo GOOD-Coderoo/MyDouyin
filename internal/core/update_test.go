@@ -226,15 +226,11 @@ func TestUpdateCheckFallsBackToGitHubWhenPrimaryR2Stalls(t *testing.T) {
 	}
 	oldClient := updateClient
 	updateClient = &http.Client{
-		Transport: netproxy.WithReleaseMirror(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			if req.URL.Host == "dl.imclawd.tech" {
-				<-req.Context().Done()
-				return nil, req.Context().Err()
-			}
+		Transport: netproxy.WithForkReleaseMirror(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			// This fork publishes Android TV releases under its own
 			// repository's rolling mobile-latest tag, so the mock answers on
 			// that path as well as the old mirror path the upstream test used.
-			rest := strings.TrimPrefix(req.URL.Path, "/margbug01/MyDouyin/releases/download/mobile-latest/")
+			rest := strings.TrimPrefix(req.URL.Path, "/GOOD-Coderoo/MyDouyin/releases/download/mobile-latest/")
 			rest = strings.TrimPrefix(rest, "/GOOD-Coderoo/MyDouyin/releases/download/mobile-latest/")
 			switch rest {
 			case "SHA256SUMS":
@@ -446,16 +442,12 @@ func TestUpdateMobileMirrorFallbackUsesMobileLatestReleaseTag(t *testing.T) {
 	var githubPaths []string
 	oldClient := updateClient
 	updateClient = &http.Client{
-		Transport: netproxy.WithReleaseMirror(roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			if req.URL.Host == "dl.imclawd.tech" {
-				<-req.Context().Done()
-				return nil, req.Context().Err()
-			}
+		Transport: netproxy.WithForkReleaseMirror(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			mu.Lock()
 			githubPaths = append(githubPaths, req.URL.Path)
 			mu.Unlock()
 			switch req.URL.Path {
-			case "/margbug01/MyDouyin/releases/download/mobile-latest/mobile-latest.json":
+			case "/GOOD-Coderoo/MyDouyin/releases/download/mobile-latest/mobile-latest.json":
 				return &http.Response{
 					StatusCode:    200,
 					Header:        http.Header{"Content-Type": {"application/json"}},
@@ -463,7 +455,7 @@ func TestUpdateMobileMirrorFallbackUsesMobileLatestReleaseTag(t *testing.T) {
 					ContentLength: int64(len(manifestJSON)),
 					Request:       req,
 				}, nil
-			case "/margbug01/MyDouyin/releases/download/mobile-latest/" + apkName:
+			case "/GOOD-Coderoo/MyDouyin/releases/download/mobile-latest/" + apkName:
 				return &http.Response{
 					StatusCode:    200,
 					Body:          io.NopCloser(strings.NewReader(string(apkBytes))),
@@ -506,8 +498,8 @@ func TestUpdateMobileMirrorFallbackUsesMobileLatestReleaseTag(t *testing.T) {
 	mu.Lock()
 	paths := append([]string(nil), githubPaths...)
 	mu.Unlock()
-	wantManifest := "/margbug01/MyDouyin/releases/download/mobile-latest/mobile-latest.json"
-	wantAPK := "/margbug01/MyDouyin/releases/download/mobile-latest/" + apkName
+	wantManifest := "/GOOD-Coderoo/MyDouyin/releases/download/mobile-latest/mobile-latest.json"
+	wantAPK := "/GOOD-Coderoo/MyDouyin/releases/download/mobile-latest/" + apkName
 	if len(paths) != 2 || paths[0] != wantManifest || paths[1] != wantAPK {
 		t.Fatalf("github mirror paths = %v, want [%s %s]", paths, wantManifest, wantAPK)
 	}
@@ -540,5 +532,126 @@ func TestUpdateFallsBackToSumsWhenMobileManifestHasOnlyIOS(t *testing.T) {
 	}
 	if !u.Newer || u.Latest != "0.4.0" || u.Asset != apkName {
 		t.Fatalf("update = %+v, want fallback to %s", u, apkName)
+	}
+}
+
+func TestUpdateFallsBackToChinaGitHubMirrorWhenR2AndDirectGitHubFail(t *testing.T) {
+	apkName := "mydouyin-tv-0.4.12-arm64-v8a.apk"
+	apkBytes := []byte(strings.Repeat(apkName, 1024))
+	apkSum := sha256.Sum256(apkBytes)
+	manifestJSON := fmt.Sprintf(`{
+		"version": "0.4.12",
+		"notes": "- 镜像加速更新\n",
+		"assets": {
+			%q: { "sha256": %q }
+		}
+	}`, apkName, hex.EncodeToString(apkSum[:]))
+
+	var mu sync.Mutex
+	var hosts []string
+	oldClient := updateClient
+	updateClient = &http.Client{
+		Transport: netproxy.WithForkReleaseMirror(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			mu.Lock()
+			hosts = append(hosts, req.URL.Host)
+			mu.Unlock()
+			switch req.URL.Host {
+			case "github.com":
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			case "wget.la":
+				switch {
+				case strings.HasSuffix(req.URL.Path, "/mobile-latest.json"):
+					return &http.Response{
+						StatusCode:    200,
+						Header:        http.Header{"Content-Type": {"application/json"}},
+						Body:          io.NopCloser(strings.NewReader(manifestJSON)),
+						ContentLength: int64(len(manifestJSON)),
+						Request:       req,
+					}, nil
+				case strings.HasSuffix(req.URL.Path, "/"+apkName):
+					return &http.Response{
+						StatusCode:    200,
+						Body:          io.NopCloser(strings.NewReader(string(apkBytes))),
+						ContentLength: int64(len(apkBytes)),
+						Request:       req,
+					}, nil
+				}
+			}
+			return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+		})),
+	}
+	t.Cleanup(func() { updateClient = oldClient })
+
+	c := startCore(t, Config{AppVersion: "0.4.11-tv"})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, c.Info().APIBaseURL+"/api/v1/update?abis=arm64-v8a", nil)
+	req.Header.Set("Authorization", "Bearer "+c.Info().Token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("checkUpdate request failed: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("checkUpdate = %d: %s", resp.StatusCode, b)
+	}
+	var u TVUpdate
+	if err := json.NewDecoder(resp.Body).Decode(&u); err != nil || !u.Newer || u.Latest != "0.4.12" || u.Asset != apkName {
+		t.Fatalf("decoded update = %+v, err=%v", u, err)
+	}
+
+	call(t, c, "POST", "/api/v1/update/download", map[string]string{"asset": u.Asset}, nil)
+	d := waitDownload(t, c, dlReady)
+	data, err := os.ReadFile(d.Path)
+	if err != nil || string(data) != string(apkBytes) {
+		t.Fatalf("mirror APK download = %+v, len=%d err=%v", d, len(data), err)
+	}
+
+	// Follow-up APK download should reuse sticky wget.la directly (3 total HTTP calls).
+	mu.Lock()
+	gotHosts := append([]string(nil), hosts...)
+	mu.Unlock()
+	if len(gotHosts) != 3 || gotHosts[0] != "github.com" || gotHosts[1] != "wget.la" || gotHosts[2] != "wget.la" {
+		t.Fatalf("mirror host sequence = %v, want [github.com wget.la wget.la]", gotHosts)
+	}
+}
+
+func TestUpdateSkipsLegacySumsWhenAllMirrorsUnreachable(t *testing.T) {
+	var mu sync.Mutex
+	var requested []string
+	oldClient := updateClient
+	updateClient = &http.Client{
+		Transport: netproxy.WithForkReleaseMirror(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			mu.Lock()
+			requested = append(requested, req.URL.String())
+			mu.Unlock()
+			return nil, fmt.Errorf("dial tcp [::1]:443: connect: connection refused")
+		})),
+	}
+	t.Cleanup(func() { updateClient = oldClient })
+
+	c := startCore(t, Config{AppVersion: "0.4.11-tv"})
+	req, _ := http.NewRequest(http.MethodGet, c.Info().APIBaseURL+"/api/v1/update?abis=arm64-v8a", nil)
+	req.Header.Set("Authorization", "Bearer "+c.Info().Token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("checkUpdate request failed: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode == 200 {
+		t.Fatalf("expected error when all mirrors unreachable, got 200: %s", body)
+	}
+	if !strings.Contains(string(body), "所有更新源均不可达") || strings.Contains(string(body), "[::1]:443") {
+		t.Fatalf("error body = %q, want concise unreachable message without raw [::1]:443", string(body))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, u := range requested {
+		if strings.Contains(u, "SHA256SUMS") {
+			t.Fatalf("should not waste another round-trip on SHA256SUMS after mobile-latest.json exhausted all mirrors: %v", requested)
+		}
 	}
 }

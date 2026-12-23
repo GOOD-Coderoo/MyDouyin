@@ -76,6 +76,20 @@ func readRepoFile(t *testing.T, rel string) string {
 	return string(b)
 }
 
+// go mod download reads the modules go.mod replaces with a directory here, so
+// an image has to copy them first.
+func TestDockerfilesCopyLocalModules(t *testing.T) {
+	local := regexp.MustCompile(`=> \./(\S+)`).FindAllStringSubmatch(readRepoFile(t, "../go.mod"), -1)
+	for _, file := range []string{"../Dockerfile", "../Dockerfile.web"} {
+		before, _, _ := strings.Cut(readRepoFile(t, file), "RUN go mod download")
+		for _, m := range local {
+			if !strings.Contains(before, "COPY "+m[1]+"/ ./"+m[1]+"/") {
+				t.Errorf("%s does not copy %s before go mod download", file, m[1])
+			}
+		}
+	}
+}
+
 func TestDockerfileInvariants(t *testing.T) {
 	goMod := readRepoFile(t, filepath.Join("..", "go.mod"))
 	goVerMatch := regexp.MustCompile(`(?m)^go\s+(\d+\.\d+)`).FindStringSubmatch(goMod)
@@ -313,7 +327,7 @@ func TestDockerComposeAndGuideInvariants(t *testing.T) {
 		"docker run",
 		"ghcr.io/margbug01/mydouyin-companion:latest",
 		"ghcr.nju.edu.cn/margbug01/mydouyin-companion:latest",
-		"https://dl.imclawd.tech/mydouyin/install-companion.sh",
+		"https://mydouyin.pages.dev/mydouyin/install-companion.sh",
 		"openjdk-21-jre-headless",
 		"GOPROXY=https://goproxy.cn,direct",
 		"APT_MIRROR=mirrors.tuna.tsinghua.edu.cn",
@@ -439,7 +453,7 @@ func TestPublishCompanionLinuxDryRunAndInstaller(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/companion-latest.json":
-			rewritten := strings.ReplaceAll(string(rawManifest), "https://dl.imclawd.tech/mydouyin", "http://"+r.Host)
+			rewritten := strings.ReplaceAll(string(rawManifest), "https://mydouyin.pages.dev/mydouyin", "http://"+r.Host)
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(rewritten))
 		default:

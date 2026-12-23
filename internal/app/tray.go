@@ -143,7 +143,7 @@ func (a *app) playToggle() func() {
 	switch {
 	case a.isShortVideo():
 		if !a.paused {
-			toggle = a.toggle
+			toggle = a.flipPlayback
 		}
 	case a.hgPlaying():
 		if hp := a.hg.player; hp != nil && !hp.paused && !hp.finished {
@@ -297,14 +297,21 @@ func (b *blurResumeClick) consumeClick(now time.Time) bool {
 // #1165). Windows reports no app going inactive, so the app no longer
 // active once things settle is the user gone to another app; a window of
 // its own taking the keyboard is not.
-func (a *app) windowBlurred() {
-	if a.blurAction == blurKeep {
+func (a *app) windowBlurred() { a.checkWindowBlur(nil) }
+
+func (a *app) checkWindowBlur(from *biliWindow) {
+	pauseOnSwitch := from != nil && a.settingsSave.biliPauseOnSwitch && a.biliMultiWindow()
+	if a.blurAction == blurKeep && !pauseOnSwitch {
 		return
 	}
 	time.AfterFunc(blurSettle, func() {
 		a.post(func() {
 			if !a.isAppActive() {
-				a.leftApp()
+				if a.blurAction != blurKeep {
+					a.leftApp()
+				}
+			} else if pauseOnSwitch && from.awayOff && !from.awayMin && !from.closed && a.bili != nil {
+				a.pauseBackgroundBiliWindows()
 			}
 		})
 	})

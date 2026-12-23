@@ -25,8 +25,9 @@ import (
 // desktop releases) and falls back to legacy SHA256SUMS +
 // update-linux-amd64.json when mobile-latest.json is unavailable.
 // The core fetches them, not the app: its TLS and CA bundle work on API 22
-// boxes, it goes through the TV's proxy, and a reset connection to R2 is
-// retried on GitHub (netproxy.WithReleaseMirror).
+// boxes, it goes through the TV's proxy, and requests to the fork's GitHub
+// Releases are retried on its mainland China mirrors
+// (netproxy.WithForkReleaseMirror).
 
 // releaseBase is where the release files are; tests point it elsewhere.
 //
@@ -40,7 +41,7 @@ var releaseBase = "https://github.com/GOOD-Coderoo/MyDouyin/releases/download/mo
 
 var updateProxy netproxy.Resolver
 
-var updateClient = &http.Client{Transport: netproxy.WithReleaseMirror(netproxy.NewTransport(updateProxy.Proxy))}
+var updateClient = &http.Client{Transport: netproxy.WithForkReleaseMirror(netproxy.NewTransport(updateProxy.Proxy))}
 
 // TVUpdate is GET /api/v1/update: the newest release, and the APK that
 // upgrades this install in place.
@@ -207,17 +208,18 @@ func normalizeSHA256(s string) (string, bool) {
 
 // fetchMobileManifest reads mobile-latest.json when published. Any fetch
 // error, non-200 status, malformed JSON, or empty valid asset set returns
-// ok=false so checkUpdate falls back to SHA256SUMS + update-linux-amd64.json.
-func fetchMobileManifest(ctx context.Context) (sums map[string]string, notes string, ok bool) {
+// ok=false so checkUpdate falls back to SHA256SUMS + update-linux-amd64.json,
+// unless err reports that every release mirror was unreachable.
+func fetchMobileManifest(ctx context.Context) (sums map[string]string, notes string, ok bool, err error) {
 	resp, err := releaseGet(ctx, "mobile-latest.json")
 	if err != nil {
 		log.Printf("core: update check: mobile-latest.json: %v", err) // #945: the reason the fallback hides
-		return nil, "", false
+		return nil, "", false, err
 	}
 	defer resp.Body.Close()
 	var m mobileManifest
 	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&m) != nil {
-		return nil, "", false
+		return nil, "", false, nil
 	}
 	sums = make(map[string]string, len(m.Assets))
 	for name, a := range m.Assets {
@@ -229,9 +231,9 @@ func fetchMobileManifest(ctx context.Context) (sums map[string]string, notes str
 		}
 	}
 	if len(sums) == 0 {
-		return nil, "", false
+		return nil, "", false, nil
 	}
-	return sums, strings.TrimSpace(m.Notes), true
+	return sums, strings.TrimSpace(m.Notes), true, nil
 }
 
 // checkUpdate is GET /api/v1/update?abis=arm64-v8a,armeabi-v7a.
@@ -243,9 +245,13 @@ func (c *Core) checkUpdate(r *http.Request) (any, error) {
 	legacy := legacyBuild(c.cfg.AppVersion)
 	current, _, _ := strings.Cut(c.cfg.AppVersion, "-")
 
-	mobileCtx, mobileCancel := context.WithTimeout(ctx, 12*time.Second)
-	sums, notes, fromMobileManifest := fetchMobileManifest(mobileCtx)
+	mobileCtx, mobileCancel := context.WithTimeout(ctx, 15*time.Second)
+	sums, notes, fromMobileManifest, mobileErr := fetchMobileManifest(mobileCtx)
 	mobileCancel()
+
+	if !fromMobileManifest && netproxy.IsAllMirrorsUnreachable(mobileErr) {
+		return nil, ErrUpstream(fmt.Errorf("连不上更新服务器：%s", netproxy.FormatReleaseError(mobileErr)))
+	}
 
 	latest := ""
 	if fromMobileManifest {
@@ -258,7 +264,7 @@ func (c *Core) checkUpdate(r *http.Request) (any, error) {
 		resp, err := releaseGet(ctx, "SHA256SUMS")
 		if err != nil {
 			log.Printf("core: update check: SHA256SUMS: %v", err)
-			return nil, ErrUpstream(fmt.Errorf("连不上更新服务器：%w", err))
+			return nil, ErrUpstream(fmt.Errorf("连不上更新服务器：%s", netproxy.FormatReleaseError(err)))
 		}
 		sums = parseSums(resp.Body)
 		resp.Body.Close()
@@ -390,7 +396,7 @@ func downloadAPK(ctx context.Context, root, dir, asset, sum string, progress fun
 	}
 	resp, err := releaseGet(ctx, asset)
 	if err != nil {
-		return "", fmt.Errorf("下载失败：%w", err)
+		return "", fmt.Errorf("下载失败：%s", netproxy.FormatReleaseError(err))
 	}
 	defer resp.Body.Close()
 	part := filepath.Join(dir, asset+".part")

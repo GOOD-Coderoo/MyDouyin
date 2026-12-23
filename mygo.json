@@ -1,7 +1,7 @@
 {
   "name": "MyDouyin",
   "identifier": "dev.margbug.mydouyin",
-  "version": "0.3.32",
+  "version": "0.3.33",
   "out": "build.noindex",
   "macos": {
     "minimumSystemVersion": "13.0"
@@ -12,8 +12,7 @@
   ],
   "updates": {
     "publicKey": "ZbcBiIzoInb/a2WFF7t3ev4ii8fDSEPx4Tho+YeKkgc=",
-    "github": "GOOD-Coderoo/MyDouyin",
-    "tagPrefix": "v",
+    "url": "https://github.com/GOOD-Coderoo/MyDouyin/releases/latest/download",
     "deltas": 1
   }
 }

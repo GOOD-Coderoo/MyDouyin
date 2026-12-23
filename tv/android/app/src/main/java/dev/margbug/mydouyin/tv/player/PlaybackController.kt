@@ -216,16 +216,35 @@ class PlaybackController(
     private val liveEchoes = ArrayDeque<String>()
     /**
      * 后台听视频: the phone player keeps a video's sound playing after the app leaves the screen.
+     * It follows 设置's 后台播放 (#752) until the player's own switch says otherwise (#758).
      * Only the phone sets it; TV keeps tearing down its hardware decoders on onStop.
      */
     var backgroundVideoAudio: Boolean
-        get() = backgroundVideoAudioState
-        set(on) {
-            backgroundVideoAudioState = on
-            // The CPU and Wi-Fi must stay awake to keep streaming with the screen off.
-            session?.let { s -> player?.setWakeMode(wakeModeFor(s)) }
+        get() = backgroundVideoOverride ?: settings().backgroundPlayback
+        set(on) = overrideBackgroundVideo(on)
+    private var backgroundVideoOverride by mutableStateOf<Boolean?>(null)
+
+    var biliAudioOnly by mutableStateOf(false)
+        private set
+
+    fun toggleBiliAudioOnly() {
+        val s = session?.takeIf { it.source == Mode.BILI } ?: return
+        biliAudioOnly = !biliAudioOnly
+        if (!biliAudioOnly) {
+            renderedFirstFrame = false
+            preserveSeriesFrame = false
         }
-    private var backgroundVideoAudioState by mutableStateOf(false)
+        player?.let { applyPlaybackMode(it, s) }
+    }
+
+    /** 后台播放 was switched in 设置: the player's own switch goes back to following it. */
+    fun followBackgroundSetting() = overrideBackgroundVideo(null)
+
+    private fun overrideBackgroundVideo(on: Boolean?) {
+        backgroundVideoOverride = on
+        // The CPU and Wi-Fi must stay awake to keep streaming with the screen off.
+        session?.let { s -> player?.setWakeMode(wakeModeFor(s)) }
+    }
     private var appliedBlockRules: List<String>? = null
     private var resumeAtMs = 0L
     private var resumePlaying = true
@@ -261,6 +280,7 @@ class PlaybackController(
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(playing: Boolean) {
             if (!switching) isPlaying = playing
+            if (!switching && playing && session?.source?.id == "radio") reportProgress(stationStarted = true)
             syncAudioService()
         }
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -463,6 +483,7 @@ class PlaybackController(
         if (!sameEpisode && !sameHongguoDrama && !landscapeLocked) manualLandscape = null
         measuredAspect = null
         embeddedAudioTracks = emptyList()
+        if (session.source != Mode.BILI || session.isLive != previous?.isLive) biliAudioOnly = false
         this.session = session.keepingWatchedFrom(previous)
         this.request = request
         if (origin != null && origin.source == session.source && origin.id == session.id) this.origin = origin
@@ -519,6 +540,7 @@ class PlaybackController(
         switching = false
         pausedForSleep = false
         suspendedInBackground = false
+        biliAudioOnly = false
         renderedFirstFrame = false
         preserveSeriesFrame = false
         firstFrameAnchorMs = 0L
@@ -780,24 +802,23 @@ class PlaybackController(
 
     /**
      * Pure-audio Ximalaya uses no hardware video decoder, so it stays alive across onStop (#463);
-     * a video does too when 后台播放 (#752) is on while playing or while the phone's
-     * [backgroundVideoAudio] toggle is active.
+     * a video does too while [backgroundVideoAudio] is on: playing, or paused as well when the
+     * player's own switch turned it on.
      */
     internal fun shouldKeepAliveOnSuspend(): Boolean {
         val p = player ?: return false
         val s = session ?: return false
         if (error != null || pausedForSleep) return false
-        return s.source == Mode.XIMALAYA || backgroundVideoAudio || (settings().backgroundPlayback && p.playWhenReady)
+        return s.source == Mode.XIMALAYA || backgroundVideoOverride == true || (backgroundVideoAudio && p.playWhenReady)
     }
 
-    /** A video playing on with the app off screen decodes no frames and keeps the network awake (#752). */
-    private fun applyBackgroundState(p: ExoPlayer, s: PlaySession) {
-        val soundOnly = suspendedInBackground && s.source != Mode.XIMALAYA
+    private fun applyPlaybackMode(p: ExoPlayer, s: PlaySession) {
+        val soundOnly = biliAudioOnly || (suspendedInBackground && s.source != Mode.XIMALAYA)
         val params = p.trackSelectionParameters
         if ((C.TRACK_TYPE_VIDEO in params.disabledTrackTypes) != soundOnly) {
             p.trackSelectionParameters = params.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, soundOnly).build()
         }
-        p.setWakeMode(if (s.source == Mode.XIMALAYA || soundOnly || backgroundVideoAudio) C.WAKE_MODE_NETWORK else C.WAKE_MODE_NONE)
+        p.setWakeMode(wakeModeFor(s))
     }
 
     private fun wakeModeFor(s: PlaySession) =
@@ -816,7 +837,7 @@ class PlaybackController(
                 resumeAtMs = p.currentPosition
                 resumePlaying = p.playWhenReady
                 if (!switching) reportProgress(flush = true)
-                session?.let { applyBackgroundState(p, it) }
+                session?.let { applyPlaybackMode(p, it) }
             }
             syncAudioService()
             return
@@ -907,7 +928,7 @@ class PlaybackController(
         val held = backgroundHold?.also { it.cancel() } != null
         backgroundHold = null
         player?.let { p ->
-            applyBackgroundState(p, s)
+            applyPlaybackMode(p, s)
             if (held) {
                 diagnostics.record("background_hold_resumed")
                 p.playWhenReady = resumePlaying
@@ -1258,7 +1279,7 @@ class PlaybackController(
 
     private fun prepare(p: ExoPlayer, s: PlaySession) {
         syncAudioGain(s, settings())
-        applyBackgroundState(p, s)
+        applyPlaybackMode(p, s)
         val queued = queuedSessionId == s.sessionId && p.mediaItemCount > p.currentMediaItemIndex + 1
         queuedSessionId = null
         p.pauseAtEndOfMediaItems = false
@@ -1518,13 +1539,13 @@ class PlaybackController(
     internal var lastReport: Job? = null
         private set
 
-    private fun reportProgress(finished: Boolean = false, flush: Boolean = false) {
+    private fun reportProgress(finished: Boolean = false, flush: Boolean = false, stationStarted: Boolean = false) {
         val s = session ?: return
         val r = request ?: return
-        if (s.isLive) return
+        if (s.isLive && !stationStarted) return
         val c = client() ?: return
-        val pos = (positionMs() / 1000).toInt()
-        val dur = (durationMs() / 1000).toInt()
+        val pos = if (s.isLive) 0 else (positionMs() / 1000).toInt()
+        val dur = if (s.isLive) 0 else (durationMs() / 1000).toInt()
         val base = origin ?: MediaCard(source = s.source, id = s.id)
         val card = base.copy(
             title = s.title.ifEmpty { base.title },

@@ -361,6 +361,10 @@ const LayoutTimeline = "timeline"
 // ContentKindGallery opens a photo post through detail, without episode or stream requests.
 const ContentKindGallery = "gallery"
 
+// ContentKindEpisode is a card for one episode (Emby's 继续观看): its ID is also
+// that episode's ID and play token, and its episode list is the whole series.
+const ContentKindEpisode = "episode"
+
 // PostTranslation carries a platform's native translation of a post,
 // quote, comment, or user bio (such as X's inline Grok auto-translation
 // or strato on-demand translation).
@@ -405,6 +409,7 @@ type CatalogCard struct {
 	WorkID      string   `json:"work_id,omitempty"`
 	Title       string   `json:"title"`
 	ContentKind string   `json:"content_kind,omitempty"`
+	KindLabel   string   `json:"kind_label,omitempty"` // the type to show, where ContentKind alone does not say it
 	Year        int      `json:"year,omitempty"`
 	Area        string   `json:"area,omitempty"`
 	Language    string   `json:"language,omitempty"`
@@ -455,6 +460,14 @@ type CatalogCard struct {
 	AuthorView      *CardAuthorView `json:"author_view,omitempty"`
 	MetaItems       []string        `json:"meta_items,omitempty"`
 	Actions         []CardAction    `json:"actions,omitempty"`
+	// Hover preview metadata (#1279): optional short preview video URL /
+	// headers, optional keyframe image URLs, and/or sprite-sheet preview frames.
+	PreviewURL     string            `json:"preview_url,omitempty"`
+	PreviewURLKind string            `json:"preview_url_kind,omitempty"`
+	PreviewHeaders map[string]string `json:"preview_headers,omitempty"`
+	PreviewImages  []string          `json:"preview_images,omitempty"`
+	PreviewVideo   *PreviewVideo     `json:"preview_video,omitempty"`
+	PreviewSprites *PreviewSprites   `json:"preview_sprites,omitempty"`
 }
 
 type FeedSection struct {
@@ -746,6 +759,9 @@ type LineOption struct {
 	PlaySessionID    string          `json:"play_session_id,omitempty"`
 	Subtitles        []SubtitleTrack `json:"subtitles,omitempty"`
 	AudioTracks      []AudioTrack    `json:"audio_tracks,omitempty"`
+	PreviewSprites   *PreviewSprites `json:"preview_sprites,omitempty"`
+	Storyboard       *PreviewSprites `json:"storyboard,omitempty"`
+	Thumbnails       *PreviewSprites `json:"thumbnails,omitempty"`
 }
 
 type EpisodeResolve struct {
@@ -772,11 +788,15 @@ type ResolvedStream struct {
 	NextEpisodeToken    string            `json:"next_episode_token,omitempty"`
 	Lines               []LineOption      `json:"lines,omitempty"`
 	Subtitles           []SubtitleTrack   `json:"subtitles,omitempty"`
+	SubtitleLang        string            `json:"subtitle_lang,omitempty"` // the language the plugin's settings want shown, "off" for none
 	AudioTracks         []AudioTrack      `json:"audio_tracks,omitempty"`
 	ResumePositionSec   float64           `json:"resume_position_sec,omitempty"`
 	DurationSec         float64           `json:"duration_sec,omitempty"`
 	PlaySessionID       string            `json:"play_session_id,omitempty"`
 	MediaSourceID       string            `json:"media_source_id,omitempty"`
+	PreviewSprites      *PreviewSprites   `json:"preview_sprites,omitempty"`
+	Storyboard          *PreviewSprites   `json:"storyboard,omitempty"`
+	Thumbnails          *PreviewSprites   `json:"thumbnails,omitempty"`
 }
 
 const (
@@ -870,6 +890,7 @@ type HistoryEntry struct {
 	Title        string    `json:"title"`
 	PosterURL    string    `json:"poster_url,omitempty"`
 	ContentKind  string    `json:"content_kind,omitempty"`
+	KindLabel    string    `json:"kind_label,omitempty"`
 	Remarks      string    `json:"remarks,omitempty"`
 	EpisodeID    string    `json:"episode_id,omitempty"`
 	EpisodeToken string    `json:"episode_token,omitempty"`

@@ -735,8 +735,11 @@ func (p *streamProxy) dropAllHeadRest() {
 // player's read for good: Media Foundation then neither plays on nor
 // reports buffering, and its seeks wait behind that read. Past it the
 // request fails, the player sees its connection close, and asks again from
-// where it got to.
-var upstreamIdle = 15 * time.Second
+// where it got to. An atomic, a time.Duration: a test shortens it while a
+// request an earlier test gave up may still be reading.
+var upstreamIdle atomic.Int64
+
+func init() { upstreamIdle.Store(int64(15 * time.Second)) }
 
 // Proxy upstream retry settings for transient network errors and 502/503/504
 // before any response body byte is written to the player (#392).
@@ -1096,7 +1099,7 @@ func fetch(client *http.Client, req *http.Request) (*http.Response, error) {
 				}
 			} else {
 				b := &idleBody{body: resp.Body, cancel: cancel}
-				b.timer = time.AfterFunc(upstreamIdle, b.expire)
+				b.timer = time.AfterFunc(time.Duration(upstreamIdle.Load()), b.expire)
 				b.timer.Stop()
 				resp.Body = b
 				return resp, nil
@@ -1163,7 +1166,7 @@ func (b *idleBody) expire() {
 // which is the player's: Media Foundation stops reading while its buffer is
 // full.
 func (b *idleBody) Read(p []byte) (int, error) {
-	b.timer.Reset(upstreamIdle)
+	b.timer.Reset(time.Duration(upstreamIdle.Load()))
 	n, err := b.body.Read(p)
 	b.timer.Stop()
 	if err != nil && b.expired.Load() {
@@ -2573,7 +2576,7 @@ func (p *streamProxy) routeOf(proxyURL string) *proxyRoute {
 }
 
 // MKVTracksForProxy returns the playable audio tracks, active audio track
-// number, and embedded text subtitle tracks of an active MKV loopback route.
+// number, and embedded subtitle tracks of an active MKV loopback route.
 func MKVTracksForProxy(proxyURL string) (audio []AudioTrack, activeAudio uint64, subs []SubtitleTrack) {
 	if r := localProxy.routeOf(proxyURL); r != nil && r.mkvPlan != nil {
 		return r.mkvPlan.trackInfo()
@@ -2588,6 +2591,17 @@ func MKVSubtitleAtForProxy(proxyURL string, trackNum uint64, at time.Duration) s
 		return r.mkvPlan.subtitleAt(trackNum, at)
 	}
 	return ""
+}
+
+// MKVSubtitlePictureForProxy returns the picture of a Picture track on screen
+// at at, on an active MKV loopback route, nil for none, and how long from at
+// it changes, 0 if nothing more is known to come. With reading it is still on
+// its way, and next is when to ask again.
+func MKVSubtitlePictureForProxy(proxyURL string, trackNum uint64, at time.Duration) (pic *SubtitlePicture, next time.Duration, reading bool) {
+	if r := localProxy.routeOf(proxyURL); r != nil && r.mkvPlan != nil && r.mkvPlan.pgs != nil {
+		return r.mkvPlan.pgs.at(trackNum, at)
+	}
+	return nil, 0, false
 }
 
 // MKVSubtitleCuesForProxy returns a copy of all embedded subtitle cues

@@ -197,9 +197,17 @@ type pluginPlayer struct {
 	wantMKVAudioNum uint64
 	mkvSubTracks    []media.SubtitleTrack
 	embedSubNum     uint64
+	embedAway       uint64 // what embedSubNum was before a line without it, to come back to
 	embedSubAuto    bool
+	subPicture      subtitlePicture
+	subPicked       bool // the user picked the subtitle shown, in this episode
 	audioTracks     []plugin.AudioTrack
 	activeAudioID   string
+
+	previewSpec      *plugin.PreviewSprites
+	previewFrames    *media.Frames
+	previewFramesDur time.Duration
+	previewImg       *images
 
 	lastProgressSentAt time.Time
 	stopReported       bool
@@ -452,16 +460,14 @@ func (pl *pluginPlayer) currentEpisodeTitle() string {
 	if pl == nil {
 		return ""
 	}
+	work := pluginFirstNonEmpty(pl.detail.Card.Title, pl.card.Title)
 	if ep, ok := pl.currentEpisode(); ok {
-		return pluginEpisodeLabel(ep, pl.epIdx)
+		return plugin.EpisodeTitle(work, pluginEpisodeLabel(ep, pl.epIdx))
 	}
 	if s := strings.TrimSpace(pl.stream.DisplayName); s != "" {
-		return s
+		return plugin.EpisodeTitle(work, s)
 	}
-	if pl.wantEpNum > 0 {
-		return fmt.Sprintf("第%d集", pl.wantEpNum)
-	}
-	return ""
+	return plugin.EpisodeRef{Number: pl.wantEpNum}.Short()
 }
 
 func (pl *pluginPlayer) activeLineLabel() string {
@@ -541,6 +547,10 @@ func (pl *pluginPlayer) releasePlayer() {
 	pl.pl = players{}
 	pl.seeking = false
 	pl.knownDur = 0
+	if pl.previewImg != nil {
+		pl.previewImg.clear()
+		pl.previewImg = nil
+	}
 }
 
 func (pl *pluginPlayer) isSeeking() bool {
@@ -780,10 +790,13 @@ func pluginEpisodeLabel(ep plugin.EpisodeItem, idx int) string {
 	if no <= 0 {
 		no = idx + 1
 	}
-	return fmt.Sprintf("第%d集", no)
+	return plugin.EpisodeRef{Number: no}.Short()
 }
 
 func pluginEpisodeShort(ep plugin.EpisodeItem, idx int) string {
+	if e, ok := plugin.ParseEpisodeRef(ep.Title); ok {
+		return e.Short()
+	}
 	if t := strings.TrimSpace(ep.Title); t != "" && len([]rune(t)) <= 8 {
 		return t
 	}
@@ -956,6 +969,7 @@ func (a *app) pluginCheckpointFor(p *pluginApp, force bool) {
 			Title:        title,
 			PosterURL:    poster,
 			ContentKind:  kind,
+			KindLabel:    pluginFirstNonEmpty(pl.detail.Card.KindLabel, pl.card.KindLabel),
 			Remarks:      remarks,
 			EpisodeID:    pl.currentEpisodeID(),
 			EpisodeToken: pl.currentEpisodeToken(),
@@ -973,16 +987,17 @@ func (a *app) pluginCheckpointFor(p *pluginApp, force bool) {
 
 	if isLive || pos > 0 {
 		a.recordItem(hub.Item{
-			Source:      p.hubSource(),
-			ID:          pl.card.ID,
-			Episode:     epNum,
-			Title:       title,
-			Author:      remarks,
-			Cover:       poster,
-			ContentKind: kind,
-			Live:        isLive,
-			Duration:    dur,
-			Progress:    pos,
+			Source:       p.hubSource(),
+			ID:           pl.card.ID,
+			Episode:      epNum,
+			EpisodeTitle: pl.currentEpisodeTitle(),
+			Title:        title,
+			Author:       remarks,
+			Cover:        poster,
+			ContentKind:  kind,
+			Live:         isLive,
+			Duration:     dur,
+			Progress:     pos,
 		})
 	}
 }
@@ -1128,6 +1143,7 @@ func (a *app) pluginOpenCardFor(p *pluginApp, card plugin.CatalogCard) {
 	if p == nil {
 		return
 	}
+	a.pluginStopHoverPreview(p)
 	if card.ContentKind == plugin.ContentKindList {
 		a.pluginOpenListFor(p, card.Title, card.ID)
 		return
@@ -1170,6 +1186,7 @@ func (a *app) pluginOpenHistoryEntryFor(p *pluginApp, e plugin.HistoryEntry) {
 		Title:       e.Title,
 		PosterURL:   e.PosterURL,
 		ContentKind: e.ContentKind,
+		KindLabel:   e.KindLabel,
 		Remarks:     e.Remarks,
 	}, e.EpisodeID, e.EpisodeToken, e.EpisodeNum, e.ProviderID, pluginSecDuration(e.PositionSec))
 }
@@ -1235,9 +1252,13 @@ func (a *app) pluginOpenWorkWithEpisodeID(p *pluginApp, card plugin.CatalogCard,
 	if p == nil {
 		return
 	}
+	a.pluginStopHoverPreview(p)
 	card.ID = strings.TrimSpace(card.ID)
 	if card.ID == "" && strings.TrimSpace(epToken) == "" {
 		return
+	}
+	if strings.TrimSpace(epToken) == "" && card.ContentKind == plugin.ContentKindEpisode {
+		epToken = card.ID
 	}
 	if top := p.top(); top != nil && top.kind == pluginPageGallery {
 		a.pluginPopFor(p)
@@ -1952,11 +1973,12 @@ func (a *app) pluginSwitchLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 				stream, perr := inst.ResolvePlayable(rctx, tok, pref)
 				if perr == nil {
 					resolved = plugin.LineOption{
-						ID:         line.ID,
-						ProviderID: pluginFirstNonEmpty(stream.ProviderID, line.ProviderID),
-						Label:      pluginFirstNonEmpty(stream.Label, lbl),
-						URL:        stream.StreamURL,
-						URLKind:    stream.URLKind,
+						ID:             line.ID,
+						ProviderID:     pluginFirstNonEmpty(stream.ProviderID, line.ProviderID),
+						Label:          pluginFirstNonEmpty(stream.Label, lbl),
+						URL:            stream.StreamURL,
+						URLKind:        stream.URLKind,
+						PreviewSprites: stream.EffectivePreviewSprites(),
 					}
 					newLines = stream.Lines
 					rerr = nil
@@ -2001,11 +2023,12 @@ func (a *app) pluginSwitchLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 				err = perr
 			} else {
 				targetLine = plugin.LineOption{
-					ID:         line.ID,
-					ProviderID: pluginFirstNonEmpty(stream.ProviderID, line.ProviderID),
-					Label:      pluginFirstNonEmpty(stream.Label, lbl),
-					URL:        stream.StreamURL,
-					URLKind:    stream.URLKind,
+					ID:             line.ID,
+					ProviderID:     pluginFirstNonEmpty(stream.ProviderID, line.ProviderID),
+					Label:          pluginFirstNonEmpty(stream.Label, lbl),
+					URL:            stream.StreamURL,
+					URLKind:        stream.URLKind,
+					PreviewSprites: stream.EffectivePreviewSprites(),
 				}
 				if len(stream.Headers) > 0 {
 					headers = stream.Headers
@@ -2119,6 +2142,10 @@ func (a *app) pluginSwitchLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 			}
 			if targetLine.MediaSourceID != "" {
 				pl.stream.MediaSourceID = targetLine.MediaSourceID
+			}
+			if ps := targetLine.EffectivePreviewSprites(); ps != nil {
+				pl.stream.PreviewSprites = ps
+				a.pluginInitSeekPreview(p, pl, pl.stream)
 			}
 			pl.errMsg = ""
 			pl.finished = false
@@ -2699,7 +2726,7 @@ func (a *app) pluginWatchHeader(c *ui.Context, p *pluginApp, pl *pluginPlayer) {
 			if s := strings.TrimSpace(card.Score); s != "" && s != "0" && s != "0.0" {
 				rawText(c, "★ "+s).FontSize(12).FontWeight(600).TextColor(ui.Hex("#ff9f43")).SingleLine()
 			}
-			if kindLbl := pluginKindLabel(card.ContentKind); kindLbl != "" {
+			if kindLbl := pluginCardKindLabel(card); kindLbl != "" {
 				ui.Row(c).Height(19).PaddingX(7).Radius(4).AlignItems(ui.Center).Background(pal.pillBg).Children(func() {
 					ui.Text(c, tl(kindLbl)).FontSize(11).TextColor(pal.muted).SingleLine()
 				})
@@ -2900,7 +2927,7 @@ func (a *app) pluginDrawer(c *ui.Context, p *pluginApp, pl *pluginPlayer, drawer
 		Background(pal.raised).Border(1, pal.cardBorder).Clip().Children(func() {
 		ui.Row(c.Key(prefix+"-drawer-head")).Height(44).Padding(0, 10, 0, 14).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tl("选集与季数")).FontSize(14).FontWeight(700).TextColor(pal.strong).Grow(1)
-			if len(pl.episodes) > 0 {
+			if len(pl.episodes) > 0 && pl.detail.Card.ContentKind != "movie" {
 				ui.Text(c, tl(fmt.Sprintf("共 %d 集", len(pl.episodes)))).FontSize(12).TextColor(pal.muted)
 			}
 			if iconButton(c.Key(prefix+"-drawer-close"), iconClose, 14, pal.muted, "收起侧栏").Clicked() {
@@ -3044,6 +3071,11 @@ func (a *app) pluginDrawer(c *ui.Context, p *pluginApp, pl *pluginPlayer, drawer
 						active := pl.epIdx == epIdx
 						shortLbl := pluginEpisodeShort(ep, epIdx)
 						fullLbl := pluginEpisodeLabel(ep, epIdx)
+						if ep.Watched {
+							fullLbl += " · " + tl("已看")
+						} else if ep.ProgressPercent > 0 {
+							fullLbl += fmt.Sprintf(" · %.0f%%", ep.ProgressPercent)
+						}
 						eb := ui.ButtonBase(c.Key(fmt.Sprintf("%s-ep:%d:%s", prefix, epIdx, ep.ID))).Width(cellW).Height(34).PaddingX(6).
 							Radius(8).Center().FocusRing(false).Label(rawStr(fullLbl)).Tooltip(rawStr(fullLbl))
 						if active {
@@ -3176,7 +3208,7 @@ func (a *app) pluginStage(c *ui.Context, p *pluginApp, pl *pluginPlayer, attachF
 		a.stageIndicator(c)
 		a.drawStageClock(c, a.fullScreen(), alpha)
 		subBottom := onOff(wantControls, float32(78), 28)
-		a.pluginSubtitleOverlay(c, pl, at, subBottom, bounds.H)
+		a.pluginSubtitleOverlay(c, p, pl, at, subBottom, bounds, wantControls)
 		a.syncAndDrawAISubtitle(c, prefix, pl.aiSubSource(), at, pl.paused, false, subBottom, bounds.H)
 
 		if a.theater && !a.fullScreen() {
@@ -3659,7 +3691,8 @@ func (a *app) pluginProgress(c *ui.Context, p *pluginApp, pl *pluginPlayer, at, 
 	if hot && dur > 0 && w > 0 {
 		bar.Children(func() {
 			hoverAt := time.Duration(float64(dur) * float64(pointer))
-			seekTip(c, nil, nil, w, pointer, hoverAt, biliClock(hoverAt)) // plugins give no preview frames
+			im, fr := a.pluginSeekPreviewFor(p, pl, hoverAt, dur)
+			seekTip(c, im, fr, w, pointer, hoverAt, biliClock(hoverAt))
 		})
 	}
 }
@@ -3673,9 +3706,13 @@ func (a *app) pluginLineMenu(c *ui.Context, p *pluginApp, pl *pluginPlayer) {
 		btn.Background(ui.RGBA(255, 255, 255, 0.24))
 	}
 	btn.Children(func() {
-		rawText(c, lbl).FontSize(12).FontWeight(600).TextColor(white).SingleLine().MaxWidth(84)
+		rawText(c, lbl).FontSize(12).FontWeight(600).TextColor(white).SingleLine().MaxWidth(112)
 	})
-	a.pickerMenu(c, prefix+"-line-menu", btn, &pl.lineOpen, 196, func() {
+	menuW := float32(196)
+	if slices.ContainsFunc(pl.lines, func(l plugin.LineOption) bool { return len([]rune(pluginLineOptionLabel(l))) > 18 }) {
+		menuW = 372 // 原片直连 · 4K HDR HEVC · EAC3 5.1 Atmos · 14.3G · 片源 2
+	}
+	a.pickerMenu(c, prefix+"-line-menu", btn, &pl.lineOpen, menuW, func() {
 		ui.Scroll(c.Key(prefix + "-line-menu-scroll")).MaxHeight(300).Gap(2).Children(func() {
 			for i, opt := range pl.lines {
 				l := opt
@@ -3752,6 +3789,7 @@ func (a *app) pluginSubtitleMenu(c *ui.Context, p *pluginApp, pl *pluginPlayer) 
 					if row.Clicked() {
 						pl.subtitleOpen = false
 						a.preferNativeSubtitles(key)
+						pl.subPicked = true
 						a.pluginLoadSubtitleTrack(p, pl, idx)
 					}
 				}
@@ -3782,6 +3820,7 @@ func (a *app) pluginSubtitleMenu(c *ui.Context, p *pluginApp, pl *pluginPlayer) 
 					if row.Clicked() {
 						pl.subtitleOpen = false
 						a.preferNativeSubtitles(key)
+						pl.subPicked = true
 						if pl.embedSubNum != sub.TrackNum {
 							a.pluginSelectEmbeddedSubtitle(pl, sub.TrackNum)
 						}

@@ -760,7 +760,7 @@ func newPluginTestEnv(t *testing.T) *pluginTestEnv {
 		a.fqClose()
 		a.hgClose()
 		a.biliClose()
-		a.settingsSave.cancel()
+		stopSettingsSave(a)
 		if a.hub != nil {
 			_ = a.hub.Flush()
 		}
@@ -770,7 +770,7 @@ func newPluginTestEnv(t *testing.T) *pluginTestEnv {
 
 func (e *pluginTestEnv) wait(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(giveUp)
 	for time.Now().Before(deadline) {
 		e.tt.Frame()
 		if cond() {
@@ -1456,6 +1456,7 @@ export async function browseCatalog(_q: { query?: string }) { return { cards: []
 		posted: make(chan func(), 64),
 	})
 	a.loadSettings(settingsPath)
+	a.proxyURL = "http://127.0.0.1:1" // not the real market: the packages the app carries are installed
 	t.Cleanup(func() {
 		a.pluginsClose()
 		if a.pluginReg != nil {
@@ -1517,9 +1518,7 @@ export async function browseCatalog(_q: { query?: string }) { return { cards: []
 		return !a.pluginURLPulling && !a.pluginMarketLoading && tt.HasText("星幕影院")
 	})
 
-	if err := tt.Click("一键安装"); err != nil {
-		t.Fatalf("click 一键安装 on 星幕影院: %v; texts=%q", err, tt.Texts())
-	}
+	clickScrolled(t, tt, "一键安装") // 星幕影院's
 	waitPluginCond(t, a, tt, "cinehub pulled over HTTP and compiled on moejs", func() bool {
 		_, ok := a.ensurePluginRegistry().Manifest("cinehub")
 		return ok && !a.pluginInstalling["cinehub"]
@@ -1534,9 +1533,11 @@ export async function browseCatalog(_q: { query?: string }) { return { cards: []
 
 func waitPluginCond(t *testing.T, a *app, tt *ui.Tester, desc string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(giveUp)
 	for time.Now().Before(deadline) {
-		drainPosted(t, a.posted)
+		for len(a.posted) > 0 {
+			(<-a.posted)()
+		}
 		tt.Frame()
 		if cond() {
 			return

@@ -27,6 +27,40 @@ func mutePage(n int) (*page, []*fakeMusic) {
 	return p, music
 }
 
+func TestMuteOnStartup(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "settings.json")
+	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
+	a.loadSettings(file)
+	a.setVolume(0.7, false)
+	tt := newTester(a)
+	a.openSettings(settingsWatch)
+	tt.Frame()
+	tvClickScrolled(t, a, tt, "启动时静音开关")
+	tt.Frame()
+	shot(t, tt, "startup-mute.png")
+	if a.loudness() != 0.7 {
+		t.Fatal("enabling the preference muted the current session")
+	}
+	flushTestSettings(t, a)
+	for range 2 {
+		p, music := mutePage(2)
+		next := withRoots(&app{pages: []*page{p}})
+		next.loadSettings(file)
+		if !next.globalMute || next.volume != 0.7 || next.muted || music[0].volume() != 0 {
+			t.Fatalf("startup: global %v volume %g muted %v music %g", next.globalMute, next.volume, next.muted, music[0].volume())
+		}
+		next.toggleGlobalMute()
+		player := newTester(next)
+		player.Frame()
+		player.Key(0, ui.KeyS)
+		player.Frame()
+		if p.idx != 1 || music[1].volume() != 0.7 {
+			t.Fatalf("after unmuting: video %d volume %g", p.idx, music[1].volume())
+		}
+		flushTestSettings(t, next)
+	}
+}
+
 // #981: 应用静音's key silences every mode's player, the volumes kept, and
 // they stay silent through a change of video; pressed again, each has its
 // sound back, a pane muted before still muted.
@@ -108,7 +142,7 @@ func TestMute981GlobalHotkey(t *testing.T) {
 	a := withRoots(&app{pages: []*page{stub("推荐", 1)}, globalKeys: host})
 	a.loadSettings(file)
 	a.setVolume(0.6, false)
-	t.Cleanup(a.settingsSave.cancel)
+	t.Cleanup(func() { stopSettingsSave(a) })
 	if len(a.bound(actGlobalMute).combos) != 0 || len(a.bound(actAppMute).combos) != 0 || len(host.callbacks) != 0 {
 		t.Fatalf("defaults: 全局静音 %q 应用静音 %q registered %v", a.bound(actGlobalMute).name, a.bound(actAppMute).name, host.callbacks)
 	}
@@ -136,7 +170,7 @@ func TestMute981GlobalHotkey(t *testing.T) {
 	nextHost := newFakeGlobalShortcutHost()
 	next := &app{globalKeys: nextHost}
 	next.loadSettings(file)
-	t.Cleanup(next.settingsSave.cancel)
+	t.Cleanup(func() { stopSettingsSave(next) })
 	if nextHost.callbacks["Ctrl+Alt+M"] == nil {
 		t.Fatalf("read back: %v registered %v", next.keyOverrides, nextHost.callbacks)
 	}
@@ -235,12 +269,12 @@ func TestMute980RememberedBounded(t *testing.T) {
 	p, _ := mutePage(1)
 	a := withRoots(&app{pages: []*page{p}})
 	a.loadSettings(file)
-	t.Cleanup(a.settingsSave.cancel)
+	t.Cleanup(func() { stopSettingsSave(a) })
 	a.toggleVideoMute(a.shownVideo())
 	flushTestSettings(t, a)
 	next := &app{}
 	next.loadSettings(file)
-	t.Cleanup(next.settingsSave.cancel)
+	t.Cleanup(func() { stopSettingsSave(next) })
 	if !next.videoMutes.has("A") {
 		t.Fatalf("read back: %v", next.videoMutes.ids)
 	}
@@ -292,7 +326,7 @@ func TestMute1173TabMuteBindingPersists(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "settings.json")
 	a := withRoots(&app{pages: []*page{stub("推荐", 1)}})
 	a.loadSettings(file)
-	t.Cleanup(a.settingsSave.cancel)
+	t.Cleanup(func() { stopSettingsSave(a) })
 	a.bindKey(actTabMute, 0, keyCombo{ui.Ctrl | ui.Alt, ui.KeyT})
 	if len(a.bound(actTabMute).combos) != 1 || a.bound(actTabMute).combos[0] != (keyCombo{ui.Ctrl | ui.Alt, ui.KeyT}) {
 		t.Fatalf("tab mute binding = %q", a.bound(actTabMute).name)
@@ -302,7 +336,7 @@ func TestMute1173TabMuteBindingPersists(t *testing.T) {
 	}
 	next := withRoots(&app{pages: []*page{stub("推荐", 1)}})
 	next.loadSettings(file)
-	t.Cleanup(next.settingsSave.cancel)
+	t.Cleanup(func() { stopSettingsSave(next) })
 	if len(next.bound(actTabMute).combos) != 1 || next.bound(actTabMute).combos[0] != (keyCombo{ui.Ctrl | ui.Alt, ui.KeyT}) {
 		t.Fatalf("tab mute binding did not persist: %q", next.bound(actTabMute).name)
 	}

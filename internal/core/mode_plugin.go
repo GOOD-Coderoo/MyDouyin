@@ -195,6 +195,7 @@ type pluginPlayMeta struct {
 	title        string
 	posterURL    string
 	contentKind  string
+	kindLabel    string
 	remarks      string
 	episodeID    string
 	episodeToken string
@@ -229,6 +230,7 @@ type pluginMode struct {
 	mu           sync.Mutex
 	activePlays  map[string]pluginPlayMeta
 	playSessions map[string]*pluginPlaySession
+	private      map[string]ReadProgress // where books were read to in 无痕模式, by book
 }
 
 func newPluginMode(e *env, reg *plugin.Registry, id string) (adapter, error) {
@@ -334,10 +336,16 @@ func (p *pluginMode) Channels(ctx context.Context) ([]ChannelTab, error) {
 			Kind:  kind,
 		})
 	}
+	if p.mode == "radio" {
+		out = slices.Insert(out, min(1, len(out)), ChannelTab{ID: "mine", Title: "我的电台", Kind: "shelves"})
+	}
 	return out, nil
 }
 
 func (p *pluginMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
+	if p.mode == "radio" && q.Channel == "mine" {
+		return p.radioLibrary(ctx)
+	}
 	if id, ok := strings.CutPrefix(q.Channel, "author:"); ok {
 		return p.authorFeed(ctx, id, q)
 	}
@@ -688,6 +696,9 @@ func (p *pluginMode) catalogCards(cs []plugin.CatalogCard) []MediaCard {
 
 func pluginCardMeta(c plugin.CatalogCard) string {
 	var parts []string
+	if c.KindLabel != "" {
+		parts = append(parts, c.KindLabel)
+	}
 	if c.Year > 0 {
 		parts = append(parts, strconv.Itoa(c.Year))
 	}
@@ -1097,16 +1108,26 @@ func (p *pluginMode) loadBundle(ctx context.Context, variantID string) (pluginWo
 	return bundle, nil
 }
 
+// pluginCardEpisode is the index in eps of the episode the card id itself stands
+// for (plugin.ContentKindEpisode), or -1 when id is a whole work's.
+func pluginCardEpisode(eps []plugin.EpisodeItem, id string) int {
+	return slices.IndexFunc(eps, func(e plugin.EpisodeItem) bool { return id != "" && e.ID == id })
+}
+
 func pluginEpisodes(items []plugin.EpisodeItem) []Episode {
 	out := make([]Episode, 0, len(items))
 	for i, ep := range items {
 		title := strings.TrimSpace(ep.Title)
 		if title == "" {
-			title = fmt.Sprintf("第%d集", max(ep.Number, i+1))
+			title = plugin.EpisodeRef{Number: max(ep.Number, i+1)}.Short()
 		}
 		extra := map[string]any{
 			"token":     ep.Token,
 			"episodeId": ep.ID,
+		}
+		// For a button and a tile, where the whole title does not fit.
+		if e, ok := plugin.ParseEpisodeRef(title); ok {
+			extra["episodeLabel"], extra["shortTitle"] = e.Unnamed(), e.Short()
 		}
 		if ep.PositionSec > 0 {
 			extra["positionSec"] = ep.PositionSec
@@ -1238,6 +1259,9 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 	}
 
 	tags := slices.Clone(det.Card.Genres)
+	if l := det.Card.KindLabel; l != "" && !slices.Contains(tags, l) {
+		tags = slices.Insert(tags, 0, l)
+	}
 	if det.EpisodeProgressText != "" && !slices.Contains(tags, det.EpisodeProgressText) {
 		tags = append(tags, det.EpisodeProgressText)
 	}
@@ -1271,7 +1295,8 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 	if len(routes) > 0 {
 		resumeRoute = routes[0].ID
 	}
-	resumeEpIdx := 0
+	cardEp := pluginCardEpisode(bundle.Episodes, det.Card.ID)
+	resumeEpIdx := max(cardEp, 0)
 	resumePos := 0
 	if hStore := p.hist(); hStore != nil {
 		if h, ok := hStore.Get(det.Card.ID); ok {
@@ -1290,6 +1315,9 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 	}
 	if resumePos == 0 {
 		for i, ep := range bundle.Episodes {
+			if cardEp >= 0 && i != resumeEpIdx {
+				continue
+			}
 			if ep.PositionSec > 0 && !ep.Watched {
 				if pos := resumeSec(int(ep.PositionSec), int(ep.DurationSec)); pos > 0 {
 					resumeEpIdx = i
@@ -1301,6 +1329,15 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 		if resumePos == 0 && det.Card.PositionSec > 0 && !det.Card.Watched {
 			if pos := resumeSec(int(det.Card.PositionSec), int(det.Card.DurationSec)); pos > 0 {
 				resumePos = pos
+			}
+		}
+	}
+	if len(p.manifest().Routes) == 0 && len(routes) > 1 && resumeEpIdx < len(eps) {
+		// Routes are seasons here, each counting its episodes from 0.
+		for _, rt := range routes {
+			if i := slices.IndexFunc(rt.Episodes, func(e Episode) bool { return e.ID == eps[resumeEpIdx].ID }); i >= 0 {
+				resumeRoute, resumeEpIdx = rt.ID, i
+				break
 			}
 		}
 	}
@@ -2274,6 +2311,8 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 			}); i >= 0 {
 				idx = i
 			}
+		} else if req.EpisodeIndex == 0 {
+			idx = max(pluginCardEpisode(bundle.Episodes, variantID), 0)
 		}
 		idx = min(max(idx, 0), len(bundle.Episodes)-1)
 		chosen := bundle.Episodes[idx]
@@ -2310,6 +2349,7 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 		title:        title,
 		posterURL:    rawCoverURL,
 		contentKind:  card.ContentKind,
+		kindLabel:    card.KindLabel,
 		remarks:      card.Remarks,
 		episodeID:    realEpID,
 		episodeToken: token,
@@ -2355,6 +2395,9 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 		sess.AuthorID = s.AuthorID
 		sess.AuthorAvatar = p.e.ImageURL(p.mode, s.AuthorAvatar)
 		sess.Actions = p.noteActions(*s)
+	}
+	if p.mode == "radio" {
+		sess.Actions = PlayActions{CanCollect: true, Collected: p.e.hub.IsBookmarked(hubSource(p.mode), variantID)}
 	}
 	if realEpID != "" && p.supportsDanmaku() {
 		sess.Danmaku = DanmakuInfo{
@@ -2655,6 +2698,7 @@ func (p *pluginMode) Report(_ context.Context, r ProgressReport) error {
 		Title:        adaptFirst(r.Card.Title, meta.title, prev.Title, variantID),
 		PosterURL:    adaptFirst(rawCover(r.Card.Cover), meta.posterURL, prev.PosterURL),
 		ContentKind:  adaptFirst(meta.contentKind, prev.ContentKind),
+		KindLabel:    adaptFirst(meta.kindLabel, prev.KindLabel),
 		Remarks:      adaptFirst(r.Card.Badge, meta.remarks, prev.Remarks),
 		EpisodeID:    epID,
 		EpisodeToken: epToken,
@@ -2680,14 +2724,16 @@ func (p *pluginMode) Recent(context.Context) ([]hub.Item, error) {
 			continue
 		}
 		out = append(out, hub.Item{
-			Source:    hub.Source(p.mode),
-			ID:        e.VariantID,
-			Episode:   max(e.EpisodeNum, 1),
-			Title:     e.Title,
-			Cover:     e.PosterURL,
-			Duration:  time.Duration(e.DurationSec * float64(time.Second)),
-			Progress:  time.Duration(e.PositionSec * float64(time.Second)),
-			WatchedAt: e.UpdatedAt,
+			Source:       hub.Source(p.mode),
+			ID:           e.VariantID,
+			Episode:      max(e.EpisodeNum, 1),
+			EpisodeTitle: e.EpisodeText(),
+			Title:        e.Title,
+			Cover:        e.PosterURL,
+			ContentKind:  e.ContentKind,
+			Duration:     time.Duration(e.DurationSec * float64(time.Second)),
+			Progress:     time.Duration(e.PositionSec * float64(time.Second)),
+			WatchedAt:    e.UpdatedAt,
 		})
 	}
 	return out, nil
@@ -3475,9 +3521,19 @@ func (p *pluginMode) Chapter(ctx context.Context, bookID, itemID string) (ReadCh
 	if _, epID := decodePluginEpisodeID(itemID); epID != "" {
 		itemID = epID
 	}
+	place, private := p.privatePlace(bookID)
+	if private && itemID == "" {
+		itemID = place.ItemID
+	}
 	cc, err := r.ReadChapter(ctx, bookID, itemID)
 	if err != nil {
 		return ReadChapter{}, err
+	}
+	if private { // not the site's record, which the reading has moved on from
+		cc.Paragraph = 0
+		if place.ItemID == cc.ItemID && place.Paragraph < len(cc.Paragraphs) {
+			cc.Paragraph = max(0, place.Paragraph)
+		}
 	}
 	// The clients here draw no picture inside the text (U+FFFC, a rare
 	// character set as an image), which would show as a box; a picture
@@ -3503,11 +3559,35 @@ func (p *pluginMode) Chapter(ctx context.Context, bookID, itemID string) (ReadCh
 	}, nil
 }
 
-// SaveProgress uploads the reading position through the plugin hook.
+// privatePlace is where bookID was read to in this 无痕模式, if it was.
+func (p *pluginMode) privatePlace(bookID string) (ReadProgress, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.e.hub.Paused() {
+		p.private = nil
+	}
+	rp, ok := p.private[bookID]
+	return rp, ok
+}
+
+// SaveProgress uploads the reading position through the plugin hook. In
+// 无痕模式 the site hears nothing and the place is only remembered here (#1151).
 func (p *pluginMode) SaveProgress(ctx context.Context, rp ReadProgress) error {
 	r, err := p.chapterReader()
 	if err != nil {
 		return err
+	}
+	if p.e.hub.Paused() {
+		if _, epID := decodePluginEpisodeID(rp.ItemID); epID != "" {
+			rp.ItemID = epID
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.private == nil {
+			p.private = map[string]ReadProgress{}
+		}
+		p.private[rp.BookID] = rp
+		return nil
 	}
 	return r.SaveChapterProgress(ctx, plugin.ChapterProgress{
 		BookID: rp.BookID, ItemID: rp.ItemID, Paragraph: rp.Paragraph, Offset: rp.Offset,
@@ -3662,6 +3742,9 @@ func (p *pluginMode) noteActions(s plugin.NoteSocial) PlayActions {
 // the plugin finds the author of work in.ID, from a creator page (id "",
 // author:<id> or user:<id>) it is given user:<id>.
 func (p *pluginMode) Interact(ctx context.Context, in Interaction) (PlayActions, error) {
+	if p.mode == "radio" && in.Action == plugin.InteractCollect {
+		return p.collectStation(strings.TrimSpace(in.ID), in.On)
+	}
 	msg := p.label() + "不支持互动"
 	ia, ok := p.inst.(plugin.Interactor)
 	if !ok || !p.manifest().HasCapability(plugin.CapInteract) {

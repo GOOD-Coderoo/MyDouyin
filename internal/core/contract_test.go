@@ -62,6 +62,7 @@ func contractFixtures() map[string]any {
 	settings.DoubleTapSeek = false
 	settings.BackgroundPlayback = true
 	settings.Incognito = true
+	settings.ReleaseSource = "wget.la"
 	settings.RefreshOnEnter = true
 	settings.BiliSponsor = true
 	settings.BiliSponsorServer = "https://bsb.example.com"
@@ -165,6 +166,24 @@ func contractFixtures() map[string]any {
 				{Kind: "share", Text: "看这个", At: 1765764000000, Share: &MediaCard{Source: ModeDouyin, ID: "v42", Title: "猫猫视频", Aspect: Aspect9x16, IsVertical: true}},
 				{Kind: "tip", Text: "对方回复或关注你之前，只能发送一条文字消息", At: 1765764001000},
 			},
+		},
+		"douyinShareFriends": DouyinShareFriends{Friends: []DouyinShareFriend{
+			{ID: "sec-alice", UID: "1001", Name: "阿明", Nickname: "小明同学", Avatar: "http://127.0.0.1:43210/api/v1/image?source=douyin&url=a"},
+			{ID: "558899", Name: "家人群", Avatar: "http://127.0.0.1:43210/api/v1/image?source=douyin&url=g", Group: true},
+		}},
+		"douyinShareRequest": DouyinShareRequest{
+			VideoID:  "7345678901234567890",
+			TargetID: "sec-alice",
+			Name:     "阿明",
+			Avatar:   "https://p3.douyinpic.com/aweme-avatar/a1.jpg",
+			Group:    false,
+			Note:     "快看这个视频",
+		},
+		"douyinShareResult": DouyinShareResult{
+			OK:          true,
+			Unconfirmed: false,
+			NoteError:   "",
+			Message:     "",
 		},
 		"feedPage": FeedPage{
 			Hero: nil,
@@ -377,7 +396,7 @@ func contractFixtures() map[string]any {
 			Account:  "",
 			Message:  "等待扫码",
 		},
-		"settings": settingsResponse{settings, []FilterOption{{Value: "", Label: "全部"}, {Value: "100000", Label: "公开课"}}},
+		"settings": settingsResponse{settings, []FilterOption{{Value: "", Label: "全部"}, {Value: "100000", Label: "公开课"}}, []string{"github.com", "wget.la"}},
 		"eventRemoteSearch": Event{
 			Type:    EvRemoteSearch,
 			Payload: map[string]any{"query": "三体", "mode": "all"},
