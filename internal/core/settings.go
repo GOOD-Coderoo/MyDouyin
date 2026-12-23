@@ -98,6 +98,11 @@ type Settings struct {
 	HiddenDouyinChannels []string `json:"hiddenDouyinChannels,omitempty"`
 	// HiddenDouyinPickTabs only affects the categories within 精选 (#790).
 	HiddenDouyinPickTabs []int `json:"hiddenDouyinPickTabs,omitempty"`
+	// SkipAds is 跳过广告带货 (#1373), off until turned on: 推荐 and App 推荐
+	// leave out ads, as far as DouyinFilter says. Both have the desktop's names.
+	SkipAds bool `json:"skipAds"`
+	// DouyinFilter is the part of the desktop's douyinFilter this core applies (#1373).
+	DouyinFilter DouyinFilter `json:"douyinFilter"`
 	// HideDouyinHot leaves 热搜 out of 抖音's search (#753).
 	HideDouyinHot bool `json:"hideDouyinHot,omitempty"`
 	// HideTVBoxDisk leaves 网盘 out of MyTV's tabs for those who play no
@@ -130,6 +135,18 @@ type Settings struct {
 	// 2026-12 (#1108), so there is no default server.
 	BiliSponsor       bool   `json:"biliSponsor"`
 	BiliSponsorServer string `json:"biliSponsorServer"`
+}
+
+// DouyinFilter is what 推荐 and App 推荐 leave out, under the desktop's names
+// for it (dyFilter in internal/app).
+type DouyinFilter struct {
+	Commerce       bool               `json:"skipCommerce"` // 增强过滤: SkipAds leaves out 挂车带货 and 商单 too
+	AdsInPicks     bool               `json:"adsInPicks"`   // SkipAds applies to 精选 as well
+	BlockedAuthors []dy.BlockedAuthor `json:"blockedAuthors"`
+}
+
+func (f DouyinFilter) rejects(v dy.Video) bool {
+	return slices.ContainsFunc(f.BlockedAuthors, func(b dy.BlockedAuthor) bool { return b.Matches(v) })
 }
 
 var defaultSettings = Settings{
@@ -275,6 +292,7 @@ func cloneSettings(s Settings) Settings {
 	s.KnownModes = append([]Mode(nil), s.KnownModes...)
 	s.HiddenDouyinChannels = append([]string(nil), s.HiddenDouyinChannels...)
 	s.HiddenDouyinPickTabs = slices.Clone(s.HiddenDouyinPickTabs)
+	s.DouyinFilter.BlockedAuthors = append([]dy.BlockedAuthor{}, s.DouyinFilter.BlockedAuthors...)
 	return s
 }
 
@@ -297,6 +315,15 @@ func (st *settingsStore) Patch(patch []byte) (old, cur Settings, err error) {
 	next := cloneSettings(st.s)
 	if err := json.Unmarshal(patch, &next); err != nil {
 		return old, old, errBadRequest("设置格式不对：" + err.Error())
+	}
+	// douyinFilter is taken whole: the desktop leaves out of it what is off or
+	// empty, which over the old one would stay on, and an author's missing uid
+	// would be the one of the entry decoded over.
+	var whole struct {
+		DouyinFilter *DouyinFilter `json:"douyinFilter"`
+	}
+	if json.Unmarshal(patch, &whole) == nil && whole.DouyinFilter != nil {
+		next.DouyinFilter = *whole.DouyinFilter
 	}
 	if next.DefaultMode != "" {
 		if _, ok := parseModeIn(string(next.DefaultMode), all); !ok {

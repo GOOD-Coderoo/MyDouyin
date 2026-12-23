@@ -132,15 +132,16 @@ type pluginPlayer struct {
 
 	comments *pluginComments
 
-	episodes       []plugin.EpisodeItem
-	epIdx          int
-	epGroup        int
-	epSeason       string
-	wantEpID       string
-	wantEpToken    string
-	wantEpNum      int
-	wantProviderID string
-	interactBusy   map[string]bool
+	episodes        []plugin.EpisodeItem
+	episodesPartial bool
+	epIdx           int
+	epGroup         int
+	epSeason        string
+	wantEpID        string
+	wantEpToken     string
+	wantEpNum       int
+	wantProviderID  string
+	interactBusy    map[string]bool
 
 	detailLoading bool
 	detailLoaded  bool
@@ -175,6 +176,7 @@ type pluginPlayer struct {
 	// or an episode, and the wait of the line playing for its picture.
 	autoTried map[string]bool
 	watch     pictureWatch
+	extOnly   *extOnlyError // the first of those only an external player plays
 
 	hud            hgStageHUD
 	skip           dramaSkip
@@ -343,6 +345,7 @@ func (a *app) openPluginLine(ctx context.Context, line plugin.LineOption, live, 
 	if err == nil {
 		return pl, line.URL, nil
 	}
+	ext := extOnly(err, line.URL, opts.Headers)
 	for _, backup := range line.BackupURLs[:min(2, len(line.BackupURLs))] {
 		if ctx.Err() != nil {
 			break
@@ -354,8 +357,44 @@ func (a *app) openPluginLine(ctx context.Context, line plugin.LineOption, live, 
 		if err == nil {
 			return pl, backup, nil
 		}
+		if ext == nil {
+			ext = extOnly(err, backup, opts.Headers)
+		}
+	}
+	if ext != nil {
+		err = ext
 	}
 	return players{}, line.URL, err
+}
+
+// extOnlyError is media.ErrNeedsExternalPlayer with the stream it is about,
+// to hand over: the line never played, so the player holds no stream.
+type extOnlyError struct {
+	error
+	url     string
+	headers map[string]string
+}
+
+func (e *extOnlyError) Unwrap() error { return e.error }
+
+func extOnly(err error, url string, headers map[string]string) *extOnlyError {
+	if !errors.Is(err, media.ErrNeedsExternalPlayer) {
+		return nil
+	}
+	return &extOnlyError{err, url, headers}
+}
+
+// pluginOpenFailed is what pl says once a line, or the last of n in a round,
+// failed with cause. That one of them only needs an external player says more
+// than the last error, or that a retry may help (#1354).
+func (a *app) pluginOpenFailed(pl *pluginPlayer, n int, cause string) string {
+	switch {
+	case pl.extOnly != nil:
+		return a.extOnlyText(pl.extOnly)
+	case n > 1:
+		return allLinesTried(n, cause)
+	}
+	return cause
 }
 
 func pluginSecDuration(sec float64) time.Duration {
@@ -445,10 +484,7 @@ func (pl *pluginPlayer) currentEpisodeNum() int {
 		return 0
 	}
 	if ep, ok := pl.currentEpisode(); ok {
-		if ep.Number > 0 {
-			return ep.Number
-		}
-		return pl.epIdx + 1
+		return pluginEpisodeNum(ep, pl.epIdx)
 	}
 	if pl.wantEpNum > 0 {
 		return pl.wantEpNum
@@ -505,7 +541,7 @@ func (pl *pluginPlayer) resetEpisodeLinesState() {
 	pl.switchingLineKey = ""
 	pl.resolvedLines = nil
 	pl.failedLines = nil
-	pl.autoTried = nil
+	pl.autoTried, pl.extOnly = nil, nil
 }
 
 func (pl *pluginPlayer) cacheResolvedLine(key string, resolved plugin.LineOption) {
@@ -782,15 +818,18 @@ func (pl *pluginPlayer) canNext() bool {
 	return len(pl.episodes) == 0 && strings.TrimSpace(pl.stream.NextEpisodeToken) != ""
 }
 
+func pluginEpisodeNum(ep plugin.EpisodeItem, idx int) int {
+	if ep.Number > 0 {
+		return ep.Number
+	}
+	return idx + 1
+}
+
 func pluginEpisodeLabel(ep plugin.EpisodeItem, idx int) string {
 	if t := strings.TrimSpace(ep.Title); t != "" {
 		return t
 	}
-	no := ep.Number
-	if no <= 0 {
-		no = idx + 1
-	}
-	return plugin.EpisodeRef{Number: no}.Short()
+	return plugin.EpisodeRef{Number: pluginEpisodeNum(ep, idx)}.Short()
 }
 
 func pluginEpisodeShort(ep plugin.EpisodeItem, idx int) string {
@@ -800,11 +839,7 @@ func pluginEpisodeShort(ep plugin.EpisodeItem, idx int) string {
 	if t := strings.TrimSpace(ep.Title); t != "" && len([]rune(t)) <= 8 {
 		return t
 	}
-	no := ep.Number
-	if no <= 0 {
-		no = idx + 1
-	}
-	return strconv.Itoa(no)
+	return strconv.Itoa(pluginEpisodeNum(ep, idx))
 }
 
 func pluginLineOptionLabel(l plugin.LineOption) string {
@@ -1432,11 +1467,14 @@ func (a *app) pluginLoadDetailAndEpisodes(p *pluginApp, pl *pluginPlayer, startP
 			needFullFetch = true
 		}
 
+		partial := false
 		if needFullFetch {
 			fullEps, ferr := inst.AllEpisodes(ctx, variantID)
-			if (ferr != nil || len(fullEps) == 0) && len(eps) == 0 && ctx.Err() == nil {
+			partial = ferr != nil || len(fullEps) == 0
+			if partial && len(eps) == 0 && ctx.Err() == nil {
 				if page, perr := inst.Episodes(ctx, variantID, 0, 100); perr == nil && len(page.Episodes) > 0 {
 					fullEps = page.Episodes
+					partial = page.HasMore || page.TotalCount > len(page.Episodes)
 					ferr = nil
 				}
 			}
@@ -1456,6 +1494,7 @@ func (a *app) pluginLoadDetailAndEpisodes(p *pluginApp, pl *pluginPlayer, startP
 				return
 			}
 			pl.detailLoading = false
+			pl.episodesPartial = partial
 			if detailErr != nil && len(eps) == 0 {
 				pl.detailErr = detailErr.Error()
 				return
@@ -1607,7 +1646,7 @@ func (a *app) pluginResolveAndPlay(p *pluginApp, pl *pluginPlayer, episodeToken,
 	pl.cancel = cancel
 	pl.loading = true
 	pl.loadGen++
-	pl.errMsg = ""
+	pl.errMsg, pl.extOnly = "", nil
 	pl.status = fmt.Sprintf("正在解析 %s 播放线路…", p.displayLabel())
 
 	gen := pl.loadGen
@@ -1715,6 +1754,9 @@ func (a *app) pluginResolveAndPlay(p *pluginApp, pl *pluginPlayer, episodeToken,
 						candOpts := opts
 						candOpts.FilterAds = !candLive && !isAudioCard
 						candPl, openedURL, cerr := a.openPluginLine(ctx, cand, candLive, isAudioCard, candOpts, native)
+						if errors.Is(cerr, media.ErrNeedsExternalPlayer) && !errors.Is(err, media.ErrNeedsExternalPlayer) {
+							err = cerr
+						}
 						if cerr == nil {
 							mediaPlayers = candPl
 							err = nil
@@ -1756,10 +1798,8 @@ func (a *app) pluginResolveAndPlay(p *pluginApp, pl *pluginPlayer, episodeToken,
 			pl.autoTried = tried
 			if err != nil {
 				mediaPlayers.close()
-				pl.errMsg = err.Error()
-				if autoLine && len(tried) > 1 && !stream.IsLiveStream() && !isAudioCard {
-					pl.errMsg = allLinesTried(len(tried), err.Error())
-				}
+				pl.extOnly, _ = errors.AsType[*extOnlyError](err)
+				pl.errMsg = a.pluginOpenFailed(pl, onOff(autoLine && !stream.IsLiveStream() && !isAudioCard, len(tried), 1), err.Error())
 				return
 			}
 			pl.watch = pictureWatch{}
@@ -1842,7 +1882,7 @@ func (a *app) pluginSelectLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 	if p == nil || pl == nil {
 		return
 	}
-	pl.autoTried = nil
+	pl.autoTried, pl.extOnly = nil, nil
 	a.pluginSwitchLine(p, pl, line, false)
 }
 
@@ -2075,6 +2115,9 @@ func (a *app) pluginSwitchLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 					pl.failedLines = map[string]bool{}
 				}
 				pl.failedLines[lineKey] = true
+				if ext, ok := errors.AsType[*extOnlyError](err); ok && pl.extOnly == nil {
+					pl.extOnly = ext
+				}
 				playing := pl.pl.vp != nil && pl.pl.vp.Err() == nil
 				if (auto || !playing) && a.pluginAutoNextLine(p, pl, lineKey) {
 					return
@@ -2089,10 +2132,10 @@ func (a *app) pluginSwitchLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 					// The round is over: stop on its error, not on a line
 					// that showed nothing.
 					pl.releasePlayer()
-					pl.errMsg = allLinesTried(len(pl.autoTried), err.Error())
+					pl.errMsg = a.pluginOpenFailed(pl, len(pl.autoTried), err.Error())
 				default:
 					pl.releasePlayer()
-					pl.errMsg = err.Error()
+					pl.errMsg = a.pluginOpenFailed(pl, 1, err.Error())
 				}
 				return
 			}
@@ -2371,7 +2414,7 @@ func (a *app) pluginTick(p *pluginApp, pl *pluginPlayer, at, dur time.Duration) 
 		}
 		if len(pl.autoTried) > 1 {
 			pl.releasePlayer()
-			pl.errMsg = allLinesTried(len(pl.autoTried), "都没有画面")
+			pl.errMsg = a.pluginOpenFailed(pl, len(pl.autoTried), "都没有画面")
 			return
 		}
 	}
@@ -2456,7 +2499,10 @@ func (a *app) pluginHandoffFor(p *pluginApp) {
 		return
 	}
 	pl := p.player
-	streamURL := strings.TrimSpace(pl.stream.StreamURL)
+	streamURL, headers := strings.TrimSpace(pl.stream.StreamURL), pl.stream.Headers
+	if pl.extOnly != nil && pl.pl.vp == nil {
+		streamURL, headers = pl.extOnly.url, pl.extOnly.headers
+	}
 	if streamURL == "" {
 		a.toast = "当前还没有可移交的播放地址"
 		return
@@ -2471,7 +2517,7 @@ func (a *app) pluginHandoffFor(p *pluginApp) {
 	}
 	a.extHandoff(extStream{
 		url:   streamURL,
-		opts:  media.StreamOptions{Headers: pl.stream.Headers, Client: mc, FilterAds: !pl.isLive()},
+		opts:  media.StreamOptions{Headers: headers, Client: mc, FilterAds: !pl.isLive()},
 		title: title,
 		at:    pl.at(),
 	}, func() {
@@ -2921,6 +2967,31 @@ func (a *app) pluginWatchDescFooter(c *ui.Context, p *pluginApp, pl *pluginPlaye
 	})
 }
 
+func (pl *pluginPlayer) drawerEpisodes() (seasons []string, indices []int) {
+	seen := map[string]bool{}
+	for _, ep := range pl.episodes {
+		if tr := strings.TrimSpace(ep.Track); tr != "" && !seen[tr] {
+			seen[tr] = true
+			seasons = append(seasons, tr)
+		}
+	}
+	if len(seasons) < 2 {
+		pl.epSeason = ""
+	} else if !seen[pl.epSeason] {
+		pl.epSeason = seasons[0]
+		if cur, ok := pl.currentEpisode(); ok && seen[strings.TrimSpace(cur.Track)] {
+			pl.epSeason = strings.TrimSpace(cur.Track)
+		}
+	}
+	indices = make([]int, 0, len(pl.episodes))
+	for i, ep := range pl.episodes {
+		if pl.epSeason == "" || strings.TrimSpace(ep.Track) == pl.epSeason {
+			indices = append(indices, i)
+		}
+	}
+	return seasons, indices
+}
+
 func (a *app) pluginDrawer(c *ui.Context, p *pluginApp, pl *pluginPlayer, drawerW float32) {
 	prefix := "pl-" + p.id
 	ui.Column(c.Key(prefix+"-drawer")).Width(drawerW).Shrink(0).MinHeight(0).Radius(12).
@@ -2937,6 +3008,14 @@ func (a *app) pluginDrawer(c *ui.Context, p *pluginApp, pl *pluginPlayer, drawer
 		ui.Box(c).Height(1).Background(pal.hairline)
 
 		ui.Scroll(c.Key(prefix + "-drawer-scroll")).Grow(1).Padding(12).Gap(14).TrackScroll(&pl.drawerScroll).Children(func() {
+			seasons, displayIndices := pl.drawerEpisodes()
+			canDownload := len(displayIndices) > 1 && !pl.detailLoading && !pl.episodesPartial &&
+				!pl.isLive() && !pl.isAudioStage() && pl.stream.StreamURL != "" &&
+				pl.detail.Card.ContentKind != plugin.ContentKindGallery
+			download := func() {
+				ui.Box(c).Grow(1)
+				a.pluginDownloadAllPill(c.Key(prefix+"-drawer-download"), p, pl, displayIndices)
+			}
 			if len(pl.detail.Variants) > 1 {
 				ui.Column(c.Key(prefix + "-variants")).Gap(8).Children(func() {
 					ui.Text(c, tl("多季 / 版本切换")).FontSize(12).FontWeight(600).TextColor(pal.muted)
@@ -2960,8 +3039,13 @@ func (a *app) pluginDrawer(c *ui.Context, p *pluginApp, pl *pluginPlayer, drawer
 								a.pluginSwitchVariant(p, pl, sv)
 							}
 						}
+						if canDownload {
+							download()
+						}
 					})
 				})
+			} else if canDownload && len(seasons) < 2 {
+				ui.Row(c).Children(download)
 			}
 
 			if pl.detailLoading && len(pl.episodes) == 0 {
@@ -2973,23 +3057,7 @@ func (a *app) pluginDrawer(c *ui.Context, p *pluginApp, pl *pluginPlayer, drawer
 				return
 			}
 
-			var seasons []string
-			seenSeason := map[string]bool{}
-			for _, ep := range pl.episodes {
-				if tr := strings.TrimSpace(ep.Track); tr != "" && !seenSeason[tr] {
-					seenSeason[tr] = true
-					seasons = append(seasons, tr)
-				}
-			}
-			var displayIndices []int
 			if len(seasons) >= 2 {
-				if pl.epSeason == "" || !seenSeason[pl.epSeason] {
-					if cur, ok := pl.currentEpisode(); ok && seenSeason[strings.TrimSpace(cur.Track)] {
-						pl.epSeason = strings.TrimSpace(cur.Track)
-					} else {
-						pl.epSeason = seasons[0]
-					}
-				}
 				ui.Row(c.Key(prefix + "-ep-seasons")).Gap(6).Wrap().Children(func() {
 					for si, season := range seasons {
 						sName := season
@@ -3010,17 +3078,10 @@ func (a *app) pluginDrawer(c *ui.Context, p *pluginApp, pl *pluginPlayer, drawer
 							pl.epGroup = 0
 						}
 					}
-				})
-				for i, ep := range pl.episodes {
-					if strings.TrimSpace(ep.Track) == pl.epSeason {
-						displayIndices = append(displayIndices, i)
+					if canDownload && len(pl.detail.Variants) < 2 {
+						download()
 					}
-				}
-			} else {
-				displayIndices = make([]int, len(pl.episodes))
-				for i := range pl.episodes {
-					displayIndices[i] = i
-				}
+				})
 			}
 
 			total := len(displayIndices)
@@ -3411,7 +3472,7 @@ func (a *app) pluginStageStatusOverlay(c *ui.Context, p *pluginApp, pl *pluginPl
 	if errMsg != "" {
 		ui.Column(c.Key(prefix + "-player-err")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Padding(24).Gap(12).
 			Background(ui.RGBA(0, 0, 0, 0.68)).ZIndex(14).Children(func() {
-			if errMsg == "暂无可播放的剧集源" || errMsg == "未解析到有效视频流地址" {
+			if errMsg == "暂无可播放的剧集源" || errMsg == "未解析到有效视频流地址" || pl.extOnly != nil && errMsg == pl.errMsg {
 				ui.Text(c, tl(errMsg)).FontSize(13.5).TextColor(white).MaxLines(4).TextAlign(ui.Center)
 			} else {
 				rawText(c, errMsg).FontSize(13.5).TextColor(white).MaxLines(4).TextAlign(ui.Center)
@@ -3419,6 +3480,11 @@ func (a *app) pluginStageStatusOverlay(c *ui.Context, p *pluginApp, pl *pluginPl
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				if ui.Button(c.Key(prefix+"-err-retry"), tl("重试")).Clicked() {
 					a.pluginRetryPlayback(p, pl)
+				}
+				if pl.extOnly != nil && pl.pl.vp == nil {
+					if ui.Button(c.Key(prefix+"-err-ext"), tl(a.tvHandoffLabel())).Clicked() {
+						a.pluginHandoffFor(p)
+					}
 				}
 				if len(pl.lines) > 1 {
 					if ui.Button(c.Key(prefix+"-err-switch-line"), tl("切换备用线路")).Clicked() {

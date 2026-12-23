@@ -1442,9 +1442,30 @@ private fun LazyListScope.platformAccountSettingsItems(
                     set { it.copy(hideDouyinHot = !it.hideDouyinHot) }
                 }
             }
+            // The TV blocks no one itself; a settings backup restored here can (#1373).
+            items(s.douyinFilter.blockedAuthors, key = { "douyin-blocked:${it.secUid}:${it.uid}" }) { author ->
+                SettingRow(stringResource(R.string.dy_blocked_author, author.label), stringResource(R.string.dy_unblock_author)) {
+                    vm.unblockDouyinAuthor(author)
+                }
+            }
             items(vm.douyinChannelCatalog, key = { "douyin-tab:${it.id}" }) { tab ->
                 SettingRow("抖音「${tab.title}」栏目", onOff(tab.id !in s.hiddenDouyinChannels)) {
                     vm.toggleDouyinChannel(tab.id)
+                }
+            }
+            item {
+                SettingRow(stringResource(R.string.dy_skip_ads), onOff(s.skipAds)) { set { it.copy(skipAds = !it.skipAds) } }
+            }
+            if (s.skipAds) {
+                item {
+                    SettingRow(stringResource(R.string.dy_skip_commerce), onOff(s.douyinFilter.skipCommerce)) {
+                        set { it.copy(douyinFilter = it.douyinFilter.copy(skipCommerce = !it.douyinFilter.skipCommerce)) }
+                    }
+                }
+                item {
+                    SettingRow(stringResource(R.string.dy_ads_in_picks), onOff(s.douyinFilter.adsInPicks)) {
+                        set { it.copy(douyinFilter = it.douyinFilter.copy(adsInPicks = !it.douyinFilter.adsInPicks)) }
+                    }
                 }
             }
             if (s.douyinPickTabs.isNotEmpty()) {

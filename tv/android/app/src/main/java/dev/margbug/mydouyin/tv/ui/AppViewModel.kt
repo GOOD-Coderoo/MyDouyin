@@ -61,7 +61,9 @@ import dev.margbug.mydouyin.tv.core.FeedPage
 import dev.margbug.mydouyin.tv.core.FilterGroup
 import dev.margbug.mydouyin.tv.core.InteractAction
 import dev.margbug.mydouyin.tv.core.InteractRequest
+import dev.margbug.mydouyin.tv.core.BlockedAuthor
 import dev.margbug.mydouyin.tv.core.PlayActions
+import dev.margbug.mydouyin.tv.core.skipsAd
 import dev.margbug.mydouyin.tv.core.LiveGroup
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
@@ -321,8 +323,11 @@ data class CreatorUi(
     val initialSubtitle: String = "",
     val followedOverride: Boolean? = null,
     val followBusy: Boolean = false,
+    /** The 抖音 video this page was opened from: its works open at it, marked. "" opens at the newest (#1399). */
+    val playingId: String = "",
 ) {
     val channel: String get() = "author:$authorId"
+    val filter: Map<String, String> get() = if (playingId.isEmpty()) emptyMap() else mapOf("at" to playingId)
 }
 
 /** Reading position anchor within a chapter: paragraph index + character offset in normalized paragraph text. */
@@ -1163,6 +1168,14 @@ class AppViewModel internal constructor(
         private set
     var client: CoreClient? = null
         private set
+    /**
+     * True while [AppRoot] composes a touch layout: card taps follow iOS tap-to-play
+     * ([openCardForPhone]) and detail/creator pages stack in [phoneNav]. TV keeps [openActionFor].
+     * Up here for [startCore], whose first requests read it while the rest is still being constructed (#1388).
+     */
+    internal var touchRouting by mutableStateOf(false)
+        private set
+
     var imageLoader by mutableStateOf<ImageLoader?>(null)
         private set
     var remoteWebUrl by mutableStateOf("")
@@ -1295,9 +1308,8 @@ class AppViewModel internal constructor(
         refilterDouyinRecommend()
     }
 
-    /** Applies the filters just changed to what 推荐 and App 推荐 loaded, fetching on where nothing is left. */
-    private fun refilterDouyinRecommend() = DOUYIN_RECOMMEND_CHANNELS.forEach { channel ->
-        val key = feedKey(Mode.DOUYIN, channel)
+    /** Applies the filters just changed to what 推荐, App 推荐 and 精选 loaded, fetching on where nothing is left. */
+    private fun refilterDouyinRecommend() = douyinRecommendations.keys.forEach { key ->
         filteredRun.remove(key)
         feeds[key]?.load?.valueOrNull?.let { fetchPastFilteredPage(key, it.items) }
     }
@@ -1338,13 +1350,17 @@ class AppViewModel internal constructor(
 
     /**
      * What feed [key] shows of [cards]: Douyin 推荐 and App 推荐 without its live rooms while 推荐过滤直播 is on (#989),
-     * and without the videos of the shape 推荐画幅 leaves out (#1101).
+     * without the videos of the shape 推荐画幅 leaves out (#1101), those of 已屏蔽作者, and ads while 跳过广告带货 is on
+     * (#1373). 精选 leaves out ads alone, when asked to.
      */
     internal fun shownCards(key: String?, cards: List<MediaCard>): List<MediaCard> {
+        val s = settings
+        if (key == feedKey(Mode.DOUYIN, "picks")) return if (s.douyinFilter.adsInPicks) cards.filterNot(s::skipsAd) else cards
         if (DOUYIN_RECOMMEND_CHANNELS.none { key == feedKey(Mode.DOUYIN, it) }) return cards
         val orient = douyinRecommendOrient
-        if (!douyinRecommendHidesLive && orient == DouyinRecommendOrient.ALL) return cards
-        return cards.filterNot { (douyinRecommendHidesLive && it.isLive) || orient.rejects(it) }
+        return cards.filterNot {
+            (douyinRecommendHidesLive && it.isLive) || orient.rejects(it) || s.douyinFilter.rejects(it) || s.skipsAd(it)
+        }
     }
 
     /** Cards in a row the filters of feed key left out, toward [DOUYIN_FILTERED_RUN_CAP]. */
@@ -1682,6 +1698,9 @@ class AppViewModel internal constructor(
         private set
     var toast by mutableStateOf<ToastUi?>(null)
         private set
+    /** The netdisk code a MyTV site waits to be scanned, null when none does (#1411). */
+    var tvboxQr by mutableStateOf<CoreEvent.TvboxQr?>(null)
+        private set
     internal var cloudSyncClockMs: () -> Long = { SystemClock.elapsedRealtime() }
     private var lastHongguoCloudSyncMs: Long = Long.MIN_VALUE
     private var hongguoCloudSyncJob: Job? = null
@@ -1714,6 +1733,7 @@ class AppViewModel internal constructor(
                 is CoreStart.Ready -> {
                     val c = CoreClient(r.endpoint)
                     c.playMaxHeight = { mobileDataCap(mobileDataMaxHeight, onMobileData(app)) }
+                    c.showsPhotos = { touchRouting }
                     client = c
                     imageLoader = CoverImages.loader(app, c)
                     remoteWebUrl = r.endpoint.remoteWebUrl
@@ -2047,6 +2067,7 @@ class AppViewModel internal constructor(
                 }
             }
             is CoreEvent.Toast -> showToast(event.message, event.level)
+            is CoreEvent.TvboxQr -> tvboxQr = event.takeIf { it.image.isNotEmpty() }
             is CoreEvent.DownloadUpdated -> downloads.onUpdated(event.download)
             is CoreEvent.Unknown -> Unit
         }
@@ -2278,12 +2299,12 @@ class AppViewModel internal constructor(
 
     fun feedKey(m: Mode, channel: String) = "${m.id}/$channel"
 
-    private fun ensureFeed(m: Mode, channel: String) {
+    private fun ensureFeed(m: Mode, channel: String, first: Map<String, String> = initialFilter(m, channel)) {
         val key = feedKey(m, channel)
         val st = feeds[key]
         val stale = staleOnEntry.remove(key)
         if (st == null || st.load is Load.Failed || stale || (m == Mode.HONGGUO && channel == "track") || (m == Mode.FANQIE && channel == "shelf")) {
-            loadFeed(m, channel, st?.filter ?: initialFilter(m, channel))
+            loadFeed(m, channel, st?.filter ?: first)
         }
     }
 
@@ -2478,10 +2499,12 @@ class AppViewModel internal constructor(
             val current = feeds[key] ?: return@launch
             val base = current.load.valueOrNull ?: return@launch
             // A dislike can remove cards while this one-use cursor is in flight.
+            // So can a page of newer works go above the ones shown.
             val additions = if (current === pending) {
                 next?.items.orEmpty()
             } else {
-                if (key !in douyinRecommendations || !current.loadingMore || base.nextCursor != pageNow.nextCursor) return@launch
+                val changes = key in douyinRecommendations || base.prevCursor != pageNow.prevCursor
+                if (!changes || !current.loadingMore || base.nextCursor != pageNow.nextCursor) return@launch
                 // Exclude repeats of the removed cards even if this page predates the write.
                 dedupCards(pageNow.items, next?.items.orEmpty()).drop(pageNow.items.size)
             }
@@ -2675,13 +2698,6 @@ class AppViewModel internal constructor(
     private fun requestFor(card: MediaCard) = PlayRequest(card.source, card.id, episodeIndex = card.episodeIndex, extra = card.extra)
 
     // ---------------------------------------------------------------- touch navigation
-
-    /**
-     * True while [AppRoot] composes a touch layout: card taps follow iOS tap-to-play
-     * ([openCardForPhone]) and detail/creator pages stack in [phoneNav]. TV keeps [openActionFor].
-     */
-    internal var touchRouting by mutableStateOf(false)
-        private set
 
     internal val phoneNav = PhoneNavStack()
 
@@ -2953,7 +2969,7 @@ class AppViewModel internal constructor(
             is PhoneRoute.Creator -> {
                 creator = top.ui
                 intent(UiIntent.OpenCreator)
-                ensureFeed(top.ui.source, top.ui.channel)
+                ensureCreatorFeed(top.ui)
             }
             is PhoneRoute.DynamicPost -> {
                 phoneNav.pop()
@@ -3091,6 +3107,7 @@ class AppViewModel internal constructor(
         avatar: String = "",
         subtitle: String = "",
         followed: Boolean? = null,
+        playingId: String = "",
     ) {
         val id = authorId.trim()
         if (id.isEmpty()) {
@@ -3104,12 +3121,19 @@ class AppViewModel internal constructor(
             initialAvatar = avatar,
             initialSubtitle = subtitle,
             followedOverride = followed,
+            playingId = playingId,
         )
         beginPhoneRoute()
         creator = ui
         if (touchRouting) phoneNav.push(PhoneRoute.Creator(ui))
         intent(UiIntent.OpenCreator)
-        ensureFeed(source, ui.channel)
+        ensureCreatorFeed(ui)
+    }
+
+    /** An author has one feed: one that opened at another video than [ui] is read again. */
+    private fun ensureCreatorFeed(ui: CreatorUi) {
+        val at = feeds[feedKey(ui.source, ui.channel)]?.filter?.get("at").orEmpty()
+        if (at == ui.playingId) ensureFeed(ui.source, ui.channel, ui.filter) else loadFeed(ui.source, ui.channel, ui.filter)
     }
 
     /** Plays [card] immediately from a context menu action, bypassing the detail sheet when possible. */
@@ -3222,12 +3246,54 @@ class AppViewModel internal constructor(
         val authorId = s?.let(::authorIdOf).orEmpty().ifEmpty { card?.creatorAuthorId.orEmpty() }
         val name = s?.author?.ifEmpty { null } ?: card?.author.orEmpty()
         val avatar = s?.authorAvatar?.ifEmpty { null } ?: card?.authorAvatarUrl.orEmpty()
-        openCreator(source, authorId, name, avatar, followed = s?.actions?.followed)
+        // On phones 抖音's page opens at the video (#1399). A live room, a 合集 card and a 私信 video
+        // (live:, mix:, dmvideo:) are not among the author's works.
+        val videoId = s?.takeIf { touchRouting && source == Mode.DOUYIN }?.let(::commentTargetId).orEmpty()
+        openCreator(source, authorId, name, avatar, followed = s?.actions?.followed, playingId = videoId.takeUnless { ':' in it }.orEmpty())
     }
 
     fun reloadCreator() {
         val ui = creator ?: return
-        loadFeed(ui.source, ui.channel, emptyMap())
+        loadFeed(ui.source, ui.channel, ui.filter)
+    }
+
+    /** 看最新: the works from the newest, on a page that opened at a video. */
+    internal fun showNewestWorks() {
+        val ui = creator?.copy(playingId = "") ?: return
+        creator = ui
+        if (phoneNav.top is PhoneRoute.Creator) phoneNav.replaceTop(PhoneRoute.Creator(ui))
+        reloadCreator()
+    }
+
+    /** The [FeedPage.prevCursor] being read. */
+    private var newerWorksCursor = ""
+
+    /** Puts one batch of the works newer than the first shown above it. A failure waits for the next scroll up. */
+    internal fun loadNewerWorks() {
+        val c = client ?: return
+        val ui = creator ?: return
+        val key = feedKey(ui.source, ui.channel)
+        val shown = feeds[key]?.load?.valueOrNull ?: return
+        val cursor = shown.prevCursor
+        if (cursor.isEmpty() || cursor == newerWorksCursor) return
+        newerWorksCursor = cursor
+        viewModelScope.launch {
+            var fetched = runCatching { c.feed(ui.source, ui.channel, cursor) }
+            if (fetched.exceptionOrNull().isCursorExpired()) {
+                // Trimmed in the background, as [loadMore]'s: the first work shown finds the way up again.
+                fetched = runCatching {
+                    val again = c.feed(ui.source, ui.channel, filter = mapOf("at" to shown.items.first().id))
+                    if (again.prevCursor.isEmpty()) throw fetched.exceptionOrNull()!!
+                    c.feed(ui.source, ui.channel, again.prevCursor)
+                }
+            }
+            if (newerWorksCursor == cursor) newerWorksCursor = ""
+            val newer = fetched.getOrNull() ?: return@launch
+            val current = feeds[key] ?: return@launch
+            // 看最新 or another video may have started the list over.
+            val page = current.load.valueOrNull?.takeIf { it.prevCursor == cursor } ?: return@launch
+            feeds[key] = current.copy(load = Load.Ready(page.copy(items = newer.items.filterNot { n -> page.items.any { it.id == n.id } } + page.items, prevCursor = newer.prevCursor)))
+        }
     }
 
     fun toggleCreatorFollow() {
@@ -3537,7 +3603,8 @@ class AppViewModel internal constructor(
         if (remote is RemoteState.LongPlayer || inShortFeed) {
             playback.open(s, request, startAtSec, playOrigin, seekFromEndMs)
             // A short that looped ([onPlaybackEnded]) left its player repeating; each item starts plain.
-            playback.player?.repeatMode = Player.REPEAT_MODE_OFF
+            // A 图文 post's music goes on under its pictures, which end the post (#1388).
+            playback.player?.repeatMode = if (s.photos.isEmpty()) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
             if (s.source == Mode.XIMALAYA) audioOrigin = playOrigin
             resetComments()
             if (inShortFeed) {
@@ -4364,8 +4431,7 @@ class AppViewModel internal constructor(
             removed[key] = state to updated
             feeds[key] = updated
         }
-        val done = actionToast(card.source, InteractAction.DISLIKE, PlayActions())
-        showToast(done)
+        showToast(actionToast(card.source, InteractAction.DISLIKE, PlayActions()))
         viewModelScope.launch {
             val request = InteractRequest(Mode.DOUYIN, card.id, InteractAction.DISLIKE, true, card.authorId)
             val result = runCatching { c.interact(request) }
@@ -4375,31 +4441,60 @@ class AppViewModel internal constructor(
                     val (original, updated) = states
                     if (feeds[key] === updated) feeds[key] = original
                 }
-                showError(error, prefix = done.removePrefix("已") + "失败：")
+                showError(error, prefix = "不感兴趣失败：")
                 return@launch
             }
-            if (remote !is RemoteState.ShortFeed || playback.session?.source != Mode.DOUYIN) return@launch
-            val queue = playbackQueue
-            val remaining = queue?.cards.orEmpty().filterNot { it.id == card.id }
-            if (queue != null && queue.current.id != card.id) {
-                // The viewer swiped to another video while the local write was pending.
-                if (queue.feedKey in douyinRecommendations && remaining.size != queue.cards.size) {
-                    playbackQueue = queue.copy(cards = remaining, index = remaining.indexOf(queue.current))
-                }
-                return@launch
-            }
-            if (playback.session?.id != card.id || playback.switching) return@launch
-            if (queue == null || remaining.isEmpty()) {
-                refreshDouyinRecommend(showConfirmation = false)
-                playbackQueue = null
-                return@launch
-            }
-            val next = queue.copy(cards = remaining, index = queue.index.coerceAtMost(remaining.lastIndex))
-            playbackQueue = next
-            playQueuedCard()
-            loadMoreNearEnd(next)
+            dropFromDouyinQueue(card.id) { it.id == card.id }
         }
     }
+
+    /** Takes the cards [gone] out of the feed playing, and plays on from the next one if the video [fromId] was one. */
+    private fun dropFromDouyinQueue(fromId: String, gone: (MediaCard) -> Boolean) {
+        if (remote !is RemoteState.ShortFeed || playback.session?.source != Mode.DOUYIN) return
+        val queue = playbackQueue
+        val remaining = queue?.cards.orEmpty().filterNot(gone)
+        if (queue != null && !gone(queue.current)) {
+            // The viewer swiped to another video while the local write was pending.
+            if (queue.feedKey in douyinRecommendations && remaining.size != queue.cards.size) {
+                playbackQueue = queue.copy(cards = remaining, index = remaining.indexOf(queue.current))
+            }
+            return
+        }
+        if (playback.session?.id != (queue?.current?.id ?: fromId) || playback.switching) return
+        if (queue == null || remaining.isEmpty()) {
+            refreshDouyinRecommend(showConfirmation = false)
+            playbackQueue = null
+            return
+        }
+        val before = queue.cards.take(queue.index).count { !gone(it) }
+        val next = queue.copy(cards = remaining, index = before.coerceAtMost(remaining.lastIndex))
+        playbackQueue = next
+        playQueuedCard()
+        loadMoreNearEnd(next)
+    }
+
+    /** 屏蔽作者 is offered where it takes effect: on what Douyin 推荐 and App 推荐 play or list (#1373). */
+    internal fun canBlockDouyinAuthor(source: Mode, authorId: String, feedKey: String?): Boolean =
+        source == Mode.DOUYIN && authorId.isNotEmpty() && DOUYIN_RECOMMEND_CHANNELS.any { feedKey == feedKey(Mode.DOUYIN, it) }
+
+    /**
+     * 屏蔽作者 (#1373): every video of the author leaves 推荐 and App 推荐, those loaded too, until 设置 takes
+     * it back. 不感兴趣 hides the one video.
+     */
+    internal fun blockDouyinAuthor(card: MediaCard) {
+        if (card.authorId.isEmpty()) return
+        val author = BlockedAuthor(secUid = card.authorId, name = card.author)
+        saveSettings({ s ->
+            val others = s.douyinFilter.blockedAuthors.filterNot { it.secUid == author.secUid }
+            s.copy(douyinFilter = s.douyinFilter.copy(blockedAuthors = others + author))
+        }) {
+            showToast(getApplication<Application>().getString(R.string.dy_author_blocked, author.label))
+            dropFromDouyinQueue(card.id) { it.authorId == author.secUid }
+        }
+    }
+
+    internal fun unblockDouyinAuthor(author: BlockedAuthor) =
+        updateSettings { it.copy(douyinFilter = it.douyinFilter.copy(blockedAuthors = it.douyinFilter.blockedAuthors - author)) }
 
     fun interact(action: InteractAction) {
         val s = playback.session ?: return
@@ -4570,8 +4665,9 @@ class AppViewModel internal constructor(
         InteractAction.FOLLOW -> if (a.followed) "已关注" else "已取消关注"
         InteractAction.COIN -> "已投币"
         InteractAction.TRIPLE -> "三连成功"
-        InteractAction.DISLIKE -> "已标记不感兴趣"
+        InteractAction.DISLIKE -> getApplication<Application>().getString(R.string.dy_video_hidden)
         InteractAction.BLOCK -> "将不再推荐这个频道"
+        InteractAction.REMOVE_RECENT -> getApplication<Application>().getString(R.string.fanqie_recent_removed)
     }
 
     // --- live ---
@@ -5008,6 +5104,23 @@ class AppViewModel internal constructor(
         feeds[key] = st.copy(load = Load.Ready(page.copy(shelves = shelves)))
     }
 
+    fun removeFanqieRecent(card: MediaCard) {
+        val c = client ?: return
+        val request = InteractRequest(Mode.FANQIE, card.id, InteractAction.REMOVE_RECENT)
+        viewModelScope.launch {
+            runCatching { c.interact(request) }
+                .onSuccess {
+                    val key = feedKey(Mode.FANQIE, "recent")
+                    val st = feeds[key] ?: return@onSuccess
+                    val page = st.load.valueOrNull ?: return@onSuccess
+                    val items = page.items.filterNot { item -> item.id == card.id }
+                    feeds[key] = st.copy(load = Load.Ready(page.copy(items = items)), refreshing = false)
+                    showToast(actionToast(card.source, request.action, it))
+                }
+                .onFailure(::showError)
+        }
+    }
+
     /** Whether [list] is the 观看记录 shelf of YouTube's 媒体库. */
     internal fun isYouTubeHistory(list: List<MediaCard>): Boolean =
         feeds[feedKey(Mode.YOUTUBE, "library")]?.load?.valueOrNull?.shelves
@@ -5344,6 +5457,9 @@ class AppViewModel internal constructor(
     private fun applySavedSettings(prev: TvSettings, saved: TvSettings) {
         settings = saved
         if (prev.backgroundPlayback != saved.backgroundPlayback) playback.followBackgroundSetting()
+        if (prev.skipAds != saved.skipAds || prev.douyinFilter != saved.douyinFilter) {
+            if (touchRouting) refilterDouyinRecommend() else reloadDouyinRecommend()
+        }
         if (prev.incognito != saved.incognito) {
             refreshHongguoHistory()
             reloadHistoryFeeds()
@@ -5371,6 +5487,12 @@ class AppViewModel internal constructor(
             // Reloading moves off a tab just hidden, to the first one shown.
             if (mode == Mode.DOUYIN) loadChannels(Mode.DOUYIN)
         }
+    }
+
+    /** The TV shows its lists as the core filtered them, so a rule changed there reads them again. */
+    private fun reloadDouyinRecommend() = douyinRecommendations.forEach { (key, channel) ->
+        val old = feeds.remove(key) ?: return@forEach
+        if (mode == Mode.DOUYIN && channelId == channel) loadFeed(Mode.DOUYIN, channel, old.filter)
     }
 
     /** 抖音私信, null while closed (#703). */

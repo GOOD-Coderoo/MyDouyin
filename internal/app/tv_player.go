@@ -678,7 +678,7 @@ func (a *app) tvOpenVodAt(siteKey string, v tvbox.Vod, epIdx int, route string, 
 		a.post(func() { a.tvOpenFolder(siteKey, v) })
 		return
 	}
-	if v.ID == "" || v.ID == "msearchdetail" || v.ID == "no_data" {
+	if v.SearchOnly() {
 		// Recommendation walls (e.g. 豆瓣 / 片单) emit items with empty vod_id;
 		// clicking them jumps to global search across playable sites.
 		if title := strings.TrimSpace(v.Title); title != "" {
@@ -1383,8 +1383,7 @@ func (a *app) tvFinishStream(tp *tvPlayer, gen int, ctx context.Context, cancel 
 				a.tvHandoff(tp, true)
 				return
 			}
-			reason := strings.TrimPrefix(err.Error(), media.ErrNeedsExternalPlayer.Error()+": ")
-			tp.errMsg = "内置播放器暂不支持此片源（" + reason + "），请点击「" + a.tvHandoffLabel() + "」使用外部播放器"
+			tp.errMsg = a.extOnlyText(err)
 			return
 		}
 		if !tp.live && a.tvFallbackVOD(tp, resume) {
@@ -1400,7 +1399,7 @@ func (a *app) tvFinishStream(tp *tvPlayer, gen int, ctx context.Context, cancel 
 	tp.watch = pictureWatch{}
 	tp.errMsg, tp.finished, tp.lineTries = "", false, 0
 	a.tvSyncMKVTracks(tp)
-	tp.applySpeed(a.speedOf(modeTVBox))
+	tp.applySpeed(a.rateOf(modeTVBox))
 	tp.lastAt, tp.resume = 0, 0
 	tp.startAt, tp.startPending = max(0, resume), !tp.live
 	if !a.tvApplyStart(tp, tp.duration()) && resume > 0 && !tp.live {
@@ -1954,6 +1953,16 @@ func (a *app) tvHandoffLabel() string {
 		return "用 " + p.Name + " 打开"
 	}
 	return "外部播放"
+}
+
+// extOnlyText is what a player says of a stream the built-in one cannot play
+// (media.ErrNeedsExternalPlayer), and what does.
+func (a *app) extOnlyText(err error) string {
+	reason := strings.TrimPrefix(err.Error(), media.ErrNeedsExternalPlayer.Error()+": ")
+	if codec, ok := strings.CutPrefix(reason, "MKV audio is "); ok {
+		reason = "声音格式是 " + codec
+	}
+	return "内置播放器暂不支持此片源（" + reason + "），请点击「" + a.tvHandoffLabel() + "」使用外部播放器"
 }
 
 // tvHandoff opens tp's stream in the player 设置 → 通用 chose, through the

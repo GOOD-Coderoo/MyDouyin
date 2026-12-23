@@ -63,6 +63,7 @@ func portableSettings(s Settings) map[string]any {
 		"theme": s.Theme, "defaultSpeed": s.DefaultSpeed, "defaultMode": s.DefaultMode,
 		"hiddenModes": desktopModes(s.HiddenModes), "newModesDisabled": s.NewModesDisabled,
 		"hiddenDouyinChannels": append([]string{}, s.HiddenDouyinChannels...), "hiddenDouyinPickTabs": append([]int{}, s.HiddenDouyinPickTabs...),
+		"skipAds": s.SkipAds, "douyinFilter": cloneSettings(s).DouyinFilter,
 		"hideDouyinHot": s.HideDouyinHot, "hideTvboxDisk": s.HideTVBoxDisk,
 		"skipLive": s.SkipLive, "autoNext": s.AutoNext, "skipIntroOutro": s.SkipIntroOutro,
 		"danmaku": s.Danmaku, "danmakuDensity": s.DanmakuDensity, "danmakuSize": s.DanmakuSize * desktopDanmakuSize,

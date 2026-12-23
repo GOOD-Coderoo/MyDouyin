@@ -30,6 +30,7 @@ enum ChannelKind: String, Hashable, Sendable {
     case books
     case audio
     case sources
+    case inbox
 
     var isImmersiveSwipe: Bool {
         self == .shortFeed || self == .dramaFeed
@@ -165,6 +166,9 @@ struct MediaCard: Hashable, Sendable {
         } ?? 0
         return measured > 0 ? CGFloat(min(max(measured, 0.5), 2)) : aspect.widthToHeight
     }
+
+    /// A 抖音 图文 post, which the short feed shows (#1388).
+    var isPhotoPost: Bool { extra["photoCount"] != nil }
 
     /// A plugin's photo note (contentKind "gallery"), read through the detail's post body.
     var isGalleryNote: Bool { extra["contentKind"]?.stringValue == "gallery" }
@@ -690,7 +694,7 @@ enum PlayAction: String, Codable, Sendable, CaseIterable {
         case .follow: on ? "已关注" : "已取消关注"
         case .coin: "已投 1 枚硬币"
         case .triple: "已一键三连"
-        case .dislike: "将减少此类推荐"
+        case .dislike: "已隐藏这条视频，作者的其他视频仍会出现"
         }
     }
 }
@@ -721,6 +725,8 @@ struct PlaySessionData: Hashable, Sendable {
     let danmaku: DanmakuSourceInfo
     var actions: PlayActionState
     let nextCard: MediaCard?
+    /// A 图文 post's pictures (#1388); the stream is the music under them.
+    var photoURLs: [URL] = []
 }
 
 struct CompanionStatusSnapshot: Hashable, Sendable {
@@ -796,6 +802,20 @@ enum LiveGridLayout: String, CaseIterable, Sendable {
     case quad = "2×2 四宫格"
 }
 
+/// 跳过广告带货 (#1373), as the desktop has it: whether 推荐 and App 推荐 leave out ads, shopping and sponsored
+/// videos too, and whether 精选 does as well.
+struct DouyinAdRules: Hashable, Sendable {
+    var skips = false
+    var enhanced = false
+    var inPicks = false
+
+    /// Whether the 抖音 list `channelId` leaves `card` out, by the marks the core put on it.
+    func leavesOut(_ card: MediaCard, of channelId: String) -> Bool {
+        guard skips, card.source == .douyin, ["recommend", "app"].contains(channelId) || inPicks && channelId == "picks" else { return false }
+        return card.extra["ad"]?.boolValue == true || enhanced && card.extra["commerce"]?.boolValue == true
+    }
+}
+
 struct AppSettings: Hashable, Sendable {
     var appearance: AppAppearanceMode = .system
     var oledAmbientGlow: Bool = true
@@ -822,6 +842,9 @@ struct AppSettings: Hashable, Sendable {
     var skipLiveInShortFeed: Bool = false
     /// 抖音's top tabs left out, by channel ID; one always stays (#1342).
     var hiddenDouyinChannels: [String] = []
+    /// Authors 推荐 and App 推荐 leave out (#1373).
+    var douyinBlockedAuthors: [CoreBlockedAuthor] = []
+    var douyinAds = DouyinAdRules()
     var tiktokRegion: String = "US"
     var overseasProxyURL: String = "http://127.0.0.1:7890"
     var tvboxUseProxy: Bool = false

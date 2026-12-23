@@ -31,6 +31,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertNil(feed.hero)
         XCTAssertEqual(feed.shelves.first?.aspect, "2:3")
         XCTAssertEqual(feed.filters.first?.options.first?.label, "全部")
+        XCTAssertEqual(feed.prevCursor, "newer-posts:sec-1#a1")
 
         let paged = try CoreJSON.decoder().decode(CoreFeedPage.self, from: Data("""
         {"hero":{"source":"hongguo","id":"s1","title":"短剧","cover":"https://x/c.heic","coverFormat":"heic",
@@ -229,6 +230,16 @@ final class CoreContractTests: XCTestCase {
     }
 
     // MARK: - Client
+
+    func testRemoveFanqieRecentRequest() async throws {
+        let client = try makeClient()
+        MockURLProtocol.respond(200, Data("{}".utf8))
+        try await client.removeFanqieRecent(bookId: "7200000000000000001")
+        let captured = try XCTUnwrap(MockURLProtocol.last)
+        XCTAssertEqual(captured.request.url?.path, "/api/v1/play/interact")
+        let sent = try JSONSerialization.jsonObject(with: captured.body) as? NSDictionary
+        XCTAssertEqual(sent, try JSONSerialization.jsonObject(with: fixtureData("fanqieRemoveRecent")) as? NSDictionary)
+    }
 
     func testClientSkipsSystemProxyAndSignsRequests() async throws {
         let client = try makeClient()
@@ -524,6 +535,7 @@ final class CoreContractTests: XCTestCase {
 
     func testSettingsRoundTrip() throws {
         let core = try decode(CoreSettings.self, "settings")
+        XCTAssertTrue(core.skipAds && core.douyinFilter.skipCommerce && core.douyinFilter.adsInPicks)
         let app = CoreMediaRepository.appSettings(from: core, local: AppSettings())
         XCTAssertEqual(app.defaultMode, .tvbox)
         XCTAssertEqual(app.hiddenModes, [.tiktok])
@@ -1062,7 +1074,7 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     /// Answers requests to `path` with this reply instead of the default one; `path?cursor=x` answers
-    /// only those for that page.
+    /// only those for that page, and `path?id=x` only a POST naming that id.
     static func route(_ path: String, _ status: Int, _ body: Data) {
         state.withLock { $0.routes[path] = (status, body) }
     }
@@ -1092,9 +1104,10 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
         let path = request.url?.path ?? ""
         let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
         let page = path + "?cursor=" + (query.first { $0.name == "cursor" }?.value ?? "")
+        let named = path + "?id=" + (((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["id"] as? String ?? "")
         let (status, data, delay) = Self.state.withLock { state -> (Int, Data, TimeInterval) in
             state.captured.append(Captured(request: request, body: body))
-            let route = state.routes[page] == nil ? path : page
+            let route = [named, page].first { state.routes[$0] != nil } ?? path
             let (status, data) = state.routes[route] ?? (state.status, state.body)
             return (status, data, state.delays[route] ?? 0)
         }

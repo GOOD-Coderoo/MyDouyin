@@ -58,6 +58,11 @@ final class ShortFeedViewController: UIViewController {
     /// Toggled by single-tapping the video surface in Hongguo drama mode (#1304): hides/shows chrome without pausing playback.
     private(set) var isDramaControlsHidden: Bool = false
     var currentPageIndex: Int { currentIndex }
+    var currentVideoPosition: (id: String, seconds: Int)? {
+        guard poolEntries.indices.contains(currentIndex), !poolEntries[currentIndex].isLive else { return nil }
+        let seconds = pool.activeEngine?.currentSeconds ?? 0
+        return (poolEntries[currentIndex].key.id, seconds > 0 ? Int(seconds) : elapsedByIndex[currentIndex] ?? 0)
+    }
     var isCurrentPagePaused: Bool { pausedByIndex[currentIndex] ?? false }
     var isCurrentPageDrama: Bool {
         guard pages.indices.contains(currentIndex) else { return false }
@@ -74,7 +79,7 @@ final class ShortFeedViewController: UIViewController {
     var onNeedMoreItems: (() -> Void)?
 
     /// Called after a card leaves the feed (不感兴趣), so the owner's copy of the feed drops it too.
-    var onDropItem: ((MediaCard) -> Void)?
+    var onDropCards: (((MediaCard) -> Bool) -> Void)?
 
     /// Called whenever the active page index changes (swipe, episode jump, or drop).
     var onPageChanged: ((Int) -> Void)?
@@ -236,6 +241,7 @@ final class ShortFeedViewController: UIViewController {
     init(
         items: [MediaCard],
         startIndex: Int = 0,
+        startAt: Int? = nil,
         kind: SwipeFeedKind = .shortVideo,
         embedded: Bool = false,
         store: AppStore,
@@ -246,7 +252,7 @@ final class ShortFeedViewController: UIViewController {
         self.store = store
         self.router = router
         super.init(nibName: nil, bundle: nil)
-        configureData(items: items, kind: kind, startIndex: startIndex)
+        configureData(items: items, kind: kind, startIndex: startIndex, startAt: startAt)
     }
 
     required init?(coder: NSCoder) {
@@ -257,14 +263,14 @@ final class ShortFeedViewController: UIViewController {
 
     // MARK: - Public API
 
-    func reload(items: [MediaCard], kind: SwipeFeedKind, startIndex: Int = 0) {
+    func reload(items: [MediaCard], kind: SwipeFeedKind, startIndex: Int = 0, startAt: Int? = nil) {
         self.kind = kind
         pausedByIndex.removeAll()
         elapsedByIndex.removeAll()
         requestedMoreAtCount = -1
         endSpeedBoost()
         endPullToRefresh()
-        configureData(items: items, kind: kind, startIndex: startIndex)
+        configureData(items: items, kind: kind, startIndex: startIndex, startAt: startAt)
         if isViewLoaded {
             pool.closeAll()
             playingIndex = nil
@@ -550,7 +556,7 @@ final class ShortFeedViewController: UIViewController {
 
     // MARK: - Data Preparation
 
-    private func configureData(items: [MediaCard], kind: SwipeFeedKind, startIndex: Int) {
+    private func configureData(items: [MediaCard], kind: SwipeFeedKind, startIndex: Int, startAt: Int? = nil) {
         switch kind {
         case .shortVideo, .mix:
             let sourceItems = items.isEmpty
@@ -593,6 +599,10 @@ final class ShortFeedViewController: UIViewController {
             elapsedByIndex[idx] = page.initialElapsedSec
         }
         poolEntries = pages.map(makePoolEntry)
+        if let startAt, poolEntries.indices.contains(currentIndex) {
+            elapsedByIndex[currentIndex] = startAt
+            poolEntries[currentIndex].startAt = startAt
+        }
     }
 
     private func makePoolEntry(for page: PageItem) -> FeedPoolEntry {
@@ -1060,6 +1070,11 @@ final class ShortFeedViewController: UIViewController {
         collectionView.cellForItem(at: IndexPath(item: currentIndex, section: 0)) as? ShortFeedCell
     }
 
+    /// Whether a sideways swipe is for the pictures of the 图文 post on screen, still loading or not (#1388).
+    private var turnsPictures: Bool {
+        pages.indices.contains(currentIndex) && (pages[currentIndex].card.extra["photoCount"]?.intValue ?? 0) > 1
+    }
+
     private func playbackRequest(for page: PageItem) -> PlaybackRequest {
         switch page {
         case .shortVideo(let card), .dramaRecommend(let card):
@@ -1185,6 +1200,7 @@ final class ShortFeedViewController: UIViewController {
         }
         guard index == currentIndex, let cell = activeCell else { return }
         let duration = state.durationSec > 0 ? Int(state.durationSec) : pages[index].durationSec
+        cell.showPhotos(state.session?.photoURLs ?? [], playing: state.isPlaying)
         cell.updatePlaybackTime(elapsed: Int(state.currentSec), duration: duration)
         cell.setVideoReady(state.isReadyForDisplay, animated: !state.isReadyForDisplay)
         cell.setBuffering(state.isLoading || state.isBuffering)
@@ -1333,7 +1349,7 @@ final class ShortFeedViewController: UIViewController {
     private func setSpeedBoost(_ active: Bool) {
         guard active != isSpeedBoostActive else { return }
         if active {
-            guard pages.indices.contains(currentIndex), !pages[currentIndex].card.isLive else { return }
+            guard pages.indices.contains(currentIndex), !pages[currentIndex].card.isLive, activeCell?.showsPhotos != true else { return }
             isSpeedBoostActive = true
             pool.activeEngine?.setTemporaryBoostRate(2.0)
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -1365,7 +1381,7 @@ final class ShortFeedViewController: UIViewController {
     // MARK: - 听抖音
 
     private static func listenTitle(for card: MediaCard) -> String? {
-        guard !card.isLive else { return nil }
+        guard !card.isLive, !card.isPhotoPost else { return nil }
         switch card.source {
         case .douyin: return "听抖音"
         case .tiktok: return "听音频"
@@ -1458,7 +1474,8 @@ final class ShortFeedViewController: UIViewController {
             scrollToPage(currentIndex + 1, animated: UIApplication.shared.applicationState == .active)
             return
         }
-        if isListening, pages.indices.contains(currentIndex), case .shortVideo = pages[currentIndex], currentIndex + 1 < pages.count {
+        if isListening, activeCell?.holdsPicture != true,
+           pages.indices.contains(currentIndex), case .shortVideo = pages[currentIndex], currentIndex + 1 < pages.count {
             scrollToPage(currentIndex + 1, animated: UIApplication.shared.applicationState == .active)
             return
         }
@@ -1887,7 +1904,7 @@ final class ShortFeedViewController: UIViewController {
             sheet.addAction(UIAlertAction(title: "不感兴趣", style: .destructive) { [weak self] _ in
                 self?.interact(.dislike, card: card, fallback: {}) { [weak self] _ in
                     guard let self else { return }
-                    self.dropPage(of: card)
+                    self.dropPages { $0.id == card.id }
                     ToastPresenter.show(PlayAction.dislike.toast(on: true), in: self)
                 }
             })
@@ -1897,6 +1914,34 @@ final class ShortFeedViewController: UIViewController {
         sheet.popoverPresentationController?.sourceView = sourceView
         sheet.popoverPresentationController?.sourceRect = sourceView.bounds
         present(sheet, animated: true)
+    }
+
+    /// 屏蔽作者, offered where it takes effect: in the embedded 推荐 and App 推荐 (#1373).
+    private func canBlockAuthor(of card: MediaCard) -> Bool {
+        embedded && card.source == .douyin && !card.authorId.isEmpty && !store.usesMockData
+    }
+
+    private func blockAuthor(of card: MediaCard) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.store.blockDouyinAuthor(of: card)
+                self.dropPages { $0.source == .douyin && $0.authorId == card.authorId }
+                ToastPresenter.show("已屏蔽作者：\(card.author)。可在「设置 › 平台账号与代理」取消", in: self)
+            } catch {
+                ToastPresenter.show("屏蔽失败：\(error.localizedDescription)", in: self)
+            }
+        }
+    }
+
+    /// Takes the pages of every card `gone` picks out of the feed, the one on screen last.
+    private func dropPages(where gone: (MediaCard) -> Bool) {
+        onDropCards?(gone)
+        let current = pages.indices.contains(currentIndex) ? pages[currentIndex].card.id : ""
+        let dropped = pages.map(\.card).filter(gone)
+        for card in dropped.filter({ $0.id != current }) + dropped.filter({ $0.id == current }) {
+            dropPage(of: card)
+        }
     }
 
     /// Takes the card's page out of the feed with an animated incremental deletion.
@@ -1926,7 +1971,6 @@ final class ShortFeedViewController: UIViewController {
         }
         if currentIndex > index { currentIndex -= 1 }
         currentIndex = min(currentIndex, max(0, pages.count - 1))
-        onDropItem?(card)
         collectionView.deleteItems(at: [IndexPath(item: index, section: 0)])
         let h = collectionView.bounds.height
         if h > 0, !pages.isEmpty {
@@ -1936,6 +1980,7 @@ final class ShortFeedViewController: UIViewController {
         onPageChanged?(currentIndex)
         if pages.isEmpty {
             closePlayback()
+            onRefreshRequested?()
         } else {
             startPlaybackIfVisible()
             requestMoreIfNeeded()
@@ -1966,6 +2011,36 @@ final class ShortFeedViewController: UIViewController {
         let card = page.card
         var extraActions: [DouyinShareUtilityAction] = []
 
+        // First, right after 系统分享: the row shows five at a time, and nothing tells that it goes on (#1373).
+        if !card.isLive, !store.usesMockData,
+           case .shortVideo = page,
+           let actions = actionsById[card.id],
+           PlayAction.dislike.isOffered(by: actions, source: card.source) {
+            extraActions.append(DouyinShareUtilityAction(
+                id: "dislike",
+                title: "不感兴趣",
+                systemImage: "hand.thumbsdown",
+                isDestructive: true
+            ) { [weak self] in
+                self?.interact(.dislike, card: card, fallback: {}) { [weak self] _ in
+                    guard let self else { return }
+                    self.dropPages { $0.id == card.id }
+                    ToastPresenter.show(PlayAction.dislike.toast(on: true), in: self)
+                }
+            })
+        }
+
+        if canBlockAuthor(of: card) {
+            extraActions.append(DouyinShareUtilityAction(
+                id: "block_author",
+                title: "屏蔽作者",
+                systemImage: "person.crop.circle.badge.xmark",
+                isDestructive: true
+            ) { [weak self] in
+                self?.blockAuthor(of: card)
+            })
+        }
+
         if let session = pool.activeEngine?.state.session, session.qualities.count > 1 {
             let activeLabel = session.qualities.first(where: \.active)?.label ?? session.qualities.first?.label ?? "默认"
             extraActions.append(DouyinShareUtilityAction(
@@ -1977,7 +2052,7 @@ final class ShortFeedViewController: UIViewController {
             })
         }
 
-        if !card.isLive {
+        if !card.isLive, activeCell?.showsPhotos != true {
             let speedText = Self.formatSpeed(pool.playbackRate)
             extraActions.append(DouyinShareUtilityAction(
                 id: "speed",
@@ -1996,31 +2071,13 @@ final class ShortFeedViewController: UIViewController {
             self?.toggleCleanScreen()
         })
 
-        if !card.isLive && !store.usesMockData {
+        if !card.isLive && !card.isPhotoPost && !store.usesMockData {
             extraActions.append(DouyinShareUtilityAction(
                 id: "download",
                 title: "离线下载",
                 systemImage: "arrow.down.circle"
             ) { [weak self] in
                 self?.download(page)
-            })
-        }
-
-        if !card.isLive, !store.usesMockData,
-           case .shortVideo = page,
-           let actions = actionsById[card.id],
-           PlayAction.dislike.isOffered(by: actions, source: card.source) {
-            extraActions.append(DouyinShareUtilityAction(
-                id: "dislike",
-                title: "不感兴趣",
-                systemImage: "hand.thumbsdown",
-                isDestructive: true
-            ) { [weak self] in
-                self?.interact(.dislike, card: card, fallback: {}) { [weak self] _ in
-                    guard let self else { return }
-                    self.dropPage(of: card)
-                    ToastPresenter.show(PlayAction.dislike.toast(on: true), in: self)
-                }
             })
         }
 
@@ -2171,7 +2228,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
                     elapsedSec: elapsed,
                     isCleanScreen: isCleanScreen,
                     showBilingualCaption: showBilingual,
-                    showDanmakuToggle: card.source == .douyin,
+                    showDanmakuToggle: card.source == .douyin && !card.isPhotoPost,
                     danmakuEnabled: store.settings.danmakuEnabled
                 )
             }
@@ -2422,6 +2479,10 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
         return cell
     }
 
+    func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        (cell as? ShortFeedCell)?.leavePhotos()
+    }
+
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         guard let feedCell = cell as? ShortFeedCell, pages.indices.contains(indexPath.item) else { return }
         let index = indexPath.item
@@ -2621,11 +2682,13 @@ extension ShortFeedViewController: UIGestureRecognizerDelegate {
             guard !embedded, !isCleanScreen else { return false }
             let loc = dismissPan.location(in: view)
             guard !isPointInBottomScrubberZone(loc) else { return false }
+            if turnsPictures, loc.x > 44 { return false } // turns to the picture before
             let v = dismissPan.velocity(in: view)
             return v.x > 0 && abs(v.x) > abs(v.y) * 1.2
         }
 
         if gestureRecognizer === creatorSwipePanGesture {
+            guard !turnsPictures else { return false }
             let loc = creatorSwipePanGesture.location(in: view)
             guard !isPointInBottomScrubberZone(loc) else { return false }
             let v = creatorSwipePanGesture.velocity(in: view)
@@ -2685,6 +2748,7 @@ private final class ShortFeedCell: UICollectionViewCell {
 
     // Stage
     private let stageArtwork = MediaArtworkView()
+    private let photoStage = ShortPhotoStageView()
     /// Holds the feed's `PlayerVideoView` while this cell is the page being watched.
     private let playerHost = UIView()
     private let danmakuHost = UIView()
@@ -2868,6 +2932,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         ambientPulseView.isHidden = true
         playerHost.subviews.forEach { $0.removeFromSuperview() }
         danmakuHost.subviews.forEach { $0.removeFromSuperview() }
+        showPhotos([], playing: false)
         liveChatStreamView.clear()
         setVideoReady(false, animated: false)
         setBuffering(false)
@@ -2913,6 +2978,22 @@ private final class ShortFeedCell: UICollectionViewCell {
             stageArtwork.alpha = coverAlpha
             ambientPulseView.alpha = coverAlpha
         }
+    }
+
+    var showsPhotos: Bool { !photoStage.urls.isEmpty }
+    /// The post stays on a picture turned to by hand (#1388).
+    var holdsPicture: Bool { photoStage.isHeld }
+
+    /// A 图文 post's pictures, in place of the video and its scrubber; none for a video.
+    func showPhotos(_ urls: [URL], playing: Bool) {
+        photoStage.show(urls)
+        photoStage.isPlaying = playing
+        hairlineScrubber.isHidden = !urls.isEmpty
+    }
+
+    func leavePhotos() {
+        photoStage.isPlaying = false
+        photoStage.restart()
     }
 
     func setBuffering(_ buffering: Bool) {
@@ -3003,6 +3084,11 @@ private final class ShortFeedCell: UICollectionViewCell {
         errorStack.addArrangedSubview(retryButton)
         errorStack.translatesAutoresizingMaskIntoConstraints = false
 
+        photoStage.isUserInteractionEnabled = false
+        photoStage.frame = contentView.bounds
+        photoStage.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        contentView.insertSubview(photoStage, aboveSubview: stageArtwork)
+
         ambientPulseView.isUserInteractionEnabled = false
         ambientPulseView.backgroundColor = UIColor(white: 1.0, alpha: 0.035)
         ambientPulseView.layer.cornerRadius = 150
@@ -3035,6 +3121,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         stageLongPress.minimumPressDuration = 0.3
         tapSurface.addGestureRecognizer(stageTap)
         tapSurface.addGestureRecognizer(stageLongPress)
+        tapSurface.addSubview(photoStage.scrollView)
 
         pauseIndicator.image = ShortFeedRailGlyphs.playIndicator
         pauseIndicator.alpha = 0
@@ -3192,6 +3279,8 @@ private final class ShortFeedCell: UICollectionViewCell {
         scrubClockPill.addSubview(timeLabel)
 
         scrubberContainer.addSubview(hairlineScrubber)
+        photoStage.progress.translatesAutoresizingMaskIntoConstraints = false
+        scrubberContainer.addSubview(photoStage.progress)
 
         scrubberLeadingConstraint = scrubberContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14)
         scrubberTrailingConstraint = scrubberContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14)
@@ -3202,6 +3291,9 @@ private final class ShortFeedCell: UICollectionViewCell {
             scrubberTrailingConstraint,
             scrubberBottomConstraint,
             scrubberContainer.heightAnchor.constraint(equalToConstant: 18),
+            photoStage.progress.leadingAnchor.constraint(equalTo: scrubberContainer.leadingAnchor),
+            photoStage.progress.trailingAnchor.constraint(equalTo: scrubberContainer.trailingAnchor),
+            photoStage.progress.centerYAnchor.constraint(equalTo: scrubberContainer.centerYAnchor),
 
             hairlineScrubber.leadingAnchor.constraint(equalTo: scrubberContainer.leadingAnchor),
             hairlineScrubber.trailingAnchor.constraint(equalTo: scrubberContainer.trailingAnchor),
@@ -4646,6 +4738,7 @@ private final class ShortFeedCell: UICollectionViewCell {
             }
             self.isPaused.toggle()
             self.updatePauseVisual(animated: true)
+            if !self.isPaused { self.photoStage.playOn() }
             self.onTogglePause?(self.isPaused)
         }
     }

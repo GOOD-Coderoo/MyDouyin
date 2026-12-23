@@ -513,7 +513,7 @@ func (a *app) view(c *ui.Context) {
 	xmInputFocused := a.mode == modeXimalaya && a.xm != nil && a.xm.inputFocused(c)
 	pluginInputFocused := a.mode.isPlugin() && a.activePlugin() != nil && a.activePlugin().inputFocused(c)
 	collectFolderInput := a.collectFolders != nil && a.collectFolders.open && a.collectFolders.newOpen
-	modalOpen := a.quitConfirmOpen || a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.webview2ModalOpen() || a.group.open || a.cmShare != nil && a.isShortVideo() || a.relations.open || a.picViewer.open || a.dyPreview.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.xmModalOpen() || a.pluginModalOpen() || a.hubUI.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo() || a.browser.switcherOpen || a.browser.quick.open
+	modalOpen := a.quitConfirmOpen || a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.webview2ModalOpen() || a.group.open || a.cmShare != nil && a.isShortVideo() || a.relations.open || a.picViewer.open || a.dyPreview.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.xmModalOpen() || a.pluginModalOpen() || a.hubUI.open || a.bookmarkPick.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo() || a.browser.switcherOpen || a.browser.quick.open
 	pageSearch := c.Focused(a.searchBox) || hgSearchFocused || biliSearchFocused || ytSearchFocused ||
 		rrInputFocused && c.Focused(a.rr.searchBox) || tvInputFocused && c.Focused(a.tv.searchBox) ||
 		a.mode == modeFanqie && fqInputFocused && c.Focused(a.fq.searchBox) || mlInputFocused && c.Focused(a.ml.searchBox) ||
@@ -780,11 +780,11 @@ func (a *app) view(c *ui.Context) {
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.TextInput(c.Key("tt-cookie-input"), &a.ttWeb.cookieDraft).Grow(1).Height(32).
 								Placeholder(tl("粘贴 Copy as cURL / Cookie-Editor JSON / Cookie 请求头")).Label("TikTok Cookie")
-							if ui.Button(c.Key("tt-cookie-paste"), tl("从剪贴板导入")).Disabled(a.ttWeb.importing).Clicked() {
-								clip := mygo.Clipboard.ReadText()
+							paste := ui.Button(c.Key("tt-cookie-paste"), tl("从剪贴板导入")).Disabled(a.ttWeb.importing)
+							a.pasteButton(paste, mygo.Clipboard.ReadText, func(clip string) {
 								a.ttWeb.cookieDraft = clip
 								a.importTikTokCookies(clip)
-							}
+							})
 							if ui.Button(c.Key("tt-cookie-apply"), tl("确认导入")).Disabled(a.ttWeb.importing).Clicked() {
 								a.importTikTokCookies(a.ttWeb.cookieDraft)
 							}
@@ -984,6 +984,7 @@ func (a *app) view(c *ui.Context) {
 		a.pluginDialogs(c)
 	}
 	a.hubOverlay(c) // 历史 / 全部来源搜索, over whichever mode shows
+	a.bookmarkPickerDialog(c, nil)
 	a.quitConfirmDialog(c)
 	a.indicatorElsewhere(c)
 	a.settleSpeed(c)
@@ -4135,9 +4136,16 @@ type sizedWindow interface {
 	IsMaximized() bool
 	IsFullScreen() bool
 	IsMinimized() bool
+	Bounds() mygo.Rectangle
+	ContentBounds() mygo.Rectangle
 	SetMinimumSize(width, height int)
-	SetSize(width, height int)
+	SetContentSize(width, height int)
 }
+
+// leastSizeSlack is how far under its least size, in the window's units, a
+// view may be at the window's own: the frame, the sizes and their pixels are
+// each rounded to whole ones.
+const leastSizeSlack = 2
 
 // syncWindowSize is syncMinSize for win, nil without a window, whose view
 // is w by h, zoomed by z. Only a normal window has a size of the layout's:
@@ -4145,7 +4153,11 @@ type sizedWindow interface {
 // neither kept as the regular size nor sized (#1007). Kept, a maximized
 // frame came back as the bounds of a normal window too small for the
 // layout, out of 网页全屏, its edges past the screen where no drag could
-// reach them; sized, a maximized window lost its maximized state.
+// reach them; sized, a maximized window lost its maximized state. The least
+// size counts the window's frame, which on Windows has invisible borders
+// that the view, w by h, does not: without them the view was too small at
+// the window's least size, and sized back every frame of a drag, so that
+// the window followed the pointer (#1417).
 func (a *app) syncWindowSize(win sizedWindow, w, h, z float32) {
 	player := a.showsPlayer()
 	minW, minH := a.modeMinSize()
@@ -4155,7 +4167,7 @@ func (a *app) syncWindowSize(win sizedWindow, w, h, z float32) {
 	if win != nil {
 		normal = !win.IsMaximized() && !win.IsFullScreen() && !win.IsMinimized()
 	}
-	small := w < float32(minW) || h < float32(minH)
+	small := w*z < float32(minW)*z-leastSizeSlack || h*z < float32(minH)*z-leastSizeSlack
 	switch {
 	case a.autoTheater && !a.theater: // left by hand
 		a.autoTheater = false
@@ -4180,13 +4192,18 @@ func (a *app) syncWindowSize(win sizedWindow, w, h, z float32) {
 	if player {
 		least = zoomed(theaterMinW, theaterMinH)
 	}
+	if normal {
+		b, cb := win.Bounds(), win.ContentBounds()
+		a.winFrame = [2]int{b.Width - cb.Width, b.Height - cb.Height}
+	}
+	least[0], least[1] = least[0]+a.winFrame[0], least[1]+a.winFrame[1]
 	if least != a.minSize {
 		a.minSize = least
 		win.SetMinimumSize(least[0], least[1])
 	}
 	if !videoOnly && small && normal {
 		size := zoomed(max(a.regularSize[0], minW), max(a.regularSize[1], minH))
-		win.SetSize(size[0], size[1])
+		win.SetContentSize(size[0], size[1])
 	}
 }
 
@@ -5373,6 +5390,10 @@ func (a *app) moreMenu(c *ui.Context, anchor ui.Element, s *slot) {
 			if s.v.AuthorID != "" && menuItem(c, iconEyeOff, "屏蔽该作者").Clicked() {
 				a.dyBlockAuthor(s.v)
 			}
+		}
+		if it, ok := a.shortVideoBookmarkItem(s); ok && menuItem(c, iconFolder, "加入本地收藏夹…").Clicked() {
+			a.moreOpen = false
+			a.openBookmarkPicker(it, nil)
 		}
 		label, ic := onOff(s.v.IsAlbum(), "保存全部图片到「下载」", "下载到「下载」文件夹"), iconDownload
 		if s.v.Live != nil { // a stream has no file to keep

@@ -287,6 +287,10 @@ final class CoreClient: Sendable {
         try await send("POST", ["play", "interact"], body: interaction)
     }
 
+    func removeFanqieRecent(bookId: String) async throws {
+        _ = try await interactRaw(source: .fanqie, id: bookId, authorId: "", action: "removeRecent", on: true)
+    }
+
     func interactRaw(source: ModeID, id: String, authorId: String, action: String, on: Bool) async throws -> CorePlayActions {
         struct RawInteraction: Encodable {
             let source: ModeID
@@ -737,6 +741,8 @@ final class CoreClient: Sendable {
         }
         if isCoreURL(url) {
             request.setValue("Bearer \(endpoint.token)", forHTTPHeaderField: "Authorization")
+            // The core lists and plays 图文 posts only for a client that says it shows them (#1388).
+            request.setValue("1", forHTTPHeaderField: "X-MyDouyin-Photos")
         }
         if let body {
             request.httpBody = body
