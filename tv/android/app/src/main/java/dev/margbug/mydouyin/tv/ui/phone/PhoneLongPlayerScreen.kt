@@ -260,13 +260,17 @@ internal fun doubleTapSeekDelta(xFraction: Float, seeks: Boolean = true): Int = 
 
 internal enum class StagePan { SCRUB, BRIGHTNESS, VOLUME, VERTICAL, NONE }
 
-/** The first movement past slop decides: horizontal scrubs, vertical is brightness (left 40%), volume (right 40%) or the middle's swipe. */
-internal fun classifyStagePan(dx: Float, dy: Float, startXFraction: Float, live: Boolean): StagePan = when {
+/**
+ * The first movement past slop decides: horizontal scrubs, vertical is brightness (left 40%), volume (right 40%) or the
+ * middle's swipe, or in landscape what 横屏上下滑动 says (#1402).
+ */
+internal fun classifyStagePan(dx: Float, dy: Float, startXFraction: Float, live: Boolean, swipes: LandscapeSwipes = LandscapeSwipes()): StagePan = when {
     abs(dx) > abs(dy) * 1.15f -> if (live) StagePan.NONE else StagePan.SCRUB
-    else -> when (stageMeterAt(startXFraction)) {
-        MeterKind.BRIGHTNESS -> StagePan.BRIGHTNESS
-        MeterKind.VOLUME -> StagePan.VOLUME
-        null -> StagePan.VERTICAL
+    else -> when (swipes.resolve(longStripAt(startXFraction), sides = true)) {
+        LandscapeSwipe.BRIGHTNESS -> StagePan.BRIGHTNESS
+        LandscapeSwipe.VOLUME -> StagePan.VOLUME
+        LandscapeSwipe.NONE -> StagePan.NONE
+        LandscapeSwipe.STEP, LandscapeSwipe.DEFAULT -> StagePan.VERTICAL
     }
 }
 
@@ -369,6 +373,8 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
         hud = true
         hudTick++
     }
+
+    LaunchedEffect(pb.switchingTo) { if (pb.switchingTo != null) pokeHud() }
 
     // Several live rooms at once (iOS LiveGridLayout).
     val gridSupported = state.live && !pb.biliAudioOnly && remember(context) { MultiLivePlayerPool.isSupported(context, isTv = false) }
@@ -588,7 +594,7 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                             radioStageInfo(session, card, cover, pb.isPlaying, pb.buffering),
                             LocalAccent.current, vm.settings.oledPureBlack, Modifier.matchParentSize(),
                         )
-                    } else StageCover(vm, session, card)
+                    } else pb.switchingTo.let { next -> StageCover(vm, session.takeIf { next == null }, next ?: card) }
                     if (!pb.biliAudioOnly) {
                         DanmakuLayer(
                             pb, vm.settings, state.live,
@@ -607,6 +613,7 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                             pb = pb,
                             live = state.live,
                             fullscreen = fullscreen,
+                            swipes = vm.phoneOverlay.landscapeSwipes,
                             tapToPause = vm.settings.tapToPause,
                             doubleTapSeek = vm.settings.doubleTapSeek,
                             onTap = { action ->
@@ -857,11 +864,19 @@ private fun StageStatus(vm: AppViewModel, pb: PlaybackController, live: Boolean,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             PhoneText(error, style = PhoneTypography.caption, color = Color(0xFFFF6B6B))
-            if (live) PhoneText(
-                "重新连接", style = PhoneTypography.label, color = Color.White,
-                modifier = Modifier.clip(CircleShape).background(Color(0x33FFFFFF)).clickable(onClick = vm::reconnectLive).padding(horizontal = 14.dp, vertical = 6.dp),
-            )
+            val again = when {
+                pb.switchingTo != null -> "重试" to vm::retrySwitch
+                live -> "重新连接" to vm::reconnectLive
+                else -> null
+            }
+            again?.let { (label, onClick) ->
+                PhoneText(
+                    label, style = PhoneTypography.label, color = Color.White,
+                    modifier = Modifier.clip(CircleShape).background(Color(0x33FFFFFF)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 6.dp),
+                )
+            }
         }
+        pb.switchingTo != null -> StagePill("正在切换视频…", modifier)
         pb.buffering -> StagePill("缓冲中…", modifier)
         pb.biliAudioOnly -> StagePill("只听声音 · 恢复画面", modifier.clip(CircleShape).clickable(onClick = pb::toggleBiliAudioOnly))
     }
@@ -912,6 +927,7 @@ private fun BoxScope.StageGestureLayer(
     pb: PlaybackController,
     live: Boolean,
     fullscreen: Boolean,
+    swipes: LandscapeSwipes,
     tapToPause: TapToPause,
     doubleTapSeek: Boolean,
     onTap: (StageTap) -> Unit,
@@ -929,6 +945,7 @@ private fun BoxScope.StageGestureLayer(
     val tick by rememberUpdatedState(onTick)
     val press by rememberUpdatedState(onLongPress)
     val isFullscreen by rememberUpdatedState(fullscreen)
+    val landscapeSwipes by rememberUpdatedState(swipes)
     var ripple by remember { mutableStateOf<Pair<Int, Int>?>(null) } // (delta, serial)
     val meters = rememberStageMeters()
     val sessionId = pb.session?.sessionId
@@ -985,7 +1002,11 @@ private fun BoxScope.StageGestureLayer(
                     else -> {
                         val first = moved ?: return@awaitEachGesture
                         val start = first.position - down.position
-                        when (classifyStagePan(start.x, start.y, xf, live || pb.session?.isLive != false)) {
+                        val pan = classifyStagePan(
+                            start.x, start.y, xf, live || pb.session?.isLive != false,
+                            if (isFullscreen && w > h) landscapeSwipes else LandscapeSwipes(),
+                        )
+                        when (pan) {
                             StagePan.SCRUB -> {
                                 val duration = pb.durationMs()
                                 if (duration <= 0) return@awaitEachGesture
@@ -1016,15 +1037,15 @@ private fun BoxScope.StageGestureLayer(
                                 }
                             }
                             StagePan.BRIGHTNESS, StagePan.VOLUME -> {
-                                val pan = meters.begin(if (xf < 0.5f) MeterKind.BRIGHTNESS else MeterKind.VOLUME, h)
-                                pan.move(start.y)
+                                val meter = meters.begin(if (pan == StagePan.BRIGHTNESS) MeterKind.BRIGHTNESS else MeterKind.VOLUME, h)
+                                meter.move(start.y)
                                 try {
                                     drag(first.id) {
-                                        pan.move(it.position.y - down.position.y)
+                                        meter.move(it.position.y - down.position.y)
                                         it.consume()
                                     }
                                 } finally {
-                                    pan.end()
+                                    meter.end()
                                 }
                             }
                             StagePan.VERTICAL -> {
@@ -1112,7 +1133,7 @@ private fun StageTopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         StageIconButton(PhoneIcons.ArrowLeft, if (fullscreen) "退出全屏" else "返回", onBack)
-        val title = session?.title ?: card?.title.orEmpty()
+        val title = vm.playback.switchingTo?.title ?: session?.title ?: card?.title.orEmpty()
         PhoneText(
             title, Modifier.weight(1f).padding(horizontal = 4.dp),
             style = PhoneTypography.label.copy(fontWeight = FontWeight.SemiBold, fontSize = if (fullscreen) 15.sp else 13.sp),
@@ -1723,7 +1744,7 @@ internal fun DanmakuSection(vm: AppViewModel) {
         }
     }
     row("密度", listOf(0.3f to "稀疏", 0.6f to "适中", 1f to "密集"), settings.danmakuDensity) { d -> vm.updateSettings { it.copy(danmakuDensity = d) } }
-    row("显示区域", listOf(0.25f to "1/4", 0.35f to "1/3", 0.5f to "半屏", 1f to "全屏"), settings.danmakuArea) { a -> vm.updateSettings { it.copy(danmakuArea = a) } }
+    row("显示区域", listOf(0.25f to "1/4", 0.35f to "1/3", 0.5f to "半屏", 0.75f to "3/4", 1f to "全屏"), settings.danmakuArea) { a -> vm.updateSettings { it.copy(danmakuArea = a) } }
     row("字号", listOf(0.8f to "小", 1f to "标准", 1.2f to "大"), settings.danmakuFontScale) { f -> vm.updateSettings { it.copy(danmakuFontScale = f) } }
     row("不透明度", listOf(0.5f to "50%", 0.85f to "85%", 1f to "100%"), settings.danmakuOpacity) { o -> vm.updateSettings { it.copy(danmakuOpacity = o) } }
 }

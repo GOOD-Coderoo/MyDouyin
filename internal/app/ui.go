@@ -931,6 +931,7 @@ func (a *app) view(c *ui.Context) {
 	a.picViewerDialog(c) // comment pictures, of whichever mode
 	a.dyPreviewDialog(c)
 	a.downloadsDialog(c) // 抖音, TikTok and 红果's (#315)
+	a.episodePickDialog(c)
 	if a.isShortVideo() {
 		a.commentGroupDialog(c)
 		a.commentShareDialog(c)
@@ -986,7 +987,12 @@ func (a *app) view(c *ui.Context) {
 	a.hubOverlay(c) // 历史 / 全部来源搜索, over whichever mode shows
 	a.bookmarkPickerDialog(c, nil)
 	a.quitConfirmDialog(c)
-	a.indicatorElsewhere(c)
+	if !a.pipOn { // 小窗 shows it, over the video
+		a.indicator.elsewhere(c)
+	}
+	if !a.split.detached {
+		a.split.indicator.elsewhere(c)
+	}
 	a.settleSpeed(c)
 	if a.toast != "" {
 		if a.interceptMissingWebView2Toast() {
@@ -1550,7 +1556,7 @@ func (a *app) mineHeader(c *ui.Context) {
 				a.historyFindField(c)
 			})
 		}
-		if p := a.mine[a.mineTab]; (a.mineTab == "喜欢" || a.mineTab == "收藏") && p != nil && len(p.list) > 0 {
+		if p := a.mine[a.mineTab]; (a.mineTab == "喜欢" || a.mineTab == "收藏") && p != nil && len(p.list) > 0 && p.find.hits == nil {
 			ui.Box(c).Grow(1)
 			if ui.Button(c.Key("mine-download-all"), tl(onOff(a.dl.batch != nil, "批量下载中…", "下载全部"))).Clicked() {
 				a.downloadAll(a.mineTab)
@@ -1561,6 +1567,9 @@ func (a *app) mineHeader(c *ui.Context) {
 		if p := a.mine["收藏"]; p != nil {
 			a.savesFoldersBar(c, p)
 		}
+	}
+	if p := a.mine[a.mineTab]; !a.isTikTok() && p != nil && (a.mineTab == "喜欢" || a.mineTab == "收藏") {
+		a.mineFindBar(c, p)
 	}
 }
 
@@ -1901,8 +1910,8 @@ func (a *app) grid(c *ui.Context, p *page) {
 		if rem := len(p.list) - 1 - 2*side; rem > 0 {
 			nCardRows += (rem + cols - 1) / cols
 		}
-	} else if len(p.list) > 0 {
-		nCardRows = (lead + len(p.list) + cols - 1) / cols
+	} else if n := p.find.count(len(p.list)); n > 0 {
+		nCardRows = (lead + n + cols - 1) / cols
 	}
 	totalRows := nCardRows + 1 // trailing status/footer row
 	if p == a.picks {
@@ -1925,7 +1934,7 @@ func (a *app) grid(c *ui.Context, p *page) {
 	a.registerBackToTopList(&p.gridList)
 	var viewport ui.Element
 	viewport = ui.List(c.Key("grid:"+p.title), &p.gridList, totalRows, func(row int) {
-		if row >= nCardRows-2 && !p.done && p.msg == "" {
+		if p.find.hits == nil && row >= nCardRows-2 && !p.done && p.msg == "" {
 			a.more(p)
 		}
 		if row == nCardRows {
@@ -1935,13 +1944,18 @@ func (a *app) grid(c *ui.Context, p *page) {
 				text = p.msg
 			case p.fetching:
 				text = "载入中…"
+			case p.find.hits != nil && len(p.find.hits) == 0:
+				text = "已加载的内容中没有匹配结果"
 			case p.done && len(p.list) == 0:
 				text = "没有结果"
 			case p.done:
 				text = "没有更多了"
 			}
-			ui.Row(c.Key("grid-foot")).Padding(24, 0, 32, 0).Justify(ui.Center).Children(func() {
+			ui.Column(c.Key("grid-foot")).Padding(24, 0, 32, 0).Gap(12).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, tl(text)).FontSize(12.5).TextColor(pal.faint)
+				if p.needsLogin() && ui.Button(c.Key("grid-login"), tl("登录抖音")).Clicked() {
+					a.openLogin()
+				}
 			})
 			return
 		}
@@ -1977,7 +1991,8 @@ func (a *app) grid(c *ui.Context, p *page) {
 		ui.Row(c).Padding(0, barGutter, 26, 24).Gap(16).AlignItems(ui.Start).Children(func() {
 			for j := range cols {
 				idx := start + j
-				if idx >= 0 && idx < len(p.list) {
+				if idx >= 0 && idx < p.find.count(len(p.list)) {
+					idx = p.find.index(idx)
 					a.card(c.Key(fmt.Sprint(idx)), p, idx, p.list[idx], viewport).Grow(1).Basis(0).MinWidth(0)
 				} else {
 					ui.Box(c).Grow(1).Basis(0).MinWidth(0)
@@ -3224,7 +3239,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 	}
 	col.Children(func() {
 		if !live {
-			a.progress(c, s, at, of, true)
+			a.progress(c, s, at, of)
 		}
 		gap, padX := float32(6), float32(10)
 		single := a.mode == modeDouyin && !local && !live
@@ -3521,6 +3536,11 @@ func (a *app) inPip(c *ui.Context, cover *ui.Bitmap) {
 // leaves the main window minimized (#177), as a browser's
 // picture-in-picture does (#178). Escape is 回到主窗口.
 func (a *app) pipView(c *ui.Context) {
+	if a.fqReaderPip() {
+		c.OnWindowShortcut(0, ui.KeyEscape, a.leavePip)
+		a.fqReaderView(c)
+		return
+	}
 	a.beginMenus(&a.pipMenus)
 	a.syncVideoMute() // the main window may not draw under 小窗
 	s := a.shownVideo()
@@ -3622,6 +3642,14 @@ func (a *app) pipView(c *ui.Context) {
 		// Over the background, which takes the wheel: it comes up to box
 		// whatever shows, as the next video loads too.
 		ui.Box(c.Key("pip-wheel")).Absolute().Top(0).Left(0).Right(0).Bottom(0)
+		in := &a.indicator
+		switch {
+		case lcell != nil:
+			in = &lcell.indicator
+		case bp != nil && bp.owner != nil:
+			in = &bp.owner.indicator
+		}
+		in.draw(c, 12)
 		paused, title, remark := a.paused, "", ""
 		// What the bar has for what plays: the progress, the step to the
 		// previous (-1) or next (+1) one, and the comments flying at w×h.
@@ -3749,7 +3777,7 @@ func (a *app) pipView(c *ui.Context) {
 			title, remark = "@"+s.v.Author, a.remark(s.v.AuthorID)
 			if shortVOD {
 				at, of := s.at(), slotDuration(s)
-				progress = func() { a.progress(c, s, at, of, false) }
+				progress = func() { a.progress(c, s, at, of) }
 				if s.vp == nil {
 					break
 				}
@@ -4804,9 +4832,9 @@ const progressFPS = 30
 // A press or a drag moves the video there, at its release. A video with
 // 章节 (chapter_list) has a white dot where each starts, as Douyin's app,
 // and the time above the pointer names the chapter there; one with frames
-// (big_thumbs) shows the frame there above it, where frames: not in the
+// (big_thumbs) shows the frame there above it, but not in the
 // picture-in-picture window, which may be lower than the frame.
-func (a *app) progress(c *ui.Context, s *slot, at, of time.Duration, frames bool) {
+func (a *app) progress(c *ui.Context, s *slot, at, of time.Duration) {
 	bar := ui.Box(c.Key("progress")).Height(18).Margin(0, 12).Cursor(ui.CursorPointer).Label(tl("进度"))
 	w := bar.Bounds().W
 	frac := func(x float32) float32 {
@@ -4893,7 +4921,7 @@ func (a *app) progress(c *ui.Context, s *slot, at, of time.Duration, frames bool
 				text += " · " + ch.Title
 			}
 			var fr *media.Frames
-			if frames {
+			if !a.pipOn {
 				fr = s.v.Thumbs
 			}
 			seekTip(c, a.img, fr, w, pointer, t, text)
@@ -7186,10 +7214,21 @@ func (a *app) dmPanel(c *ui.Context, d *dms) {
 				}
 			}
 			ui.Text(c, tl(title)).FontSize(14).FontWeight(600).TextColor(pal.text).Grow(1).SingleLine().Shrink(1).MinWidth(0).Margin(0, 8)
+			if open != nil && iconButton(c.Key("find"), iconSearch, 16, pal.muted, "查找聊天内容").Tooltip(tl("查找聊天内容")).Clicked() {
+				if d.find == nil {
+					d.emojiOpen = false
+					d.find = &dmFind{focus: true}
+				} else {
+					d.find = nil
+				}
+			}
 			if iconButton(c.Key("close"), iconClose, 16, pal.muted, "关闭私信").Clicked() {
 				a.closeInbox()
 			}
 		})
+		if open != nil && d.find != nil {
+			a.dmFindBar(c, d, open, d.find)
+		}
 		ui.Column(c).Grow(1).MinHeight(0).Children(func() { // the list, above the note at the foot
 			listFoot(c)
 			if open != nil {
@@ -7357,13 +7396,15 @@ func (a *app) dmReplyInput(c *ui.Context, d *dms, open *dy.Chat) {
 // shared work as its cover, a shared comment with its work's, as Douyin's
 // web page shows them; one clicked plays.
 func (a *app) chatView(c *ui.Context, d *dms, ch *dy.Chat) {
-	chatScroll(c.Key("chat:"+ch.ID), &d.scroll, 8, 10, func() {
+	chatScroll(c.Key("chat:"+ch.ID), &d.scroll, 8, 10, d.find.selected() < 0, func() {
 		for i, m := range ch.Msgs {
 			if m.Tip {
-				ui.Text(c.Key(fmt.Sprint(i)), tl(m.Text)).FontSize(11).TextColor(pal.faint).TextAlign(ui.Center).Margin(4, 16)
+				tip := ui.Text(c.Key(fmt.Sprint(i)), tl(m.Text)).FontSize(11).TextColor(pal.faint).TextAlign(ui.Center).Margin(4, 16)
+				d.find.mark(tip, i)
 				continue
 			}
 			row := ui.Row(c.Key(fmt.Sprint(i))).Justify(ui.Start)
+			d.find.mark(row, i)
 			bg, ink, when := pal.press, pal.text, pal.faint
 			if m.Mine {
 				row.Justify(ui.End)
@@ -7395,7 +7436,7 @@ func (a *app) chatView(c *ui.Context, d *dms, ch *dy.Chat) {
 // chatScroll is a chat's messages, scrolled by scroll: it opens at the latest
 // and keeps it in view until the user scrolls up, then again once they are
 // back near it.
-func chatScroll(c *ui.Context, scroll *ui.ScrollState, top, gap float32, messages func()) {
+func chatScroll(c *ui.Context, scroll *ui.ScrollState, top, gap float32, follow bool, messages func()) {
 	list := ui.Scroll(c)
 	type followState struct {
 		lastY, lastH float32
@@ -7417,7 +7458,7 @@ func chatScroll(c *ui.Context, scroll *ui.ScrollState, top, gap float32, message
 		// Setting Y every frame cancels a wheel notch before its first movement.
 		// Reveal the bottom padding instead, so only a layout change needs to scroll.
 		end := ui.Box(c.Key("end")).Height(listFade - gap)
-		if s.pinned {
+		if s.pinned && follow {
 			end.ScrollIntoView()
 		}
 	})

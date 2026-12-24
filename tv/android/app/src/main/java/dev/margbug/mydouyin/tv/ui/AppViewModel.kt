@@ -93,6 +93,7 @@ import dev.margbug.mydouyin.tv.core.WebDavPatch
 import dev.margbug.mydouyin.tv.core.WebDavView
 import dev.margbug.mydouyin.tv.core.WebLoginSite
 import dev.margbug.mydouyin.tv.core.authorAvatarUrl
+import dev.margbug.mydouyin.tv.core.authorToken
 import dev.margbug.mydouyin.tv.core.creatorAuthorId
 import dev.margbug.mydouyin.tv.core.episodeIndex
 import dev.margbug.mydouyin.tv.core.hongguoReservationOnline
@@ -211,6 +212,8 @@ data class FeedState(
     val load: Load<FeedPage> = Load.Loading,
     val filter: Map<String, String> = emptyMap(),
     val loadingMore: Boolean = false,
+    /** Why the last next page did not come; null once another is asked for. */
+    val loadMoreError: String? = null,
     /** A first page is being re-fetched behind the one on screen. */
     val refreshing: Boolean = false,
     val hongguoThemes: FilterGroup? = null,
@@ -325,9 +328,23 @@ data class CreatorUi(
     val followBusy: Boolean = false,
     /** The 抖音 video this page was opened from: its works open at it, marked. "" opens at the newest (#1399). */
     val playingId: String = "",
+    /** [MediaCard.authorToken], for a plugin's author. */
+    val authorToken: String = "",
+    /** The MyTV folder this page lists instead of an author's works (#1411). */
+    val folder: MediaCard? = null,
+    /** 推特's page on a phone or tablet: a waterfall that opens on the author's videos (#1402). */
+    val videoWaterfall: Boolean = false,
 ) {
-    val channel: String get() = "author:$authorId"
-    val filter: Map<String, String> get() = if (playingId.isEmpty()) emptyMap() else mapOf("at" to playingId)
+    val channel: String get() = when {
+        folder != null -> "folder:${folder.id}"
+        authorToken.isEmpty() -> "author:$authorId"
+        else -> "author:$authorId:$authorToken"
+    }
+    val filter: Map<String, String> get() = when {
+        videoWaterfall -> mapOf("tab" to "video")
+        playingId.isEmpty() -> emptyMap()
+        else -> mapOf("at" to playingId)
+    }
 }
 
 /** Reading position anchor within a chapter: paragraph index + character offset in normalized paragraph text. */
@@ -369,6 +386,7 @@ private const val PREF_HONGGUO_LIST = "hongguoList"
 private const val PREF_YOUTUBE_LIST = "youtubeList"
 private const val PREF_YOUTUBE_HIDE_SHORTS = "youtubeHideShorts"
 private const val PREF_YOUTUBE_SPONSOR_BLOCK = "youtubeSponsorBlock"
+private const val PREF_LIQUID_GLASS_DOCK = "liquidGlassDock"
 private const val PREF_SHORT_COVERS_LARGE = "shortCoversLarge"
 private const val PREF_DOUYIN_RECOMMEND_GRID = "douyinRecommendGrid"
 private const val PREF_DOUYIN_GRID_ASPECT = "douyinGridAspect"
@@ -703,7 +721,7 @@ internal fun loadReaderCharOffset(prefs: SharedPreferences, bookId: String, item
 internal fun MediaCard.reservationOnly() = extra["reservationOnly"] == JsonPrimitive(true)
 
 /** Where a touch tap on a card goes (iOS `MediaCard.destination` and `player`). */
-internal enum class PhoneCardRoute { DYNAMIC_POST, CREATOR, LIVE_PLAYER, DETAIL, SHORT_FEED, READER, LONG_PLAYER }
+internal enum class PhoneCardRoute { FOLDER, DYNAMIC_POST, CREATOR, LIVE_PLAYER, DETAIL, SHORT_FEED, READER, LONG_PLAYER }
 
 /**
  * Text-readable novel sources: the built-in novel modes plus book-reader plugins.
@@ -721,6 +739,7 @@ internal fun MediaCard.isVideoContentKind(): Boolean =
     extra["contentKind"]?.jsonPrimitive?.contentOrNull.equals("video", ignoreCase = true)
 
 internal fun phoneCardRouteFor(card: MediaCard, modeInfo: ModeInfo? = null): PhoneCardRoute = when {
+    card.isTvboxFolder -> PhoneCardRoute.FOLDER
     card.isUserCard -> PhoneCardRoute.CREATOR
     card.isLive || card.source == Mode.LIVE -> PhoneCardRoute.LIVE_PLAYER
     isFeedLayoutMode(card.source, modeInfo) ->
@@ -734,6 +753,7 @@ internal fun phoneCardRouteFor(card: MediaCard, modeInfo: ModeInfo? = null): Pho
         card.source == Mode.RENREN || card.source == Mode.TVBOX || card.source == Mode.DONGPIAN -> PhoneCardRoute.LONG_PLAYER
     // Plugin modes keep the shared rules.
     else -> when (openActionFor(card)) {
+        OpenAction.FOLDER -> PhoneCardRoute.FOLDER
         OpenAction.DYNAMIC_POST -> PhoneCardRoute.DYNAMIC_POST
         OpenAction.CREATOR -> PhoneCardRoute.CREATOR
         OpenAction.LIVE_PLAYER -> PhoneCardRoute.LIVE_PLAYER
@@ -854,7 +874,14 @@ internal interface BackgroundAudio {
     fun durationMs(): Long
 }
 
-private fun MediaCard.isTwitterVideo() = source.id == "twitter" && extra["playable"]?.jsonPrimitive?.booleanOrNull == true
+internal val Mode.isTwitter: Boolean get() = id == "twitter"
+
+private fun MediaCard.isTwitterVideo() = source.isTwitter && extra["playable"]?.jsonPrimitive?.booleanOrNull == true
+
+/** 推特's lists whose videos swipe from one to the next: 主页 (#1344) and an author's (#1402). */
+private fun swipesTweetVideos(feedKey: String?) = feedKey == "twitter/home" || feedKey?.startsWith("twitter/author:") == true
+
+private const val TV_LOCKED_MESSAGE = "这个平台加了密码锁，请切回手机或平板界面解锁"
 
 /** The feed being watched. Its queue grows as more cards load. */
 data class PlaybackQueue(val cards: List<MediaCard>, val index: Int, val feedKey: String?) {
@@ -867,7 +894,7 @@ data class PlaybackQueue(val cards: List<MediaCard>, val index: Int, val feedKey
         val seen = cards.mapTo(HashSet(cards.size)) { "${it.source.id}:${it.id}" }
         val playable = items.filter {
             !it.reservationOnly() && !it.isUserCard && !it.isDynamicPostCard &&
-                (feedKey != "twitter/home" || it.isTwitterVideo()) &&
+                (!swipesTweetVideos(feedKey) || it.isTwitterVideo()) &&
                 (action != OpenAction.LONG_PLAYER || openActionFor(it) == action) &&
                 seen.add("${it.source.id}:${it.id}")
         }
@@ -929,6 +956,8 @@ data class SearchSubmission(
     val filter: Map<String, String> = emptyMap(),
     /** The groups last offered, kept while a pick searches again so the bar stays put. */
     val offered: List<FilterGroup> = emptyList(),
+    /** The TV's 标签 and 评分 picks, which narrow the 番茄 books already loaded (#1308, #1429). */
+    val bookFilter: Map<String, String> = emptyMap(),
 ) {
     /** The filter groups to show: this answer's, or while it loads the last ones offered. */
     val filterGroups: List<FilterGroup>
@@ -1112,6 +1141,7 @@ internal fun liveListFor(card: MediaCard, list: List<MediaCard>): LiveList {
 
 internal const val MAX_LIVE_AUTO_DOWNGRADES = 4
 internal const val MAX_PREFETCHED = 2
+internal const val MAX_UNDECODABLE_SKIPS = 3
 
 /** Picks the next lower quality tier from a finest-first live quality list, or null at the lowest tier. */
 internal fun nextLowerLiveQuality(qualities: List<QualityOption>): QualityOption? {
@@ -1249,6 +1279,15 @@ class AppViewModel internal constructor(
     fun setYouTubeSponsorBlock(on: Boolean) {
         youtubeSponsorBlock = on
         modePreferences.edit().putBoolean(PREF_YOUTUBE_SPONSOR_BLOCK, on).apply()
+    }
+
+    /** 液态玻璃底栏 (#1400): the phone's tab bar shows the page through it. */
+    internal var liquidGlassDock by mutableStateOf(modePreferences.getBoolean(PREF_LIQUID_GLASS_DOCK, true))
+        private set
+
+    internal fun chooseLiquidGlassDock(on: Boolean) {
+        liquidGlassDock = on
+        modePreferences.edit().putBoolean(PREF_LIQUID_GLASS_DOCK, on).apply()
     }
 
     /** Saves B站空降助手's server; Core says what is wrong with an address it cannot ask (#1140). */
@@ -1506,6 +1545,7 @@ class AppViewModel internal constructor(
         onSkip = ::skipFromNotification,
         onVodDecodeFailure = ::onVodDecodeFailure,
         onVodStreamError = ::onVodStreamError,
+        onUndecodable = ::skipUndecodable,
         youtubeSponsorBlock = { youtubeSponsorBlock },
         isTv = isTv,
     )
@@ -1737,7 +1777,13 @@ class AppViewModel internal constructor(
                     client = c
                     imageLoader = CoverImages.loader(app, c)
                     remoteWebUrl = r.endpoint.remoteWebUrl
-                    bridge = NativeReverseBridge(app, c, viewModelScope).also { it.start() }
+                    bridge = NativeReverseBridge(app, c, viewModelScope).also {
+                        it.signingInToDouyin = {
+                            login?.mode == Mode.DOUYIN ||
+                                webLogin?.let { w -> w.site == WebLoginSite.DOUYIN && w.searchQuery == null && !w.importing } == true
+                        }
+                        it.start()
+                    }
                     val modesJob = launch { loadModes() }
                     settings = runCatching { c.settings() }.getOrDefault(TvSettings())
                     bridge?.setLocalT3(settings.tvboxLocalT3)
@@ -1878,7 +1924,7 @@ class AppViewModel internal constructor(
             }
             return false
         }
-        if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN && popPhoneRoute()) return true
+        if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN && (popPhoneRoute() || tvFolderBack())) return true
         if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN && remote == RemoteState.BrowseContent && backInsidePage()) return true
         val longLive = remote as? RemoteState.LongPlayer
         if (longLive != null && longLive.live && longLive.phase == LongPhase.Playing && playback.error != null && input.key == RemoteKey.OK) {
@@ -2483,7 +2529,7 @@ class AppViewModel internal constructor(
         val st = feeds[key] ?: return
         val pageNow = st.load.valueOrNull ?: return
         if (!pageNow.hasMore || st.loadingMore || st.refreshing) return
-        val pending = st.copy(loadingMore = true)
+        val pending = st.copy(loadingMore = true, loadMoreError = null)
         feeds[key] = pending
         viewModelScope.launch {
             var fetched = runCatching { c.feed(m, channel, pageNow.nextCursor, st.filter) }
@@ -2499,11 +2545,11 @@ class AppViewModel internal constructor(
             val current = feeds[key] ?: return@launch
             val base = current.load.valueOrNull ?: return@launch
             // A dislike can remove cards while this one-use cursor is in flight.
-            // So can a page of newer works go above the ones shown.
+            // So can a page of newer works go above the ones shown, or 关注 change the author (#1459).
             val additions = if (current === pending) {
                 next?.items.orEmpty()
             } else {
-                val changes = key in douyinRecommendations || base.prevCursor != pageNow.prevCursor
+                val changes = key in douyinRecommendations || base.prevCursor != pageNow.prevCursor || base.hero != pageNow.hero
                 if (!changes || !current.loadingMore || base.nextCursor != pageNow.nextCursor) return@launch
                 // Exclude repeats of the removed cards even if this page predates the write.
                 dedupCards(pageNow.items, next?.items.orEmpty()).drop(pageNow.items.size)
@@ -2521,7 +2567,7 @@ class AppViewModel internal constructor(
                     hasMore = next.hasMore,
                 )
             }
-            feeds[key] = st.copy(load = Load.Ready(merged))
+            feeds[key] = st.copy(load = Load.Ready(merged), loadMoreError = fetched.exceptionOrNull()?.let { errorOf(it).message })
             val shown = shownCards(key, additions)
             playbackQueue?.let { q -> if (q.feedKey == key && shown.isNotEmpty()) playbackQueue = q.append(shown) }
             if (next != null) fetchPastFilteredPage(key, additions)
@@ -2672,6 +2718,7 @@ class AppViewModel internal constructor(
         }
         restoreFocusKey = lastFocusKey
         when (if (liveJoinsShortFeed(card, list)) OpenAction.SHORT_FEED else openActionFor(card)) {
+            OpenAction.FOLDER -> openFolder(card)
             OpenAction.DYNAMIC_POST -> openDynamicPost(card)
             OpenAction.CREATOR -> openCreator(card)
             OpenAction.DETAIL -> openDetail(card)
@@ -2757,10 +2804,43 @@ class AppViewModel internal constructor(
     /** 界面显隐与防烧屏 and 四象限自定义手势 of the phone swipe feed (#1032). */
     internal val phoneOverlay = PhoneOverlayPrefs(modePreferences)
 
+    internal val platformLocks = PlatformLocks(app.getSharedPreferences("platform_locks", Context.MODE_PRIVATE))
+
+    /** Something of a locked platform the user opened, waiting for its passcode (#1402). */
+    internal class UnlockRequest(val mode: Mode, val open: () -> Unit)
+
+    internal var unlockRequest by mutableStateOf<UnlockRequest?>(null)
+        private set
+
+    internal fun cancelUnlock() {
+        unlockRequest = null
+    }
+
+    /** Whether [mode] is locked: its passcode is asked for, and [open] runs once it is right. The TV layout has no keypad for it. */
+    private fun unlockFirst(mode: Mode, open: () -> Unit): Boolean {
+        if (!platformLocks.isLocked(mode)) return false
+        if (touchRouting) unlockRequest = UnlockRequest(mode, open) else showToast(TV_LOCKED_MESSAGE)
+        return true
+    }
+
+    /** Locks every platform again, and closes the player or page of one that has a passcode. */
+    private fun relockPlatforms() {
+        platformLocks.lockAll()
+        val shown = when (val base = (remote as? RemoteState.Modal)?.returnTo ?: remote) {
+            is RemoteState.LongPlayer, is RemoteState.ShortFeed -> playback.session?.source
+            RemoteState.DetailSheet -> detail?.card?.source
+            RemoteState.CreatorSheet -> creator?.source
+            is RemoteState.Reader -> reader?.book?.source
+            else -> comicReader?.book?.source
+        }
+        if (shown != null && platformLocks.isLocked(shown)) leaveOverlays()
+    }
+
     internal fun isFeedLayoutMode(source: Mode = mode): Boolean = isFeedLayoutMode(source, modeInfo(source))
 
     /** A touch tap (iOS `AppRouter.openCard`): anything playable plays at once; the detail page comes from collections or the long-press 「查看详情」. */
     internal fun openCardForPhone(card: MediaCard, list: List<MediaCard> = listOf(card), feedKey: String? = null) {
+        if (unlockFirst(card.source) { openCardForPhone(card, list, feedKey) }) return
         if (card.reservationOnly()) {
             showToast("这部短剧还未上线")
             return
@@ -2769,17 +2849,19 @@ class AppViewModel internal constructor(
         if (isComicMode(card.source) && !card.isUserCard && !card.isDynamicPostCard) {
             return openDetail(card)
         }
-        val twitterVideo = feedKey == "twitter/home" && card.isTwitterVideo()
+        val twitterVideo = swipesTweetVideos(feedKey) && card.isTwitterVideo()
         val route = if (twitterVideo || liveJoinsShortFeed(card, list)) PhoneCardRoute.SHORT_FEED else phoneCardRouteFor(card, modeInfo(card.source))
         if (route == PhoneCardRoute.SHORT_FEED || route == PhoneCardRoute.LONG_PLAYER || route == PhoneCardRoute.LIVE_PLAYER) {
             parkBackgroundAudio(card.source)
         }
         when (route) {
+            PhoneCardRoute.FOLDER -> openFolder(card)
             PhoneCardRoute.DYNAMIC_POST -> openDynamicPost(card)
             PhoneCardRoute.CREATOR -> openCreator(card)
             PhoneCardRoute.DETAIL -> openDetail(card)
             PhoneCardRoute.READER -> openReader(card)
             PhoneCardRoute.LIVE_PLAYER -> {
+                if (!leaveForCard(card)) return
                 liveList = liveListFor(card, list)
                 playOrigin = card
                 play(requestFor(card), live = true)
@@ -2793,12 +2875,32 @@ class AppViewModel internal constructor(
                 playQueuedCard()
             }
             PhoneCardRoute.LONG_PLAYER -> {
+                if (!leaveForCard(card)) return
                 val cards = list.filter { phoneCardRouteFor(it, modeInfo(it.source)) == PhoneCardRoute.LONG_PLAYER }.ifEmpty { listOf(card) }
                 playbackQueue = PlaybackQueue(cards, cards.indexOf(card).coerceAtLeast(0), feedKey)
                 playOrigin = card
                 if (opensAtSeriesResume(card)) playSeriesAtResume(card) else play(requestFor(card), live = false)
             }
         }
+    }
+
+    /**
+     * A card tapped under the long player (相关视频, 选季): the stage leaves its video for [card] at once
+     * (#758). False when [card] is already on its way, so a second tap does not start it over.
+     */
+    private fun leaveForCard(card: MediaCard): Boolean {
+        if (remote !is RemoteState.LongPlayer || playback.session == null) return true
+        val next = playback.switchingTo
+        if (playback.switching && next?.source == card.source && next.id == card.id) return false
+        playback.prepareSwitchTo(card)
+        return true
+    }
+
+    /** 重试 on a video the long player left its last one for and could not open. */
+    internal fun retrySwitch() {
+        val card = playback.switchingTo ?: return
+        val queue = playbackQueue?.takeIf { card in it.cards }
+        openCardForPhone(card, queue?.cards ?: listOf(card), queue?.feedKey)
     }
 
     /**
@@ -2813,8 +2915,10 @@ class AppViewModel internal constructor(
         audioPlayerMinimized = false
         if (remote !is RemoteState.LongPlayer) intent(UiIntent.PlayLong(live = false))
         val c = client ?: return
-        viewModelScope.launch {
+        resolveJob?.cancel()
+        resolveJob = viewModelScope.launch {
             val det = runCatching { c.detail(card) }.getOrNull()
+            ensureActive()
             if (remote !is RemoteState.LongPlayer || playOrigin != card) return@launch
             if (det == null) return@launch play(requestFor(card), live = false)
             val route = det.routes.firstOrNull { it.id == det.resumeRouteId } ?: det.routes.firstOrNull()
@@ -2834,6 +2938,7 @@ class AppViewModel internal constructor(
      * the mark flips at once and flips back when the core refuses.
      */
     internal fun toggleCollectCard(card: MediaCard) {
+        if (card.isTvboxFolder) return showToast("文件夹不能收藏，打开后收藏里面的影片")
         val c = client ?: return
         val key = collectKey(card)
         val wanted = collectedCards[key] != true
@@ -2998,9 +3103,16 @@ class AppViewModel internal constructor(
         private set
 
     fun openDetail(card: MediaCard) {
+        if (unlockFirst(card.source) { openDetail(card) }) return
         // Dynamic posts and photo notes have no episodes to play: open the post sheet directly (#1100, #1134).
         // Feed-layout plugins (MyZhihu) render pins/answers/articles inside the Zhihu detail screen instead.
         if (card.isDynamicPostCard && !isFeedLayoutMode(card.source)) return openDynamicPost(card)
+        if (card.isTvboxFolder) return openFolder(card)
+        when (phoneChainRoot(remote)) {
+            RemoteState.CreatorSheet -> tvFolderDetailKey = lastFocusKey.takeIf { !touchRouting && creator?.folder != null }
+            RemoteState.DetailSheet -> Unit
+            else -> tvFolderDetailKey = null
+        }
         beginPhoneRoute()
         val ui = DetailUi(card)
         detail = ui
@@ -3017,6 +3129,7 @@ class AppViewModel internal constructor(
     }
 
     fun openDynamicPost(card: MediaCard) {
+        if (unlockFirst(card.source) { openDynamicPost(card) }) return
         postJob?.cancel()
         dynamicPost = DynamicPostUi(card)
         intent(UiIntent.OpenModal(ModalKind.DYNAMIC_POST))
@@ -3108,12 +3221,14 @@ class AppViewModel internal constructor(
         subtitle: String = "",
         followed: Boolean? = null,
         playingId: String = "",
+        authorToken: String = "",
     ) {
         val id = authorId.trim()
         if (id.isEmpty()) {
             showToast("暂无法打开该作者主页")
             return
         }
+        if (unlockFirst(source) { openCreator(source, authorId, name, avatar, subtitle, followed, playingId, authorToken) }) return
         val ui = CreatorUi(
             source = source,
             authorId = id,
@@ -3122,12 +3237,51 @@ class AppViewModel internal constructor(
             initialSubtitle = subtitle,
             followedOverride = followed,
             playingId = playingId,
+            authorToken = authorToken,
+            videoWaterfall = touchRouting && source.isTwitter,
         )
         beginPhoneRoute()
         creator = ui
         if (touchRouting) phoneNav.push(PhoneRoute.Creator(ui))
         intent(UiIntent.OpenCreator)
         ensureCreatorFeed(ui)
+    }
+
+    /** Folders open over each other on a TV, each with the card it was opened from; phones stack them on [phoneNav]. */
+    private var tvFolders: List<Pair<CreatorUi, String?>> = emptyList()
+    /** The card a detail sheet was opened from inside the TV's folder: Back returns to it. */
+    private var tvFolderDetailKey: String? = null
+
+    /** Lists a MyTV folder over the page it was found on, so Back finds the search or 片库 as it was (#1411). */
+    private fun openFolder(card: MediaCard) {
+        val ui = CreatorUi(card.source, authorId = "", folder = card)
+        val inFolder = phoneChainRoot(remote) == RemoteState.CreatorSheet && creator?.folder != null
+        beginPhoneRoute()
+        if (touchRouting) phoneNav.push(PhoneRoute.Creator(ui))
+        else tvFolders = (if (inFolder) tvFolders else emptyList()) + (ui to lastFocusKey)
+        creator = ui
+        restoreFocusKey = null
+        intent(UiIntent.OpenCreator)
+        ensureCreatorFeed(ui)
+    }
+
+    /** Back on a TV: from a film to the folder it is in, and from a folder to the one around it. */
+    private fun tvFolderBack(): Boolean {
+        if (touchRouting) return false
+        if (remote == RemoteState.DetailSheet && tvFolderDetailKey != null) {
+            restoreFocusKey = tvFolderDetailKey
+            tvFolderDetailKey = null
+            intent(UiIntent.OpenCreator)
+            return true
+        }
+        if (remote != RemoteState.CreatorSheet || creator?.folder == null) return false
+        val from = tvFolders.lastOrNull()?.second
+        tvFolders = tvFolders.dropLast(1)
+        restoreFocusKey = from
+        val parent = tvFolders.lastOrNull()?.first ?: return false
+        creator = parent
+        ensureCreatorFeed(parent)
+        return true
     }
 
     /** An author has one feed: one that opened at another video than [ui] is read again. */
@@ -3144,6 +3298,7 @@ class AppViewModel internal constructor(
         }
         restoreFocusKey = lastFocusKey
         when {
+            card.isTvboxFolder -> openFolder(card)
             card.isUserCard -> openCreator(card)
             isComicMode(card.source) -> openComicReader(card)
             isFeedLayoutMode(card.source) && !card.isVideoContentKind() -> openDetail(card)
@@ -3236,6 +3391,7 @@ class AppViewModel internal constructor(
             avatar = card.authorAvatarUrl,
             subtitle = if (card.isUserCard) card.subtitle else "",
             followed = card.extra["followed"]?.jsonPrimitive?.booleanOrNull,
+            authorToken = card.authorToken,
         )
     }
 
@@ -3246,10 +3402,14 @@ class AppViewModel internal constructor(
         val authorId = s?.let(::authorIdOf).orEmpty().ifEmpty { card?.creatorAuthorId.orEmpty() }
         val name = s?.author?.ifEmpty { null } ?: card?.author.orEmpty()
         val avatar = s?.authorAvatar?.ifEmpty { null } ?: card?.authorAvatarUrl.orEmpty()
+        val authorToken = s?.authorToken?.ifEmpty { null } ?: card?.authorToken.orEmpty()
         // On phones 抖音's page opens at the video (#1399). A live room, a 合集 card and a 私信 video
         // (live:, mix:, dmvideo:) are not among the author's works.
         val videoId = s?.takeIf { touchRouting && source == Mode.DOUYIN }?.let(::commentTargetId).orEmpty()
-        openCreator(source, authorId, name, avatar, followed = s?.actions?.followed, playingId = videoId.takeUnless { ':' in it }.orEmpty())
+        openCreator(
+            source, authorId, name, avatar, followed = s?.actions?.followed, playingId = videoId.takeUnless { ':' in it }.orEmpty(),
+            authorToken = authorToken,
+        )
     }
 
     fun reloadCreator() {
@@ -3268,7 +3428,7 @@ class AppViewModel internal constructor(
     /** The [FeedPage.prevCursor] being read. */
     private var newerWorksCursor = ""
 
-    /** Puts one batch of the works newer than the first shown above it. A failure waits for the next scroll up. */
+    /** Puts one batch of the works newer than the first shown above it. A failure is told, and waits for the next scroll up. */
     internal fun loadNewerWorks() {
         val c = client ?: return
         val ui = creator ?: return
@@ -3288,7 +3448,7 @@ class AppViewModel internal constructor(
                 }
             }
             if (newerWorksCursor == cursor) newerWorksCursor = ""
-            val newer = fetched.getOrNull() ?: return@launch
+            val newer = fetched.getOrElse { return@launch showError(it) }
             val current = feeds[key] ?: return@launch
             // 看最新 or another video may have started the list over.
             val page = current.load.valueOrNull?.takeIf { it.prevCursor == cursor } ?: return@launch
@@ -3500,11 +3660,19 @@ class AppViewModel internal constructor(
 
     /** Resolves [request] and opens it; the player layer shows right away with a spinner. */
     fun play(request: PlayRequest, live: Boolean, startAtSec: Int? = null) {
+        if (unlockFirst(request.source) { play(request, live, startAtSec) }) return
         parkBackgroundAudio(request.source)
         if (audio.queue?.kind == AudioLaneKind.FEED) audio.stop()
         audioPlayerMinimized = false
         if (remote !is RemoteState.LongPlayer) intent(UiIntent.PlayLong(live))
         resolve(if (live) request else request.withDecodableQuality(), startAtSec)
+    }
+
+    /** The core moved a MyTV title off a dead line (#1411): its next episodes start on the one that opened. */
+    private fun PlayRequest.onOpenedRoute(s: PlaySession): PlayRequest {
+        val opened = s.routes.firstOrNull { it.active }?.id ?: return this
+        if (source != Mode.TVBOX || s.isLive || opened == routeId) return this
+        return copy(routeId = opened, episodeIndex = s.currentEpisodeIndex, episodeId = "")
     }
 
     private fun PlayRequest.withDecodableQuality(): PlayRequest =
@@ -3596,10 +3764,11 @@ class AppViewModel internal constructor(
 
     private fun onSessionResolved(
         s: PlaySession,
-        request: PlayRequest,
+        asked: PlayRequest,
         startAtSec: Int?,
         seekFromEndMs: Long? = null,
     ) {
+        val request = asked.onOpenedRoute(s)
         if (remote is RemoteState.LongPlayer || inShortFeed) {
             playback.open(s, request, startAtSec, playOrigin, seekFromEndMs)
             // A short that looped ([onPlaybackEnded]) left its player repeating; each item starts plain.
@@ -3634,6 +3803,8 @@ class AppViewModel internal constructor(
         }
         if (r.source == Mode.DOUYIN) rememberDouyinQuality(id, isLive)
         if (r.source == Mode.HONGGUO && !isLive) rememberHongguoQuality(id)
+        // Later titles follow the pick, not the step down before it (#1278).
+        if (!isLive) decodableQualityBySource.remove(r.source)
         val resumeSec = if (isLive) null else (playback.positionMs() / 1000).toInt()
         resolve(r.copy(quality = id), resumeSec)
     }
@@ -3873,6 +4044,7 @@ class AppViewModel internal constructor(
         }
         if (sleepTimer.onMediaEnded()) return
         val s = playback.session ?: return
+        undecodableRun = 0
         val inShortFeed = inShortFeed
         // With 自动连播 off, a phone short loops, as the apps it comes from (iOS), and so does every page of the
         // embedded feed, the next drama a swipe away (iOS `playbackEnded`). With it on, the feed moves on (#1144).
@@ -3900,6 +4072,19 @@ class AppViewModel internal constructor(
         }
     }
 
+    /** Cards in a row [skipUndecodable] left; a swipe or a card played to its end starts it over. */
+    private var undecodableRun = 0
+
+    /** With 自动连播 on, a feed goes on past a card nothing decodes instead of stopping on it (#1451). */
+    private fun skipUndecodable() {
+        if (!inShortFeed || !settings.autoplayNext || swipeStepsEpisodes || playbackQueue?.step(+1) == null) return
+        // Several in a row are the device's trouble, not theirs: stop with the error on screen.
+        if (undecodableRun >= MAX_UNDECODABLE_SKIPS) return
+        undecodableRun++
+        showToast("这条无法解码，已跳到下一条")
+        stepQueue(+1)
+    }
+
     private fun advanceToNextCard(previous: PlaySession, next: MediaCard, inShortFeed: Boolean, seasonTransition: Boolean) {
         syncDetailForSeriesSwitch(previous, next)
         if (seasonTransition && next.source == Mode.HONGGUO) {
@@ -3923,7 +4108,7 @@ class AppViewModel internal constructor(
             return
         }
         playOrigin = next
-        playback.prepareSwitch(next)
+        playback.prepareSwitchTo(next)
         play(queuedRequestFor(next), live = next.isLive, startAtSec = 0)
     }
 
@@ -4054,6 +4239,7 @@ class AppViewModel internal constructor(
 
     /** ↑/↓ in the vertical stage: a drama opened alone steps episodes, a feed steps videos. */
     private fun shortStep(delta: Int) {
+        undecodableRun = 0
         if (swipeStepsEpisodes) episodeStep(delta) else stepQueue(delta)
     }
 
@@ -4890,7 +5076,17 @@ class AppViewModel internal constructor(
     }
 
     fun retrySearch() {
-        search.submission?.let { runSearch(SearchSubmission(it.query, it.mode, filter = it.filter, offered = it.filterGroups)) }
+        search.submission?.let { runSearch(SearchSubmission(it.query, it.mode, filter = it.filter, offered = it.filterGroups, bookFilter = it.bookFilter)) }
+    }
+
+    /** Narrows the books shown by [key]'s option [value], without searching again; "" is all of them. */
+    fun setBookFilter(key: String, value: String) {
+        val sub = search.submission ?: return
+        search = search.copy(submission = sub.copy(bookFilter = (sub.bookFilter + (key to value)).filterValues { it.isNotEmpty() }))
+    }
+
+    fun clearBookFilter() {
+        search = search.copy(submission = search.submission?.copy(bookFilter = emptyMap()))
     }
 
     /** Searches the same words again with [key]'s option [value] picked; "" is the group's default. */
@@ -5464,8 +5660,11 @@ class AppViewModel internal constructor(
             refreshHongguoHistory()
             reloadHistoryFeeds()
         }
-        // The next video was resolved at the quality the core preferred then (#835).
-        if (prev.preferredQuality != saved.preferredQuality || prev.douyinLiveQuality != saved.douyinLiveQuality) {
+        // The next video was resolved at the quality the core preferred then (#835, #758).
+        if (prev.preferredQuality != saved.preferredQuality || prev.douyinLiveQuality != saved.douyinLiveQuality ||
+            prev.youtubeQuality != saved.youtubeQuality || prev.hongguoResolution != saved.hongguoResolution ||
+            prev.biliAudioQuality != saved.biliAudioQuality
+        ) {
             clearPrefetched()
             if (inShortFeed && !playback.switching) prefetchNext()
         }
@@ -5777,6 +5976,7 @@ class AppViewModel internal constructor(
 
         val m = current.site.mode
         webLogin = current.copy(importing = true, error = "")
+        if (m == Mode.DOUYIN) bridge?.importingDouyinLogin(cookies)
         viewModelScope.launch {
             val result = runCatching { c.importAuth(m, cookies) }.getOrElse {
                 if (it is CancellationException) throw it
@@ -6128,6 +6328,7 @@ class AppViewModel internal constructor(
 
     /** Opens [book] at [itemId], or where it was left when empty. */
     fun openReader(book: MediaCard, itemId: String = "") {
+        if (unlockFirst(book.source) { openReader(book, itemId) }) return
         continueReaderAudioAfterLoad = false
         readerUpdateCheckJob?.cancel()
         readerAudio.stop()
@@ -6682,6 +6883,7 @@ class AppViewModel internal constructor(
         routeId: String = "",
         routes: List<Route> = emptyList(),
     ) {
+        if (unlockFirst(book.source) { openComicReader(book, chapterId, routeId, routes) }) return
         val initialRoutes = routes.ifEmpty {
             detail?.takeIf { it.card.source == book.source && it.card.id == book.id }
                 ?.load?.valueOrNull?.routes.orEmpty()
@@ -7230,8 +7432,12 @@ class AppViewModel internal constructor(
 
     // ---------------------------------------------------------------- lifecycle
 
+    private var leftAtMs = 0L
+
     fun onStart() {
         started = true
+        if (leftAtMs > 0L && SystemClock.elapsedRealtime() - leftAtMs >= RELOCK_AFTER_MS) relockPlatforms()
+        leftAtMs = 0L
         scheduleDailySleep()
         val reopen = playback.reopenRequestAfterSuspend()
         if (reopen != null) {
@@ -7242,6 +7448,7 @@ class AppViewModel internal constructor(
     }
     fun onStop() {
         started = false
+        leftAtMs = SystemClock.elapsedRealtime()
         playback.suspend(backgroundHoldMs = if (holdsVideoInBackground) PlaybackController.BACKGROUND_HOLD_MS else 0L)
     }
 

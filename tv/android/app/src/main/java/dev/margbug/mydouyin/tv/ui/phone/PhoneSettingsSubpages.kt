@@ -58,6 +58,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -125,6 +127,7 @@ internal enum class SettingsSubpage(val title: String) {
     PLUGINS("插件市场"),
     OVERLAY("界面显隐与防烧屏"),
     GESTURES("四象限自定义手势"),
+    LOCKS("平台密码锁"),
 }
 
 // ------------------------------------------------------------------ option pickers
@@ -253,7 +256,7 @@ internal fun videoScalePicker(vm: AppViewModel): SettingsPicker = SettingsPicker
             when (m) {
                 VideoScaleMode.FIT_CENTER -> "完整显示画面，四周可能留黑边"
                 VideoScaleMode.FIT_TOP -> "完整显示并贴顶，下方留给字幕与互动"
-                VideoScaleMode.CROP_ZOOM -> "铺满屏幕，裁掉超出的边缘"
+                VideoScaleMode.CROP_ZOOM -> "竖屏视频铺满屏幕，裁掉超出的边缘；横屏视频完整显示"
                 VideoScaleMode.STRETCH_FILL -> "拉伸填满屏幕，画面可能变形"
             },
         )
@@ -764,6 +767,7 @@ internal fun SettingsTextField(
                 singleLine = true,
                 textStyle = TextStyle(color = tokens.textPrimary, fontSize = 13.5.sp),
                 cursorBrush = SolidColor(accent),
+                visualTransformation = if (keyboardType == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
                 keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { onDone() }),
                 modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
@@ -944,6 +948,14 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                             youtubeQualityLabel(s.youtubeQuality),
                             subtitle = "无该档时取不超过它的最高画质",
                         ) { openPicker(youtubeQualityPicker(vm)) }
+                    }
+                    add {
+                        SettingsSwitchRow(
+                            PhoneIcons.User,
+                            "播放时携带 YouTube 登录态",
+                            s.youtubeSignedPlay,
+                            subtitle = if (s.youtubeSignedPlay) "Premium 会员免前贴片广告等待，取流失败时自动改用匿名播放" else "只在 YouTube 要求验证时使用登录态",
+                        ) { on -> set { it.copy(youtubeSignedPlay = on) } }
                     }
                     add {
                         SettingsValueRow(

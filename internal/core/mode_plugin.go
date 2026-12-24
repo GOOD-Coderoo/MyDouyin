@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -199,6 +200,7 @@ type pluginPlayMeta struct {
 	remarks      string
 	episodeID    string
 	episodeToken string
+	episodeKey   string // plugin.EpisodeItem.HistoryKey, which episodeID, the stream's, may differ from
 	episodeNum   int
 	episodeTitle string
 	providerID   string
@@ -1114,7 +1116,9 @@ func pluginCardEpisode(eps []plugin.EpisodeItem, id string) int {
 	return slices.IndexFunc(eps, func(e plugin.EpisodeItem) bool { return id != "" && e.ID == id })
 }
 
-func pluginEpisodes(items []plugin.EpisodeItem) []Episode {
+// pluginEpisodes is a work's episodes, those of watched marked as the plugin
+// itself marks others.
+func pluginEpisodes(items []plugin.EpisodeItem, watched map[string]bool) []Episode {
 	out := make([]Episode, 0, len(items))
 	for i, ep := range items {
 		title := strings.TrimSpace(ep.Title)
@@ -1140,7 +1144,7 @@ func pluginEpisodes(items []plugin.EpisodeItem) []Episode {
 			ID:          encodePluginEpisodeID(ep.Token, ep.ID),
 			Title:       title,
 			DurationSec: int(ep.DurationSec),
-			Watched:     ep.Watched,
+			Watched:     ep.Watched || watched[ep.HistoryKey()],
 			Extra:       extra,
 		})
 	}
@@ -1250,7 +1254,7 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 		return Detail{}, err
 	}
 	det := bundle.Detail
-	eps := pluginEpisodes(bundle.Episodes)
+	eps := pluginEpisodes(bundle.Episodes, p.watchedEpisodes(det.Card.ID))
 	card := p.catalogCard(det.Card)
 	totalEps := max(det.TotalEpisodeCount, det.CurrentEpisodeCount, len(eps))
 	card.TotalEpisodes = totalEps
@@ -2103,6 +2107,12 @@ func (p *pluginMode) rememberPlay(variantID string, meta pluginPlayMeta) {
 	p.mu.Unlock()
 }
 
+// watchedEpisodes is the work's episodes played through, by HistoryKey.
+func (p *pluginMode) watchedEpisodes(variantID string) map[string]bool {
+	h, _ := p.hist().Get(variantID)
+	return h.Watched
+}
+
 // resumePosition is where the episode goes on from, by the newer of the plugin's own
 // history and the shared one when either was last on this episode.
 func (p *pluginMode) resumePosition(variantID, episodeID, token string, epIdx int) int {
@@ -2244,6 +2254,7 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 			contentKind:  "short_drama",
 			episodeID:    realEpID,
 			episodeToken: tokFromExtra,
+			episodeKey:   plugin.EpisodeItem{ID: epIDFromExtra, Token: tokFromExtra}.HistoryKey(),
 			episodeNum:   1,
 			episodeTitle: epTitle,
 			providerID:   res.ProviderID,
@@ -2304,7 +2315,7 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 		eps     []Episode
 	)
 	if len(bundle.Episodes) > 0 {
-		eps = pluginEpisodes(bundle.Episodes)
+		eps = pluginEpisodes(bundle.Episodes, p.watchedEpisodes(variantID))
 		if token != "" || epID != "" {
 			if i := slices.IndexFunc(bundle.Episodes, func(e plugin.EpisodeItem) bool {
 				return (token != "" && e.Token == token) || (epID != "" && e.ID == epID)
@@ -2353,6 +2364,7 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 		remarks:      card.Remarks,
 		episodeID:    realEpID,
 		episodeToken: token,
+		episodeKey:   plugin.EpisodeItem{ID: epID, Token: token}.HistoryKey(),
 		episodeNum:   idx + 1,
 		episodeTitle: subtitle,
 		providerID:   res.ProviderID,
@@ -2392,7 +2404,7 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 	}
 	if s := bundle.Detail.Social; s != nil {
 		sess.Author = adaptFirst(s.AuthorName, author)
-		sess.AuthorID = s.AuthorID
+		sess.AuthorID, sess.AuthorToken = s.AuthorID, s.AuthorToken
 		sess.AuthorAvatar = p.e.ImageURL(p.mode, s.AuthorAvatar)
 		sess.Actions = p.noteActions(*s)
 	}
@@ -2416,6 +2428,22 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 	return sess, nil
 }
 
+func (p *pluginMode) danmakuRequest(ctx context.Context, workID, epID string) plugin.DanmakuRequest {
+	req := plugin.DanmakuRequest{EpisodeID: epID}
+	if workID == "" {
+		return req
+	}
+	bundle, err := p.loadBundle(ctx, workID)
+	if err != nil {
+		return req // the plugin's own danmaku needs only the id
+	}
+	req.Title, req.ContentKind = bundle.Detail.Card.Title, bundle.Detail.Card.ContentKind
+	if i := pluginCardEpisode(bundle.Episodes, epID); i >= 0 {
+		req.EpisodeNumber = cmp.Or(bundle.Episodes[i].Number, i+1)
+	}
+	return req
+}
+
 func (p *pluginMode) Danmaku(ctx context.Context, id string, ep, seg int) ([]DanmakuItem, error) {
 	if !p.supportsDanmaku() {
 		return []DanmakuItem{}, nil
@@ -2423,9 +2451,9 @@ func (p *pluginMode) Danmaku(ctx context.Context, id string, ep, seg int) ([]Dan
 	if seg < 0 || seg > int((1<<63-1)/adaptDanmakuSeg)-1 {
 		return []DanmakuItem{}, nil
 	}
-	var realEpID string
-	if _, eid, ok := strings.Cut(strings.TrimSpace(id), "|"); ok && strings.TrimSpace(eid) != "" {
-		realEpID = strings.TrimSpace(eid)
+	var workID, realEpID string
+	if vid, eid, ok := strings.Cut(strings.TrimSpace(id), "|"); ok && strings.TrimSpace(eid) != "" {
+		workID, realEpID = strings.TrimSpace(vid), strings.TrimSpace(eid)
 	} else if eid, ok := strings.CutPrefix(strings.TrimSpace(id), "ep:"); ok && strings.TrimSpace(eid) != "" {
 		realEpID = strings.TrimSpace(eid)
 	} else {
@@ -2436,7 +2464,7 @@ func (p *pluginMode) Danmaku(ctx context.Context, id string, ep, seg int) ([]Dan
 		if ep < 0 || ep >= len(bundle.Episodes) {
 			return nil, errBadRequest("没有这一集")
 		}
-		realEpID = bundle.Episodes[ep].ID
+		workID, realEpID = strings.TrimSpace(id), bundle.Episodes[ep].ID
 	}
 	if realEpID == "" {
 		return []DanmakuItem{}, nil
@@ -2444,7 +2472,7 @@ func (p *pluginMode) Danmaku(ctx context.Context, id string, ep, seg int) ([]Dan
 	all, ok := p.danmaku.get(realEpID)
 	if !ok {
 		var err error
-		if all, err = p.inst.Danmaku(ctx, realEpID); err != nil {
+		if all, err = p.inst.Danmaku(ctx, p.danmakuRequest(ctx, workID, realEpID)); err != nil {
 			if errors.Is(err, plugin.ErrUnsupported) {
 				return []DanmakuItem{}, nil
 			}
@@ -2665,8 +2693,9 @@ func (p *pluginMode) Report(_ context.Context, r ProgressReport) error {
 	}
 
 	prev, _ := hStore.Get(variantID)
-	var epID, epToken, epTitle, providerID string
+	var epID, epToken, epKey, epTitle, providerID string
 	if meta.episodeNum == epNum {
+		epKey = meta.episodeKey
 		epID = meta.episodeID
 		epToken = meta.episodeToken
 		epTitle = meta.episodeTitle
@@ -2675,6 +2704,7 @@ func (p *pluginMode) Report(_ context.Context, r ProgressReport) error {
 	if (epID == "" || epToken == "") && p.bundles != nil {
 		if b, ok := p.bundles.get(variantID); ok && r.EpisodeIndex >= 0 && r.EpisodeIndex < len(b.Episodes) {
 			ep := b.Episodes[r.EpisodeIndex]
+			epKey = adaptFirst(epKey, ep.HistoryKey())
 			epID = adaptFirst(epID, ep.ID)
 			epToken = adaptFirst(epToken, ep.Token)
 			epTitle = adaptFirst(epTitle, ep.Title)
@@ -2693,6 +2723,10 @@ func (p *pluginMode) Report(_ context.Context, r ProgressReport) error {
 		posSec = 0
 		durSec = 0
 	}
+	var watched map[string]bool
+	if epKey != "" && !meta.isLive && (r.Finished || plugin.PlayedThrough(posSec, durSec)) {
+		watched = map[string]bool{epKey: true}
+	}
 	hStore.Put(plugin.HistoryEntry{
 		VariantID:    variantID,
 		Title:        adaptFirst(r.Card.Title, meta.title, prev.Title, variantID),
@@ -2708,6 +2742,7 @@ func (p *pluginMode) Report(_ context.Context, r ProgressReport) error {
 		PositionSec:  posSec,
 		DurationSec:  durSec,
 		UpdatedAt:    time.Now().UTC(),
+		Watched:      watched,
 	})
 	return hStore.Flush()
 }
@@ -3843,12 +3878,26 @@ func (p *pluginMode) authorFeed(ctx context.Context, rawID string, q FeedQuery) 
 		wg.Add(1)
 		go func() { defer wg.Done(); prof, profErr = pr.UserProfile(ctx, authorID) }()
 	}
+	list := plugin.UserList(plugin.NoteUser{ID: authorID, Token: token})
+	// tab=video is a timeline author's videos alone, out of their media posts; tab=post is every post (#1402).
+	// A client that names no tab gets every post and no tabs, as before.
+	tab := q.Filter.Get("tab")
+	videos := p.isTimelineLayout() && tab == "video"
+	if videos {
+		list = "user_media:" + strings.TrimPrefix(list, "user:")
+	}
 	pg, err := p.inst.BrowseCatalog(ctx, plugin.BrowseQuery{
 		Page: page, Limit: pluginPageSize,
-		Filters: map[string]string{"list": plugin.UserList(plugin.NoteUser{ID: authorID, Token: token})},
+		Filters: map[string]string{"list": list},
 	})
 	wg.Wait()
 	out := FeedPage{Items: p.catalogCards(pg.Cards)}
+	if videos {
+		out.Items = slices.DeleteFunc(out.Items, func(c MediaCard) bool { return c.Extra["playable"] != true })
+	}
+	if p.isTimelineLayout() && tab != "" {
+		out.Filters = []FilterGroup{{Key: "tab", Label: "内容", Options: []FilterOption{{Value: "video", Label: "视频"}, {Value: "post", Label: "全部帖子"}}}}
+	}
 	if pg.HasMore {
 		out.NextCursor, out.HasMore = strconv.Itoa(page+1), true
 	}

@@ -95,6 +95,8 @@ import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlayRequest
 import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.core.authorAvatarUrl
+import dev.margbug.mydouyin.tv.core.authorToken
+import dev.margbug.mydouyin.tv.core.creatorAuthorId
 import dev.margbug.mydouyin.tv.core.episodeIndex
 import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
 import dev.margbug.mydouyin.tv.core.isDynamicPostCard
@@ -113,14 +115,17 @@ import dev.margbug.mydouyin.tv.player.TouchLock
 import dev.margbug.mydouyin.tv.player.TouchPlayerHeader
 import dev.margbug.mydouyin.tv.player.TouchPlayerOrientation
 import dev.margbug.mydouyin.tv.player.TouchPlayerSurface
+import dev.margbug.mydouyin.tv.player.touchDanmakuArea
 import dev.margbug.mydouyin.tv.player.StageTap
 import dev.margbug.mydouyin.tv.player.TouchStageGestures
 import dev.margbug.mydouyin.tv.player.shortFeedTap
 import dev.margbug.mydouyin.tv.player.TouchStageLayout
 import dev.margbug.mydouyin.tv.player.VerticalPan
 import dev.margbug.mydouyin.tv.player.WarmSlotFrame
-import dev.margbug.mydouyin.tv.player.canOpenCreatorPage
+import dev.margbug.mydouyin.tv.player.canOpenCreatorPage as canOpenDouyinCreatorPage
+import dev.margbug.mydouyin.tv.player.coverContentScale
 import dev.margbug.mydouyin.tv.player.feedPoolCapacity
+import dev.margbug.mydouyin.tv.player.forVideo
 import dev.margbug.mydouyin.tv.player.isLowRamDevice
 import dev.margbug.mydouyin.tv.player.listenTitleFor
 import dev.margbug.mydouyin.tv.player.resolveTouchStageLayout
@@ -285,7 +290,7 @@ private val EmbeddedHeaderHeight = 60.dp
 
 /**
  * The embedded feed's stage: the cover until the first frame, then the shared player's surface, and
- * the video's danmaku below the shell's header (#1008).
+ * the video's danmaku below the shell's header (#1008), or from the top in landscape without one (#1458).
  */
 @Composable
 private fun embeddedStageSlots(vm: AppViewModel): ShortStageSlots = remember(vm) {
@@ -296,11 +301,11 @@ private fun embeddedStageSlots(vm: AppViewModel): ShortStageSlots = remember(vm)
                 val sized = layout.stageSize?.let { Modifier.padding(top = layout.topPadding).size(it) } ?: Modifier.fillMaxSize()
                 TouchPlayerSurface(pb, sized, layout.mode)
                 if (!pb.renderedFirstFrame && coverUrl.isNotBlank()) Cover(coverUrl, sized, contentScale = layout.coverScale)
+                val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
                 DanmakuLayer(
                     pb, vm.settings, pb.session?.isLive == true,
                     Modifier.align(Alignment.TopCenter)
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                        .padding(top = EmbeddedHeaderHeight),
+                        .touchDanmakuArea(header = if (landscape && vm.cleanScreenChromeHidden) 0.dp else EmbeddedHeaderHeight),
                 )
                 // The hold for 2× shows its badge here too, under the shell's header (#1070).
                 if (pb.boosted) {
@@ -388,7 +393,8 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
 
     val pool = rememberWarmPool(vm, queue?.cards, queue?.index, stepsEpisodes = vm.swipeStepsEpisodes)
     val haptics = LocalHapticFeedback.current
-    // Full-screen landscape on a phone pans brightness and volume at its sides, as the long player did for 红果 (#1081).
+    // Full-screen landscape on a phone pans brightness and volume at its sides, as the long player did for 红果 (#1081),
+    // unless 横屏上下滑动 says otherwise (#1402).
     val meters = rememberStageMeters()
     DisposableEffect(meters) { onDispose { meters.restoreBrightness() } }
     val phoneFullWindow = LocalTouchLayout.current == TouchLayout.Phone && !LocalInMultiWindow.current
@@ -454,7 +460,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         }
         // The embedded feed sits under the shell's floating header.
         val topChrome = topSafeInset + if (host.embedded) EmbeddedHeaderHeight else 52.dp
-        val layout = resolveTouchStageLayout(vm.settings.shortVideoScale, maxWidth, maxHeight, pb.videoAspect, topSafeInset)
+        val layout = resolveTouchStageLayout(vm.settings.shortVideoScale.forVideo(pb.isLandscapeVideo), maxWidth, maxHeight, pb.videoAspect, topSafeInset)
         if (!portrait && !layout.fillsParent && !vm.settings.oledPureBlack && coverUrl.isNotEmpty()) {
             Cover(coverUrl, Modifier.matchParentSize().blur(48.dp), alpha = 0.32f)
             Box(Modifier.matchParentSize().background(Color(0x66000000)))
@@ -473,7 +479,8 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                         .background(Color.Black),
                 ) {
                     if (neighbor is MediaCard) {
-                        Cover(coverOf(neighbor), Modifier.fillMaxSize(), contentScale = layout.coverScale)
+                        val scale = vm.settings.shortVideoScale.forVideo(PlaybackController.expectedAspectFor(neighbor) > 1f)
+                        Cover(coverOf(neighbor), Modifier.fillMaxSize(), contentScale = scale.coverContentScale())
                     } else {
                         EpisodeSlideCard(coverUrl, at + 1, loading = false, modifier = Modifier.fillMaxSize())
                     }
@@ -565,8 +572,14 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 stepsFrom = { at -> at.y >= stepBandPx },
                 slide = slide,
                 onSideways = sideways,
-                verticalPan = if (portrait || !phoneFullWindow) null else { at, stage ->
-                    feedMeterAt(at.x / stage.width.coerceAtLeast(1))?.let { meters.begin(it, stage.height.toFloat()) }
+                verticalPan = if (portrait || LocalInMultiWindow.current) null else { at, stage ->
+                    val strip = feedStripAt(at.x / stage.width.coerceAtLeast(1))
+                    when (overlay.landscapeSwipes.resolve(strip, sides = phoneFullWindow)) {
+                        LandscapeSwipe.BRIGHTNESS -> meters.begin(MeterKind.BRIGHTNESS, stage.height.toFloat())
+                        LandscapeSwipe.VOLUME -> meters.begin(MeterKind.VOLUME, stage.height.toFloat())
+                        LandscapeSwipe.NONE -> VerticalPan.None
+                        LandscapeSwipe.STEP, LandscapeSwipe.DEFAULT -> null
+                    }
                 },
                 photos = turning,
                 modifier = Modifier.matchParentSize(),
@@ -707,6 +720,8 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 Modifier.align(Alignment.TopCenter).alpha(look.topAlpha),
                 autoLandscape = session?.isDouyinShortVideo != true || vm.douyinAutoLandscape,
                 orientationPref = vm.touchOrientation,
+                // 抖音 has its own 锁定横屏 (#1021), and 红果 turns for each drama's own shape.
+                staysLandscape = session != null && session.source != Mode.DOUYIN && session.source != Mode.HONGGUO,
                 onFullScreen = { setClean(true) },
                 onPip = if (pip?.supported == true && session != null && !listening) ({ if (!pip.enter()) vm.showToast("当前设备暂不支持画中画") }) else null,
             ) { host.back?.invoke() }
@@ -935,6 +950,12 @@ private fun StageGestures(
         )
     }
 }
+
+/** 抖音's authors, and a plugin's whose cards name them with the token their page needs (推特, #1402). */
+internal fun canOpenCreatorPage(session: PlaySession?, card: MediaCard?): Boolean =
+    canOpenDouyinCreatorPage(session, card) ||
+        (session?.authorId?.ifEmpty { null } ?: card?.creatorAuthorId.orEmpty()).isNotEmpty() &&
+        (session?.authorToken?.ifEmpty { null } ?: card?.authorToken.orEmpty()).isNotEmpty()
 
 /** How many pictures the 图文 post [card] has, 0 for anything else: known before its session comes. */
 private fun photoCount(card: MediaCard?): Int = (card?.extra?.get("photoCount") as? JsonPrimitive)?.intOrNull ?: 0
@@ -1426,7 +1447,10 @@ private fun moreActions(
 ) = ShortMoreActions(
     onQuality = { vm.switchQuality(it.id) },
     onSpeed = { vm.playback.setPlaybackSpeed(it) },
-    onScale = { mode -> vm.updateSettings { it.copy(shortVideoScale = mode) } },
+    onScale = { mode ->
+        vm.updateSettings { it.copy(shortVideoScale = mode) }
+        if (mode.forVideo(vm.playback.isLandscapeVideo) != mode) vm.showToast("铺满裁剪只用于竖屏视频，横屏视频仍完整显示")
+    },
     onToggleClean = toggleClean,
     autoplayNext = vm.settings.autoplayNext.takeIf { session.source == Mode.HONGGUO && vm.swipeStepsEpisodes },
     onAutoplayNext = { enabled -> vm.updateSettings { it.copy(autoplayNext = enabled) } },
@@ -1469,10 +1493,11 @@ private fun rememberWarmPool(vm: AppViewModel, cards: List<MediaCard>?, index: I
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val coverOf = LocalCoverUrl.current
-    val pool = remember(vm) {
+    val decoderBroke = vm.playback.decoderBroke
+    val pool = remember(vm, decoderBroke) {
         PhoneFeedPlayerPool(
             context.applicationContext, scope, { vm.client },
-            feedPoolCapacity(false, context.isLowRamDevice()),
+            if (decoderBroke) 0 else feedPoolCapacity(false, context.isLowRamDevice()),
             sharedSession = vm::sharedPrefetch,
         )
     }
@@ -1501,5 +1526,5 @@ private fun WarmFrame(pool: PhoneFeedPlayerPool, vm: AppViewModel, modifier: Mod
     val index = vm.playbackQueue?.index ?: return
     val slot = pool.slotFor(index) ?: return
     if (pb.renderedFirstFrame || !slot.ready || pb.error != null) return
-    WarmSlotFrame(slot, vm.settings.shortVideoScale, modifier)
+    WarmSlotFrame(slot, vm.settings.shortVideoScale.forVideo(slot.aspect > 1f), modifier)
 }

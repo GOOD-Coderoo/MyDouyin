@@ -3,6 +3,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -247,6 +248,7 @@ type page struct {
 	allowLive    bool   // keep live rooms even when skipLive is on (e.g. 观看历史)
 	sheetAway    *sheet // the panel the live room at idx put away: the next video opens it again (#29)
 	gridList     ui.ListState
+	find         mineFind
 	idx          int
 	fetching     bool
 	emptyBatches int  // consecutive upstream batches emptied by what the page skips
@@ -427,6 +429,7 @@ type app struct {
 	picViewer                 picViewer
 	liveChat                  *liveRoomView
 	liveChatHidden            bool // Douyin room preference, independent of clear and theater modes
+	liveAnonymous             bool
 	liveDanmakuOff            bool // MyLive's 全部弹幕 off, as last chosen (#1193)
 	liveHideGifts             bool // 屏蔽礼物: live chats leave out gift messages (#1137)
 
@@ -520,6 +523,7 @@ type app struct {
 	sheetUnder      *sheet // the panel those two were opened over, which closing them shows again (closeInbox)
 	hiddenDMs       hiddenDMs
 	fetchDMs        func() ([]dy.Chat, error)
+	fetchEarlierDMs func(dy.Chat, uint64) ([]dy.Message, uint64, error)
 	markDMRead      func(dy.Chat) error
 	dmFetching      bool
 	dmReadBusy      int
@@ -562,6 +566,7 @@ type app struct {
 	followLatest   bool               // 关注 sorted 最新: the newest videos first, not Douyin's order (#227)
 	followFilter   string             // 关注 filter: "" (全部), "live" (直播中), "video" (视频)
 	searchVideos   bool               // 抖音 searches 视频 only, not 综合 (#358)
+	blurKeepLive   bool               // exempt live streams from blurPause (#1448)
 	blurAction     string             // 切走窗口时, one of blurActions (#220)
 	biliRight      [2]biliRightAction // a right click and a right double click on MyBili's picture (#361)
 	biliRightGen   int                // a right click waiting to see whether a second follows
@@ -596,9 +601,10 @@ type app struct {
 	liveQuality     string  // the live room definition chosen, "" or "智能" for live default
 	ytQuality       int     // MyYouTube's 固定画质: the height each video starts at, 0 for 自动 (#128)
 	ytTheater       bool    // MyYouTube opens videos in 剧场, as its 剧场 button last left it (#130)
-	volume          float64 // 0 to 1
+	volume          float64 // 0 to maxVolume()
 	muted           bool
 	muteOnStartup   bool
+	startupVolPct   int
 	globalMute      bool // 全局静音 (#981): every player silent, its own volume and mute kept for after
 	clear           bool // 清屏: the video alone, without its text, rail or bullet comments
 	clearDanmaku    bool // 清屏时保留弹幕: Douyin's bullet comments keep flying in 清屏 (#902)
@@ -795,6 +801,7 @@ type app struct {
 
 	collectFolders *collectFolderMenu
 	bookmarkPick   bookmarkPicker
+	epPick         episodePick // 选集下载 (#1430)
 
 	// The rail's share panel: open, its search, whom Douyin's panel offers
 	// (loaded as it opens, or why not), and how sending a video to an
@@ -935,6 +942,7 @@ type app struct {
 	rr                    *rrApp
 	tv                    *tvApp
 	fq                    *fqApp
+	liveVolumes           map[int]float64
 	ml                    *liveApp
 	xm                    *xmApp
 	activePluginID        string
@@ -980,6 +988,9 @@ type app struct {
 	subtitlesOff         bool
 	subSize              float32 // 字幕大小, a scale of subSizes; 0 for 标准
 	subTranslateOff      bool
+	ytSubtitlesOff       bool // MyYouTube's own, apart from TikTok's above (#758)
+	ytSubTranslateOff    bool
+	ytSubTransOnly       bool         // 仅显示译文: MyYouTube's subtitles without the original under them
 	ttAutoTranslate      bool         // TikTok 标题与评论自动翻译 (#1190)
 	ttAutoTransSet       bool         // whether settings supplied tiktokAutoTranslate
 	ttTrans              ttTransState // TikTok auto-translation cache & batch queue (#1190)
@@ -1018,6 +1029,10 @@ type app struct {
 	biliGridDensity        string // "" (large), "medium", or "compact"
 	biliDynamicGridDensity string // "large", "medium" (default), or "compact"
 	biliWatchLayout        string // "" (classic wide) or "immersive" (full-height player + integrated sidebar)
+
+	// ytAnonymous has MyYouTube play without its logins until YouTube wants
+	// one: 播放时携带 YouTube 登录态 off (#1349). Watch reads it off the UI thread.
+	ytAnonymous atomic.Bool
 
 	newYTService  func(yt.Config) yt.Service // test hook for lazy YouTube service creation
 	openYTStream  func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
@@ -1104,6 +1119,7 @@ type dms struct {
 	account   string
 	jump      string // notification target, resolved by ID when the inbox arrives
 	open      int
+	find      *dmFind
 	scroll    ui.ScrollState
 	loading   bool
 	msg       string
@@ -1165,6 +1181,7 @@ func (a *app) saveDMDraft(d *dms) {
 func (a *app) closeChat(d *dms) {
 	a.saveDMDraft(d)
 	clear(d.pictures)
+	d.find = nil
 	d.open, d.draft, d.sendError = -1, "", ""
 	d.emojiOpen, d.caret, d.tab = false, 0, 0
 }
@@ -1177,7 +1194,11 @@ func (a *app) openChat(d *dms, i int) {
 	a.syncChatRead(d.chats[i], true)
 	a.saveDMDraft(d)
 	d.emojiOpen, d.caret, d.tab = false, 0, 0
+	d.find = nil
 	d.open = i
+	if a.c != nil && a.signedIn {
+		go a.c.PrepareDM(d.chats[i])
+	}
 	d.scroll = ui.ScrollState{}
 	d.draft, d.sendError = d.drafts[d.chats[i].ID], ""
 	if d.works == nil {
@@ -1199,7 +1220,12 @@ func (a *app) openChat(d *dms, i int) {
 	go func() {
 		for _, id := range ids {
 			if v, err := a.c.Video(id); err == nil {
-				a.post(func() { d.works[id] = v })
+				a.post(func() {
+					d.works[id] = v
+					if d.find != nil {
+						d.find.scanned = -1
+					}
+				})
 			}
 		}
 	}()
@@ -1976,7 +2002,7 @@ func (a *app) verifyPassport(err error, landed func([]byte)) bool {
 	gen := a.loginGen
 	go func() {
 		defer cancel()
-		b, err := a.passPassport(ctx, pe)
+		b, err := a.passPassport(ctx, gen, pe)
 		if err == nil && a.c != nil {
 			_ = a.c.RefreshGuard()
 		}
@@ -2002,7 +2028,7 @@ func (a *app) verifyPassport(err error, landed func([]byte)) bool {
 // using pe.Decision, then resends pe's write until Douyin accepts it (three
 // rounds at most). If Douyin's bundled verification dispatcher cannot be found,
 // it falls back to resending and watching the page DOM for verification UI.
-func (a *app) passPassport(ctx context.Context, pe *dy.PassportError) ([]byte, error) {
+func (a *app) passPassport(ctx context.Context, gen int, pe *dy.PassportError) ([]byte, error) {
 	if _, err := a.web.Eval(ctx, `while (!(innerWidth > 0 && innerHeight > 0)) await new Promise(r => setTimeout(r, 100));
 while (document.readyState !== "complete") await new Promise(r => setTimeout(r, 100));
 return true;`); err != nil {
@@ -2017,7 +2043,20 @@ return true;`); err != nil {
 	return runPassportVerifyLoop(
 		ctx,
 		pe,
-		a.web.runPassportVerify,
+		func(ctx context.Context, decision string) (passportVerifyResult, error) {
+			return showPassportVerify(ctx, decision, a.web.runPassportVerify, func() {
+				a.call(func() {
+					if a.loginGen == gen {
+						_ = a.web.open(douyinHome)
+					}
+				})
+				a.post(func() {
+					if a.loginGen == gen {
+						a.login.hint = verifyReloadHint
+					}
+				})
+			})
+		},
 		resend,
 		func(ctx context.Context) bool {
 			return a.web.waitCaptcha(ctx, true, 15*time.Second)
@@ -2026,6 +2065,36 @@ return true;`); err != nil {
 			return a.web.waitCaptcha(ctx, false, 0)
 		},
 	)
+}
+
+var errPassportNotShown = errors.New("抖音的身份验证没有出现，可在抖音 App 里完成验证后再试")
+
+// passportRetries is how many more times the verification is brought up when
+// its overlay did not show or its page was loaded anew.
+const passportRetries = 2
+
+// showPassportVerify is trigger, brought up again on a fresh page while the
+// overlay does not show, and on the page 重新载入 loaded in place of the one
+// that had it: the panel stayed open over nothing before (#1360).
+func showPassportVerify(
+	ctx context.Context,
+	decision string,
+	trigger func(context.Context, string) (passportVerifyResult, error),
+	reload func(),
+) (passportVerifyResult, error) {
+	for try := 0; ; try++ {
+		res, err := trigger(ctx, decision)
+		stalled := err == nil && res.State == passportVerifyStalled
+		if !stalled && (err == nil || ctx.Err() != nil) {
+			return res, err
+		}
+		if try == passportRetries {
+			return passportVerifyResult{}, cmp.Or(err, errPassportNotShown)
+		}
+		if stalled {
+			reload()
+		}
+	}
 }
 
 func runPassportVerifyLoop(
@@ -2064,7 +2133,7 @@ func runPassportVerifyLoop(
 		}
 
 		if resend == nil {
-			return nil, errors.New("抖音的身份验证没有出现，可在抖音 App 里完成验证后再试")
+			return nil, errPassportNotShown
 		}
 		b, err := resend(ctx, cur)
 		var next *dy.PassportError
@@ -2076,7 +2145,7 @@ func runPassportVerifyLoop(
 			continue
 		}
 		if !waitShown(ctx) {
-			return nil, errors.New("抖音的身份验证没有出现，可在抖音 App 里完成验证后再试")
+			return nil, errPassportNotShown
 		}
 		if !waitGone(ctx) {
 			return nil, ctx.Err()
@@ -2120,10 +2189,17 @@ func (a *app) loadShareFriends() {
 		return
 	}
 	a.shareLoading = true
+	gen, fetch := a.acctGen, a.friendsToShare
 	go func() {
-		us, err := a.friendsToShare()
+		us, err := fetch()
 		a.post(func() {
 			a.shareLoading = false
+			if gen != a.acctGen {
+				if a.shareOpen {
+					a.loadShareFriends()
+				}
+				return
+			}
 			if err != nil {
 				a.shareMsg = "朋友列表没载入：" + err.Error()
 				return
@@ -2141,7 +2217,7 @@ func (a *app) openShare(v dy.Video) {
 		return
 	}
 	go func() {
-		if err := a.prepareShare(v); err != nil {
+		if err := a.prepareShare(v); err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("douyin: share page not loaded ahead: %v", err)
 		}
 	}()
@@ -2455,16 +2531,13 @@ func (a *app) setPip(on bool) {
 	if on == a.pipOn {
 		return
 	}
-	a.pipOn = on
-	a.pipGen++
-	a.pipPress = pipPress{}
 	if !on {
-		a.pipVideo.hide()
-		a.pip = nil
-		a.closePips()
-		a.redraw()
+		a.dismissPip()
 		return
 	}
+	a.pipOn = true
+	a.pipGen++
+	a.pipPress = pipPress{}
 	a.pipRatio = 0 // shaped to the picture as it first shows
 	open := a.newPip
 	if open == nil {
@@ -2502,6 +2575,16 @@ func (a *app) setPip(on bool) {
 	}
 }
 
+func (a *app) dismissPip() {
+	a.pipOn = false
+	a.pipGen++
+	a.pipPress = pipPress{}
+	a.pipVideo.hide()
+	a.pip = nil
+	a.closePips()
+	a.redraw()
+}
+
 // closePips closes every 小窗 window not yet closed, the one showing and
 // any left from before; each leaves pipWins as it reports closed.
 func (a *app) closePips() {
@@ -2511,7 +2594,7 @@ func (a *app) closePips() {
 }
 
 func (a *app) openPipWindow() pipWindow {
-	return mygo.NewWindow(mygo.WindowOptions{
+	opts := mygo.WindowOptions{
 		Title:           tl("MyDouyin 小窗"),
 		Width:           480,
 		Height:          270,
@@ -2522,7 +2605,13 @@ func (a *app) openPipWindow() pipWindow {
 		Frameless:       true,
 		BackgroundColor: "#000000",
 		Content:         ui.View(a.pipView),
-	})
+	}
+	if a.fqReaderPip() {
+		opts.StateKey = "fq-pip"
+		opts.MinWidth, opts.MinHeight = 340, 220
+		opts.Height = 420
+	}
+	return mygo.NewWindow(opts)
 }
 
 // pipMinSide is the least 小窗's shorter side can be.
@@ -4843,6 +4932,25 @@ func (a *app) refresh(p *page) {
 // 关注 show what is new (#1010).
 const listStaleAfter = 20 * time.Minute
 
+// needsLogin tells whether p's list stopped at Douyin saying the user is not
+// signed in.
+func (p *page) needsLogin() bool { return p.msg == dy.ErrNeedLogin.Error() }
+
+// resumeSignedOutPages has the open pages that stopped for want of the login
+// that just came go on from where they stopped (#1093).
+func (a *app) resumeSignedOutPages() {
+	for _, p := range a.pages {
+		if !p.needsLogin() {
+			continue
+		}
+		p.msg = ""
+		a.loadSearchHeader(p)
+		if p == a.cur() {
+			a.fill()
+		}
+	}
+}
+
 // refreshStale empties p, for it to load anew, where it shows its covers
 // and was loaded listStaleAfter ago or more; a page playing a video, as
 // 推荐 always does, is left as it is.
@@ -4892,6 +5000,7 @@ func (a *app) empty(p *page) {
 	}
 	p.list, p.idx, p.playing, p.done, p.msg, p.paused = nil, 0, false, false, "", false
 	p.gridList = ui.ListState{}
+	p.find = mineFind{}
 	p.dramas = nil
 }
 
@@ -4913,6 +5022,7 @@ func (a *app) play(p *page, i int) {
 // loadAccount fetches the account logged in and all it follows, for the dock and 关注.
 // shortcut: loads every account followed at once; page it on scroll if lists of thousands matter.
 func (a *app) loadAccount() {
+	a.resumeSignedOutPages()
 	gen := a.acctGen
 	seenSnap := maps.Clone(a.ensureNoticeSeen())
 	quietLikes := a.quietLikes
@@ -5462,15 +5572,15 @@ func (a *app) build(ctx context.Context, v dy.Video, vod func(dy.Video) media.St
 			if err = ctx.Err(); err != nil {
 				return players{}, err
 			}
-			attemptCtx := ctx
-			var attemptCancel context.CancelFunc
-			if i < len(candidates)-1 {
-				attemptCtx, attemptCancel = context.WithTimeout(ctx, 8*time.Second)
+			// Fail over promptly while an alternative exists. Give the last
+			// stream a full startup window before refreshing the room.
+			timeout := 3 * time.Second
+			if i == len(candidates)-1 {
+				timeout = 8 * time.Second
 			}
+			attemptCtx, attemptCancel := context.WithTimeout(ctx, timeout)
 			pl, err = open(attemptCtx, candidates[i], native)
-			if attemptCancel != nil {
-				attemptCancel()
-			}
+			attemptCancel()
 			if err == nil {
 				pl.stream, pl.more = i, i < len(candidates)-1
 				return pl, nil
@@ -5506,6 +5616,9 @@ func (a *app) build(ctx context.Context, v dy.Video, vod func(dy.Video) media.St
 		}
 	}
 	if stream == nil {
+		if err := ctx.Err(); err != nil {
+			return players{}, err
+		}
 		if stream, err = openVOD(ctx, url, opts, native); err != nil {
 			return players{}, err
 		}

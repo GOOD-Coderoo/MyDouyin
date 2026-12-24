@@ -114,6 +114,8 @@ import dev.margbug.mydouyin.tv.ui.phone.PhoneRemoteSheet
 import dev.margbug.mydouyin.tv.ui.phone.PhoneModeDeckSheet
 import dev.margbug.mydouyin.tv.ui.phone.PhoneSearchScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneShell
+import dev.margbug.mydouyin.tv.ui.phone.PlatformLockPane
+import dev.margbug.mydouyin.tv.ui.phone.PlatformUnlockSheet
 import dev.margbug.mydouyin.tv.ui.phone.PhoneZhihuDetailScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneZhihuScreen
 import dev.margbug.mydouyin.tv.ui.phone.TabletSidebarShell
@@ -227,13 +229,14 @@ private fun ReadyRoot(vm: AppViewModel) {
         withFrameNanos { }
         runCatching { railFocus.requestFocus() }
         vm.focusEffects.collect { effect ->
+            // Read before the frames below: the card named here takes the focus in them and clears it.
+            val keepSpecific = vm.restoreFocusKey != null && vm.restoreFocusKey != FOCUS_FIRST
             // The target layer may be composing in this very frame.
             withFrameNanos { }
             withFrameNanos { }
             when (effect) {
                 Effect.FocusRail -> runCatching { railFocus.requestFocus() }
                 Effect.FocusContent -> {
-                    val keepSpecific = vm.restoreFocusKey != null && vm.restoreFocusKey != FOCUS_FIRST
                     if (!keepSpecific && runCatching { contentFocus.requestFocus() }.getOrDefault(false) && vm.restoreFocusKey == FOCUS_FIRST) {
                         vm.restoreFocusKey = null
                     }
@@ -310,6 +313,7 @@ private fun ReadyRoot(vm: AppViewModel) {
             ModalKind.COLLECT_FOLDERS -> CollectFoldersModal(vm)
         }
     }
+    PlatformUnlockSheet(vm)
     WebLoginDialog(vm)
     VerifyDialog(vm)
     DiagnosticsDialog(vm)
@@ -396,6 +400,9 @@ private fun BrowseLayout(vm: AppViewModel, railFocus: FocusRequester, contentFoc
 @Composable
 private fun ContentPane(vm: AppViewModel) {
     val feedHolder = rememberSaveableStateHolder()
+    if (vm.page == Page.FEED && vm.platformLocks.isLocked(vm.mode)) {
+        return if (LocalIsTv.current) StatusMessage("${vm.modeInfo().label} 加了密码锁，请切回手机或平板界面解锁") else PlatformLockPane(vm)
+    }
     // Phones and tablets never fall back to the TV panes.
     if (!LocalIsTv.current) when (vm.page) {
         Page.FEED -> return feedHolder.SaveableStateProvider("${vm.mode.id}/${vm.channelId}") {

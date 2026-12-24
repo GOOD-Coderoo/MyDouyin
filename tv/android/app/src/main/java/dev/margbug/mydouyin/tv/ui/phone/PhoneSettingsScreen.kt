@@ -77,6 +77,8 @@ import dev.margbug.mydouyin.tv.ui.designsystem.PhoneSegmentedControl
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneSwipeBackContainer
 import dev.margbug.mydouyin.tv.ui.designsystem.rememberPhoneHaptics
 import dev.margbug.mydouyin.tv.ui.plainNotes
+import dev.margbug.mydouyin.tv.ui.LocalTouchLayout
+import dev.margbug.mydouyin.tv.ui.TouchLayout
 import dev.margbug.mydouyin.tv.ui.platformSettingsVisibility
 import dev.margbug.mydouyin.tv.ui.release
 import dev.margbug.mydouyin.tv.ui.sleepTimerSettingsSummary
@@ -253,6 +255,7 @@ internal fun PhoneSettingsScreen(vm: AppViewModel) {
                 SettingsSubpage.PLUGINS -> PhonePluginMarketScreen(vm, pop)
                 SettingsSubpage.OVERLAY -> PhoneOverlaySettingsPage(vm, pop, openPicker)
                 SettingsSubpage.GESTURES -> PhoneQuadrantSettingsPage(vm, pop, openPicker)
+                SettingsSubpage.LOCKS -> PhonePlatformLocksPage(vm, pop)
             }
         }
     }
@@ -335,6 +338,14 @@ private fun SettingsMainList(
                         selected = vm.themeMode,
                         label = { it.label },
                         onSelect = vm::chooseThemeMode,
+                    )
+                }
+                if (LocalTouchLayout.current == TouchLayout.Phone) {
+                    PhoneHairlineDivider()
+                    SettingsSwitchRow(
+                        PhoneIcons.Sliders, "液态玻璃底栏", vm.liquidGlassDock,
+                        subtitle = if (vm.liquidGlassDock) "底部导航栏透出后面的内容，滑动卡顿时可以关掉" else "已关闭 · 底部导航栏使用普通样式",
+                        onCheckedChange = vm::chooseLiquidGlassDock,
                     )
                 }
                 PhoneHairlineDivider()
@@ -445,6 +456,12 @@ private fun SettingsMainList(
                     PhoneIcons.Grid, SettingsSubpage.GESTURES.title, quadrantSummary(vm.phoneOverlay.gestures),
                     subtitle = "左上、右上、左下、右下各自的双击与长按",
                 ) { push(SettingsSubpage.GESTURES) }
+                StageStrip.entries.forEach { strip ->
+                    PhoneHairlineDivider()
+                    SettingsValueRow(PhoneIcons.Sliders, "横屏${strip.label}上下滑动", vm.phoneOverlay.landscapeSwipes.of(strip).label) {
+                        openPicker(landscapeSwipePicker(vm.phoneOverlay, strip))
+                    }
+                }
             }
         }
 
@@ -454,6 +471,12 @@ private fun SettingsMainList(
                 SettingsValueRow(PhoneIcons.Grid, SettingsSubpage.PLATFORMS.title, "$visibleModeCount/${allModes.size}") { push(SettingsSubpage.PLATFORMS) }
                 PhoneHairlineDivider()
                 SettingsValueRow(PhoneIcons.User, SettingsSubpage.ACCOUNTS.title, "$signedInCount 已登录") { push(SettingsSubpage.ACCOUNTS) }
+                PhoneHairlineDivider()
+                SettingsValueRow(
+                    PhoneIcons.Lock, SettingsSubpage.LOCKS.title,
+                    if (vm.platformLocks.count == 0) "未开启" else "${vm.platformLocks.count} 个已加锁",
+                    subtitle = "进入指定平台前要输入密码",
+                ) { push(SettingsSubpage.LOCKS) }
                 PhoneHairlineDivider()
                 SettingsValueRow(PhoneIcons.Download, SettingsSubpage.PLUGINS.title, if (installedPlugins > 0) "$installedPlugins 已安装" else "浏览") {
                     push(SettingsSubpage.PLUGINS)

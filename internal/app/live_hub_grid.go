@@ -120,6 +120,8 @@ type liveCell struct {
 
 	menuOpen string     // "", "quality", "line", "volume", "dmset", "sub"
 	hud      hgStageHUD // its bar's auto-hide, as the other players' bars
+
+	indicator indicator // the volume just set, over its picture
 }
 
 type liveStreamCand struct {
@@ -754,16 +756,42 @@ func (a *app) liveNudgeCellVolume(slotIdx int, d float64) {
 	if slotIdx < 0 || slotIdx >= len(l.cells) || !l.cells[slotIdx].hasRoom() {
 		return
 	}
-	a.liveSetCellVolume(l, slotIdx, l.cells[slotIdx].volume+d)
-	a.toast = fmt.Sprintf("#%d 音量 %d%%", slotIdx+1, int(math.Round(l.cells[slotIdx].volume*100)))
+	a.liveNudgeVolume(l.cells[slotIdx], d)
+}
+
+// liveNudgeVolume is nudgeVolume for a cell: from 0 while it is silenced by
+// what setting its volume undoes, its own mute, the hub's or another's solo.
+func (a *app) liveNudgeVolume(cell *liveCell, d float64) {
+	silent := cell.muted
+	if l := a.ml; cell.owner == nil {
+		silent = silent || l.globalMuted || l.soloSlot >= 0 && l.soloSlot != cell.idx
+	}
+	a.liveSetVolumeForCell(cell, nudgedVolume(onOff(silent, 0, cell.volume), d))
+	cell.indicator = a.volumeIndicator(cell.volume)
 }
 
 func (a *app) liveSetCellVolume(l *liveApp, slotIdx int, volume float64) {
 	a.liveSetVolumeForCell(l.cells[slotIdx], volume)
 }
 
+// Grid slots remember their own levels. New detached windows share the
+// last detached level (-1), but each open window still adjusts independently.
+func (a *app) liveInitialVolume(idx int) float64 {
+	if a.startupVolPct > 0 {
+		return float64(a.startupVolPct) / 100
+	}
+	if v, ok := a.liveVolumes[idx]; ok {
+		return max(0, min(liveMaxVolume, v))
+	}
+	return 1
+}
+
 func (a *app) liveSetVolumeForCell(cell *liveCell, volume float64) {
-	cell.volume = min(liveMaxVolume, max(0, math.Round(volume*100)/100))
+	cell.volume = min(liveMaxVolume, max(0, volume))
+	if a.liveVolumes == nil {
+		a.liveVolumes = make(map[int]float64)
+	}
+	a.liveVolumes[cell.idx] = cell.volume
 	if cell.owner != nil {
 		if cell.volume > 0 {
 			cell.muted = false
@@ -1262,10 +1290,7 @@ func (a *app) liveStartStream(cell *liveCell, cands []liveStreamCand) {
 	if openFn == nil {
 		openFn = a.openLiveStreamDefault
 	}
-	var ytSvc yt.Service
-	if a.yt != nil {
-		ytSvc = a.yt.svc
-	}
+	ytSvc := l.ytSvc
 
 	go func() {
 		var err error
@@ -1693,7 +1718,7 @@ func (a *app) liveSendDanmakuForCell(cell *liveCell) {
 		return
 	}
 	txt := strings.TrimSpace(cell.chatDraft)
-	if txt == "" || cell.chatSending || !cell.hasRoom() || cell.platform == livepkg.PlatformYouTube || !svc.CanSendDanmaku(cell.platform) {
+	if a.liveAnonymous || txt == "" || cell.chatSending || !cell.hasRoom() || cell.platform == livepkg.PlatformYouTube || !svc.CanSendDanmaku(cell.platform) {
 		return
 	}
 	cell.chatSending = true
@@ -1701,7 +1726,7 @@ func (a *app) liveSendDanmakuForCell(cell *liveCell) {
 
 	go func() {
 		// Douyin may first load its signed-in room page to sign the send.
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(l.session, 30*time.Second)
 		sent, err := svc.SendDanmaku(ctx, plat, rid, txt)
 		cancel()
 		a.post(func() {
@@ -1891,6 +1916,12 @@ func (a *app) liveCheckCell(c *ui.Context, cell *liveCell, now time.Time) {
 func (a *app) liveTopRight(c *ui.Context) {
 	l := a.ml
 	if l == nil {
+		return
+	}
+	if a.liveAnonymous {
+		if ui.Button(c.Key("live-guest"), tl("匿名观看")).Clicked() {
+			a.openModeSettings(modeLive)
+		}
 		return
 	}
 	loggedCnt := a.liveLoggedInCount(l)
@@ -2135,13 +2166,15 @@ func (a *app) liveStageRow(c *ui.Context, l *liveApp) {
 func (a *app) liveCellChat(c *ui.Context, l *liveApp, cell *liveCell, closeChat func()) {
 	slotIdx := cell.idx
 	svc := l.service()
-	canSend := cell.hasRoom() && svc != nil && cell.platform != livepkg.PlatformYouTube && svc.CanSendDanmaku(cell.platform)
+	canSend := !a.liveAnonymous && cell.hasRoom() && svc != nil && cell.platform != livepkg.PlatformYouTube && svc.CanSendDanmaku(cell.platform)
 	readOnly := "当前未打开直播间"
 	var signIn func()
 	actionLabel := "去登录"
 	if cell.hasRoom() {
 		readOnly, signIn = a.liveChatReadOnly(l, cell)
-		if cell.platform == livepkg.PlatformYouTube {
+		if a.liveAnonymous {
+			readOnly, signIn = "匿名观看时弹幕只读", nil
+		} else if cell.platform == livepkg.PlatformYouTube {
 			readOnly = "YouTube 聊天只读，可实时接收消息"
 			signIn = func() { a.liveOpenBrowser(cell) }
 			actionLabel = "在浏览器中观看"
@@ -2442,11 +2475,7 @@ func (a *app) liveCellStage(c *ui.Context, l *liveApp, cell *liveCell, paneKey s
 			}
 		}
 		if d, ok := a.wheelVolume(ev); ok && hasRoom {
-			if lw != nil {
-				lw.nudge(d)
-			} else {
-				a.liveNudgeCellVolume(slotIdx, d)
-			}
+			a.liveNudgeVolume(cell, d)
 			return true
 		}
 		return false
@@ -2577,6 +2606,8 @@ func (a *app) liveCellStage(c *ui.Context, l *liveApp, cell *liveCell, paneKey s
 		// Floating SuperChat overlay pill / expandable card panel (hidden when 0 active SCs).
 		a.liveCellSuperChatOverlay(c, l, cell, paneKey, inFullScreen && (alpha > 0.01 || wantControls), bounds.W, bounds.H)
 
+		cell.indicator.draw(c, max(a.stageIndicatorTop(), badgeTop+28)) // under the badge
+
 		// Center state overlays: Loading / Offline / Error / Paused Resume Button
 		switch {
 		case cell.loading || waitingPicture:
@@ -2609,7 +2640,7 @@ func (a *app) liveCellStage(c *ui.Context, l *liveApp, cell *liveCell, paneKey s
 						if ui.Button(c.Key(paneKey+"-browser"), tl("在浏览器中观看")).Clicked() {
 							a.liveOpenBrowser(cell)
 						}
-					} else if liveHasAccount(cell.platform) && !a.livePlatformLoggedIn(l, cell.platform) {
+					} else if !a.liveAnonymous && liveHasAccount(cell.platform) && !a.livePlatformLoggedIn(l, cell.platform) {
 						if ui.Button(c.Key(paneKey+"-err-login"), tl("账号登录")).Clicked() {
 							a.liveCellLogin(cell)
 						}
@@ -3251,7 +3282,7 @@ func (a *app) liveCellVolumeControl(c *ui.Context, l *liveApp, cell *liveCell, p
 	silent := muted || cell.volume == 0
 	nudge := func(d float64) {
 		l.focusCell(cell)
-		a.liveSetVolumeForCell(cell, cell.volume+d) // as the wheel over the picture
+		a.liveNudgeVolume(cell, d) // as the wheel over the picture
 	}
 	b := iconButton(c.Key(paneKey+"-mute"), onOff(silent, iconMuted, iconVolume), 17, white, onOff(silent, "取消静音", "静音")).
 		HandleInput(a.volumeWheel(nudge))

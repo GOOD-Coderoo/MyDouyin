@@ -417,6 +417,10 @@ func (a *app) liveSelectAuthPlatform(p livepkg.Platform) {
 }
 
 func (a *app) liveOpenAuthDialog(p livepkg.Platform) {
+	if a.liveAnonymous {
+		a.openModeSettings(modeLive)
+		return
+	}
 	l := a.ensureLive()
 	l.auth.direct = liveHasAccount(p)
 	if !liveHasAccount(p) {
@@ -612,7 +616,7 @@ func (a *app) liveStartWebLogin(p livepkg.Platform) {
 	if runtime.GOOS == "darwin" {
 		opts.UserAgentSuffix = safariUA
 	}
-	wv, err := a.win.NewWebView(mygo.WebViewOptions{
+	wv, err := newWebView(a.win, mygo.WebViewOptions{
 		URL:  loginURL,
 		Page: opts,
 	})

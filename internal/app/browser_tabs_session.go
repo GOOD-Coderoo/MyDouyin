@@ -623,9 +623,10 @@ func (a *app) browserNewTVInstance() *tvApp {
 
 func (a *app) browserNewLiveInstance() *liveApp {
 	shared := a.browserEnsureSharedML()
-	l := newLiveApp(!a.liveDanmakuOff)
+	l := a.newLiveGrid()
 	if shared != nil {
 		l.hub = shared.hub
+		l.ytSvc = shared.ytSvc
 		l.svc = shared.svc
 		l.follows = shared.follows
 		l.httpClient = shared.httpClient

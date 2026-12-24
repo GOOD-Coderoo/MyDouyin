@@ -136,6 +136,14 @@ func (a *app) fqView(c *ui.Context) {
 	_, winH := a.fqRoom(c)
 	ui.Box(c.Key("fq-root")).Fill().Background(pal.bg).Children(func() {
 		if top := f.top(); top != nil && top.kind == fqPageReader {
+			if a.fqReaderPip() {
+				ui.Box(c).Fill().Center().Children(func() {
+					if ui.Button(c, tl("回到主窗口")).Clicked() {
+						a.leavePip()
+					}
+				})
+				return
+			}
 			a.fqReaderView(c)
 			return
 		}
@@ -350,6 +358,7 @@ func (a *app) fqShelfView(c *ui.Context, f *fqApp) {
 		ui.Row(c.Key("fq-shelf-tabs")).Gap(6).AlignItems(ui.Center).Children(func() {
 			if fqFilterChip(c, "fq-shelf-tab-novels", novelsLabel, f.shelfTab == fqShelfNovels, false).Clicked() {
 				f.shelfTab = fqShelfNovels
+				a.fqCheckShelfUpdates(f)
 			}
 			if fqFilterChip(c, "fq-shelf-tab-comics", comicsLabel, f.shelfTab == fqShelfComics, false).Clicked() {
 				f.shelfTab = fqShelfComics
@@ -364,6 +373,9 @@ func (a *app) fqShelfView(c *ui.Context, f *fqApp) {
 				a.fqOpenHongguoComics()
 			}
 			return
+		}
+		if fqActionPill(c, "fq-shelf-txt", fqIconBookOpen, "导入 TXT", false).Clicked() {
+			a.fqImportTXT()
 		}
 		if fqActionPill(c, "fq-shelf-import", fqIconImport, "导入", false).Tooltip(tl("导入书架备份")).Clicked() {
 			a.fqImportShelfAction()
@@ -484,6 +496,9 @@ func (a *app) fqShelfCard(c *ui.Context, f *fqApp, it fq.ShelfItem) ui.Element {
 					ui.Box(c).Absolute().Top(6).Left(6).Padding(2, 6).Radius(5).Background(ui.RGBA(0, 0, 0, 0.68)).Children(func() {
 						rawText(c, f.sourceLabel(it.SourceID)).FontSize(9.5).FontWeight(600).TextColor(white).SingleLine()
 					})
+				}
+				if it.HasUpdate {
+					ui.Box(c.Key("fq-shelf-update")).Absolute().Top(6).Right(6).Size(11, 11).Radius(6).Background(ui.Hex("#f04444")).Border(1, white).Label(tl("有更新"))
 				}
 				badge := "未读"
 				if it.LastOrder > 0 {

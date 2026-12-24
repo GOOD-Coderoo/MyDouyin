@@ -517,6 +517,8 @@ func (a *app) ytConfig() yt.Config {
 		AllowAV1:   ytSupportsAV1Hardware(),
 		PreferH264: !ytSupportsAV1Hardware(),
 		WebCookies: a.ytWebSignIn,
+
+		AnonymousFirst: a.ytAnonymous.Load,
 	}
 }
 
@@ -771,6 +773,9 @@ func (a *app) ensureFQ() *fqApp {
 // fqSuspend checkpoints reading progress and releases decoded cover bitmaps
 // when leaving MyFanqie mode, keeping the page stack intact to resume cleanly.
 func (a *app) fqSuspend() {
+	if a.fqReaderPip() {
+		a.dismissPip()
+	}
 	if a.fq != nil {
 		a.fqTTSStop()
 		a.fqCloseDialogs()

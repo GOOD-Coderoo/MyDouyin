@@ -897,6 +897,7 @@ type fqApp struct {
 	batch                 fqBatchState
 	paraBubblesOff        bool
 	paraBubblesInit       bool
+	shelfCheckAt          time.Time
 	shelfScoreEnriching   bool
 	shelfScoreEnrichTried map[string]bool
 }
@@ -1030,6 +1031,9 @@ func (f *fqApp) sourceLabel(sourceID string) string {
 	if srcID == fq.BuiltinSourceID {
 		return "番茄"
 	}
+	if srcID == fq.LocalTXTSourceID {
+		return "TXT"
+	}
 	if f != nil {
 		for _, s := range f.sources {
 			if s.ID == srcID && strings.TrimSpace(s.Name) != "" {
@@ -1112,6 +1116,9 @@ func (a *app) fqSelectRoot(root fqRootKind) {
 	f := a.ensureFQ()
 	if top := f.top(); top != nil && top.kind == fqPageReader {
 		a.fqAutoReadStop()
+		if a.fqReaderPip() {
+			a.dismissPip()
+		}
 		a.fqTTSStop()
 		a.fqReaderCheckpoint()
 	}
@@ -1122,6 +1129,7 @@ func (a *app) fqSelectRoot(root fqRootKind) {
 	case fqRootShelf:
 		f.reloadLocal()
 		a.fqMaybeAutoSyncShelf(true)
+		a.fqCheckShelfUpdates(f)
 		a.fqMaybeEnrichShelfScores(f)
 		if f.shelfTab == fqShelfComics {
 			a.fqMaybeHydrateVideoFavorites(f)
@@ -1151,6 +1159,9 @@ func (a *app) fqPop() {
 	}
 	if f.stack[len(f.stack)-1].kind == fqPageReader {
 		a.fqAutoReadStop()
+		if a.fqReaderPip() {
+			a.dismissPip()
+		}
 		a.fqTTSStop()
 		a.fqReaderCheckpoint()
 		f.reader.chromeHidden = false
@@ -1196,6 +1207,7 @@ func (a *app) fqEnsureActiveLoaded() {
 	switch f.root {
 	case fqRootShelf:
 		a.fqMaybeAutoSyncShelf(false)
+		a.fqCheckShelfUpdates(f)
 		a.fqMaybeEnrichShelfScores(f)
 		if f.shelfTab == fqShelfComics {
 			a.fqMaybeHydrateVideoFavorites(f)
@@ -1209,6 +1221,24 @@ func (a *app) fqEnsureActiveLoaded() {
 			a.fqLoadRanks(false)
 		}
 	}
+}
+
+func (a *app) fqCheckShelfUpdates(f *fqApp) {
+	if f.svc == nil || f.shelfTab != fqShelfNovels || len(f.shelf) == 0 || f.shelfSync.syncing || time.Since(f.shelfCheckAt) < fq.ShelfCheckInterval {
+		return
+	}
+	f.shelfCheckAt = time.Now()
+	svc := f.svc
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), fqRequestTimeout)
+		defer cancel()
+		svc.CheckShelfUpdates(ctx)
+		a.post(func() {
+			if a.fq == f {
+				f.reloadLocal()
+			}
+		})
+	}()
 }
 
 func (a *app) fqMaybeEnrichShelfScores(f *fqApp) {
@@ -1984,7 +2014,8 @@ func (a *app) fqOpenBook(sum fq.BookSummary) {
 	d := newFQDetailState(sum)
 	title := fqFirstNonEmpty(sum.Title, "书籍详情")
 	f.push(&fqPage{kind: fqPageDetail, title: title, detail: d})
-	a.fqLoadDetail(d, false)
+	it, _ := f.shelfLookup(sum.SourceID, sum.BookID)
+	a.fqLoadDetail(d, it.HasUpdate)
 }
 
 func (a *app) fqLoadDetail(d *fqDetailState, refreshDir bool) {
@@ -2058,6 +2089,9 @@ func (a *app) fqLoadDetail(d *fqDetailState, refreshDir bool) {
 			}
 			d.dir = dir
 			d.applyVolumes(dir.Volumes, dir.Chapters)
+			if srcID == fq.BuiltinSourceID {
+				_ = svc.AcknowledgeBook(bookID, fq.BookFinished(d.currentSummary().CreationStatus))
+			}
 			if f.svc != nil {
 				f.reloadLocal()
 				f.cacheStats = f.svc.CacheStats()
@@ -2090,6 +2124,7 @@ func (a *app) fqToggleShelf(sum fq.BookSummary, chapterTotal int) {
 		Category:     sum.Category,
 		Score:        fq.NormalizeBookScore(sum.Score),
 		ChapterTotal: max(chapterTotal, sum.ChapterCount),
+		Finished:     fq.BookFinished(sum.CreationStatus),
 		InShelf:      true,
 	})
 	if err != nil {

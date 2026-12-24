@@ -3350,6 +3350,16 @@ func hgSeasonSeries(sn hg.Season, playing hg.Series) hg.Series {
 	}
 }
 
+// watchedEpisodeFill and watchedEpisodeDot mark a tile of a 选集 drawer, 红果's
+// and a plugin's, whose episode was watched: green, with a dot in its corner.
+func watchedEpisodeFill(tile ui.Element) {
+	tile.Background(tvOKColor.Alpha(0.10)).Border(1, tvOKColor.Alpha(0.28))
+}
+
+func watchedEpisodeDot(c *ui.Context) {
+	ui.Box(c).Absolute().Left(4).Bottom(4).Size(5, 5).Radius(3).Background(tvOKColor).PassThrough().Label(tl("看过"))
+}
+
 func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 	// 追剧 is the season the list shows, followed by its own id (#1078): a
 	// season previewed says and toggles its own, named (#1113).
@@ -3527,9 +3537,12 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 				*group = 0
 			}
 			showGrid := false
-			if groups > 1 {
-				ui.Row(c.Key("hg-drawer-groups")).FillWidth().Wrap().Shrink(0).Gap(6).Children(func() {
+			if len(eps) > 1 {
+				ui.Row(c.Key("hg-drawer-groups")).FillWidth().Wrap().Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
 					for g := range groups {
+						if groups == 1 {
+							break
+						}
 						start := g * hgEpisodeGroupSize
 						end := min(len(eps), start+hgEpisodeGroupSize)
 						label := fmt.Sprintf("%d-%d", hgEpisodeNumber(eps, start), hgEpisodeNumber(eps, end-1))
@@ -3538,6 +3551,10 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 							showGrid = true
 							hp.picking = false
 						}
+					}
+					ui.Box(c).Grow(1)
+					if episodePickPill(c.Key("hg-drawer-pick")) { // of the season shown, #1430
+						a.hgPickEpisodes(favSeries, eps, hp.quality)
 					}
 				})
 			}
@@ -3586,7 +3603,7 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 					case active:
 						eb.Background(pal.accent)
 					case watched:
-						eb.Background(tvOKColor.Alpha(0.10)).Border(1, tvOKColor.Alpha(0.28))
+						watchedEpisodeFill(eb)
 					case eb.Hovered():
 						eb.Background(pal.hover).Border(1, pal.cardHoverBd)
 					default:
@@ -3598,7 +3615,7 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 							tc = white
 						} else if watched {
 							tc = pal.muted
-							ui.Box(c).Absolute().Left(4).Bottom(4).Size(5, 5).Radius(3).Background(tvOKColor).PassThrough().Label(tl("看过"))
+							watchedEpisodeDot(c)
 						}
 						ui.Text(c, tl(epLabel)).FontSize(13).FontWeight(onOff(active || watched, 700, 500)).TextColor(tc).SingleLine()
 					})

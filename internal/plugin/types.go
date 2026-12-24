@@ -4,6 +4,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"net/url"
@@ -735,22 +736,27 @@ type SubtitleTrack struct {
 }
 
 type AudioTrack struct {
-	ID        string `json:"id"`
-	Index     int    `json:"index,omitempty"`
-	Label     string `json:"label"`
-	Lang      string `json:"lang,omitempty"`
-	Codec     string `json:"codec,omitempty"`
-	Channels  int    `json:"channels,omitempty"`
-	StreamURL string `json:"stream_url,omitempty"`
-	Default   bool   `json:"default,omitempty"`
+	ID         string `json:"id"`
+	Index      int    `json:"index,omitempty"`
+	Label      string `json:"label"`
+	Lang       string `json:"lang,omitempty"`
+	Codec      string `json:"codec,omitempty"`
+	Channels   int    `json:"channels,omitempty"`
+	StreamURL  string `json:"stream_url,omitempty"`
+	Default    bool   `json:"default,omitempty"`
+	Transcoded bool   `json:"transcoded,omitempty"` // LineOption.Transcoded of StreamURL
 }
 
+// LineOption is one of an episode's lines. Transcoded tells that its server
+// makes the stream while it is read, at one place at a time: read at two, it
+// starts over for each (#1441).
 type LineOption struct {
 	ID               string          `json:"id"`
 	ProviderID       string          `json:"provider_id"`
 	Label            string          `json:"label"`
 	URL              string          `json:"url"`
 	URLKind          string          `json:"url_kind"`
+	Transcoded       bool            `json:"transcoded,omitempty"`
 	BackupURLs       []string        `json:"backup_urls,omitempty"`
 	ResolveRequired  bool            `json:"resolve_required,omitempty"`
 	PreferenceWeight int             `json:"preference_weight,omitempty"`
@@ -778,6 +784,7 @@ type ResolvedStream struct {
 	StreamURL           string            `json:"stream_url"`
 	URLKind             string            `json:"url_kind"`
 	IsLive              bool              `json:"is_live,omitempty"`
+	Transcoded          bool              `json:"transcoded,omitempty"` // LineOption.Transcoded of StreamURL
 	ProviderID          string            `json:"provider_id,omitempty"`
 	Label               string            `json:"label,omitempty"`
 	Headers             map[string]string `json:"headers,omitempty"`
@@ -863,6 +870,15 @@ func (l LineOption) IsAudioOnly() bool {
 	return IsAudioURLKind(l.URLKind)
 }
 
+// DanmakuRequest names the episode whose danmaku is wanted. A source that does
+// not know the plugin's EpisodeID is searched by the rest, empty when unknown.
+type DanmakuRequest struct {
+	EpisodeID     string `json:"episode_id"`
+	Title         string `json:"title,omitempty"`
+	ContentKind   string `json:"content_kind,omitempty"`
+	EpisodeNumber int    `json:"episode_number,omitempty"`
+}
+
 type DanmakuItem struct {
 	TimeMs float64 `json:"time_ms"`
 	Text   string  `json:"text"`
@@ -900,6 +916,21 @@ type HistoryEntry struct {
 	PositionSec  float64   `json:"position_sec"`
 	DurationSec  float64   `json:"duration_sec"`
 	UpdatedAt    time.Time `json:"updated_at"`
+	// Watched is the work's episodes played through, by EpisodeItem.HistoryKey.
+	// HistoryStore.Put adds to it and never takes away; read only.
+	Watched map[string]bool `json:"watched,omitempty"`
+}
+
+// HistoryKey names the episode in its work's history: its ID, or its token
+// for a plugin that gives none.
+func (e EpisodeItem) HistoryKey() string {
+	return cmp.Or(strings.TrimSpace(e.ID), strings.TrimSpace(e.Token))
+}
+
+// PlayedThrough reports whether an episode left at pos of dur seconds counts
+// as watched: in its last 5% or 5 seconds, where it no longer resumes.
+func PlayedThrough(pos, dur float64) bool {
+	return dur > 0 && dur-pos <= max(5, dur/20)
 }
 
 // Instance is one loaded plugin runtime ready to answer platform requests.
@@ -920,7 +951,7 @@ type Instance interface {
 	ResolveEpisode(ctx context.Context, episodeToken string) (EpisodeResolve, error)
 	ResolveLine(ctx context.Context, ticket string) (LineOption, error)
 	ResolvePlayable(ctx context.Context, episodeToken, preferredProviderID string) (ResolvedStream, error)
-	Danmaku(ctx context.Context, episodeID string) ([]DanmakuItem, error)
+	Danmaku(ctx context.Context, req DanmakuRequest) ([]DanmakuItem, error)
 	AISearch(ctx context.Context, prompt string, onDelta func(text string)) (AISearchResult, error)
 	AuthStatus(ctx context.Context) (AuthInfo, error)
 	ImportCookie(raw string) error
@@ -932,7 +963,7 @@ type Instance interface {
 // DanmakuStreamer is optionally implemented by Instance runtimes that emit
 // progressive danmaku batches (such as window 0 before remaining windows).
 type DanmakuStreamer interface {
-	DanmakuStream(ctx context.Context, episodeID string, onBatch func([]DanmakuItem)) ([]DanmakuItem, error)
+	DanmakuStream(ctx context.Context, req DanmakuRequest, onBatch func([]DanmakuItem)) ([]DanmakuItem, error)
 }
 
 // CommentItem is one comment row as returned by the plugin's comments hook.
