@@ -189,9 +189,9 @@ internal fun PhoneLongOverviewTab(
                     )
                 }
                 biliCollectionRoute(session)?.let { coll ->
-                    val eps = if (coll.active) session.episodes else coll.episodes
+                    val eps = biliCollectionEpisodes(session, coll)
                     if (eps.size > 1) {
-                        val cur = eps.indexOfFirst { it.id == session.id || (coll.active && it.index == session.currentEpisodeIndex) }
+                        val cur = biliCollectionPosition(session, coll)
                         val titleLabel = if (cur >= 0) "合集 ${cur + 1}/${eps.size}" else "合集"
                         item("collection") {
                             CollectionBar(titleLabel, coll.name, coll.active) { host.openPicker(LongPickerTab.COLLECTION) }
@@ -426,7 +426,7 @@ private fun genericActions(vm: AppViewModel, s: PlaySession, host: OverviewHost)
 }
 
 @Composable
-private fun ActionBar(actions: List<OverviewAction>) {
+internal fun ActionBar(actions: List<OverviewAction>) {
     val tokens = MyDouyinColors.current
     val accent = LocalAccent.current
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
@@ -536,7 +536,7 @@ private fun EpisodeStrip(vm: AppViewModel, s: PlaySession, numbered: Boolean, op
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TagChips(tags: List<String>) {
+internal fun TagChips(tags: List<String>) {
     val tokens = MyDouyinColors.current
     FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp),

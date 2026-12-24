@@ -35,6 +35,7 @@ class ContractJsonTest {
         val cfg = fixture("startCoreConfig", CoreStartConfig.serializer())
         assertEquals("android-tv-uuid", cfg.deviceId)
         assertTrue(cfg.enableRemoteWeb)
+        assertEquals(8 * 3600, cfg.utcOffsetSec)
         val reencoded = CoreJson.parseToJsonElement(CoreJson.encodeToString(CoreStartConfig.serializer(), cfg)) as JsonObject
         assertEquals(fixtures["startCoreConfig"]!!.jsonObject.keys, reencoded.keys)
 
@@ -91,6 +92,8 @@ class ContractJsonTest {
         assertEquals(Aspect.POSTER, feed.shelves.single().aspect)
         assertEquals("全部", feed.filters.single().options.single().label)
         assertEquals("newer-posts:sec-1#a1", feed.prevCursor)
+        assertEquals("登录后可以看全部", feed.itemsError?.message)
+        assertEquals(ErrorAction.LOGIN, feed.itemsError?.action)
         val photo = fixture("playSession", PlaySession.serializer()).photos.single()
         assertEquals(1080 to 1440, photo.width to photo.height)
 
@@ -117,6 +120,7 @@ class ContractJsonTest {
         assertEquals("30280", req.audioQuality)
         val session = fixture("playSession", PlaySession.serializer())
         assertEquals("12345", session.authorId)
+        assertEquals("2026-12-13" to "广东", session.pubTime to session.ipLabel)
         assertEquals(req.audioQuality, session.audioQualities.single { it.active }.id)
         assertEquals(req.audioTrack, session.audioTracks.single { it.active }.id)
         assertEquals(listOf("ja.3", "en.4"), session.audioTracks.map { it.id })
@@ -460,6 +464,7 @@ class ContractJsonTest {
         assertEquals(listOf(0), s.hiddenDouyinPickTabs)
         assertEquals(listOf(BlockedAuthor("sec-ad", "9", "官方号")), s.douyinFilter.blockedAuthors)
         assertTrue(s.skipAds && s.douyinFilter.skipCommerce && s.douyinFilter.adsInPicks)
+        assertEquals(listOf("广告"), s.douyinFilter.keywords)
         assertFalse(CoreJson.decodeFromString(TvSettings.serializer(), "{}").skipAds)
         assertEquals(listOf(0, 100000), s.douyinPickTabs.map { it.pickId })
         assertEquals("wget.la", s.releaseSource)

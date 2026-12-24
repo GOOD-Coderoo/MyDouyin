@@ -151,6 +151,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
         if card.source == .hongguo, !ep.isEmpty {
             return "\(card.id):\(ep)"
         }
+        // A Bilibili post's comments are filed under its own thread, not under its `dyn:` id (#1134).
+        if let thread = card.extra["commentTarget"]?.stringValue, !thread.isEmpty { return thread }
         return card.id
     }
 
@@ -617,7 +619,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
             shelves: shelves,
             gridItems: gridItems
         )
-        return PagedFeedResult(snapshot: snapshot, filters: filters, nextCursor: page.nextCursor, hasMore: page.hasMore, prevCursor: page.prevCursor)
+        return PagedFeedResult(snapshot: snapshot, filters: filters, nextCursor: page.nextCursor, hasMore: page.hasMore, prevCursor: page.prevCursor, itemsError: page.itemsError)
     }
 
     func detail(_ wire: CoreDetail) -> MediaDetailData {
@@ -978,9 +980,10 @@ final class CoreMediaRepository: AsyncMediaRepository {
             durationSec: wire.durationSec, progressSec: wire.resumePositionSec, episode: wire.currentEpisodeIndex + 1,
             totalEpisodes: wire.episodes.count, isLive: wire.isLive, isVertical: wire.isVertical,
             viewerCountText: "", likeCountText: MediaFormat.compactCount(Int(clamping: wire.actions.likeCount)),
-            commentCountText: MediaFormat.compactCount(Int(clamping: wire.actions.commentCount)), publishedText: "",
+            commentCountText: MediaFormat.compactCount(Int(clamping: wire.actions.commentCount)), publishedText: wire.pubTime,
             artworkMood: Self.mood(seed: source + "/" + wire.id), artworkMonogram: Self.monogram(wire.title),
             coverURL: client.imageURL(for: wire.cover, source: source),
+            extra: wire.ipLabel.isEmpty ? [:] : ["ipLabel": .string(wire.ipLabel)],
             authorAvatarURL: client.imageURL(for: wire.authorAvatar, source: source)
         )
         let options = { (list: [CoreQuality]) in list.map { PlayOptionItem(id: $0.id, label: $0.label, active: $0.active) } }
@@ -1163,7 +1166,10 @@ final class CoreMediaRepository: AsyncMediaRepository {
         app.skipLiveInShortFeed = core.skipLive
         app.hiddenDouyinChannels = core.hiddenDouyinChannels
         app.douyinBlockedAuthors = core.douyinFilter.blockedAuthors
-        app.douyinAds = DouyinAdRules(skips: core.skipAds, enhanced: core.douyinFilter.skipCommerce, inPicks: core.douyinFilter.adsInPicks)
+        app.douyinAds = DouyinAdRules(
+            skips: core.skipAds, enhanced: core.douyinFilter.skipCommerce, inPicks: core.douyinFilter.adsInPicks,
+            keywords: core.douyinFilter.keywords
+        )
         app.tiktokRegion = core.tiktokRegion
         app.overseasProxyURL = core.proxyUrl
         app.tvboxUseProxy = core.tvboxUseProxy
@@ -1207,6 +1213,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
         core.skipAds = app.douyinAds.skips
         core.douyinFilter.skipCommerce = app.douyinAds.enhanced
         core.douyinFilter.adsInPicks = app.douyinAds.inPicks
+        core.douyinFilter.keywords = app.douyinAds.keywords
         core.tiktokRegion = app.tiktokRegion
         core.proxyUrl = app.overseasProxyURL
         core.tvboxUseProxy = app.tvboxUseProxy

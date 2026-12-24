@@ -8,6 +8,7 @@ import (
 )
 
 func TestQualityHeight(t *testing.T) {
+	t.Parallel()
 	for label, want := range map[string]int{
 		"1080P 高清": 1080, "720p60": 720, "360P 流畅": 360, "4K": 2160, "超清 4K": 2160,
 		"2K": 1440, "8K 超高清": 4320, "原画": 0, "蓝光": 0, "1080P 高码率": 1080,
@@ -23,6 +24,7 @@ func TestQualityHeight(t *testing.T) {
 
 // #875: on mobile data the phone caps the quality a video starts in.
 func TestCappedQuality(t *testing.T) {
+	t.Parallel()
 	bili := []Quality{
 		{ID: "120", Label: "4K 超清"},
 		{ID: "80", Label: "1080P 高清", Active: true},

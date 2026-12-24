@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"douyin/internal/hub"
 	"douyin/internal/media"
 	"douyin/internal/tiktok"
+	"unicode/utf8"
 )
 
 func init() { constructors[ModeDouyin] = newDYMode }
@@ -368,7 +370,7 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		if !m.signedIn() {
 			return FeedPage{}, ErrNeedLogin("登录抖音后查看观看历史")
 		}
-		start = m.api().History
+		start = func() dy.Pager[dy.Video] { return dy.WithWatched(m.api().History(), m.localLiveHistory) }
 	case "live":
 		start = m.c.LiveRooms
 	default:
@@ -418,9 +420,11 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 			items = prependUniqueCards(liveCards, items)
 		}
 	}
-	if q.Channel == "history" && q.Cursor == "" {
-		if liveCards := m.localLiveHistoryCards(); len(liveCards) > 0 {
-			items = prependUniqueCards(liveCards, items)
+	if q.Channel == "history" {
+		for i := range items {
+			if items[i].IsLive && items[i].Subtitle == "" {
+				items[i].Subtitle = "直播"
+			}
 		}
 	}
 	return FeedPage{Items: items, Filters: filters, NextCursor: next, HasMore: next != ""}, nil
@@ -429,7 +433,8 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 // feedCards is vs as channel's cards. 推荐, App 推荐 and 精选 leave out 不感兴趣's
 // videos, one by one, and live rooms where 跳过直播 is on. As on the desktop
 // (#908, #909), the first two also leave out 已屏蔽作者's and, where 跳过广告带货
-// is on, ads, which 精选 does only when asked to (#1373).
+// is on, ads, which 精选 does only when asked to (#1373). 屏蔽关键词 work in all
+// three (#1479); what the viewer asked for (搜索, 作者主页, 历史...) keeps them.
 func (m *dyMode) feedCards(ctx context.Context, channel string, vs []dy.Video) []MediaCard {
 	feed := channel == "" || channel == "recommend" || channel == "app"
 	if !feed && channel != "picks" {
@@ -441,7 +446,7 @@ func (m *dyMode) feedCards(ctx context.Context, channel string, vs []dy.Video) [
 	disliked := m.disliked
 	m.mu.Unlock()
 	vs = slices.DeleteFunc(slices.Clone(vs), func(v dy.Video) bool {
-		return feed && set.DouyinFilter.rejects(v) || skipAds && v.SkippedAsAd(set.DouyinFilter.Commerce) ||
+		return feed && set.DouyinFilter.rejects(v) || v.HasKeyword(set.DouyinFilter.Keywords) || skipAds && v.SkippedAsAd(set.DouyinFilter.Commerce) ||
 			slices.Contains(disliked, cardID(v))
 	})
 	return m.cards(ctx, vs, set.SkipLive)
@@ -646,12 +651,14 @@ func (m *dyMode) followLiveCards(rooms []dy.Video) []MediaCard {
 	return out
 }
 
-func (m *dyMode) localLiveHistoryCards() []MediaCard {
+// localLiveHistory is the live rooms watched on this device, which Douyin's
+// own history leaves out, the latest first.
+func (m *dyMode) localLiveHistory() []dy.Video {
 	if m.e == nil || m.e.hub == nil {
 		return nil
 	}
 	recent := m.e.hub.Recent(0)
-	var out []MediaCard
+	var out []dy.Video
 	seen := map[string]bool{}
 	for _, it := range recent {
 		if it.Source != hub.Douyin || (!it.Live && !strings.HasPrefix(it.ID, "live:")) {
@@ -662,23 +669,16 @@ func (m *dyMode) localLiveHistoryCards() []MediaCard {
 			continue
 		}
 		seen[it.ID] = true
-		v := dy.Video{
-			ID:       it.ID,
-			Desc:     firstNonEmptyString(it.Title, it.Author+"的直播"),
-			Author:   it.Author,
-			AuthorID: it.UID,
-			Cover:    it.Cover,
-			Poster:   it.Cover,
-			Live:     &dy.Live{RoomID: rid, WebRID: rid},
-		}
-		m.videos.put(it.ID, v)
-		card := shortCard(m.e, ModeDouyin, v)
-		card.IsLive = true
-		card.Badge = "直播"
-		if card.Subtitle == "" {
-			card.Subtitle = "直播"
-		}
-		out = append(out, card)
+		out = append(out, dy.Video{
+			ID:        it.ID,
+			Desc:      firstNonEmptyString(it.Title, it.Author+"的直播"),
+			Author:    it.Author,
+			AuthorID:  it.UID,
+			Cover:     it.Cover,
+			Poster:    it.Cover,
+			WatchedAt: it.WatchedAt,
+			Live:      &dy.Live{RoomID: rid, WebRID: rid},
+		})
 	}
 	return out
 }
@@ -970,6 +970,15 @@ func (m *dyMode) authorPostsAt(ctx context.Context, secUID, at string) (cards []
 	return m.cards(ctx, vs, false), next, prev
 }
 
+// postsErr is why an author's posts did not come. A visitor gets the first page
+// alone (#1459), less the author's last week or so of posts.
+func (m *dyMode) postsErr(err error) error {
+	if errors.Is(err, dy.ErrNeedLogin) && !m.signedIn() {
+		return ErrNeedLogin("未登录看不到全部作品，登录后再看")
+	}
+	return dyErr(err)
+}
+
 // authorFeed is a creator's page. at opens the posts at that video instead of
 // the newest (#1390); without it, or when it is on no page, they start there.
 func (m *dyMode) authorFeed(ctx context.Context, secUID, cursor, at string) (FeedPage, error) {
@@ -979,7 +988,7 @@ func (m *dyMode) authorFeed(ctx context.Context, secUID, cursor, at string) (Fee
 	if strings.HasPrefix(cursor, dyNewerPosts) {
 		vs, prev, err := m.pages.page(ctx, dyNewerPosts+secUID, cursor, nil)
 		if err != nil {
-			return FeedPage{}, dyErr(err)
+			return FeedPage{}, m.postsErr(err)
 		}
 		return FeedPage{Items: m.cards(ctx, vs, false), PrevCursor: prev}, nil
 	}
@@ -988,7 +997,7 @@ func (m *dyMode) authorFeed(ctx context.Context, secUID, cursor, at string) (Fee
 	if cursor != "" {
 		cards, next, err := m.collectVideoPages(ctx, key, cursor, start, 1, 2)
 		if err != nil {
-			return FeedPage{}, dyErr(err)
+			return FeedPage{}, m.postsErr(err)
 		}
 		return FeedPage{Items: cards, NextCursor: next, HasMore: next != ""}, nil
 	}
@@ -1041,12 +1050,17 @@ func (m *dyMode) authorFeed(ctx context.Context, secUID, cursor, at string) (Fee
 		hero = &h
 	}
 	if postErr != nil && hero == nil {
-		return FeedPage{}, dyErr(postErr)
+		return FeedPage{}, m.postsErr(postErr)
 	}
 	if cards == nil {
 		cards = []MediaCard{}
 	}
-	return FeedPage{Hero: hero, Shelves: shelves, Items: cards, NextCursor: next, HasMore: next != "", PrevCursor: prev}, nil
+	page := FeedPage{Hero: hero, Shelves: shelves, Items: cards, NextCursor: next, HasMore: next != "", PrevCursor: prev}
+	if postErr != nil && len(cards) == 0 {
+		log.Printf("dy: author's posts: %v", postErr)
+		page.ItemsError = asError(m.postsErr(postErr))
+	}
+	return page, nil
 }
 
 func (m *dyMode) Suggest(_ context.Context, q string) ([]string, error) { return m.c.Suggest(q) }
@@ -2138,7 +2152,8 @@ func (m *dyMode) ImportAuth(_ context.Context, raw []byte) (AuthState, error) {
 	if !dy.LoggedIn(cs) {
 		return AuthState{}, errBadRequest("这份 Cookie 里没有 sessionid，不是登录后的抖音 Cookie")
 	}
-	if ok, err := m.c.CheckLogin(cs); err == nil && !ok {
+	self, err := m.c.LoginOwner(cs)
+	if err == nil && self.ID == "" {
 		return AuthState{}, ErrNeedLogin("这份抖音 Cookie 已失效，请重新登录后再导出")
 	}
 	if dy.SessionOf(cs) != dy.SessionOf(m.c.CurrentCookies()) {
@@ -2149,9 +2164,8 @@ func (m *dyMode) ImportAuth(_ context.Context, raw []byte) (AuthState, error) {
 	if err := m.c.SaveCookies(cs); err != nil {
 		return AuthState{}, err
 	}
-	var self dy.User
-	if u, err := m.c.Self(); err == nil {
-		self = u
+	if self.ID == "" { // the check was inconclusive: the page may tell
+		self, _ = m.c.Self()
 	}
 	m.mu.Lock()
 	m.account, m.selfSecUID, m.selfAvatar = self.Name, self.ID, self.Avatar
@@ -2536,6 +2550,59 @@ func shortCards(e *env, mode Mode, cache *videoCache, vs []dy.Video, skipLive, p
 	return out
 }
 
+// pubDay is the day v was posted, "" for a live room and where the site gave
+// no time.
+func pubDay(v dy.Video) string {
+	if v.Live != nil || v.Created.Unix() <= 0 {
+		return ""
+	}
+	return v.Created.Format("2006-01-02")
+}
+
+var (
+	descTag = regexp.MustCompile(`[#＃]([^\s#＃@，。！？、；：,!?;:…｜|]+)`)
+	// Tags that enter a video in a campaign or ask for views say nothing of what is in it.
+	campaignTag = regexp.MustCompile(`(?i)计划|征稿|热门|抖音小助手|^dou\+?$`)
+	descClause  = regexp.MustCompile(`[^\s，。！？、；：,!?;:…｜|~～]+`)
+	descNames   = regexp.MustCompile(`[#＃@][^\s#＃@]*`)
+)
+
+// relatedSearches is what to search for more like v, the likeliest first, for
+// a client to offer when search opens from it (#1491): Douyin's own words for
+// it, its #话题 and its author. A video with neither words nor tags gives the
+// start of its caption; a live room's streamer comes first, its title being
+// no search.
+func relatedSearches(v dy.Video) (out []string) {
+	const maxWords, maxTags, maxClause = 6, 3, 16
+	add := func(word string) bool {
+		word = strings.Trim(strings.TrimSpace(word), "《》「」【】“”\"")
+		if word == "" || slices.ContainsFunc(out, func(o string) bool { return strings.EqualFold(o, word) }) {
+			return false
+		}
+		out = append(out, word)
+		return true
+	}
+	if v.Live != nil {
+		add(v.Author)
+	}
+	for _, w := range v.SearchWords[:min(len(v.SearchWords), maxWords)] {
+		add(w)
+	}
+	tags := 0
+	for _, m := range descTag.FindAllStringSubmatch(v.Desc, -1) {
+		if tags < maxTags && !campaignTag.MatchString(m[1]) && add(m[1]) {
+			tags++
+		}
+	}
+	if len(out) == 0 {
+		if clause := descClause.FindString(descNames.ReplaceAllString(v.Desc, " ")); utf8.RuneCountInString(clause) <= maxClause {
+			add(clause)
+		}
+	}
+	add(v.Author)
+	return out
+}
+
 func shortCard(e *env, mode Mode, v dy.Video) MediaCard {
 	extra := map[string]any{"likes": v.Likes, "comments": v.Comments}
 	if v.Collects > 0 {
@@ -2547,11 +2614,17 @@ func shortCard(e *env, mode Mode, v dy.Video) MediaCard {
 	if v.Pinned {
 		extra["pinned"] = true
 	}
-	if !v.Created.IsZero() {
-		extra["pubTime"] = v.Created.Format("2006-01-02")
+	if day := pubDay(v); day != "" {
+		extra["pubTime"] = day
+	}
+	if v.Place != "" {
+		extra["ipLabel"] = v.Place
 	}
 	if v.CommentSearch.Word != "" {
 		extra["commentSearch"] = v.CommentSearch.Word
+	}
+	if words := relatedSearches(v); len(words) > 0 {
+		extra["relatedSearches"] = words
 	}
 	if v.Avatar != "" {
 		extra["authorAvatar"] = e.ImageURL(mode, v.Avatar)
@@ -2715,7 +2788,7 @@ func shortSession(e *env, mode Mode, v dy.Video, signed bool) PlaySession {
 		Cover:  e.ImageURL(mode, firstNonEmptyString(v.Poster, v.Cover)),
 		IsLive: v.Live != nil, IsVertical: v.W == 0 || v.H >= v.W, DurationSec: int(v.Duration.Seconds()),
 		Actions: shortActions(v, signed), Qualities: []Quality{}, Routes: []RouteRef{}, Episodes: []Episode{},
-		Subtitles: []Subtitle{},
+		Subtitles: []Subtitle{}, PubTime: pubDay(v), IPLabel: v.Place,
 	}
 	if v.W > 0 && v.H > 0 {
 		s.AspectRatio = float64(v.W) / float64(v.H)

@@ -65,6 +65,7 @@ func (a *app) keepInTray() bool {
 // showing, every MyLive room and the split's other side (#1191). Background
 // tabs fall silent while there (trayHushed).
 func (a *app) pauseForTray() {
+	a.stopHoverPreview()
 	a.blurAutoPause, a.blurResume = false, nil
 	if !a.trayKeepsPlaying {
 		a.pausePlayback()
@@ -141,6 +142,8 @@ func (a *app) pausePlayback() func() {
 func (a *app) playToggle() func() {
 	var toggle func()
 	switch {
+	case a.dyMusicSounds():
+		toggle = a.toggleDyMusic
 	case a.isShortVideo():
 		if !a.paused {
 			toggle = a.flipPlayback
@@ -176,8 +179,12 @@ func (a *app) playToggle() func() {
 	case a.mode == modeLive:
 		toggle = a.livePlayToggle()
 	}
-	if toggle == nil && a.xmActivelyPlaying() {
-		toggle = a.xmTogglePlay
+	book := a.bookPlayToggle()
+	switch {
+	case toggle == nil:
+		return book
+	case book != nil && a.bookOverlap && !a.browser.on: // both play, and pause together
+		return func() { toggle(); book() }
 	}
 	return toggle
 }
@@ -466,6 +473,11 @@ func (a *app) pauseOnStreamOpen() func(live bool) bool {
 func (a *app) bossKey() {
 	if a.bossHidden {
 		resume := a.bossResume
+		for _, w := range a.windows {
+			if w.bossResume != nil {
+				defer w.bossResume()
+			}
+		}
 		a.showFromTray() // which focuses the app, in the background as the key came
 		if resume != nil {
 			resume()
@@ -476,6 +488,14 @@ func (a *app) bossKey() {
 	a.bossHidden, a.bossResume = true, a.pausePlayback()
 	if !a.hideToTray() {
 		a.bossHidden, a.bossResume = false, nil
+		return
+	}
+	for _, w := range a.windows {
+		w.bossHidden, w.bossResume = true, w.pausePlayback()
+		w.setPip(false)
+		if w.win != nil {
+			w.win.Hide()
+		}
 	}
 }
 
@@ -572,6 +592,9 @@ func (a *app) mainPlayControl() (toggle func(), playing bool) {
 	case a.mode == modeXimalaya && a.xmPlaying():
 		return a.xmTogglePlay, !a.xm.player.paused
 	}
+	if m, book, ok := a.backgroundBook(); ok && m == modeFanqie {
+		return book.toggle, book.playing
+	}
 	if a.xmPlaying() {
 		return a.xmTogglePlay, !a.xm.player.paused
 	}
@@ -585,6 +608,10 @@ func (a *app) mainPlayControl() (toggle func(), playing bool) {
 // 小窗, and split playback without hiding or focusing any window (#531).
 func (a *app) globalPlayPause() {
 	if a.bossHidden {
+		return
+	}
+	if w := a.mediaWindow(); w != a {
+		w.globalPlayPause()
 		return
 	}
 	a.blurResume = nil
@@ -724,6 +751,9 @@ func defaultNewTray() (trayHandle, error) {
 // Unread DMs keep the tray visible until read, even when the user hasn't
 // enabled a permanent tray icon or hidden the main window (#503, #691).
 func (a *app) syncTray() {
+	if a.host != nil {
+		return
+	}
 	switch {
 	case a.quitting:
 		a.destroyTray()
@@ -980,14 +1010,18 @@ func (a *app) trayIsMuted() bool {
 type trayMenuState struct {
 	english, canHide, muted bool
 	canPlay, playing        bool
-	xm, prev, next          bool
+	xm, fq, prev, next      bool // fq: 番茄听书 behind another mode
 	title, subtitle         string
 	unread                  int
 }
 
 func (a *app) trayState() trayMenuState {
 	s := trayMenuState{unread: a.trayDMUnread(), english: uiEnglish.Load(), canHide: !a.inTray && !a.bossHidden, muted: a.trayIsMuted(), xm: a.xmPlaying()}
-	if s.xm {
+	if m, book, ok := a.backgroundBook(); ok && m == modeFanqie {
+		s.xm, s.fq, s.prev, s.next = false, true, book.canPrev, book.canNext
+		s.title, s.subtitle = book.title, book.artist
+		s.canPlay, s.playing = true, book.playing
+	} else if s.xm {
 		pl := &a.xm.player
 		s.title = xmFirstNonEmpty(pl.track.Title, pl.album.Title, tl("喜马拉雅"))
 		if pl.track.Title != "" {
@@ -1058,7 +1092,15 @@ func (s trayMenuState) items(a *app) []*mygo.MenuItem {
 			Click: func(*mygo.MenuItem, *mygo.Window) { a.openDMNotice(id) },
 		}, mygo.Separator())
 	}
-	if s.xm {
+	step, stop := a.xmStepTrack, a.xmStopAudio
+	if s.fq {
+		step, stop = func(d int) {
+			if _, book, ok := a.backgroundBook(); ok {
+				book.step(d)
+			}
+		}, a.fqTTSStop
+	}
+	if s.xm || s.fq {
 		items = append(items, &mygo.MenuItem{
 			Label:    rawStr(s.title),
 			Subtitle: rawStr(s.subtitle),
@@ -1070,7 +1112,9 @@ func (s trayMenuState) items(a *app) []*mygo.MenuItem {
 			Label: tl(onOff(s.playing, "暂停", "播放")),
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				// The active player can change without changing the labels.
-				if a.xmPlaying() {
+				if s.fq {
+					a.fqTTSToggle()
+				} else if a.xmPlaying() {
 					a.xmTogglePlay()
 				} else if toggle, _, ok := a.trayPlayControl(); ok {
 					toggle()
@@ -1079,21 +1123,21 @@ func (s trayMenuState) items(a *app) []*mygo.MenuItem {
 			},
 		})
 	}
-	if s.xm {
+	if s.xm || s.fq {
 		if s.prev {
 			items = append(items, &mygo.MenuItem{
-				Label: tl("上一集"),
+				Label: tl(onOff(s.fq, "上一段", "上一集")),
 				Click: func(*mygo.MenuItem, *mygo.Window) {
-					a.xmStepTrack(-1)
+					step(-1)
 					a.redraw()
 				},
 			})
 		}
 		if s.next {
 			items = append(items, &mygo.MenuItem{
-				Label: tl("下一集"),
+				Label: tl(onOff(s.fq, "下一段", "下一集")),
 				Click: func(*mygo.MenuItem, *mygo.Window) {
-					a.xmStepTrack(1)
+					step(1)
 					a.redraw()
 				},
 			})
@@ -1101,7 +1145,7 @@ func (s trayMenuState) items(a *app) []*mygo.MenuItem {
 		items = append(items, &mygo.MenuItem{
 			Label: tl("停止"),
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.xmStopAudio()
+				stop()
 				a.redraw()
 			},
 		})
@@ -1157,6 +1201,14 @@ func (a *app) restoreExternalTray() {
 func (a *app) showFromTray() {
 	a.cancelTrayVisCheck()
 	a.bossHidden, a.bossResume, a.inTray = false, nil, false
+	for _, w := range a.windows {
+		if w.bossHidden {
+			w.bossHidden, w.bossResume = false, nil
+			if w.win != nil {
+				w.win.Show()
+			}
+		}
+	}
 	a.setDockVisible(true)
 	if a.win != nil {
 		a.win.Show()

@@ -1,6 +1,7 @@
 package hg
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,10 +35,20 @@ func ShouldPreferCloudProgress(local WatchEntry, hasLocal bool, cloud CloudProgr
 	if !hasLocal || !hasWatchHistory(local) {
 		return true
 	}
-	if !Ahead(cloud.EpisodeIndex, cloud.Position, local.EpisodeIndex, local.Position) {
+	if !Ahead(cloud.EpisodeIndex, cloud.Position, local.EpisodeIndex, local.Position) ||
+		local.replays(cloud.EpisodeIndex, cloud.Position, cloud.Duration, cloud.UpdatedAt) {
 		return false
 	}
 	return local.RewoundAt.IsZero() || cloud.UpdatedAt.After(local.RewoundAt)
+}
+
+// replays reports whether e is part way through episode index again, which a
+// record has at its end, pos of dur, from before. That end is no further on:
+// taken for it, the episode would start over each time (#1473).
+func (e WatchEntry) replays(index int, pos, dur time.Duration, at time.Time) bool {
+	return index == e.EpisodeIndex && PlayedThrough(pos, dur) &&
+		e.Position > 0 && !PlayedThrough(e.Position, cmp.Or(e.Duration, dur)) &&
+		(e.Done[index] || e.UpdatedAt.After(at))
 }
 
 // MergeCloudHistory writes further-ahead cloud watch records into the
@@ -81,6 +92,7 @@ func (s *HistoryStore) MergeCloudHistory(items []CloudProgress) int {
 			} else if entry.UpdatedAt.IsZero() {
 				entry.UpdatedAt = s.now()
 			}
+			entry.OfferEpisodeCount(p.EpisodeCount)
 			delete(s.hidden, id)
 			s.entries[id] = entry
 			changed++
@@ -132,11 +144,15 @@ func (s *HistoryStore) MergeSynced(items []hub.Item) int {
 }
 
 type WatchEntry struct {
-	SeriesID     string        `json:"series_id"`
-	AlbumID      string        `json:"album_id,omitempty"`
-	Title        string        `json:"title"`
-	CoverURL     string        `json:"cover_url,omitempty"`
-	EpisodeCount int           `json:"episode_count,omitempty"`
+	SeriesID     string `json:"series_id"`
+	AlbumID      string `json:"album_id,omitempty"`
+	Title        string `json:"title"`
+	CoverURL     string `json:"cover_url,omitempty"`
+	EpisodeCount int    `json:"episode_count,omitempty"`
+	// ListedAt is when EpisodeCount was read from the series' own episode
+	// list or detail. Zero, it came from a season list or the account, which
+	// may count episodes Hongguo does not have (#1472).
+	ListedAt     time.Time     `json:"listed_at,omitzero"`
 	EpisodeID    string        `json:"episode_id,omitempty"`
 	EpisodeIndex int           `json:"episode_index,omitempty"`
 	Duration     time.Duration `json:"duration,omitempty"`
@@ -173,6 +189,35 @@ const EpisodeTail = 5 * time.Second
 // EpisodeTail of its end.
 func PlayedThrough(pos, dur time.Duration) bool {
 	return dur > 0 && pos >= dur-EpisodeTail
+}
+
+// SetListedEpisodes takes the series' episodes as its own list or detail
+// counted them at at. The newest count stands, a lower one too.
+func (e *WatchEntry) SetListedEpisodes(n int, at time.Time) {
+	if n > 0 && !at.Before(e.ListedAt) {
+		e.EpisodeCount, e.ListedAt = n, at
+	}
+}
+
+// OfferEpisodeCount takes a count from elsewhere, the highest of those
+// offered. One the series listed stands until something watched since is past it.
+func (e *WatchEntry) OfferEpisodeCount(n int) {
+	if !e.ListedAt.IsZero() {
+		if e.EpisodeIndex <= e.EpisodeCount || !e.UpdatedAt.After(e.ListedAt) {
+			return
+		}
+		e.ListedAt = time.Time{}
+	}
+	e.EpisodeCount = max(e.EpisodeCount, n)
+}
+
+// EpisodeTotal is the number of the last of eps, a series' whole list.
+func EpisodeTotal(eps []Episode) int {
+	n := len(eps)
+	for _, ep := range eps {
+		n = max(n, ep.Index)
+	}
+	return n
 }
 
 // SetEpisodeProgress keeps the actual position in the series summary, but
@@ -345,6 +390,23 @@ func (s *HistoryStore) RecordProgress(series Series, ep Episode, pos time.Durati
 // the one way its progress goes back, which sync then keeps (#1026).
 func (s *HistoryStore) Rewind(series Series, ep Episode, pos time.Duration) error {
 	return s.recordProgressMemory(series, ep, pos, true, true)
+}
+
+// SetListedEpisodes is WatchEntry.SetListedEpisodes, now, on the record of
+// seriesID; a series with none has no count to keep.
+func (s *HistoryStore) SetListedEpisodes(seriesID string, n int) {
+	if s == nil || n <= 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, ok := s.entries[seriesID]
+	if !ok {
+		return
+	}
+	entry.SetListedEpisodes(n, s.now())
+	s.entries[seriesID] = entry
+	s.scheduleSaveLocked()
 }
 
 // RecordProgressAsync updates in-memory watch progress immediately and flushes
@@ -756,7 +818,7 @@ func mergeSeriesMeta(entry *WatchEntry, series Series) {
 	if series.CoverURL != "" {
 		entry.CoverURL = series.CoverURL
 	}
-	if series.EpisodeCount > 0 {
+	if series.EpisodeCount > 0 && entry.ListedAt.IsZero() {
 		entry.EpisodeCount = series.EpisodeCount
 	}
 }

@@ -227,6 +227,7 @@ func newHGPlayerTestEnv(t *testing.T, svc *playerStubHGService, dur time.Duratio
 }
 
 func TestScreenLockPausesHongguoAndPendingEpisode(t *testing.T) {
+	t.Parallel()
 	const duration = 2 * time.Minute
 	svc := &playerStubHGService{
 		resolveFn: func(_ context.Context, epID string) (hg.Playback, error) {
@@ -415,6 +416,7 @@ func TestHGPlayerDrawerSwitchCheckpointsAndClosesOutgoing(t *testing.T) {
 }
 
 func TestHGPlayerSwipeResumeAndClose(t *testing.T) {
+	t.Parallel()
 	svc := &playerStubHGService{resolveFn: func(_ context.Context, id string) (hg.Playback, error) {
 		return hg.Playback{EpisodeID: id, Streams: []hg.Stream{{Codec: "h264", URL: "https://cdn.example/" + id + ".mp4"}}}, nil
 	}}
@@ -546,6 +548,7 @@ func TestHGPlayerPrefetchAt75PercentAndCacheReuse(t *testing.T) {
 }
 
 func TestHGPlayerSwitchDuringPrefetch(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		want int
@@ -1736,6 +1739,7 @@ func TestHGPlayerListEpisodesErrorDoesNotLoopLoading(t *testing.T) {
 }
 
 func TestHGPlayerSeasonPreview(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	cancelled := make(chan struct{})
 	svc := &playerStubHGService{resolveFn: func(_ context.Context, id string) (hg.Playback, error) {
@@ -2229,6 +2233,7 @@ func TestHGPlayerFallsBackToSourceReaderOnWindows(t *testing.T) {
 // Once Media Engine rejected 红果's HEVC, the next episode and the first one
 // after a restart open with Source Reader without trying Media Engine (#52).
 func TestHGPlayerRemembersSourceReaderOnWindows(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("Source Reader is a Windows playback path")
 	}
@@ -2316,6 +2321,7 @@ func TestHGPlayerRemembersSourceReaderOnWindows(t *testing.T) {
 }
 
 func TestHGPlayerNoFirstPicture(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		bytes      int64
@@ -3051,6 +3057,7 @@ func TestHGNextDramaKeyInFeed(t *testing.T) {
 }
 
 func TestHGWheelVolumeAndDrawer(t *testing.T) {
+	t.Parallel()
 	svc := &playerStubHGService{resolveFn: func(_ context.Context, id string) (hg.Playback, error) {
 		return hg.Playback{EpisodeID: id, Duration: time.Minute, ExpiresAt: time.Now().Add(time.Hour),
 			Streams: []hg.Stream{{Definition: "720p", Codec: "h264", URL: "https://cdn.example/" + id + ".mp4"}}}, nil
@@ -3531,6 +3538,7 @@ func TestHGPlayerAutoNextAndNavButtonsAreSeamlessWithoutSlide(t *testing.T) {
 // #1381: how long the next episode has to get ready is counted in the time it
 // takes to play there, so 2x, or a short episode, does not halve it.
 func TestHGPlayerPrefetchLeavesTimeAtAnySpeed(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		dur       time.Duration
 		speed     float64
@@ -3567,9 +3575,64 @@ func TestHGPlayerPrefetchLeavesTimeAtAnySpeed(t *testing.T) {
 	}
 }
 
+func TestHGOldIntelDriver(t *testing.T) {
+	t.Parallel()
+	for gpu, want := range map[string]bool{
+		"Intel(R) HD Graphics 4600 驱动 20.19.15.5171":         true,
+		"Intel(R) HD Graphics 4400 驱动 10.18.14.5074":         true,
+		"Intel(R) UHD Graphics 630 驱动 31.0.101.2125":         false,
+		"Intel(R) Arc(TM) Graphics 驱动 32.0.101.8626":         false,
+		"Intel(R) HD Graphics 4600":                          false,
+		"MuMu Virtual Display Adapter 驱动 20.36.41.498":       false,
+		"RayLink Visual Display Adapter 驱动 1.0.0.8":          false,
+		"NVIDIA GeForce RTX 4070 Laptop GPU 驱动 32.0.16.1074": false,
+	} {
+		if got := hgOldIntelDriver([]string{"RayLink Visual Display Adapter 驱动 1.0.0.8", gpu}); got != want {
+			t.Errorf("%s: %v, want %v", gpu, got, want)
+		}
+	}
+}
+
+// #1442: where the driver hangs with two Media Engines, the next episode is
+// only resolved while this one plays, and opens at the switch.
+func TestHGPlayerOpensOneMediaEngineAtATime(t *testing.T) {
+	t.Parallel()
+	const dur = 100 * time.Second
+	for _, reader := range []bool{false, true} {
+		t.Run(fmt.Sprintf("source reader %v", reader), func(t *testing.T) {
+			svc := &playerStubHGService{resolveFn: func(_ context.Context, id string) (hg.Playback, error) {
+				return hg.Playback{EpisodeID: id, Duration: dur, ExpiresAt: time.Now().Add(time.Hour), Streams: []hg.Stream{
+					{Definition: "720p", Codec: "h264", URL: "https://cdn.example/" + id, Height: 720},
+				}}, nil
+			}}
+			a, tt, opened, mu := newHGPlayerTestEnv(t, svc, dur)
+			a.hgOpenAhead, a.hgOneEngine, a.hgSourceReader = true, true, reader
+			a.switchMode(modeHongguo)
+			a.hgOpenPlayer(hg.Series{ID: "one-engine", EpisodeCount: 2}, []hg.Episode{{ID: "one", Index: 1}, {ID: "two", Index: 2}}, 0)
+			waitUntil(t, a, tt, "episode 1 playing", func() bool { return a.hg.player != nil && a.hg.player.pl.vp != nil })
+			mu.Lock()
+			first := (*opened)[0].player
+			mu.Unlock()
+			first.setPos(95 * time.Second)
+			tt.Frame()
+			waitUntil(t, a, tt, "episode 2 resolved", func() bool { return a.hg.player.prefetchPB != nil })
+			tt.Frame()
+			if got := a.hg.player.prefetchAhead != nil; got != reader {
+				t.Fatalf("opened the next episode beside the one playing: %v, want %v", got, reader)
+			}
+			a.hgFinish(a.hg.player, dur, dur)
+			waitUntil(t, a, tt, "episode 2 playing", func() bool {
+				hp := a.hg.player
+				return hp.pl.vp != nil && hp.pb.EpisodeID == "two" && !hp.loading
+			})
+		})
+	}
+}
+
 // #1381, #1196: near an episode's end the next one is open and paused already,
 // and only the one switched to plays: any other way on closes it.
 func TestHGPlayerOpensTheNextEpisodeAhead(t *testing.T) {
+	t.Parallel()
 	const dur = 100 * time.Second
 	for _, tc := range []struct {
 		name  string

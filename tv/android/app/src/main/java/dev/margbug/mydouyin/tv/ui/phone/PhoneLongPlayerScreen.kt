@@ -123,6 +123,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import dev.margbug.mydouyin.tv.LocalPipController
 import dev.margbug.mydouyin.tv.core.CoreClient
+import dev.margbug.mydouyin.tv.core.DanmakuItem
 import dev.margbug.mydouyin.tv.core.Detail
 import dev.margbug.mydouyin.tv.core.DownloadRequest
 import dev.margbug.mydouyin.tv.core.MediaCard
@@ -919,7 +920,7 @@ private fun ScrubPill(s: ScrubState, preview: SeekPreview?, frameWidth: Dp, modi
 
 /**
  * Every stage gesture of the iOS player: taps follow [longStageTap] (the 暂停手势 tap plays or pauses, a double
- * tap at either side seeks 10 s), a press held 300 ms plays 2×, a horizontal pan scrubs, the left and right edges' vertical
+ * tap at either side seeks 10 s, and live always pauses on a double tap), a press held 300 ms plays 2×, a horizontal pan scrubs, the left and right edges' vertical
  * pans set brightness and volume, and the middle's vertical swipe enters, leaves or closes.
  */
 @Composable
@@ -979,8 +980,8 @@ private fun BoxScope.StageGestureLayer(
                     }
                     2 -> {
                         val delta = if (live) 0 else doubleTapSeekDelta(xf, seeks)
-                        val single = longStageTap(double = false, mode, delta)
-                        val double = longStageTap(double = true, mode, delta)
+                        val single = longStageTap(double = false, mode, delta, live)
+                        val double = longStageTap(double = true, mode, delta, live)
                         if (double == StageTap.NONE) {
                             tap(single)
                             return@awaitEachGesture
@@ -1584,17 +1585,10 @@ private fun DanmakuPill(vm: AppViewModel, onSettings: () -> Unit) {
     }
 }
 
-/** The live room's chat, newest at the bottom; it follows new lines unless scrolled up to read. */
 @Composable
 private fun LiveChat(vm: AppViewModel) {
     val tokens = MyDouyinColors.current
-    val accent = LocalAccent.current
     val items = vm.playback.liveChatItems
-    val list = rememberLazyListState()
-    LaunchedEffect(items.size) {
-        val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-        if (items.isNotEmpty() && last >= list.layoutInfo.totalItemsCount - 3) list.animateScrollToItem(items.lastIndex)
-    }
     if (items.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             PhoneText(
@@ -1604,7 +1598,26 @@ private fun LiveChat(vm: AppViewModel) {
         }
         return
     }
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    LiveChatList(items)
+}
+
+/** The live room's chat, newest at the bottom; it follows new lines unless scrolled up to read. */
+@Composable
+internal fun LiveChatList(items: List<DanmakuItem>) {
+    val tokens = MyDouyinColors.current
+    val accent = LocalAccent.current
+    val list = rememberLazyListState()
+    var followed by remember { mutableIntStateOf(0) } // the lines there when it last followed
+    LaunchedEffect(items) {
+        val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+        val atEnd = last >= followed - 3
+        followed = items.size
+        if (atEnd) list.scrollToItem(items.lastIndex)
+    }
+    LazyColumn(
+        Modifier.fillMaxSize().testTag("live_chat_list"), state = list,
+        contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         itemsIndexed(items) { _, item ->
             Row(
                 Modifier.clip(RoundedCornerShape(MyDouyinRadius.control)).background(tokens.surfaceElevated).padding(horizontal = 10.dp, vertical = 6.dp),

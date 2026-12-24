@@ -287,7 +287,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
     /// The filter rows past the first are open; reset with `selectedFilter`.
     private var filtersExpanded = false
     private var lastFiltersByChannel: [ChannelFilterScope: [FilterGroupItem]] = [:]
-    /// 跳过广告带货 as the lists here have it applied.
+    /// 跳过广告带货 and 屏蔽关键词 as the lists here have them applied.
     private var adRules = DouyinAdRules()
     private var feedStates: [FeedKey: FeedState] = [:]
     private var displayedGridKey: FeedKey?
@@ -810,6 +810,10 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             browseQuickActionButton.isHidden = false
             browseQuickActionButton.configure(symbolName: "plus", title: "添加")
             browseQuickActionButton.accessibilityLabel = "添加主播或开启多宫格同播"
+        case .fanqie where activeChannel?.id == "shelf":
+            browseQuickActionButton.isHidden = false
+            browseQuickActionButton.configure(symbolName: "square.and.arrow.down", title: "导入本地书")
+            browseQuickActionButton.accessibilityLabel = "导入本地书"
         default:
             if store.activeMode.capabilities.contains(.comicSources) {
                 browseQuickActionButton.isHidden = false
@@ -1510,6 +1514,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
     }
 
     private func reloadFeedContent(scrollToTop: Bool, forceEmbeddedReload: Bool = false) {
+        updateBrowseHeaderActions()
         let mode = store.activeMode
         let currentChannel = activeChannel
         let immersive = currentChannel?.kind.isImmersiveSwipe ?? (mode.isVerticalFeed || mode.content == .drama)
@@ -1670,6 +1675,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                     let seen = Set(next.items.map { "\($0.source.rawValue)/\($0.id)" })
                     appendedItems = page.snapshot.gridItems.filter { !seen.contains("\($0.source.rawValue)/\($0.id)") }
                     next.items += appendedItems
+                    next.shelves = MediaShelf.merging(page.snapshot.shelves, into: next.shelves)
                 }
                 next.nextCursor = page.nextCursor
                 next.hasMore = page.hasMore && !page.nextCursor.isEmpty
@@ -2020,7 +2026,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         if let error = state.error {
             result.append(.status(Self.failure(error)))
         } else if !hasCards {
-            let followedLive = mode == .live && !["rec_bili", "rec_dy"].contains(channel.id)
+            let followedLive = mode == .live && !channel.id.hasPrefix("rec_")
             let empty: BrowseStatus
             if followedLive {
                 empty = .noLiveRooms
@@ -2470,7 +2476,11 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
 
     @objc private func didTapSearch() {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        router.switchToSearchTab()
+        if let card = embeddedSwipeVC?.currentPageCard, !card.relatedSearches.isEmpty {
+            router.openSearch(relatedTo: card)
+        } else {
+            router.switchToSearchTab()
+        }
     }
 
     @objc private func didTapModeQuickAction() {
@@ -2478,12 +2488,25 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         switch store.activeMode {
         case .live:
             presentLiveActions()
+        case .fanqie:
+            guard let client = store.coreClient else { return }
+            LocalBookImporter.present(client: client, from: self) { [weak self] in self?.reloadFanqieShelf() }
         default:
             if store.activeMode.capabilities.contains(.comicSources) {
                 router.openComicSources(mode: store.activeMode, from: self)
             } else if store.activeMode.hasSettingsPage {
                 presentPluginSettings(for: store.activeMode)
             }
+        }
+    }
+
+    private func reloadFanqieShelf() {
+        for key in feedStates.keys where key.mode == .fanqie && key.channelId == "shelf" {
+            feedTasks.removeValue(forKey: key)?.cancel()
+            feedStates[key] = nil
+        }
+        if store.activeMode == .fanqie, let key = currentFeedKey, key.channelId == "shelf" {
+            loadFeed(key, reset: true)
         }
     }
 
@@ -2772,14 +2795,14 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         shownItems(feedStates[key]?.items ?? [], of: key)
     }
 
-    /// What a feed shows of the cards it loaded: 推荐, App 推荐 and 精选 without the ads 跳过广告带货 leaves out,
+    /// What a feed shows of the cards it loaded: 推荐, App 推荐 and 精选 without the ads and keywords the rules leave out,
     /// 推特's 刷视频 without the posts that have no video.
     private func shownItems(_ items: [MediaCard], of key: FeedKey) -> [MediaCard] {
         if key.mode == .douyin { return items.filter { !adRules.leavesOut($0, of: key.channelId) } }
         return isTweetVideoFeed(key) ? items.filter(\.isTweetVideo) : items
     }
 
-    /// Applies 跳过广告带货 as just changed to what is loaded, and to the first pages kept for a cold start. The
+    /// Applies 跳过广告带货 and 屏蔽关键词 as just changed to what is loaded, and to the first pages kept for a cold start. The
     /// video on screen stays, or gives way to the next one left.
     private func applyAdRules() {
         guard store.settings.douyinAds != adRules else { return }
@@ -4660,7 +4683,7 @@ private final class BrowseStatusView: UIView {
         case .noLiveRooms:
             (spinning, message, actionTitle) = (
                 false,
-                "还没有开播的关注主播\n粘贴虎牙、斗鱼、B 站、抖音的直播间链接或房间号来关注，或到「B站热门」「抖音热门」逛逛",
+                "还没有开播的关注主播\n粘贴虎牙、斗鱼、B 站、抖音、Twitch 的直播间链接或房间号来关注，或到「虎牙热门」「Twitch热门」等频道逛逛",
                 "粘贴链接添加主播"
             )
         case .noComicSources(let text):

@@ -45,11 +45,15 @@ func call(t *testing.T, c *Core, method, path string, body any, out any) int {
 	}
 	req, _ := http.NewRequest(method, c.Info().APIBaseURL+path, rd)
 	req.Header.Set("Authorization", "Bearer "+c.Info().Token)
+	req.Close = true
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+	}()
 	if out != nil {
 		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 			t.Fatalf("%s %s: %v", method, path, err)
@@ -186,6 +190,7 @@ func TestSettingsDanmakuLines(t *testing.T) {
 }
 
 func TestPickLANIP(t *testing.T) {
+	t.Parallel()
 	type lanIface = companion.LANInterface
 	const up = net.FlagUp | net.FlagBroadcast
 	iface := func(name string, flags net.Flags, ips ...string) lanIface {
@@ -345,6 +350,7 @@ func TestPhoneRemotePushesEventsToTheTV(t *testing.T) {
 }
 
 func TestParseOpen(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]openTarget{
 		"https://youtu.be/dQw4w9WgXcQ?si=x":                   {Source: ModeYouTube, ID: "dQw4w9WgXcQ"},
 		"https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10":    {Source: ModeYouTube, ID: "dQw4w9WgXcQ"},

@@ -153,6 +153,7 @@ type settings struct {
 	AlwaysShowTray        bool          `json:"alwaysShowTray,omitempty"`        // 托盘图标常驻 (#503)
 	TrayKeepsPlaying      bool          `json:"trayPlaying,omitempty"`           // 缩到托盘时继续播放 rather than pause (#362)
 	BlurKeepLive          bool          `json:"blurKeepLive,omitempty"`          // 直播时不自动暂停 (#1448)
+	BookOverlap           bool          `json:"bookOverlap,omitempty"`           // 听书时允许其他平台同时出声 (#1469)
 	BlurAction            string        `json:"blurAction,omitempty"`            // 切走窗口时: "", "pause" or "pip" (#220)
 	KeepOverlays          bool          `json:"keepOverlays,omitempty"`          // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
 	RevealOnSwitch        bool          `json:"revealOnSwitch,omitempty"`        // 切换视频时显示文案 in 沉浸播放 (#765)
@@ -165,6 +166,8 @@ type settings struct {
 	LiveHideGifts         bool          `json:"liveHideGifts,omitempty"`         // 屏蔽直播礼物消息: live chats leave out gifts (#1137)
 	TurnToastsOff         bool          `json:"turnToastsOff,omitempty"`         // 点赞 / 收藏操作提示 off (#976)
 	WorksStepOff          bool          `json:"worksStepOff,omitempty"`          // 打开「TA的作品」时优先切换作者作品 off (#1003)
+	DramaPreviewOff       bool          `json:"dramaPreviewOff,omitempty"`
+	DramaPreviewSound     bool          `json:"dramaPreviewSound,omitempty"`
 	DramaAutoLineOff      bool          `json:"dramaAutoLineOff,omitempty"`      // 影视剧集自动换线路 off (#1064); absent, as in older files, it is on
 	KeyHintsOff           bool          `json:"keyHintsOff,omitempty"`           // 界面快捷键提示浮层 off (#1004)
 	KeyHintKey            string        `json:"keyHintKey,omitempty"`            // its trigger: "?" or "/" alone; both when empty
@@ -300,11 +303,13 @@ type settings struct {
 	BrowserAutoPip         bool                `json:"browserAutoPip,omitempty"`
 	BrowserSleepMinutes    int                 `json:"browserSleepMinutes,omitempty"`
 	BrowserDirectPreview   bool                `json:"browserDirectPreview,omitempty"`
+	LinksInBrowser         bool                `json:"linksInBrowser,omitempty"`   // links to other channels' content leave the app (#1443)
 	BrowserQuickPins       []string            `json:"browserQuickPins,omitempty"` // channels pinned in +'s 快速打开频道, by appMode.String (#1346)
 	ChannelUses            map[string]int      `json:"channelUses,omitempty"`      // times each channel was opened, by appMode.String (#1346)
 	BrowserSavedTabs       []browserSavedTab   `json:"browserSavedTabs,omitempty"`
 	BrowserSavedGroups     []browserSavedGroup `json:"browserSavedGroups,omitempty"`
 	BrowserSavedActive     int                 `json:"browserSavedActive,omitempty"`
+	BrowserSavedWindows    []browserSavedWindow `json:"browserSavedWindows,omitempty"` // the windows besides the first (#1347)
 
 	PluginInputPrefs map[string]pluginInputPrefs `json:"pluginInputPrefs,omitempty"`
 	PluginThemes     map[string]string           `json:"pluginThemes,omitempty"` // per-plugin theme override: "light" or "dark"; absent means follow global (#1326)
@@ -464,6 +469,7 @@ func (s settings) equal(other settings) bool {
 		s.TrayKeepsPlaying == other.TrayKeepsPlaying &&
 		s.BlurAction == other.BlurAction &&
 		s.BlurKeepLive == other.BlurKeepLive &&
+		s.BookOverlap == other.BookOverlap &&
 		s.BiliRightClick == other.BiliRightClick &&
 		s.BiliRightDouble == other.BiliRightDouble &&
 		s.KeepOverlays == other.KeepOverlays &&
@@ -478,6 +484,8 @@ func (s settings) equal(other settings) bool {
 		s.TurnToastsOff == other.TurnToastsOff &&
 		s.WorksStepOff == other.WorksStepOff &&
 		s.DramaAutoLineOff == other.DramaAutoLineOff &&
+		s.DramaPreviewOff == other.DramaPreviewOff &&
+		s.DramaPreviewSound == other.DramaPreviewSound &&
 		s.CommentFind.normal() == other.CommentFind.normal() &&
 		s.KeyHintsOff == other.KeyHintsOff &&
 		s.KeyHintKey == other.KeyHintKey &&
@@ -569,11 +577,13 @@ func (s settings) equal(other settings) bool {
 		s.BrowserAutoPip == other.BrowserAutoPip &&
 		normalizeBrowserSleepMinutes(s.BrowserSleepMinutes) == normalizeBrowserSleepMinutes(other.BrowserSleepMinutes) &&
 		s.BrowserDirectPreview == other.BrowserDirectPreview &&
+		s.LinksInBrowser == other.LinksInBrowser &&
 		slices.Equal(s.BrowserQuickPins, other.BrowserQuickPins) &&
 		maps.Equal(s.ChannelUses, other.ChannelUses) &&
 		slices.Equal(s.BrowserSavedTabs, other.BrowserSavedTabs) &&
 		slices.Equal(s.BrowserSavedGroups, other.BrowserSavedGroups) &&
 		s.BrowserSavedActive == other.BrowserSavedActive &&
+		slices.EqualFunc(s.BrowserSavedWindows, other.BrowserSavedWindows, browserSavedWindow.equal) &&
 		maps.EqualFunc(s.HiddenDMs, other.HiddenDMs, maps.Equal[map[string]int64, map[string]int64])
 }
 
@@ -807,6 +817,25 @@ func (a *app) loadSettings(file string) {
 			}
 		}
 	}
+	a.applySettings(s, true, file)
+	a.backup.dav = loadWebDAV(webdavFile(file))
+	a.backup.saved = a.backup.dav
+	a.settingsSave.setUnknown(unknown)
+	a.settingsSave.setLoadBlocked(loadBlocked, file)
+	a.settingsSave.setPath(file)
+	a.settingsFile, a.saved = file, a.current()
+	a.saved.LiveVolumes = maps.Clone(a.liveVolumes)
+	a.settingsRev++
+	if a.win != nil {
+		a.syncDMWatch()
+	}
+	a.syncTray()
+}
+
+// applySettings makes s the settings in use. load has them read from file,
+// at launch or from a backup: the mode, the tabs and the window's place come
+// with them, which a change another window made (#1347) leaves alone.
+func (a *app) applySettings(s settings, load bool, file string) {
 	setUILang(s.Lang)
 	hgDirect := true
 	if s.HGDirect != nil {
@@ -857,29 +886,35 @@ func (a *app) loadSettings(file string) {
 	a.browser.autoPip = s.BrowserAutoPip
 	a.browser.sleepMinutes = normalizeBrowserSleepMinutes(s.BrowserSleepMinutes)
 	a.browser.dyDirectPreview = s.BrowserDirectPreview
+	a.linksInBrowser = s.LinksInBrowser
 	a.browser.quickPins = slices.Clone(s.BrowserQuickPins)
 	a.browser.channelUses = maps.Clone(s.ChannelUses)
-	a.browserClearPendingRestore()
-	reg := a.initPluginRegistryForSettingsFile(file, s.ProxyURL)
 	a.orbit.theme = s.Theme
-	a.mode = parseModeWith(s.Mode, reg)
-	if a.mode.isPlugin() {
-		a.activePluginID = a.resolvePluginID(a.mode)
-	} else {
-		a.activePluginID = ""
+	reg := a.pluginReg
+	if load {
+		a.browserClearPendingRestore()
+		reg = a.initPluginRegistryForSettingsFile(file, s.ProxyURL)
+		a.mode = parseModeWith(s.Mode, reg)
+		if a.mode.isPlugin() {
+			a.activePluginID = a.resolvePluginID(a.mode)
+		} else {
+			a.activePluginID = ""
+		}
+		a.recordGroupMode(a.mode)
+		if s.BrowserMode != a.browser.on {
+			a.setBrowserMode(s.BrowserMode)
+		}
 	}
-	a.recordGroupMode(a.mode)
-	if s.BrowserMode != a.browser.on {
-		a.setBrowserMode(s.BrowserMode)
-	}
-	if a.browser.on && a.browser.restoreSession && len(s.BrowserSavedTabs) > 0 {
+	if load && a.browser.on && a.browser.restoreSession && len(s.BrowserSavedTabs) > 0 {
 		if a.win == nil {
+			a.browser.pendingRestoreWindows = slices.Clone(s.BrowserSavedWindows)
 			a.browser.pendingRestoreTabs = slices.Clone(s.BrowserSavedTabs)
 			a.browser.pendingRestoreGroups = slices.Clone(s.BrowserSavedGroups)
 			a.browser.pendingRestoreActive = s.BrowserSavedActive
 			a.browser.pendingRestoreReady = true
 		} else {
 			a.browserRestoreSavedSession(s.BrowserSavedTabs, s.BrowserSavedGroups, s.BrowserSavedActive)
+			a.restoreWindows(s.BrowserSavedWindows)
 		}
 	}
 	if slices.ContainsFunc(launchPages, func(l struct{ value, label string }) bool { return l.value == s.StartPage }) {
@@ -931,20 +966,20 @@ func (a *app) loadSettings(file string) {
 	a.ext.enhance = normalizeExtEnhance(s.ExtEnhance)
 	a.ext.localDefault = s.ExtLocalDefault
 	setDownloadDir(s.DownloadDir)
-	a.dl.saveCover = s.DownloadCover
-	a.dl.saveDanmakuSub = s.DownloadDanmakuSub
+	a.dls().saveCover = s.DownloadCover
+	a.dls().saveDanmakuSub = s.DownloadDanmakuSub
 	a.subPanel.sidebar, a.subPanel.dlSubs, a.subPanel.aiCache = s.SubtitleSidebar, s.DownloadWithSubtitles, s.AISubAutoCache
 	if strings.TrimSpace(s.DownloadDanmakuFormat) != "" {
-		a.dl.danmakuFormat = normalizeDanmakuFormat(s.DownloadDanmakuFormat)
+		a.dls().danmakuFormat = normalizeDanmakuFormat(s.DownloadDanmakuFormat)
 	} else {
-		a.dl.danmakuFormat = ""
+		a.dls().danmakuFormat = ""
 	}
 	a.applyThemeSource()
 	a.loudnessNorm = s.LoudnessNorm
 	loudnessNormNow.Store(a.loudnessNorm)
 	a.volumeBoost, a.volumeMaxPct = s.VolumeBoost, normalizeVolumeMax(s.VolumeMax)
 	a.muteOnStartup = s.MuteOnStartup
-	if a.settingsFile == "" { // first load only, not a backup restore
+	if load && a.settingsFile == "" { // first load only, not a backup restore
 		a.globalMute = a.muteOnStartup
 		if a.startupVolPct > 0 {
 			s.Volume = float64(a.startupVolPct) / 100
@@ -1000,15 +1035,20 @@ func (a *app) loadSettings(file string) {
 	a.refreshSavesProgress = s.RefreshSavesProgress
 	a.escapeRefresh = s.EscapeRefresh
 	a.defaultVideoPanel = normalizeDefaultVideoPanel(s.DefaultVideoPanel)
+	wasDefault := a.defaultSpeeds // set anew, a default is the speed played at too
 	a.defaultSpeeds = [modeCount]float64{}
 	if s.DouyinDefaultSpeed > 0 && !math.IsNaN(s.DouyinDefaultSpeed) && !math.IsInf(s.DouyinDefaultSpeed, 0) {
 		a.defaultSpeeds[modeDouyin] = clampSpeed(s.DouyinDefaultSpeed)
-		a.speeds[modeDouyin] = a.defaultSpeeds[modeDouyin]
+		if load || a.defaultSpeeds[modeDouyin] != wasDefault[modeDouyin] {
+			a.speeds[modeDouyin] = a.defaultSpeeds[modeDouyin]
+		}
 	}
 	a.biliAudioQuality = bili.NormalizeAudioTier(s.BiliAudioQuality)
 	if s.BiliDefaultSpeed > 0 && !math.IsNaN(s.BiliDefaultSpeed) && !math.IsInf(s.BiliDefaultSpeed, 0) {
 		a.defaultSpeeds[modeBili] = clampSpeed(s.BiliDefaultSpeed)
-		a.speeds[modeBili] = a.defaultSpeeds[modeBili]
+		if load || a.defaultSpeeds[modeBili] != wasDefault[modeBili] {
+			a.speeds[modeBili] = a.defaultSpeeds[modeBili]
+		}
 	}
 	a.settingsSave.boostRate = normalizeBoostRate(s.BoostRate)
 	a.applyRate()
@@ -1043,6 +1083,7 @@ func (a *app) loadSettings(file string) {
 	a.minimizeToTray, a.trayKeepsPlaying = s.MinimizeToTray, s.TrayKeepsPlaying
 	a.alwaysShowTray = s.AlwaysShowTray
 	a.blurKeepLive = s.BlurKeepLive
+	a.bookOverlap = s.BookOverlap
 	if slices.ContainsFunc(blurActions, func(b struct{ value, label string }) bool { return b.value == s.BlurAction }) {
 		a.blurAction = s.BlurAction
 	}
@@ -1058,6 +1099,7 @@ func (a *app) loadSettings(file string) {
 	a.turnToastsOff = s.TurnToastsOff
 	a.worksStepOff = s.WorksStepOff
 	a.dramaAutoLineOff = s.DramaAutoLineOff
+	a.dramaPreviewOff, a.dramaPreviewSound = s.DramaPreviewOff, s.DramaPreviewSound
 	a.commentFindPrefs = s.CommentFind
 	a.keyHintsOff, a.keyHintTrigger = s.KeyHintsOff, parseKeyHintTrigger(s.KeyHintKey)
 	a.commentsBelow, a.commentsH, a.commentsW = s.CommentsBelow, max(0, s.CommentsHeight), max(0, s.CommentsWidth)
@@ -1083,7 +1125,9 @@ func (a *app) loadSettings(file string) {
 	if validUIScale(s.UIScale) {
 		a.uiScale = s.UIScale
 	}
-	a.windowBounds = cloneWindowBounds(s.WindowBounds)
+	if load {
+		a.windowBounds = cloneWindowBounds(s.WindowBounds)
+	}
 	a.wheelZoom = s.WheelZoom
 	a.incognito = s.Incognito
 	a.refreshOnEnter = s.RefreshOnEnter
@@ -1098,13 +1142,17 @@ func (a *app) loadSettings(file string) {
 	}
 	a.ytTheater = s.YTTheater
 	a.ytAnonymous.Store(s.YTAnonymousPlay)
+	var aiSub aisub.Config
 	if s.AISub != nil {
-		a.aiSub.cfg = s.AISub.Normalized()
-	} else {
-		a.aiSub.cfg = aisub.Config{}
+		aiSub = s.AISub.Normalized()
 	}
-	a.aiSub.configChanged()
-	a.setAISubAuto(s.AISubAuto)
+	if load || aiSub != a.aiSub.cfg {
+		a.aiSub.cfg = aiSub
+		a.aiSub.configChanged()
+	}
+	if load || s.AISubAuto != a.aiSub.autoEnable {
+		a.setAISubAuto(s.AISubAuto)
+	}
 	a.biliGridDensity = normalizeBiliGridDensity(s.BiliGridDensity)
 	a.biliDynamicGridDensity = normalizeBiliDynamicGridDensity(s.BiliDynamicGridDensity)
 	a.biliWatchLayout = normalizeBiliWatchLayout(s.BiliWatchLayout)
@@ -1149,22 +1197,13 @@ func (a *app) loadSettings(file string) {
 	a.fqSidecarChapterPath = strings.TrimSpace(s.FQSidecarChapterPath)
 	a.applyFQTTSSettings(s.FQTTS)
 	a.applyTikTokRegion(s.TikTokRegion)
-	if s.ProxyURL != "" {
+	if a.host != nil {
+		a.proxyURL = s.ProxyURL // the services are the first window's, which sets theirs
+	} else if s.ProxyURL != "" && load || s.ProxyURL != a.proxyURL {
 		if err := a.applyProxySetting(s.ProxyURL); err != nil {
 			a.toast = "代理设置无效：" + err.Error()
 		}
 	}
-	a.backup.dav = loadWebDAV(webdavFile(file))
-	a.backup.saved = a.backup.dav
-	a.settingsSave.setUnknown(unknown)
-	a.settingsSave.setLoadBlocked(loadBlocked, file)
-	a.settingsSave.setPath(file)
-	a.settingsFile, a.saved = file, a.current()
-	a.saved.LiveVolumes = maps.Clone(a.liveVolumes)
-	if a.win != nil {
-		a.syncDMWatch()
-	}
-	a.syncTray()
 }
 
 // current is the settings as they are now.
@@ -1233,9 +1272,11 @@ func (a *app) current() settings {
 		browserSavedTabs   []browserSavedTab
 		browserSavedGroups []browserSavedGroup
 		browserSavedActive int
+		browserSavedWins   []browserSavedWindow
 	)
 	if a.browser.on && a.browser.restoreSession {
 		browserSavedTabs, browserSavedGroups, browserSavedActive = a.browserExportSavedSession()
+		browserSavedWins = a.exportSavedWindows()
 	}
 	return settings{
 		AutoNext:            a.autoNext,
@@ -1333,9 +1374,9 @@ func (a *app) current() settings {
 		ExtEnhance:            normalizeExtEnhance(a.ext.enhance),
 		ExtLocalDefault:       a.ext.localDefault,
 		DownloadDir:           customDownloadDir(),
-		DownloadCover:         a.dl.saveCover,
-		DownloadDanmakuSub:    a.dl.saveDanmakuSub,
-		DownloadDanmakuFormat: a.dl.danmakuFormat,
+		DownloadCover:         a.dls().saveCover,
+		DownloadDanmakuSub:    a.dls().saveDanmakuSub,
+		DownloadDanmakuFormat: a.dls().danmakuFormat,
 		SubtitleSidebar:       a.subPanel.sidebar,
 		DownloadWithSubtitles: a.subPanel.dlSubs,
 		AISubAutoCache:        a.subPanel.aiCache,
@@ -1356,6 +1397,7 @@ func (a *app) current() settings {
 		TrayKeepsPlaying:      a.trayKeepsPlaying,
 		BlurAction:            a.blurAction,
 		BlurKeepLive:          a.blurKeepLive,
+		BookOverlap:           a.bookOverlap,
 		BiliRightClick:        string(a.biliRight[0]),
 		BiliRightDouble:       string(a.biliRight[1]),
 		KeepOverlays:          a.keepOverlay,
@@ -1370,6 +1412,8 @@ func (a *app) current() settings {
 		TurnToastsOff:         a.turnToastsOff,
 		WorksStepOff:          a.worksStepOff,
 		DramaAutoLineOff:      a.dramaAutoLineOff,
+		DramaPreviewOff:       a.dramaPreviewOff,
+		DramaPreviewSound:     a.dramaPreviewSound,
 		CommentFind:           a.commentFindPrefs,
 		KeyHintsOff:           a.keyHintsOff,
 		KeyHintKey:            keyHintTriggerIDs[a.keyHintTrigger],
@@ -1474,11 +1518,13 @@ func (a *app) current() settings {
 		BrowserAutoPip:         a.browser.autoPip,
 		BrowserSleepMinutes:    normalizeBrowserSleepMinutes(a.browser.sleepMinutes),
 		BrowserDirectPreview:   a.browser.dyDirectPreview,
+		LinksInBrowser:         a.linksInBrowser,
 		BrowserQuickPins:       a.browser.quickPins,
 		ChannelUses:            a.browser.channelUses,
 		BrowserSavedTabs:       browserSavedTabs,
 		BrowserSavedGroups:     browserSavedGroups,
 		BrowserSavedActive:     browserSavedActive,
+		BrowserSavedWindows:    browserSavedWins,
 	}
 }
 
@@ -1585,8 +1631,26 @@ func (w *settingsWriter) setLoadBlocked(blocked bool, path string) {
 	w.mu.Unlock()
 }
 
+// clone copies what s shares with the app it came from.
+func (s settings) clone() settings {
+	s.DanmakuBlock = slices.Clone(s.DanmakuBlock)
+	s.KeyBindings = maps.Clone(s.KeyBindings)
+	s.MutedVideos = slices.Clone(s.MutedVideos)
+	s.LiveRoomDelays = maps.Clone(s.LiveRoomDelays)
+	s.LiveVolumes = maps.Clone(s.LiveVolumes)
+	s.BrowserQuickPins = slices.Clone(s.BrowserQuickPins)
+	s.ChannelUses = maps.Clone(s.ChannelUses)
+	s.BrowserSavedTabs = slices.Clone(s.BrowserSavedTabs)
+	s.BrowserSavedGroups = slices.Clone(s.BrowserSavedGroups)
+	return s
+}
+
 // saveSettings queues the latest changed settings at the end of a frame.
 func (a *app) saveSettings() {
+	if a.host != nil {
+		a.shareSettings()
+		return
+	}
 	if a.settingsFile == "" {
 		return
 	}
@@ -1607,16 +1671,12 @@ func (a *app) saveSettings() {
 			return
 		}
 	}
-	s.DanmakuBlock = slices.Clone(s.DanmakuBlock)
-	s.KeyBindings = maps.Clone(s.KeyBindings)
-	s.MutedVideos = slices.Clone(s.MutedVideos)
-	s.LiveRoomDelays = maps.Clone(s.LiveRoomDelays)
-	s.LiveVolumes = maps.Clone(s.LiveVolumes)
-	s.BrowserQuickPins = slices.Clone(s.BrowserQuickPins)
-	s.ChannelUses = maps.Clone(s.ChannelUses)
-	s.BrowserSavedTabs = slices.Clone(s.BrowserSavedTabs)
-	s.BrowserSavedGroups = slices.Clone(s.BrowserSavedGroups)
+	s = s.clone()
 	a.saved = s
+	a.settingsRev++
+	for _, w := range a.windows {
+		w.invalidateWindow()
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.setPathLocked(a.settingsFile)
@@ -1914,9 +1974,13 @@ func (a *app) openTVEngineSettings() {
 // with a global search box on the left, a single-row 6-group bar inside
 // 各模式专属 (zero secondary sub-tabs), and grouped cards on the right.
 func (a *app) settingsDialog(c *ui.Context) {
+	mode := a.mode
+	if a.settingsWin != nil {
+		mode = a.settingsWin.mode // of the window it shows in
+	}
 	if a.settingsOpen && !a.settingsWasOpen {
 		a.settingsPage = settingsModes
-		a.settingsModeGroup = modeGroupOf(a.mode)
+		a.settingsModeGroup = modeGroupOf(mode)
 		a.settingsQuery = ""
 	}
 	// The signer's fields apply as they lose focus, the page or the dialog
@@ -1954,13 +2018,13 @@ func (a *app) settingsDialog(c *ui.Context) {
 						curBadge := ui.ButtonBase(c.Key("settings-nav-cur-mode")).Row().Height(22).PaddingX(7).Gap(4).Radius(6).
 							AlignItems(ui.Center).FocusRing(false).Background(pal.press).Label(tl("当前模式"))
 						curBadge.Children(func() {
-							if bmp := a.modeLogo(a.mode); bmp != nil {
+							if bmp := a.modeLogo(mode); bmp != nil {
 								ui.Image(c, bmp).Size(13, 13).Radius(3)
 							}
-							ui.Text(c, tl(a.modeAboutOf(a.mode).short)).FontSize(11).FontWeight(500).TextColor(pal.text).SingleLine()
+							ui.Text(c, tl(a.modeAboutOf(mode).short)).FontSize(11).FontWeight(500).TextColor(pal.text).SingleLine()
 						})
 						if curBadge.Clicked() {
-							a.openModeSettings(a.mode)
+							a.openModeSettings(mode)
 						}
 					})
 					ui.Row(c.Key("settings-search-wrap")).Height(30).PaddingX(9).Gap(5).Radius(8).Margin(0, 2, 6, 2).AlignItems(ui.Center).
@@ -1994,7 +2058,7 @@ func (a *app) settingsDialog(c *ui.Context) {
 							b.Children(func() {
 								ui.Box(c).Width(3).Height(17).Radius(2).Background(onOff(on, pal.accent, ui.Transparent))
 								if p == settingsModes {
-									if bmp := a.modeLogo(a.mode); bmp != nil {
+									if bmp := a.modeLogo(mode); bmp != nil {
 										ui.Image(c, bmp).Size(15, 15).Radius(3)
 									} else {
 										ui.Icon(c, settingsPageIcons[p]).Size(15, 15).TextColor(onOff(on, pal.strong, pal.muted))
@@ -2053,13 +2117,13 @@ func (a *app) settingsDialog(c *ui.Context) {
 								AlignItems(ui.Center).FocusRing(false).Border(1, pal.hairline).Label(tl("当前模式设置"))
 							jb.Background(onOff(jb.Hovered() || jb.FocusVisible(), pal.press, pal.hover))
 							jb.Children(func() {
-								if bmp := a.modeLogo(a.mode); bmp != nil {
+								if bmp := a.modeLogo(mode); bmp != nil {
 									ui.Image(c, bmp).Size(15, 15).Radius(3)
 								}
-								ui.Text(c, tl(a.modeAboutOf(a.mode).short+" 设置")).FontSize(12).FontWeight(500).TextColor(pal.text).SingleLine()
+								ui.Text(c, tl(a.modeAboutOf(mode).short+" 设置")).FontSize(12).FontWeight(500).TextColor(pal.text).SingleLine()
 							})
 							if jb.Clicked() {
-								a.openModeSettings(a.mode)
+								a.openModeSettings(mode)
 							}
 						}
 						if !searching && a.settingsPage == settingsPlugins {
@@ -2104,8 +2168,8 @@ func (a *app) settingsDialog(c *ui.Context) {
 									b.Background(pal.hover).Border(1, pal.hairline)
 								}
 								logoMode := gModes[0]
-								if slices.Contains(gModes, a.mode) {
-									logoMode = a.mode
+								if slices.Contains(gModes, mode) {
+									logoMode = mode
 								}
 								b.Children(func() {
 									if bmp := a.modeLogo(logoMode); bmp != nil {
@@ -3043,7 +3107,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 	case modeXimalaya:
 		a.settingsModeCard(s, modeXimalaya, "喜马拉雅（MyXimalaya）", isCurrent, collapsible, func() {
 			a.xmAccountRow(c, s.row)
-			s.row("跨模式底部迷你播放器", "切到番茄小说或其他模式时有声书在底栏继续后台播放，其他模式播放视频时自动暂停", nil)
+			a.bookOverlapRow(c, s.row)
 		})
 
 	default:
@@ -3168,6 +3232,21 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 				ui.Text(c, fmt.Sprintf("%d%%", a.wheelVolumeStep())).FontSize(13).TextColor(pal.muted).Width(36)
 			})
 		})
+		s.row("悬停封面预览", "在红果、影视插件、人人视频和 MyTV 悬停预览，播放片段会使用流量", func() {
+			on := !a.dramaPreviewOff
+			if ui.Switch(c.Key("dramaPreview"), &on).Label(tl("悬停封面预览开关")).Changed() {
+				a.dramaPreviewOff = !on
+				if !on {
+					a.stopHoverPreview()
+				}
+			}
+		})
+		s.row("预览默认静音", "关闭后预览跟随播放音量，也可在封面上单独切换声音", func() {
+			muted := !a.dramaPreviewSound
+			if ui.Switch(c.Key("dramaPreviewMuted"), &muted).Label(tl("预览默认静音开关")).Changed() {
+				a.dramaPreviewSound = !muted
+			}
+		})
 		s.row("调速步进", "按 [ / ] 快捷键增减倍速的幅度", func() {
 			labels := make([]string, len(speedSteps))
 			for i, step := range speedSteps {
@@ -3245,6 +3324,13 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 				ui.Switch(c.Key("keepIdleCaption"), &a.keepIdleCaption).Label(tl("空闲时保留标题开关"))
 			})
 		}
+		s.row("在应用内打开链接", "评论、简介和帖子里指向其他频道或已安装插件的视频、作者等链接，直接在对应频道打开。关闭后交给系统浏览器；按住 Alt 点击或右键也可临时用浏览器打开", func() {
+			on := !a.linksInBrowser
+			if ui.Switch(c.Key("linksInApp"), &on).Label(tl("在应用内打开链接开关")).Changed() {
+				a.linksInBrowser = !on
+				a.saveSettings()
+			}
+		})
 		s.row("默认展开抖音直播互动面板", "在直播间手动开关面板也会更新此设置", func() {
 			on := !a.liveChatHidden
 			if ui.Switch(c.Key("liveChat"), &on).Label(tl("默认展开抖音直播互动面板开关")).Changed() {
@@ -3406,17 +3492,17 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 		a.downloadDirRow(c, s.row)
 		a.portableModeRow(c, s.row)
 		s.row("下载时保存封面", "剧集与合集目录保存 poster.jpg，单视频保存同名 .jpg，适配 Emby / Jellyfin / Plex 媒体库", func() {
-			ui.Switch(c.Key("downloadCover"), &a.dl.saveCover).Label(tl("下载时保存封面开关"))
+			ui.Switch(c.Key("downloadCover"), &a.dls().saveCover).Label(tl("下载时保存封面开关"))
 		})
 		s.row("下载时保存字幕与弹幕", "同时保存可用的 .srt 字幕与 .ass / .xml 弹幕到视频同目录，获取失败不影响视频下载", func() {
-			ui.Switch(c.Key("downloadDanmakuSub"), &a.dl.saveDanmakuSub).Label(tl("下载时保存字幕与弹幕开关"))
+			ui.Switch(c.Key("downloadDanmakuSub"), &a.dls().saveDanmakuSub).Label(tl("下载时保存字幕与弹幕开关"))
 		})
 		s.row("下载视频时同步下载可用字幕", "抖音、TikTok 与 B 站视频有字幕时，同时保存同名 .srt 到视频旁，不含弹幕", func() {
 			ui.Switch(c.Key("downloadWithSubtitles"), &a.subPanel.dlSubs).Label(tl("下载视频时同步下载可用字幕开关"))
 		})
 		s.row("弹幕保存格式", "ASS 可被 PotPlayer / MPV / VLC / Jellyfin / Emby 自动加载，XML 供内置离线播放与归档工具使用", func() {
 			cur := "ASS + XML"
-			switch normalizeDanmakuFormat(a.dl.danmakuFormat) {
+			switch normalizeDanmakuFormat(a.dls().danmakuFormat) {
 			case danmakuFormatASS:
 				cur = "仅 ASS"
 			case danmakuFormatXML:
@@ -3425,17 +3511,17 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 			s.seg("downloadDanmakuFormat", "弹幕保存格式选择", cur, []string{"ASS + XML", "仅 ASS", "仅 XML"}, func(v string) {
 				switch v {
 				case "仅 ASS":
-					a.dl.danmakuFormat = danmakuFormatASS
+					a.dls().danmakuFormat = danmakuFormatASS
 				case "仅 XML":
-					a.dl.danmakuFormat = danmakuFormatXML
+					a.dls().danmakuFormat = danmakuFormatXML
 				default:
-					a.dl.danmakuFormat = danmakuFormatBoth
+					a.dls().danmakuFormat = danmakuFormatBoth
 				}
 			})
 		})
 		s.row("批量转换已有弹幕", "将当前下载目录中已有的 .xml 弹幕批量转换为 .ass，已存在同名 .ass 时自动跳过", func() {
-			b := ui.Button(c.Key("dl-convert-xml-ass"), tl(onOff(a.dl.convertingASS, "转换中…", "转换 XML 为 ASS")))
-			if a.dl.convertingASS {
+			b := ui.Button(c.Key("dl-convert-xml-ass"), tl(onOff(a.dls().convertingASS, "转换中…", "转换 XML 为 ASS")))
+			if a.dls().convertingASS {
 				b.Disabled(true)
 			} else if b.Clicked() {
 				a.startBatchConvertDanmakuASS()
@@ -3552,6 +3638,7 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				a.dockAwayMode = modes[slices.Index(labels, v)]
 			})
 		})
+		a.edgeDockRow(s)
 	})
 
 	s.group("窗口行为", func() {
@@ -4198,7 +4285,7 @@ func (a *app) tiktokAccountRow(c *ui.Context, row func(string, string, func())) 
 			a.settingsOpen = false
 			if a.tt != nil {
 				_ = a.tt.Logout()
-				go clearOverseasCookies(a.overseas.session, "tiktok.com")
+				go clearOverseasCookies(a.hostApp().overseas.session, "tiktok.com")
 				a.signedIn = false
 				a.me = dy.User{}
 				a.mine = nil

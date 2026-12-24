@@ -584,7 +584,7 @@ func (a *app) biliOpenVideoInWindow(bw *biliWindow, v bili.Video, resume time.Du
 		return nil
 	}
 	var keepDrawerFrom *biliPlayer
-	if !initialPlaylist && pl != nil && bw.player != nil && bw.player.playlist == pl {
+	if !initialPlaylist && bw.player.leadsTo(v, pl) {
 		keepDrawerFrom = bw.player
 	}
 	audioOnly := bw.player.continuesAudio(v, pl)
@@ -1322,7 +1322,7 @@ func (bw *biliWindow) view(c *ui.Context) {
 	t.Accent, t.AccentText = pal.accent, white
 	t.Inverse, t.InverseText = onOff(pal.dark, white, ui.Hex("#11141e")), onOff(pal.dark, ui.Hex("#11141e"), white)
 	t.Selection = pal.accent.Alpha(0.35)
-	t.Font = a.effectiveUIFont()
+	t.Font = a.themeFont()
 	if bw.win != nil && bw.winBg != pal.bgHex {
 		bw.winBg = pal.bgHex
 		_ = bw.win.SetBackgroundColor(pal.bgHex)

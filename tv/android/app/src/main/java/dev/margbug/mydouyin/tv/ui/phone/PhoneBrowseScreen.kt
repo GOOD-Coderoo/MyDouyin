@@ -106,6 +106,7 @@ import dev.margbug.mydouyin.tv.ui.designsystem.rememberPhoneHaptics
 import dev.margbug.mydouyin.tv.ui.gridEmptyState
 import dev.margbug.mydouyin.tv.ui.modeSearchButtonLabel
 import dev.margbug.mydouyin.tv.ui.modeSupportsSearch
+import dev.margbug.mydouyin.tv.ui.rememberLocalBookPicker
 import dev.margbug.mydouyin.tv.ui.reservationOnly
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.valueOrNull
@@ -685,6 +686,14 @@ internal fun TabletChannelStrip(vm: AppViewModel) {
             }
         }
         DouyinRecommendViewToggle(vm)
+        if (vm.mode == Mode.FANQIE && vm.channelId == "shelf") {
+            PhoneSecondaryButton(
+                label = if (vm.importingBooks) "导入中…" else "导入本地书",
+                onClick = rememberLocalBookPicker(vm),
+                height = 34.dp,
+            )
+            Spacer(Modifier.width(6.dp))
+        }
         if (vm.supportsComicSources(vm.mode)) {
             PhoneSecondaryButton(
                 label = "漫源管理",
@@ -776,11 +785,11 @@ internal enum class PhoneCardAction(val icon: ImageVector, val destructive: Bool
 
 internal fun phoneCardActionsFor(
     card: MediaCard, canDislike: Boolean, fromHistory: Boolean, youtubeRecommended: Boolean = false, youtubeHistory: Boolean = false,
-    canBlockAuthor: Boolean = false, fanqieRecent: Boolean = false,
+    canBlockAuthor: Boolean = false, fanqieRecent: Boolean = false, videoNote: Boolean = false,
 ): List<PhoneCardAction> = buildList {
     val reservation = card.reservationOnly()
     if (!card.isUserCard && !card.isDynamicPostCard && !reservation) add(PhoneCardAction.PLAY)
-    if (cardSupportsDetailMenu(card) && !reservation) add(PhoneCardAction.DETAIL)
+    if (cardSupportsDetailMenu(card) && !reservation && !videoNote) add(PhoneCardAction.DETAIL)
     if (!card.isUserCard && (!card.isDynamicPostCard || card.isPhotoNote) && !card.isLive && !reservation) add(PhoneCardAction.COLLECT)
     if (!card.isUserCard && !reservation) add(PhoneCardAction.BOOKMARK)
     if (cardSupportsCreatorMenu(card)) add(PhoneCardAction.CREATOR)
@@ -834,6 +843,7 @@ internal fun PhoneCardActionSheet(vm: AppViewModel, target: CardMenuTarget, onDi
         youtubeHistory = card.source == Mode.YOUTUBE && vm.isYouTubeHistory(target.list),
         fanqieRecent = card.source == Mode.FANQIE && target.feedKey == vm.feedKey(Mode.FANQIE, "recent"),
         canBlockAuthor = vm.canBlockDouyinAuthor(card.source, card.authorId, target.feedKey),
+        videoNote = vm.opensAsVideoNote(card),
     )
     val blockAuthor = stringResource(R.string.dy_block_author) + if (card.author.isNotBlank()) " · ${card.author}" else ""
     val haptics = rememberPhoneHaptics()

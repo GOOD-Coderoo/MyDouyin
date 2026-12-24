@@ -38,6 +38,7 @@ func TestTikTokFeedWithoutSignerAsksForCompanion(t *testing.T) {
 // A TikTok LIVE room may come with FLV only: the TV plays it, through the
 // proxy that serves FLV as HLS.
 func TestPlayLiveFLVOnlyRoom(t *testing.T) {
+	t.Parallel()
 	flv, err := os.ReadFile(filepath.Join("..", "..", "testdata", "flv", "avc_aac.flv"))
 	if err != nil {
 		t.Fatal(err)

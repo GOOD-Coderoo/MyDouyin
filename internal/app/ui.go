@@ -338,6 +338,19 @@ func (a *app) effectiveUIFont() string {
 	return a.resolveCurrentUIFont().stack
 }
 
+// themeFont is the font a window's theme takes. Bullet comments are shaped
+// apart from the theme, so they take it up here, and those shaped in the font
+// before go: a pick in the settings changes it, and so does the list of
+// installed fonts once it has loaded (#1480).
+func (a *app) themeFont() string {
+	if font := a.effectiveUIFont(); font != a.dmFont {
+		a.dmFont = font
+		a.dmShapes = danmakuShapeCache{}
+		a.clearDanmakuCanvases()
+	}
+	return a.dmFont
+}
+
 func (a *app) setUIFont(raw string) {
 	v := strings.TrimSpace(raw)
 	for _, p := range uiFontPresets {
@@ -389,8 +402,11 @@ var (
 )
 
 func (a *app) view(c *ui.Context) {
+	defer a.holdSettings()()
 	a.beginMenus(&a.menus)
-	pal = a.paletteFor(a.effectiveIsDark(), a.mode)
+	if want := a.paletteFor(a.effectiveIsDark(), a.mode); pal.dark != want.dark || pal.accent != want.accent {
+		pal = want
+	}
 	a.syncThemeSource()
 	t := onOff(pal.dark, baseDark, baseLight)
 	t.Background, t.Text, t.TextMuted = ui.Color{}, pal.text, pal.muted
@@ -412,6 +428,7 @@ func (a *app) view(c *ui.Context) {
 			a.syncLiveRoom(p)
 		}
 	}
+	a.checkDyMusic()
 	if m := a.collectFolders; m != nil && (a.mode != modeDouyin || p == nil || !p.plays() || a.clear || p.idx >= len(p.list) || p.list[p.idx] != m.slot) {
 		a.collectFolders = nil
 	}
@@ -475,6 +492,7 @@ func (a *app) view(c *ui.Context) {
 		a.mainVideo.off = true
 	}
 	a.syncClip() // as the slideshow moved on, or the mode changed
+	a.yieldFQTTS()
 	a.syncAwake()
 	a.syncNowPlaying()
 	a.syncVideoMute()
@@ -485,7 +503,7 @@ func (a *app) view(c *ui.Context) {
 	t.Accent, t.AccentText = pal.accent, white
 	t.Inverse, t.InverseText = onOff(pal.dark, white, ui.Hex("#11141e")), onOff(pal.dark, ui.Hex("#11141e"), white) // toasts': by default the text is the Background, clear here
 	t.Selection = pal.accent.Alpha(0.35)
-	t.Font = a.effectiveUIFont()
+	t.Font = a.themeFont()
 	c.SetTheme(&t)
 	defer a.sweepModeImages(a.hubUI.open)
 	defer a.fqSweepImages()
@@ -514,6 +532,10 @@ func (a *app) view(c *ui.Context) {
 	pluginInputFocused := a.mode.isPlugin() && a.activePlugin() != nil && a.activePlugin().inputFocused(c)
 	collectFolderInput := a.collectFolders != nil && a.collectFolders.open && a.collectFolders.newOpen
 	modalOpen := a.quitConfirmOpen || a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.webview2ModalOpen() || a.group.open || a.cmShare != nil && a.isShortVideo() || a.relations.open || a.picViewer.open || a.dyPreview.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.xmModalOpen() || a.pluginModalOpen() || a.hubUI.open || a.bookmarkPick.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo() || a.browser.switcherOpen || a.browser.quick.open
+	a.hoverBlocked = modalOpen || a.split.on || a.hgPlaying() || a.rrPlaying() || a.tvPlaying() || a.tvLivePlaying() || a.pluginPlaying()
+	if a.hoverBlocked {
+		a.stopHoverPreview()
+	}
 	pageSearch := c.Focused(a.searchBox) || hgSearchFocused || biliSearchFocused || ytSearchFocused ||
 		rrInputFocused && c.Focused(a.rr.searchBox) || tvInputFocused && c.Focused(a.tv.searchBox) ||
 		a.mode == modeFanqie && fqInputFocused && c.Focused(a.fq.searchBox) || mlInputFocused && c.Focused(a.ml.searchBox) ||
@@ -924,7 +946,7 @@ func (a *app) view(c *ui.Context) {
 	if a.dragTrack.settle() {
 		c.Invalidate()
 	}
-	a.settingsDialog(c)
+	a.settingsOver(c)
 	a.sessionVaultDialog(c)
 	a.webview2RuntimeDialog(c)
 	a.updateDialog(c)
@@ -1177,6 +1199,8 @@ func (a *app) pageBody(c *ui.Context, p *page, beside bool) {
 			a.replayList(c, p)
 		case p.dramas != nil:
 			a.dyDramaGrid(c, p)
+		case p.music != nil:
+			a.dyMusicPage(c, p)
 		default:
 			a.grid(c, p)
 		}
@@ -1556,9 +1580,9 @@ func (a *app) mineHeader(c *ui.Context) {
 				a.historyFindField(c)
 			})
 		}
-		if p := a.mine[a.mineTab]; (a.mineTab == "喜欢" || a.mineTab == "收藏") && p != nil && len(p.list) > 0 && p.find.hits == nil {
+		if p := a.mine[a.mineTab]; (a.mineTab == "喜欢" || a.mineTab == "收藏") && p != nil && p.music == nil && len(p.list) > 0 && p.find.hits == nil {
 			ui.Box(c).Grow(1)
-			if ui.Button(c.Key("mine-download-all"), tl(onOff(a.dl.batch != nil, "批量下载中…", "下载全部"))).Clicked() {
+			if ui.Button(c.Key("mine-download-all"), tl(onOff(a.dls().batch != nil, "批量下载中…", "下载全部"))).Clicked() {
 				a.downloadAll(a.mineTab)
 			}
 		}
@@ -1793,7 +1817,7 @@ func (a *app) topBar(c *ui.Context, p *page) {
 			in := ui.TextInputBase(c.Key("search"), &a.query).Bind(&a.searchBox).Grow(1).MinWidth(0).
 				Placeholder(tl(hint)).FontSize(13.5).Label(tl("搜索"))
 			a.keyBadge(c, in, actFocusSearch)
-			if in.Submitted() {
+			if searchEntered(c, in, a.query) {
 				a.search(a.query)
 			} else if in.Changed() {
 				a.suggest()
@@ -2807,8 +2831,8 @@ func (a *app) stage(c *ui.Context, p *page) {
 	})
 }
 
-// stageTopOverlay draws the top-left 退出网页全屏 back button over the
-// short-video stage in 网页全屏 (#549), matching biliStageTopOverlay. It fades
+// stageTopOverlay draws the top-left back button (theaterBack) over the
+// short-video stage in 网页全屏 (#549), as biliStageTopOverlay does. It fades
 // with the stage HUD, clears the OS window buttons, and keeps the HUD pinned
 // while hovered.
 func (a *app) stageTopOverlay(c *ui.Context, alpha float32, active bool) bool {
@@ -2821,7 +2845,7 @@ func (a *app) stageTopOverlay(c *ui.Context, alpha float32, active bool) bool {
 		Gradient(ui.RGBA(0, 0, 0, 0.56), ui.RGBA(0, 0, 0, 0), 180)
 	hovered := false
 	row.Children(func() {
-		back := iconButton(c.Key("theater-back"), iconBack, 18, white, "退出网页全屏")
+		back := iconButton(c.Key("theater-back"), iconBack, 18, white, onOff(a.sheet != nil, "返回", "退出网页全屏"))
 		if !active {
 			back.PassThrough()
 		}
@@ -2829,7 +2853,7 @@ func (a *app) stageTopOverlay(c *ui.Context, alpha float32, active bool) bool {
 			hovered = true
 		}
 		if back.Clicked() {
-			a.setFullScreen(false)
+			a.theaterBack()
 		}
 	})
 	return hovered
@@ -3044,7 +3068,11 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 			if s.v.Live != nil {
 				when = "直播中"
 			}
-			ui.Text(c, tl("· "+when)).SingleLine().Shrink(0).FontSize(12.5).TextColor(ui.RGBA(255, 255, 255, 0.6)).TextShadow(0, 1, 2, shadow)
+			for _, part := range []string{when, s.v.Place} {
+				if part != "" {
+					ui.Text(c, tl("· "+part)).SingleLine().Shrink(0).FontSize(12.5).TextColor(ui.RGBA(255, 255, 255, 0.6)).TextShadow(0, 1, 2, shadow)
+				}
+			}
 			if compact && s.v.Mix.ID != "" {
 				b := ui.ButtonBase(c.Key("mix")).Label(tl("合集：" + s.v.Mix.Name)).PaddingX(6).FocusRing(false)
 				b.Children(func() { ui.Icon(c, iconLayers).Size(16, 16).TextColor(white) })
@@ -3067,7 +3095,8 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 		if bilingualCaption && s.descShowTrans && ttDiffersFromOriginal(s.v.Desc, s.descTrans) {
 			stageH -= 42
 		}
-		if !compact && s.v.Mix.ID != "" {
+		music := a.mode == modeDouyin && s.v.Live == nil && s.v.Music.ID != ""
+		if !compact && (s.v.Mix.ID != "" || music) {
 			stageH -= 38
 		}
 		a.captionDesc(c, p, s, descText, a.isTikTok(), stageH, &hovered)
@@ -3091,7 +3120,8 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 				a.toggleDescTranslation(s)
 			}
 		}
-		if m := s.v.Mix; !compact && m.ID != "" {
+		mix := func() {
+			m := s.v.Mix
 			text := "合集 · " + m.Name
 			if m.Episode > 0 {
 				text += fmt.Sprintf(" · 第%d集", m.Episode)
@@ -3109,9 +3139,25 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 				ui.Icon(c, iconLayers).Size(14, 14).TextColor(white)
 				ui.Text(c, tl(text)).FontSize(12.5).FontWeight(500).TextColor(white).SingleLine()
 			})
+			if music { // they share the row
+				b.Shrink(1).MinWidth(0).Margin(0)
+			}
 			if b.Clicked() { // 合集 beside the video, as the avatar opens TA的作品 (#266)
 				a.toggleVideoSheet(s, sheetTabMix)
 			}
+		}
+		switch {
+		case compact:
+		case music:
+			ui.Row(c.Key("mix-music")).Gap(10).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
+				if s.v.Mix.ID != "" {
+					mix()
+				}
+				ui.Box(c).Grow(1)
+				a.musicChip(c, s, &hovered)
+			})
+		case s.v.Mix.ID != "":
+			mix()
 		}
 	})
 	return hovered
@@ -3599,7 +3645,7 @@ func (a *app) pipView(c *ui.Context) {
 	t := *ui.DarkTheme()
 	t.Inverse, t.InverseText = t.Text, t.Background // keep tooltip text opaque over the transparent video surface
 	t.Background = ui.Color{}
-	t.Font = a.effectiveUIFont()
+	t.Font = a.themeFont()
 	c.SetTheme(&t)
 	a.syncAwake() // paused here while the main window builds no frame
 	a.pipVideo.begin(a.pip)
@@ -4273,7 +4319,7 @@ func (a *app) onMacCloseMenu(w *mygo.Window) bool {
 }
 
 func (a *app) onMacCloseMenuWith(w *mygo.Window, closeWin func(*mygo.Window)) bool {
-	if a.browserHandleCloseShortcut(w) {
+	if a.windowOf(w).browserHandleCloseShortcut(w) {
 		return true
 	}
 	if closeWin != nil {
@@ -5333,6 +5379,26 @@ func (a *app) sharePanel(c *ui.Context, anchor ui.Element, s *slot) {
 							a.shareTo(s.v, u)
 						}
 					})
+					if fail := a.shareFail[shareKey(s.v, u)]; fail != "" {
+						ui.Column(c.Key("fail:"+u.ID)).Margin(0, 16, 8, 68).Gap(6).Children(func() {
+							ui.Text(c, tl(fail)).FontSize(12).LineHeight(1.4).TextColor(ui.Hex("#ff9f43")).MaxLines(4)
+							ui.Row(c).Gap(8).Children(func() {
+								small := func(key, label string) bool {
+									b := ui.ButtonBase(c.Key(key)).Height(26).PaddingX(10).Radius(7).Center().FocusRing(false).Label(tl(label))
+									b.Background(onOff(b.Hovered(), vid.press, vid.hover)).Children(func() {
+										ui.Text(c, tl(label)).FontSize(12).TextColor(vid.text).SingleLine()
+									})
+									return b.Clicked()
+								}
+								if small("send-link", "改发链接") {
+									a.shareLinkTo(s.v, u)
+								}
+								if small("copy-link", "复制视频链接") {
+									a.copyLink(s.v)
+								}
+							})
+						})
+					}
 				}
 				if shown == 0 {
 					text := "没有搜索到朋友"
@@ -7791,6 +7857,7 @@ var (
 	iconShrink         = strokeIcon(`<path d="M9 4v5H4"/><path d="M15 4v5h5"/><path d="M9 20v-5H4"/><path d="M15 20v-5h5"/>`)
 	iconLayers         = strokeIcon(`<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>`)
 	iconShare          = fillIcon(`<path d="M13.5 4.5v3.6C7.2 8.8 3.6 12.7 3 19.5c2.3-3.2 5.4-4.9 10.5-5v3.9L21 11z"/>`)
+	iconMusic          = strokeIcon(`<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>`)
 	iconHeadphones     = strokeIcon(`<path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>`)
 	iconMore           = fillIcon(`<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>`)
 	iconLink           = strokeIcon(`<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>`)

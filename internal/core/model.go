@@ -135,6 +135,9 @@ type FeedPage struct {
 	// PrevCursor reads the items before Items, in a list opened part way down:
 	// 抖音's author:<id> with the filter at=<video id> (#1390). "" at the top.
 	PrevCursor string `json:"prevCursor,omitempty"`
+	// ItemsError is why Items did not come when the Hero did: 抖音's author:<id>.
+	// Empty Items without it are all there are.
+	ItemsError *Error `json:"itemsError,omitempty"`
 }
 
 type Episode struct {
@@ -172,6 +175,18 @@ type Detail struct {
 	Collected          bool           `json:"collected"`
 	CanFollow          bool           `json:"canFollow"`
 	Followed           bool           `json:"followed"`
+	// Sources are the sites that have the title, when a card names a title
+	// several of MyTV's sites have (#1411); Notice says why none of them opened.
+	Sources []MediaSource `json:"sources,omitempty"`
+	Notice  string        `json:"notice,omitempty"`
+}
+
+// MediaSource is a title on one site. Its ID is a card id: Detail opens it.
+type MediaSource struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Note   string `json:"note,omitempty"`
+	Active bool   `json:"active"`
 }
 
 type Comment struct {
@@ -348,6 +363,8 @@ type PlaySession struct {
 	AuthorAvatar        string            `json:"authorAvatar,omitempty"`
 	Cover               string            `json:"cover"`
 	Description         string            `json:"description,omitempty"` // the uploader's description (Bili videos)
+	PubTime             string            `json:"pubTime,omitempty"`     // the day a short video was posted, as 2026-12-13
+	IPLabel             string            `json:"ipLabel,omitempty"`     // the region it was posted from, as 广东, where the site names one
 	IsLive              bool              `json:"isLive"`
 	IsVertical          bool              `json:"isVertical"`
 	AspectRatio         float64           `json:"aspectRatio"`

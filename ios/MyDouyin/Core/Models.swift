@@ -167,6 +167,10 @@ struct MediaCard: Hashable, Sendable {
         return measured > 0 ? CGFloat(min(max(measured, 0.5), 2)) : aspect.widthToHeight
     }
 
+    /// A book imported from a file (#1478); the core's `fq.BookRef` names them so. 番茄's voices
+    /// do not read it.
+    var isLocalBook: Bool { source == .fanqie && id.hasPrefix("src:local-txt:") }
+
     /// A 抖音 图文 post, which the short feed shows (#1388).
     var isPhotoPost: Bool { extra["photoCount"] != nil }
 
@@ -244,6 +248,16 @@ enum CardPresentation: Equatable {
 
 extension MediaCard {
     var presentation: CardPresentation { .of(source, aspect: aspect) }
+
+    /// What to search for more like this short video, the likeliest first: Douyin's words, its tags, its author (#1491).
+    var relatedSearches: [String] {
+        (extra["relatedSearches"]?.arrayValue ?? []).compactMap(\.stringValue)
+    }
+
+    /// When and where a short video was posted, "2026-12-13 · 广东"; what is unknown is left out (#1467).
+    var postedText: String {
+        [publishedText, extra["ipLabel"]?.stringValue ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
 }
 
 enum CardDestination: Equatable {
@@ -278,6 +292,24 @@ struct MediaShelf: Hashable, Sendable {
     let subtitle: String
     let aspect: MediaAspect
     let items: [MediaCard]
+
+    /// The next page's shelves after `shown`: one there already takes the new cards, the rest go below.
+    static func merging(_ next: [MediaShelf], into shown: [MediaShelf]) -> [MediaShelf] {
+        var merged = shown
+        for shelf in next {
+            guard let index = merged.firstIndex(where: { $0.id == shelf.id && $0.title == shelf.title }) else {
+                merged.append(shelf)
+                continue
+            }
+            let base = merged[index]
+            let seen = Set(base.items.map { "\($0.source.rawValue)/\($0.id)" })
+            let fresh = shelf.items.filter { !seen.contains("\($0.source.rawValue)/\($0.id)") }
+            merged[index] = MediaShelf(
+                id: base.id, title: base.title, subtitle: base.subtitle, aspect: base.aspect, items: base.items + fresh
+            )
+        }
+        return merged
+    }
 }
 
 struct FeedSnapshot: Hashable, Sendable {
@@ -579,6 +611,8 @@ struct PagedFeedResult: Hashable, Sendable {
     let hasMore: Bool
     /// Reads the items before these, in a list opened part way down; "" at its top.
     var prevCursor: String = ""
+    /// Why the items did not come when the hero did.
+    var itemsError: CoreErrorDetail?
 }
 
 struct PagedCommentResult: Hashable, Sendable {
@@ -811,15 +845,28 @@ enum LiveGridLayout: String, CaseIterable, Sendable {
 }
 
 /// 跳过广告带货 (#1373), as the desktop has it: whether 推荐 and App 推荐 leave out ads, shopping and sponsored
-/// videos too, and whether 精选 does as well.
+/// videos too, and whether 精选 does as well. 屏蔽关键词 (#1479) go for all three, whatever the rest says.
 struct DouyinAdRules: Hashable, Sendable {
     var skips = false
     var enhanced = false
     var inPicks = false
+    var keywords: [String] = []
 
-    /// Whether the 抖音 list `channelId` leaves `card` out, by the marks the core put on it.
+    /// Adds what was typed, one word or several with commas between them, as the core's CleanKeywords does.
+    mutating func addKeywords(_ typed: String) {
+        for word in typed.components(separatedBy: CharacterSet(charactersIn: ",，、;；\r\n")).map({ $0.trimmingCharacters(in: .whitespaces) })
+        where !word.isEmpty && !keywords.contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }) {
+            keywords.append(word)
+        }
+    }
+
+    /// Whether the 抖音 list `channelId` leaves `card` out, by its words and the marks the core put on it.
     func leavesOut(_ card: MediaCard, of channelId: String) -> Bool {
-        guard skips, card.source == .douyin, ["recommend", "app"].contains(channelId) || inPicks && channelId == "picks" else { return false }
+        guard card.source == .douyin, ["recommend", "app", "picks"].contains(channelId) else { return false }
+        if keywords.contains(where: { card.title.range(of: $0, options: .caseInsensitive) != nil || card.author.range(of: $0, options: .caseInsensitive) != nil }) {
+            return true
+        }
+        guard skips, inPicks || channelId != "picks" else { return false }
         return card.extra["ad"]?.boolValue == true || enhanced && card.extra["commerce"]?.boolValue == true
     }
 }

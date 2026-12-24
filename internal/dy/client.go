@@ -60,6 +60,7 @@ type Client struct {
 	// instead of repeatedly poking the more strictly rate-limited general endpoint.
 	generalVerifyUntil atomic.Int64
 	replyCooldown      time.Duration
+	writeRetryDelay    time.Duration
 	nowFunc            func() time.Time
 
 	liveTTWIDMu  sync.Mutex
@@ -100,6 +101,9 @@ func (c *Client) KeepReplyPage() {
 // which Douyin's captcha keeps and fails as [5014][502] (#34). The app's
 // verification asks it from a page laid out instead.
 func (c *Client) onPage() bool { return c.now().UnixNano() < c.replyPageUntil.Load() }
+
+// RepliesOnPage is onPage for the app, which keeps the page while it lasts.
+func (c *Client) RepliesOnPage() bool { return c.onPage() }
 
 // ResetReplyPage lets the next Replies call try the direct Go client again.
 func (c *Client) ResetReplyPage() {
@@ -146,18 +150,22 @@ type Video struct {
 	Ad               bool   // Douyin marks it a paid ad (is_ads): 千川's 带货 promotions, games' and apps' ads
 	Commerce         bool   // 挂车带货 or 商单 without is_ads: a product anchor, promotions, 星图 (#909)
 	Created          time.Time
-	Pinned           bool // the author pinned it atop their posts
+	WatchedAt        time.Time `json:"-"` // when the user last watched it, in History's list; zero in others
+	Place            string    // the region Douyin shows it was posted from (IP属地), as 广东; "" where the list names none
+	Pinned           bool      // the author pinned it atop their posts
 
 	Liked, Saved bool // whether the user logged in has liked it and saved it (收藏)
 	Recommended  bool // whether the user logged in has recommended it to friends
 
 	AwemeType int         // Douyin's aweme_type: 0 a video, 68 (legacy 2) a 图文 post; the writes about it pass it on
 	Album     *PhotoAlbum // a 图文 post's pictures and music; nil for a video or a live room
+	Music     Music       // its sound, to hear alone or save; no ID where the list does not say
 
 	Qualities []Quality       // the definitions to choose from, finest first; PlayURL is Douyin's 智能 pick
 	Subtitles []SubtitleTrack // optional WebVTT caption tracks (e.g. TikTok subtitleInfos)
 
 	CommentSearch SearchPrompt // the 大家都在搜 word Douyin shows atop the video's comments, if any
+	SearchWords   []string     // every word Douyin suggests searching beside the video, 大家都在搜 first
 
 	Mentions []Mention // the @某人 in Desc that Douyin names, each with their sec_uid
 
@@ -1138,41 +1146,76 @@ func (c *Client) callWithLoginContext(ctx context.Context, l login, method, path
 		err = fmt.Errorf("dy: %s %s", path, resp.Status)
 	case resp.Header.Get("X-Vc-Bdturing-Parameters") != "":
 		err = ErrVerify
+	default:
+		err = notJSON(path, resp.Header, b)
 	}
 	return b, err
+}
+
+// NotJSONError is an answer of status 200 with something else than JSON in it:
+// "blocked" where Douyin's risk control refuses the request, as it does with
+// an empty answer too (#1462), or what a proxy on the way put there.
+type NotJSONError struct{ Path, Type, Encoding, Head string }
+
+func (e *NotJSONError) Error() string {
+	if strings.EqualFold(e.Head, "blocked") {
+		return "抖音拦下了这次请求（blocked），可能是代理、VPN 或刷得太快触发了风控，请换个网络或过一会儿再试"
+	}
+	kind := e.Type
+	if e.Encoding != "" {
+		kind += "，" + e.Encoding + " 压缩"
+	}
+	return fmt.Sprintf("抖音返回的不是数据（%s）：%q，可能被网络代理改过，请检查代理设置", kind, e.Head)
+}
+
+// notJSON is a NotJSONError, which it logs, for an answer b that is no JSON
+// object or list, and nil for one that is, or is empty.
+func notJSON(path string, h http.Header, b []byte) error {
+	head := bytes.TrimSpace(b)
+	if len(head) == 0 || head[0] == '{' || head[0] == '[' {
+		return nil
+	}
+	e := &NotJSONError{Path: path, Type: h.Get("Content-Type"), Encoding: h.Get("Content-Encoding"), Head: string(head[:min(len(head), 64)])}
+	log.Printf("dy: %s: HTTP 200 without JSON: Content-Type %q, Content-Encoding %q, %d bytes, %q", path, e.Type, e.Encoding, len(b), e.Head)
+	return e
 }
 
 // CheckLogin asks Douyin over HTTP whether cs holds a live login, without
 // opening a browser page. A non-nil error means the check was inconclusive.
 func (c *Client) CheckLogin(cs []Cookie) (bool, error) {
+	u, err := c.LoginOwner(cs)
+	return u.ID != "", err
+}
+
+// LoginOwner is CheckLogin telling whose login cs holds: the zero User for
+// one that is over.
+func (c *Client) LoginOwner(cs []Cookie) (User, error) {
 	b, err := c.callWithLogin(loginFromCookies(cs), "GET", "/aweme/v1/web/user/profile/self/", "", "")
 	if err != nil {
-		return false, err
+		return User{}, err
 	}
 	if len(b) == 0 {
 		log.Print("dy: empty login check reply")
-		return false, errors.New("dy: empty login check reply")
+		return User{}, errors.New("dy: empty login check reply")
 	}
 	var r struct {
 		Code *int `json:"status_code"`
-		User *struct {
-			SecUID string `json:"sec_uid"`
-		} `json:"user"`
+		User profile
 	}
 	if err := json.Unmarshal(b, &r); err != nil {
-		return false, err
+		return User{}, err
 	}
 	if r.Code == nil {
-		return false, errors.New("dy: login check missing status_code")
+		return User{}, errors.New("dy: login check missing status_code")
 	}
 	switch {
-	case *r.Code == 0 && r.User != nil && r.User.SecUID != "":
-		return true, nil
-	case *r.Code == 8 || (*r.Code == 0 && (r.User == nil || r.User.SecUID == "")):
-		return false, nil
+	case *r.Code == 0 && r.User.SecUID != "":
+		return r.User.user(), nil
+	case *r.Code == 8 || *r.Code == 0:
+		return User{}, nil
 	default:
 		log.Printf("dy: login check status %d", *r.Code)
-		return false, fmt.Errorf("dy: login check status %d", *r.Code)
+		return User{}, fmt.Errorf("dy: login check status %d", *r.Code)
 	}
 }
 
@@ -1352,21 +1395,21 @@ type aweme struct {
 			} `json:"bit_rate"`
 		} `json:"video"`
 	} `json:"images"` // a 图文 post's pictures
-	Music *struct {
-		Title   string
-		PlayURL addr `json:"play_url"`
-	} `json:"music"`
+	Music      *rawMusic `json:"music"`
 	AlbumMusic *struct {
 		Begin  int `json:"begin_time"` // ms
 		End    int `json:"end_time"`
 		Volume int `json:"volume"` // 100 on 图文 posts, -1 on videos
 	} `json:"image_album_music_info"`
-	Desc        string
-	Created     int64 `json:"create_time"`
-	Digged      int   `json:"user_digged"`
-	Saved       int   `json:"collect_stat"`
-	Recommended int   `json:"user_recommend_status"` // 2: recommended by the signed-in user
-	Top         int   `json:"is_top"`
+	Desc    string
+	Created int64 `json:"create_time"`
+	// Place is null in what 精选 gives a guest (read 2026-12-24: 48 of 48),
+	// and a region, as 上海, where Douyin names one.
+	Place       string `json:"ip_attribution"`
+	Digged      int    `json:"user_digged"`
+	Saved       int    `json:"collect_stat"`
+	Recommended int    `json:"user_recommend_status"` // 2: recommended by the signed-in user
+	Top         int    `json:"is_top"`
 	Author      struct {
 		Nickname     string
 		UID          string `json:"uid"`
@@ -1504,6 +1547,24 @@ func (a aweme) commentSearchPrompt() SearchPrompt {
 	return fallback
 }
 
+// searchWords are the words of a's 大家都在搜 and then of its 相关搜索, each
+// once. Other scenes carry no hint and repeat them (read 2026-12-24).
+func (a aweme) searchWords() (out []string) {
+	for _, hint := range []string{searchPromptHint, "相关搜索"} {
+		for _, s := range a.SuggestWords.List {
+			if !strings.Contains(s.Hint, hint) && !(hint == searchPromptHint && s.Scene == "comment_top_rec") {
+				continue
+			}
+			for _, w := range s.Words {
+				if word := strings.TrimSpace(w.Word); word != "" && !slices.Contains(out, word) {
+					out = append(out, word)
+				}
+			}
+		}
+	}
+	return out
+}
+
 // first is an address's first URL, or "".
 func (a addr) first() string {
 	if len(a.URLs) == 0 {
@@ -1565,10 +1626,10 @@ func videos(list []aweme) []Video {
 		v := Video{Mix: mix, Public: public, ID: a.ID, AwemeType: a.Type, Ad: a.Ads, Desc: a.Desc, Author: a.Author.Nickname, AuthorID: a.Author.SecUID, AuthorUID: a.Author.UID, AuthorFollow: a.Author.FollowStatus, AuthorRoom: string(a.Author.RoomID),
 			Likes: a.Stats.Likes, Comments: a.Stats.Comments, Collects: a.Stats.Collects, Shares: a.Stats.Shares,
 			Cover: a.Video.Cover.first(), Poster: firstNonEmpty(a.Video.Origin.first(), a.Video.Cover.first()), WideCover: a.Video.Wide.first(),
-			Avatar: a.Author.Avatar.first(), Created: time.Unix(a.Created, 0),
-			Liked: a.Digged == 1, Saved: a.Saved == 1, Recommended: a.Recommended == 2, Pinned: a.Top == 1, CommentSearch: a.commentSearchPrompt(),
+			Avatar: a.Author.Avatar.first(), Created: time.Unix(a.Created, 0), Place: strings.TrimPrefix(a.Place, "IP属地："),
+			Liked: a.Digged == 1, Saved: a.Saved == 1, Recommended: a.Recommended == 2, Pinned: a.Top == 1, CommentSearch: a.commentSearchPrompt(), SearchWords: a.searchWords(),
 			Mentions: a.mentions(), Chapters: a.chapters(), Thumbs: media.BigThumbFrames(a.Video.Thumbs),
-			Commerce: a.commerce()}
+			Commerce: a.commerce(), Music: a.Music.music()}
 		v.CoCreators, v.AuthorRole = a.coCreators()
 		if album := a.album(); album != nil {
 			first := album.Photos[0]
@@ -1717,9 +1778,9 @@ func (c *Client) getJSON(path, extra string, v interface{ code() int }) error {
 }
 
 // getJSONOrPage is getJSON that asks the app's page (pageGet) when the client
-// is answered empty, refused by Douyin's gateway for a signed-in login lacking
-// page cookies (e.g. Android WebView sign-in without UIFID, #862/#1324), or
-// held back for Douyin's verification while reads go through the page (onPage).
+// is answered empty or without JSON (#1462), refused by Douyin's gateway for a
+// signed-in login lacking page cookies (e.g. Android WebView sign-in without
+// UIFID, #862/#1324), or held back for Douyin's verification while reads go through the page (onPage).
 // A signed-in client told it is not (status 8, or a search's own way of saying
 // it) has the page confirm it too: the page may still be signed in, on cookies
 // it renewed (#1440, #1093).
@@ -1733,6 +1794,7 @@ func (c *Client) getJSONOrPageTracked(path, q string, v interface{ code() int })
 	b, err := c.callWithLogin(l, "GET", path, q, "")
 	_, forbidden := errors.AsType[*VideoForbiddenError](err)
 	_, gateway := errors.AsType[*GatewayForbiddenError](err)
+	_, refused := errors.AsType[*NotJSONError](err)
 	empty := err == nil && len(b) == 0
 	blocked := forbidden || errors.Is(err, ErrVerify)
 	verified := c.web != nil && c.onPage()
@@ -1749,7 +1811,7 @@ func (c *Client) getJSONOrPageTracked(path, q string, v interface{ code() int })
 	case path == videoDetailPath && (blocked || empty) && !hasLoggedInOrTicketGuardCookie(l.cookie):
 		c.refreshAnonymous(l)
 		b, err = c.callWithLogin(c.cookies(), "GET", path, q, "")
-	case empty && c.web != nil:
+	case (empty || refused) && c.web != nil:
 		usedPage = true
 		b, err = c.pageGet(path, q)
 	}
@@ -1768,6 +1830,16 @@ func (c *Client) getJSONOrPageTracked(path, q string, v interface{ code() int })
 		}
 	}
 	return usedPage, err
+}
+
+// feedJSON reads a page of 推荐 or 精选 into v. One refused without JSON is
+// asked of the app's page, which signs with Douyin's own scripts (#1462).
+func (c *Client) feedJSON(method, path, q string, v interface{ code() int }) error {
+	b, err := c.call(method, path, q, "")
+	if _, refused := errors.AsType[*NotJSONError](err); refused && c.web != nil {
+		b, err = c.pageFetch(method, path, q)
+	}
+	return decodeReply(path, b, err, v)
 }
 
 // callJSON calls an endpoint with a form body, if any, and decodes the reply into v.
@@ -1838,7 +1910,7 @@ func (c *Client) CommentSearchPrompt(videoID string) (SearchPrompt, error) {
 func (c *Client) Feed() ([]Video, error) {
 	n := c.refresh.Add(1)
 	var r awemeList
-	if err := c.getJSON("/aweme/v1/web/tab/feed/", fmt.Sprintf("count=10&refresh_index=%d&video_type_select=1&aweme_pc_rec_raw_data=%%7B%%7D&globalwid=&pull_type=0", n), &r); err != nil {
+	if err := c.feedJSON("GET", "/aweme/v1/web/tab/feed/", fmt.Sprintf("count=10&refresh_index=%d&video_type_select=1&aweme_pc_rec_raw_data=%%7B%%7D&globalwid=&pull_type=0", n), &r); err != nil {
 		return nil, err
 	}
 	return videos(r.List), nil
@@ -2437,19 +2509,61 @@ func (c *Client) MyPostsNewer(secUID string, afterMs, ceilMs, hintSpanMs int64) 
 // none (8 against 0 on 2026-11-16).
 func (c *Client) MyPosts(secUID string) Pager[Video] { return c.MyPostsFrom(secUID, 0) }
 
+// postsReply is a page of a user's posts.
+type postsReply struct {
+	status
+	List    postsList `json:"aweme_list"`
+	HasMore *int      `json:"has_more"`
+	Cursor  int64     `json:"max_cursor"`
+	// NotLogin tells a visitor there are more recent works for a login to see.
+	NotLogin struct {
+		Tip bool `json:"guide_login_tip_exist"`
+	} `json:"not_login_module"`
+}
+
+// postsList is an aweme_list that knows whether the reply had one: an unknown
+// user's is null.
+type postsList struct {
+	given  bool
+	awemes []aweme
+}
+
+func (l *postsList) UnmarshalJSON(b []byte) error {
+	l.given = true
+	return json.Unmarshal(b, &l.awemes)
+}
+
+// code reads a bare {"status_code":0} as the refusal it is. Douyin answers a
+// visitor's every page after the first so, though that one said has_more, and
+// taking it for the end stopped an author's 90 posts at 20 (#1459). A visitor
+// is not given an author's last week or so of posts either: an author with no
+// others has an empty list and the tip, not no posts (2026-12-24, 8 authors).
+func (r postsReply) code() int {
+	refused := !r.List.given && r.HasMore == nil
+	withheld := len(r.List.awemes) == 0 && !r.more() && r.NotLogin.Tip
+	if r.Code == 0 && (refused || withheld) {
+		return statusNeedsLogin
+	}
+	return r.Code
+}
+
+func (r postsReply) more() bool { return r.HasMore != nil && *r.HasMore != 0 }
+
 func (c *Client) posts(secUID, strategy string, cursor int64) Pager[Video] {
 	return pager(func() ([]Video, bool, error) {
-		var r struct {
-			awemeList
-			HasMore int   `json:"has_more"`
-			Cursor  int64 `json:"max_cursor"`
+		var r postsReply
+		count := 18
+		if cursor == 0 && !c.SignedIn() {
+			// A visitor gets no second page. The first holds up to about 41
+			// works when asked for 50 (2026-12-24, 4 authors).
+			count = 50
 		}
-		q := fmt.Sprintf("sec_user_id=%s&max_cursor=%d&count=18&locate_query=false&show_live_replay_strategy=1&need_time_list=1&time_list_query=0&whale_cut_token=&cut_version=1%s", url.QueryEscape(secUID), cursor, strategy)
+		q := fmt.Sprintf("sec_user_id=%s&max_cursor=%d&count=%d&locate_query=false&show_live_replay_strategy=1&need_time_list=1&time_list_query=0&whale_cut_token=&cut_version=1%s", url.QueryEscape(secUID), cursor, count, strategy)
 		if err := c.getJSONOrPage("/aweme/v1/web/aweme/post/", q, &r); err != nil {
 			return nil, false, err
 		}
 		cursor = r.Cursor
-		return videos(r.List), r.HasMore != 0, nil
+		return videos(r.List.awemes), r.more(), nil
 	})
 }
 
@@ -2485,11 +2599,7 @@ func (c *Client) postsNewer(secUID, strategy string, afterMs, ceilMs, hintSpanMs
 	escapedUID := url.QueryEscape(secUID)
 
 	fetchRange := func(minMs, maxMs int64) ([]Video, bool, int64, error) {
-		var r struct {
-			awemeList
-			HasMore int   `json:"has_more"`
-			Cursor  int64 `json:"max_cursor"`
-		}
+		var r postsReply
 		var q string
 		if maxMs == 0 {
 			q = fmt.Sprintf("sec_user_id=%s&max_cursor=0&count=18&locate_query=false&show_live_replay_strategy=1&need_time_list=1&time_list_query=0&whale_cut_token=&cut_version=1%s", escapedUID, strategy)
@@ -2499,7 +2609,7 @@ func (c *Client) postsNewer(secUID, strategy string, afterMs, ceilMs, hintSpanMs
 		if err := c.getJSONOrPage("/aweme/v1/web/aweme/post/", q, &r); err != nil {
 			return nil, false, 0, err
 		}
-		return videos(r.List), r.HasMore != 0, r.Cursor, nil
+		return videos(r.List.awemes), r.more(), r.Cursor, nil
 	}
 
 	prependUnique := func(acc *[]Video, batch []Video) int {
@@ -3098,7 +3208,7 @@ func (c *Client) Picks(tab int) Pager[Video] {
 			awemeList
 			HasMore int `json:"has_more"`
 		}
-		if err := c.callJSON("POST", "/aweme/v2/web/module/feed/", q, "", &r); err != nil {
+		if err := c.feedJSON("POST", "/aweme/v2/web/module/feed/", q, &r); err != nil {
 			return nil, false, err
 		}
 		return videos(r.List), r.HasMore != 0, nil
@@ -3740,16 +3850,54 @@ func (c *Client) History() Pager[Video] {
 	return pager(func() ([]Video, bool, error) {
 		var r struct {
 			awemeList
-			Cursor  int64 `json:"max_cursor"`
-			HasMore int   `json:"has_more"`
+			Watched map[string]int64 `json:"aweme_date"` // by video ID, in ms (seen 2026-12-24)
+			Cursor  int64            `json:"max_cursor"`
+			HasMore int              `json:"has_more"`
 		}
 		if err := c.getJSONOrPage("/aweme/v1/web/history/read/", fmt.Sprintf("max_cursor=%d&count=20", cursor), &r); err != nil {
 			return nil, false, err
 		}
 		more := r.HasMore != 0 && r.Cursor != cursor
 		cursor = r.Cursor
-		return videos(r.List), more, nil
+		vs := videos(r.List)
+		for i := range vs {
+			if ms := r.Watched[vs[i].ID]; ms > 0 {
+				vs[i].WatchedAt = time.UnixMilli(ms)
+			}
+		}
+		return vs, more, nil
 	})
+}
+
+// WithWatched pages through history, the latest watched first, with more's
+// entries, in the same order, each in its place by WatchedAt. One older than
+// all of a page waits for the page it belongs in, or for the end. A video of
+// no known time keeps its place in history and lets none in before it. more
+// is read as the first page comes.
+func WithWatched(history Pager[Video], more func() []Video) Pager[Video] {
+	var held []Video
+	read := false
+	return func() ([]Video, error) {
+		vs, err := history()
+		if err != nil {
+			return nil, err
+		}
+		if !read {
+			held, read = more(), true
+		}
+		if len(vs) == 0 {
+			vs, held = held, nil
+			return vs, nil
+		}
+		out := make([]Video, 0, len(vs))
+		for _, v := range vs {
+			for !v.WatchedAt.IsZero() && len(held) > 0 && held[0].WatchedAt.After(v.WatchedAt) {
+				out, held = append(out, held[0]), held[1:]
+			}
+			out = append(out, v)
+		}
+		return out, nil
+	}
 }
 
 const (

@@ -15,6 +15,7 @@ import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonEncoder
@@ -137,6 +138,8 @@ class Mode private constructor(
 }
 
 const val LAYOUT_FEED = "feed"
+const val LAYOUT_WATERFALL = "waterfall"
+const val LAYOUT_TIMELINE = "timeline"
 
 @Serializable
 data class ModeInfo(
@@ -156,6 +159,10 @@ data class ModeInfo(
     val layout: String = "",
 ) {
     val isFeedLayout: Boolean get() = layout.equals(LAYOUT_FEED, ignoreCase = true)
+
+    /** A community of posts (小红书, Instagram, 推特): each work is one post and its comments, not a film (#1484). */
+    val isSocialLayout: Boolean
+        get() = layout.equals(LAYOUT_WATERFALL, ignoreCase = true) || layout.equals(LAYOUT_TIMELINE, ignoreCase = true)
 }
 
 @Serializable
@@ -333,6 +340,8 @@ data class FeedPage(
     val hasMore: Boolean = false,
     /** Reads the items before these, in a list opened part way down; "" at its top (#1399). */
     val prevCursor: String = "",
+    /** Why [items] did not come when [hero] did; empty items without it are all there are. */
+    val itemsError: ErrorDetail? = null,
 )
 
 @Serializable
@@ -398,7 +407,16 @@ data class Detail(
     val canFollow: Boolean = false,
     val followed: Boolean = false,
     val postBody: PostBody? = null,
+    /** The sites that have a title several of MyTV's do, and why none of them opened (#1411). */
+    val sources: List<MediaSource> = emptyList(),
+    val notice: String = "",
 )
+
+/** A title on one of MyTV's sites; [id] is a card id. */
+@Serializable
+data class MediaSource(val id: String, val name: String = "", val note: String = "", val active: Boolean = false) {
+    val label: String get() = listOf(name, note).filter { it.isNotEmpty() }.joinToString(" · ")
+}
 
 @Serializable
 data class PlayRequest(
@@ -503,6 +521,10 @@ data class PlaySession(
     val cover: String = "",
     /** The uploader's description (Bili videos, #811). */
     val description: String = "",
+    /** The day a short video was posted, as "2026-12-13" (#1467). */
+    val pubTime: String = "",
+    /** The region it was posted from, as "广东"; empty where the site names none. */
+    val ipLabel: String = "",
     val isLive: Boolean = false,
     val isVertical: Boolean = false,
     val aspectRatio: Float = 16f / 9f,
@@ -883,6 +905,10 @@ val MediaCard.creatorAuthorId: String
 val MediaCard.authorToken: String
     get() = extra["authorToken"]?.jsonPrimitive?.contentOrNull.orEmpty()
 
+/** What to search for more like this short video, the likeliest first: Douyin's words for it, its tags, its author (#1491). */
+val MediaCard.relatedSearches: List<String>
+    get() = (extra["relatedSearches"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+
 /** Proxied avatar URL carried by a user card or a video card's extra metadata. */
 val MediaCard.authorAvatarUrl: String
     get() = if (isUserCard) cover else extra["authorAvatar"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -1230,7 +1256,7 @@ enum class TapToPause(val label: String) {
 
 /**
  * What Douyin 推荐 and App 推荐 leave out, as the desktop's rules of the same names do (#1373): 已屏蔽作者's videos,
- * and how far [TvSettings.skipAds] goes.
+ * those with one of [keywords], and how far [TvSettings.skipAds] goes.
  */
 @Serializable
 data class DouyinFilter(
@@ -1239,9 +1265,15 @@ data class DouyinFilter(
     val skipCommerce: Boolean = false,
     /** 精选 as well. */
     val adsInPicks: Boolean = false,
+    /** 屏蔽关键词 (#1479), in 精选 as well. The core splits what was typed at its commas. */
+    val keywords: List<String> = emptyList(),
 ) {
-    fun rejects(card: MediaCard) =
+    fun rejects(card: MediaCard) = hasKeyword(card) ||
         card.source == Mode.DOUYIN && card.authorId.isNotEmpty() && blockedAuthors.any { it.secUid == card.authorId }
+
+    /** One of [keywords] is in the caption, its #话题 included, or in the author's name. */
+    fun hasKeyword(card: MediaCard) = card.source == Mode.DOUYIN &&
+        keywords.any { it.isNotBlank() && (card.title.contains(it, ignoreCase = true) || card.author.contains(it, ignoreCase = true)) }
 }
 
 @Serializable
@@ -1499,6 +1531,8 @@ data class CoreStartConfig(
     val remotePort: Int = 0,
     /** The device has no HEVC decoder, hardware or software (#1431): the core then picks H.264. */
     val noHevc: Boolean = false,
+    /** Seconds east of UTC: Go cannot read the device's time zone, and would date everything in UTC (#1467). */
+    val utcOffsetSec: Int = 0,
 )
 
 /** `startCore` output (contract §3). */

@@ -193,6 +193,7 @@ type pluginWorkBundle struct {
 }
 
 type pluginPlayMeta struct {
+	counts       plugin.EpisodeCounts
 	title        string
 	posterURL    string
 	contentKind  string
@@ -461,7 +462,8 @@ func (p *pluginMode) homeFeed(ctx context.Context, cursor string) (FeedPage, err
 			Items:  p.catalogCards(sec.Cards),
 		})
 	}
-	if hf.HasMore && hf.NextCursor != "" {
+	// A cursor that leads to itself is the end: the same page would come again.
+	if hf.HasMore && hf.NextCursor != "" && hf.NextCursor != cursor {
 		out.NextCursor = hf.NextCursor
 		out.HasMore = true
 	}
@@ -484,7 +486,7 @@ func (p *pluginMode) shortFeed(ctx context.Context, q FeedQuery) (FeedPage, erro
 		if id == "" {
 			continue
 		}
-		rawCoverURL := adaptFirst(it.Card.PosterURL, it.Card.BackdropURL)
+		rawCoverURL := p.posterURL(it.Card)
 		items = append(items, MediaCard{
 			Source:      p.mode,
 			ID:          id,
@@ -729,6 +731,10 @@ func (p *pluginMode) comicImageURL(ticket string) string {
 	return base + "/api/v1/modes/" + string(p.mode) + "/comic/image?" + q.Encode()
 }
 
+func (p *pluginMode) posterURL(card plugin.CatalogCard) string {
+	return adaptFirst(p.e.posters.Bind(string(p.mode), card), card.BackdropURL)
+}
+
 func (p *pluginMode) mediaImageURL(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -773,7 +779,7 @@ func (p *pluginMode) catalogCard(c plugin.CatalogCard) MediaCard {
 	if isFeed {
 		subtitle = adaptFirst(c.Remarks, pluginCardMeta(c))
 	}
-	rawCoverURL := adaptFirst(c.PosterURL, c.BackdropURL)
+	rawCoverURL := p.posterURL(c)
 	card := MediaCard{
 		Source:      p.mode,
 		ID:          c.ID,
@@ -1285,7 +1291,7 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 			ID:          v.ID,
 			Title:       adaptFirst(v.Title, det.Card.Title, v.ID),
 			Subtitle:    adaptFirst(v.Remarks, v.Season),
-			Cover:       p.mediaImageURL(adaptFirst(v.PosterURL, det.Card.PosterURL, det.Card.BackdropURL)),
+			Cover:       p.mediaImageURL(adaptFirst(v.PosterURL, p.posterURL(det.Card))),
 			CoverFormat: "auto",
 			Aspect:      relAspect,
 			Badge:       adaptFirst(v.Season, "同系列"),
@@ -2344,7 +2350,7 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 	realEpID := adaptFirst(res.EpisodeID, epID)
 	title := adaptFirst(card.Title, res.DisplayName, variantID)
 	subtitle := adaptFirst(epTitle, res.DisplayName)
-	rawCoverURL := adaptFirst(card.PosterURL, card.BackdropURL)
+	rawCoverURL := p.posterURL(card)
 	isVert := card.ContentKind == "short_drama" || p.manifest().IsVertical
 	aspectRatio := 16.0 / 9.0
 	if isVert {
@@ -2359,6 +2365,7 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 	p.rememberPlay(variantID, pluginPlayMeta{
 		title:        title,
 		posterURL:    rawCoverURL,
+		counts:       plugin.EpisodeCounts{Current: bundle.Detail.CurrentEpisodeCount, Total: bundle.Detail.TotalEpisodeCount},
 		contentKind:  card.ContentKind,
 		kindLabel:    card.KindLabel,
 		remarks:      card.Remarks,
@@ -2407,6 +2414,11 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 		sess.AuthorID, sess.AuthorToken = s.AuthorID, s.AuthorToken
 		sess.AuthorAvatar = p.e.ImageURL(p.mode, s.AuthorAvatar)
 		sess.Actions = p.noteActions(*s)
+		// The note's own text: a phone's swipe player has no detail page to read it on (#1484).
+		if text := pluginDetailDescription(bundle.Detail); text != title {
+			sess.Description = text
+		}
+		sess.PubTime, sess.IPLabel = s.TimeText, s.Location
 	}
 	if p.mode == "radio" {
 		sess.Actions = PlayActions{CanCollect: true, Collected: p.e.hub.IsBookmarked(hubSource(p.mode), variantID)}
@@ -2743,6 +2755,7 @@ func (p *pluginMode) Report(_ context.Context, r ProgressReport) error {
 		DurationSec:  durSec,
 		UpdatedAt:    time.Now().UTC(),
 		Watched:      watched,
+		Counts:       meta.counts,
 	})
 	return hStore.Flush()
 }

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -72,6 +73,52 @@ type pluginTimeline struct {
 	transErr         map[string]string
 	selfProf         *pluginUserPage
 	selfProfUser     string
+	wheel            timelineWheel
+}
+
+// timelineWheel is what the wheel beside the timeline's column scrolls: the
+// column of the page shown, nil on a page without one.
+type timelineWheel struct {
+	feed       *ui.ScrollState
+	feedBox    ui.Rect
+	rail       ui.ScrollState
+	railBox    ui.Rect
+	glideTo    float32
+	glideStart float32
+}
+
+var timelineWheelGlide = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}
+
+// pluginTimelineWheel scrolls the timeline with the wheel over what does not
+// scroll itself: the margins, the column's header, and the right rail while
+// all of it shows (#1496). body is the page's box.
+func (a *app) pluginTimelineWheel(p *pluginApp, body ui.Rect) func(ui.InputEvent) bool {
+	return func(ev ui.InputEvent) bool {
+		w := &p.tl.wheel
+		if ev.Kind != ui.InputScroll || w.feed == nil || ev.Mods != 0 || math.Abs(float64(ev.DY)) <= math.Abs(float64(ev.DX)) {
+			return false
+		}
+		x, y := body.X+ev.X, body.Y+ev.Y
+		if w.feedBox.Contains(x, y) || w.rail.MaxY > 0 && w.railBox.Contains(x, y) {
+			return false
+		}
+		a.stopHoverPreview()
+		from := w.feed.Y
+		if w.feed.Scrolling() && (ev.DY > 0) == (w.glideTo > w.glideStart) {
+			from = w.glideTo
+		}
+		to := max(0, min(from+ev.DY, w.feed.MaxY))
+		if to == w.feed.Y {
+			return false
+		}
+		if ev.Precise {
+			w.feed.Y = to
+			return true
+		}
+		w.glideStart, w.glideTo = w.feed.Y, to
+		w.feed.ScrollTo(w.feed.X, to, timelineWheelGlide)
+		return true
+	}
 }
 
 func timelineShellDims(avail, s float32) (wide, medium bool, centerOuterW, railW, gap float32) {
@@ -766,8 +813,20 @@ func (a *app) pluginTimelinePostMenu(el ui.Element, card plugin.CatalogCard, soc
 	})
 }
 
-// timelineSegs splits microblog text into plain words, #hashtags, and @mentions.
+// timelineSegs splits microblog text into plain words, #hashtags, @mentions,
+// and web addresses.
 func timelineSegs(text string, at []plugin.NoteUser) []noteSeg {
+	var out []noteSeg
+	last := 0
+	for _, m := range webURLSpans(text) {
+		out = append(out, timelineWordSegs(text[last:m[0]], at)...)
+		out = append(out, noteSeg{kind: noteSegURL, text: text[m[0]:m[1]]})
+		last = m[1]
+	}
+	return append(out, timelineWordSegs(text[last:], at)...)
+}
+
+func timelineWordSegs(text string, at []plugin.NoteUser) []noteSeg {
 	if text == "" {
 		return nil
 	}
@@ -829,20 +888,20 @@ type timelineTextOpts struct {
 	selectable bool
 }
 
-// pluginTimelineText renders microblog prose with clickable #hashtags (search)
-// and @mentions (open profile) in #1D9BF0.
+// pluginTimelineText renders microblog prose with clickable #hashtags (search),
+// @mentions (open profile) and web addresses (followLink) in #1D9BF0.
 func (a *app) pluginTimelineText(c *ui.Context, p *pluginApp, key, text string, o timelineTextOpts) ui.Element {
 	segs := timelineSegs(text, o.at)
 	if len(segs) == 0 {
 		return rawText(c, "").FontSize(o.size)
 	}
 	accent := pluginTimelineAccent(p)
-	isLink := func(s noteSeg) bool { return o.links && (s.kind == noteSegTopic || s.kind == noteSegAt) }
+	isLink := func(s noteSeg) bool { return o.links && s.kind != noteSegText }
 	spans := func(run []noteSeg) []ui.Span {
 		out := make([]ui.Span, 0, len(run))
 		for _, s := range run {
 			sp := ui.Span{Text: s.text, Size: o.size, Weight: o.weight}
-			if s.kind == noteSegTopic || s.kind == noteSegAt {
+			if s.kind != noteSegText {
 				sp.Color = accent
 			}
 			out = append(out, sp)
@@ -876,7 +935,9 @@ func (a *app) pluginTimelineText(c *ui.Context, p *pluginApp, key, text string, 
 					link.FontWeight(o.weight)
 				}
 				link.TextColor(hoverLinkInk(accent, link.Hovered()))
-				if link.Clicked() {
+				if s.kind == noteSegURL {
+					a.webLink(link, pluginMode(p.manifest.ID), s.text)
+				} else if link.Clicked() {
 					if s.kind == noteSegAt {
 						a.pluginOpenUser(p, s.user)
 					} else {
@@ -921,6 +982,7 @@ func (a *app) pluginTimelineShell(
 	if scroll != nil {
 		a.registerBackToTopScroll(scroll)
 	}
+	p.tl.wheel.feed, p.tl.wheel.railBox = scroll, ui.Rect{}
 
 	outer := ui.Row(c.Key(key + "-shell")).Grow(1).MinHeight(0).Justify(ui.Center).AlignItems(ui.Stretch)
 	if wide {
@@ -957,6 +1019,7 @@ func (a *app) pluginTimelineShell(
 						})
 					}
 					sc := ui.Scroll(c.Key(key+"-scroll")).Grow(1).MinHeight(0).Padding(0, 0, tlPx(32, s), 0)
+					p.tl.wheel.feedBox = sc.Bounds()
 					if scroll != nil {
 						sc.TrackScroll(scroll)
 					}
@@ -993,7 +1056,7 @@ func (a *app) pluginTimelineSearchPill(c *ui.Context, p *pluginApp, key string, 
 		ui.Icon(c, iconSearch).Size(iconSz, iconSz).TextColor(onOff(focused, pluginTimelineAccent(p), pal.muted)).Shrink(0)
 		in := ui.TextInputBase(c.Key(key+"-in"), &p.searchQuery).Bind(&p.searchBox).Grow(1).MinWidth(0).
 			Placeholder(tl("搜索 X")).FontSize(tlFont(14, s)).Label(tl("搜索 X"))
-		if in.Submitted() {
+		if searchEntered(c, in, p.searchQuery) {
 			a.pluginSearchFor(p, p.searchQuery)
 		} else if in.Changed() {
 			a.pluginSuggestFor(p)
@@ -1002,6 +1065,7 @@ func (a *app) pluginTimelineSearchPill(c *ui.Context, p *pluginApp, key string, 
 			if iconButton(c.Key(key+"-clear"), iconClose, tlPx(12, s), pal.muted, "清空搜索").Clicked() {
 				p.searchQuery = ""
 				p.suggests, p.sugFor = nil, ""
+				p.cancelSuggest()
 			}
 		}
 	})
@@ -1010,7 +1074,10 @@ func (a *app) pluginTimelineSearchPill(c *ui.Context, p *pluginApp, key string, 
 func (a *app) pluginTimelineRightRail(c *ui.Context, p *pluginApp, key string, railW float32, hideSearch bool) {
 	s := p.uiScale()
 	accent := pluginTimelineAccent(p)
-	ui.Scroll(c.Key(key)).Width(railW).Shrink(0).MinHeight(0).Padding(tlPx(8, s), 0, tlPx(20, s), 0).Gap(tlPx(16, s)).Children(func() {
+	rail := ui.Scroll(c.Key(key)).Width(railW).Shrink(0).MinHeight(0).Padding(tlPx(8, s), 0, tlPx(20, s), 0).Gap(tlPx(16, s)).
+		TrackScroll(&p.tl.wheel.rail)
+	p.tl.wheel.railBox = rail.Bounds()
+	rail.Children(func() {
 		if !hideSearch && p.hasCap(plugin.CapSearch) {
 			a.pluginTimelineSearchPill(c, p, key+"-search", tlPx(42, s))
 		}
@@ -1761,16 +1828,8 @@ func (a *app) pluginTimelineLinkCard(c *ui.Context, p *pluginApp, key string, lc
 			})
 		}
 	})
-	if b.Clicked() {
-		if u := strings.TrimSpace(lc.URL); u != "" {
-			openFn := a.openExternalURL
-			if openFn == nil {
-				openFn = openExternalURL
-			}
-			if openFn != nil {
-				_ = openFn(u)
-			}
-		}
+	if u := strings.TrimSpace(lc.URL); u != "" {
+		a.webLink(b, pluginMode(p.manifest.ID), u)
 	}
 }
 

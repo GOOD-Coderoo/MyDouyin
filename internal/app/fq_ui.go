@@ -287,7 +287,7 @@ func (a *app) fqSearchField(c *ui.Context, f *fqApp, field ui.Element, label boo
 	field.Children(func() {
 		in := ui.TextInputBase(c.Key("fq-search"), q).Bind(&f.searchBox).Grow(1).MinWidth(0).
 			Placeholder(tl("搜索书名、作者、关键词…")).FontSize(13.5).Label(tl("搜索番茄小说"))
-		if in.Submitted() && !in.Composing() {
+		if searchEntered(c, in, *q) {
 			a.fqSearch(*q)
 		}
 		if *q != "" {
@@ -374,8 +374,8 @@ func (a *app) fqShelfView(c *ui.Context, f *fqApp) {
 			}
 			return
 		}
-		if fqActionPill(c, "fq-shelf-txt", fqIconBookOpen, "导入 TXT", false).Clicked() {
-			a.fqImportTXT()
+		if fqActionPill(c, "fq-shelf-local", fqIconBookOpen, "导入本地书", false).Tooltip(tl("导入 TXT 或 EPUB 小说")).Clicked() {
+			a.fqImportLocalBooks()
 		}
 		if fqActionPill(c, "fq-shelf-import", fqIconImport, "导入", false).Tooltip(tl("导入书架备份")).Clicked() {
 			a.fqImportShelfAction()
@@ -1853,6 +1853,7 @@ func (a *app) fqSettingsSection(
 				a.fqRecordHistoryOff = !on
 			}
 		})
+		a.bookOverlapRow(c, row)
 		a.fqTTSSettingsDisclosure(c, row, disclosure)
 	})
 	a.fqSettingsExtra(c, group, row)

@@ -954,6 +954,7 @@ func TestPluginDongpianCatalogCalendarShortDramaAISearchAndAuth(t *testing.T) {
 }
 
 func TestPluginDongpianSkipIntroOutro(t *testing.T) {
+	t.Parallel()
 	env := newPluginTestEnv(t)
 	a, tt := env.a, env.tt
 	a.switchMode(pluginMode("dongpian"))
@@ -997,6 +998,7 @@ func TestPluginDongpianSkipIntroOutro(t *testing.T) {
 }
 
 func TestPluginDongpianContinueWatchingPages(t *testing.T) {
+	t.Parallel()
 	env := newPluginTestEnv(t)
 	env.a.switchMode(pluginMode("dongpian"))
 	env.wait(t, "home", func() bool { return env.a.activePlugin().homeLoaded })
@@ -1084,7 +1086,7 @@ func TestPluginDongpianPlayerChunkedEpisodesLineSwitchingVariantsAndHistory(t *t
 	env.a.pluginCheckpointFor(p, true)
 
 	saved, ok := p.hist.Get("av_fanren_s1")
-	if !ok || saved.EpisodeNum != 52 || int(saved.PositionSec) != 95 {
+	if !ok || saved.EpisodeNum != 52 || int(saved.PositionSec) != 95 || saved.Counts.Total != 65 {
 		t.Fatalf("HistoryStore entry = (%+v, %v), want ep 52 at 95s", saved, ok)
 	}
 
@@ -1446,6 +1448,7 @@ func TestMultiPluginCapabilityDrivenDockIsolationHubAndBackup(t *testing.T) {
 }
 
 func TestPluginMarketTabOneClickPullAndUninstall(t *testing.T) {
+	t.Parallel()
 	t.Cleanup(func() { hub.UnregisterSource("cinehub") })
 
 	// Build an in-memory .mdp (zip) plugin package served over HTTP alongside a remote market index.
@@ -1586,6 +1589,7 @@ func waitPluginCond(t *testing.T, a *app, tt *ui.Tester, desc string, cond func(
 }
 
 func TestPluginPlayerForwardsMediaClientAndAutoFailsOverOnBrokenCDN(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	var (
 		mu         sync.Mutex
@@ -1716,6 +1720,7 @@ func TestPluginLineActiveDisambiguationAndDirectSwitchDanmaku(t *testing.T) {
 }
 
 func TestPluginNativeHLSDurationProgressBarSeekAndHistory(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg not installed")
 	}

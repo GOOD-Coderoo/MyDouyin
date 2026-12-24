@@ -845,9 +845,12 @@ func (s *Service) Chapter(ctx context.Context, sourceID, bookID, itemID string, 
 		}
 	}
 
+	var stale *ChapterContent // still better than nothing when the source cannot be reached
 	if !refresh && bookID != "" {
 		if cached, ok, err := s.cache.GetChapter(srcID, bookID, itemID); err != nil {
 			return nil, err
+		} else if ok && lacksPages(srcID, cached) {
+			stale = cached
 		} else if ok && ((cached.SourceName != SourceApp && cached.SourceName != SourceWeb) || cached.Format >= chapterPicturesFormat) {
 			return cached, nil
 		}
@@ -874,6 +877,9 @@ func (s *Service) Chapter(ctx context.Context, sourceID, bookID, itemID string, 
 			return nil, ErrNotFound
 		}
 		ch, err = s.sourceClient.Chapter(ctx, src, bookID, itemID)
+	}
+	if err != nil && stale != nil {
+		return stale, nil
 	}
 	if err != nil {
 		return nil, err
@@ -1056,7 +1062,7 @@ func (s *Service) GetShelfItem(sourceID, bookID string) (ShelfItem, bool) {
 }
 
 func (s *Service) ListShelf() []ShelfItem {
-	items := s.store.ListShelf()
+	items := s.onDevice(s.store.ListShelf())
 	s.fillShelfScoresFromCache(items)
 	return items
 }
@@ -1066,7 +1072,7 @@ func (s *Service) ListReadOf(sourceID string) []ShelfItem {
 }
 
 func (s *Service) ListRecent(limit int) []ShelfItem {
-	items := s.store.ListRecent(limit)
+	items := s.onDevice(s.store.ListRecent(limit))
 	s.fillShelfScoresFromCache(items)
 	return items
 }

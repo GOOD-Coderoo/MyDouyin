@@ -47,6 +47,7 @@ func TestDouyinPhotoPosts(t *testing.T) {
 		t.Helper()
 		body, _ := json.Marshal(in)
 		req, _ := http.NewRequest(method, c.Info().APIBaseURL+path, bytes.NewReader(body))
+		req.Close = true
 		req.Header.Set("Authorization", "Bearer "+c.Info().Token)
 		if photos {
 			req.Header.Set(photosHeader, "1")
@@ -55,7 +56,10 @@ func TestDouyinPhotoPosts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+		}()
 		if out != nil && resp.StatusCode == http.StatusOK {
 			if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 				t.Fatal(err)

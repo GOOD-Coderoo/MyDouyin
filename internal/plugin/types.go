@@ -424,6 +424,8 @@ type CatalogCard struct {
 	HeatValue   float64  `json:"heat_value,omitempty"`
 	Score       string   `json:"score,omitempty"`
 	Playable    bool     `json:"playable,omitempty"`
+
+	PosterTransform *PosterTransform `json:"poster_transform,omitempty"`
 	// PosterAspect is the poster's width over its height, for a waterfall
 	// that keeps each cover's shape; CoverAspect / Aspect accept ratio strings
 	// such as "4:3", "16:9", "portrait", "landscape"; Width / Height provide
@@ -916,9 +918,21 @@ type HistoryEntry struct {
 	PositionSec  float64   `json:"position_sec"`
 	DurationSec  float64   `json:"duration_sec"`
 	UpdatedAt    time.Time `json:"updated_at"`
+
+	Counts EpisodeCounts `json:"episode_counts,omitzero"`
 	// Watched is the work's episodes played through, by EpisodeItem.HistoryKey.
 	// HistoryStore.Put adds to it and never takes away; read only.
 	Watched map[string]bool `json:"watched,omitempty"`
+	// FinishedEpisodes is how many episodes the work had when all were watched,
+	// and Rewatching tells it was played again since. HistoryStore keeps both.
+	FinishedEpisodes int  `json:"finished_episodes,omitempty"`
+	Rewatching       bool `json:"rewatching,omitempty"`
+}
+
+// Finished reports whether every episode of the work was watched. Watching
+// it again keeps it finished; new episodes do not.
+func (e HistoryEntry) Finished() bool {
+	return e.FinishedEpisodes > 0 && e.Counts.Total <= e.FinishedEpisodes
 }
 
 // HistoryKey names the episode in its work's history: its ID, or its token

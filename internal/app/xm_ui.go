@@ -1496,6 +1496,8 @@ func (a *app) otherModeAudioPlaying() bool {
 		return true
 	}
 	switch {
+	case a.dyMusicSounds():
+		return true
 	case a.isShortVideo():
 		if !a.paused && len(a.pages) > 0 && a.cur().plays() {
 			return true
@@ -1581,7 +1583,7 @@ func (a *app) xmBgTick() {
 		a.xmSyncBgLoop()
 		return
 	}
-	if a.otherModeAudioPlaying() {
+	if a.bookClashes(modeXimalaya) {
 		a.xmSetPaused(true)
 		return
 	}
@@ -2012,7 +2014,7 @@ func (a *app) xmOpenTrackStream(al xm.Album, tr xm.Track, resume time.Duration, 
 					pl.lastPos = 0
 				}
 			}
-			if startPaused || pl.paused || shouldPauseOnOpen() || (a.mode != modeXimalaya && (modeAutoPlaysOnEnter(a.mode) || a.otherModeAudioPlaying())) {
+			if startPaused || pl.paused || shouldPauseOnOpen() || (a.mode != modeXimalaya && a.bookYields(modeXimalaya)) {
 				pl.paused = true
 				aud.Pause()
 			} else {
@@ -2388,8 +2390,8 @@ func (a *app) xmCheckpoint(forceCloud bool) {
 }
 
 // xmMediaSession is Ximalaya as the system's media controls show it: in
-// modeXimalaya, and from other modes it plays on in, unless their own video
-// or sound plays or they auto-play their own (modeAutoPlaysOnEnter).
+// modeXimalaya, and from other modes it plays on in, unless it yields to
+// them (bookYields).
 func (a *app) xmMediaSession() (mediaSession, bool) {
 	x := a.xm
 	if x == nil {
@@ -2397,7 +2399,7 @@ func (a *app) xmMediaSession() (mediaSession, bool) {
 	}
 	pl := &x.player
 	if !pl.active || pl.track.ID == "" ||
-		(a.mode != modeXimalaya && (modeAutoPlaysOnEnter(a.mode) || a.otherModeAudioPlaying() || (pl.audio == nil && !pl.loading && !pl.advancing))) {
+		(a.mode != modeXimalaya && (a.bookYields(modeXimalaya) || (pl.audio == nil && !pl.loading && !pl.advancing))) {
 		return mediaSession{}, false
 	}
 	playing := !(pl.paused || pl.loading || pl.ended || pl.audio == nil)
@@ -2659,7 +2661,7 @@ func (a *app) xmSearchField(c *ui.Context, x *xmApp, field ui.Element, showLabel
 	field.Children(func() {
 		in := ui.TextInputBase(c.Key("xm-search"), &a.query).Bind(&x.searchBox).Grow(1).MinWidth(0).
 			Placeholder(tl("搜索专辑、有声书、播客、声音…")).FontSize(13.5).Label(tl("搜索喜马拉雅"))
-		if in.Submitted() && !in.Composing() {
+		if searchEntered(c, in, a.query) {
 			a.xmSearch(a.query)
 		}
 		if a.query != "" {
@@ -2711,7 +2713,7 @@ func (a *app) xmSearchList(c *ui.Context) {
 						continue
 					}
 					chip := ui.Box(c.Key(fmt.Sprintf("xm-hot:%d:%s", i, w))).Height(26).PaddingX(10).Radius(13).
-						Center().Cursor(ui.CursorPointer).Label(rawStr(w)).KeepFocus()
+						Center().Cursor(ui.CursorPointer).Label(rawStr(w))
 					chip.Background(onOff(chip.Hovered(), pal.tabHoverBg, pal.pillBg)).Border(1, pal.pillBorder)
 					chip.HandleInput(func(ev ui.InputEvent) bool {
 						if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
@@ -2742,7 +2744,7 @@ func (a *app) xmSearchList(c *ui.Context) {
 				}
 				word := w
 				row := ui.Row(c.Key("xm-hot-match:" + word)).Height(30).PaddingX(8).Gap(8).Radius(7).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(rawStr(word)).KeepFocus()
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(rawStr(word))
 				if row.Hovered() {
 					row.Background(pal.hover)
 				}

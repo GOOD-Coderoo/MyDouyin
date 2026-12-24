@@ -528,8 +528,8 @@ func TestImageConfiguredOriginZeroSSRF(t *testing.T) {
 	embyU, _ := url.Parse(embySrv.URL)
 	fake := &fakeEmbyInstance{
 		configuredOrigs: map[string]bool{
-			strings.ToLower(embyU.Scheme + "://" + embyU.Host): true,
-			"http://emby-external.example":                     true,
+			strings.ToLower(embyU.Scheme + "://" + embyU.Host):                                   true,
+			"http://emby-external.example":                                                       true,
 			"http://rebind-meta.example" + embySrv.URL[strings.LastIndexByte(embySrv.URL, ':'):]: true,
 		},
 	}
@@ -852,6 +852,7 @@ func TestEmbySubtitlesAudioTracksResumeAndPlayProgressLifecycle(t *testing.T) {
 }
 
 func TestConvertASSToVTTEdgeCases(t *testing.T) {
+	t.Parallel()
 	raw := `[Script Info]
 Title: Edge
 [V4+ Styles]

@@ -176,6 +176,9 @@ type hgPlayer struct {
 	seekTarget      time.Duration
 	seeking         bool
 	seekWait        seekWait
+	resumeTo        time.Duration // where the episode was opened to go on from, until it plays past there
+	resumeTries     int           // seeks there made again, the last at resumeTried
+	resumeTried     time.Time
 	savedAt         time.Time
 	openedUnchanged bool
 	openedEpID      string
@@ -679,8 +682,44 @@ func (hp *hgPlayer) pauseMedia() {
 
 // jump is a seek the user asked for: the stage shows when it waits for data.
 func (hp *hgPlayer) jump(t time.Duration) {
+	hp.resumeTo = 0
 	hp.seekMedia(t)
 	hp.seekWait.start()
+}
+
+// Media Foundation drops a seek without a word where the source has no time to
+// seek to yet, as it may as it opens. The episode then played from its start,
+// and the next checkpoint wrote that over where it was left (#1473).
+const (
+	hgResumeSlack = 2 * time.Second // short of resumeTo by this, the seek did not land
+	hgResumeRetry = 500 * time.Millisecond
+	hgResumeTries = 6
+)
+
+func (hp *hgPlayer) resumeMissed(at time.Duration) bool {
+	return hp.resumeTo > 0 && at < hp.resumeTo-hgResumeSlack
+}
+
+// settleResume seeks to resumeTo again while the picture at at is short of it,
+// and reports whether it is still to get there.
+func (hp *hgPlayer) settleResume(at time.Duration, now time.Time) bool {
+	switch {
+	case !hp.resumeMissed(at):
+		if at > hp.resumeTo+time.Second {
+			hp.resumeTo = 0
+		}
+		return false
+	case now.Sub(hp.resumeTried) < hgResumeRetry:
+		return true
+	case hp.resumeTries == hgResumeTries:
+		log.Printf("hongguo: %s did not go on from %v: the picture is at %v", hp.series.ID, hp.resumeTo, at)
+		hp.resumeTo = 0
+		return false
+	}
+	hp.resumeTries++
+	hp.resumeTried = now
+	hp.seekMedia(hp.resumeTo)
+	return true
 }
 
 func (hp *hgPlayer) seekMedia(t time.Duration) {
@@ -751,10 +790,11 @@ func (a *app) hgApplySpeed(speed float64) {
 // hgOpenPlayer pushes hgPagePlayer, initializes hgPlayer, and starts playback
 // (fetching episodes first when launched directly from a 追剧 card).
 func (a *app) hgOpenPlayer(series hg.Series, episodes []hg.Episode, epIndex int) {
+	a.stopHoverPreview()
 	h := a.ensureHG()
 	a.hgCheckAuth()
 	a.hgReleasePlayer()
-	h.seenTrackUpdate(series.ID, series.EpisodeCount)
+	h.seenTrackUpdate(series.ID)
 	hgSettleRelease(h, &series)
 
 	var seasons []hg.Season
@@ -844,7 +884,7 @@ func (a *app) hgOpenPlayer(series hg.Series, episodes []hg.Episode, epIndex int)
 		a.hgFetchPlayerEpisodes(hp)
 		return
 	}
-	hp.listLoaded = true
+	h.setPlayerEpisodes(hp, hp.episodes)
 	a.hgPlayEpisode(epIndex)
 }
 
@@ -981,11 +1021,10 @@ func (h *hgApp) setPlayerEpisodes(hp *hgPlayer, eps []hg.Episode) {
 	hp.listLoading, hp.listLoaded = false, true
 	hp.listErr = hg.ErrorInfo{}
 	hp.episodes = eps
-	h.seenTrackUpdate(hp.series.ID, len(eps))
+	h.listedEpisodes(hp.series.ID, hg.EpisodeTotal(eps))
+	h.seenTrackUpdate(hp.series.ID)
 	if len(eps) > 0 {
-		if hp.series.EpisodeCount == 0 {
-			hp.series.EpisodeCount = len(eps)
-		}
+		hp.series.EpisodeCount = hg.EpisodeTotal(eps)
 		if hp.series.IsUpcoming() || hp.series.ReleaseStatus == hg.ReleaseUnknown {
 			hp.series.ReleaseStatus = hg.ReleaseReleased
 		}
@@ -1239,7 +1278,7 @@ func (a *app) hgPlayerSwitchSeason(sn hg.Season, fromStart bool, eps []hg.Episod
 	hp.reservation = nil
 	hp.clearPreview()
 	hp.releasePlayer()
-	h.seenTrackUpdate(sn.SeriesID, sn.EpisodeCount)
+	h.seenTrackUpdate(sn.SeriesID)
 	hp.series = hgSeasonSeries(sn, hp.series)
 	for i := range hp.seasons {
 		hp.seasons[i].Current = hp.seasons[i].SeriesID == sn.SeriesID
@@ -1319,7 +1358,7 @@ func (a *app) hgPlayerSwitchSeries(target hg.Series) {
 	hp.clearPreview()
 	hp.releasePlayer()
 	hp.series = target
-	h.seenTrackUpdate(target.ID, target.EpisodeCount)
+	h.seenTrackUpdate(target.ID)
 	if hp.feed && h.feedIdx >= 0 && h.feedIdx < len(h.feed) {
 		h.feed[h.feedIdx] = target
 		if h.feedSeen != nil {
@@ -1478,7 +1517,7 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 
 	gen := hp.loadGen
 	pauseOnOpen := a.pauseOnOpen()
-	open := a.hgOpener(hp, ep)
+	open := a.hgOpener(hp.quality, false)
 	show := func(o hgOpened) { a.hgShowEpisode(h, hp, ep, o, resume, pauseOnOpen) }
 	ahead := start.ahead
 	start.ahead = nil
@@ -1507,7 +1546,7 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 			}
 		}
 		if ahead == nil || o.err != nil {
-			o = open(ctx, cachedPB, warm, warmURL, start)
+			o = open(ctx, ep, cachedPB, warm, warmURL, start)
 		}
 		a.post(func() {
 			a.hgNoteReader(o)
@@ -1522,12 +1561,12 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 	}()
 }
 
-// hgOpener returns what opens ep in the quality hp plays, off the UI thread:
+// hgOpener captures playback settings before an episode opens, off the UI thread:
 // cachedPB while it lasts, or start's as it is resolved, else a fresh one.
-func (a *app) hgOpener(hp *hgPlayer, ep hg.Episode) func(ctx context.Context, cachedPB *hg.Playback, warm *media.WarmVideo, warmURL string, start hgPlaybackStart) hgOpened {
+func (a *app) hgOpener(quality string, preview bool) func(ctx context.Context, ep hg.Episode, cachedPB *hg.Playback, warm *media.WarmVideo, warmURL string, start hgPlaybackStart) hgOpened {
 	svc := a.hg.svc
-	quality := hp.quality
-	native := a.win != nil && media.NativeAvailable
+	// A poster is drawn inline, without a native video surface.
+	native := !preview && a.win != nil && media.NativeAvailable
 	readerFirst := a.hgSourceReader
 	customOpen := a.openHGStream != nil
 	openFn := a.openHGStream
@@ -1535,7 +1574,7 @@ func (a *app) hgOpener(hp *hgPlayer, ep hg.Episode) func(ctx context.Context, ca
 		openFn = a.openHGStreamDefault
 	}
 
-	return func(ctx context.Context, cachedPB *hg.Playback, warm *media.WarmVideo, warmURL string, start hgPlaybackStart) hgOpened {
+	return func(ctx context.Context, ep hg.Episode, cachedPB *hg.Playback, warm *media.WarmVideo, warmURL string, start hgPlaybackStart) hgOpened {
 		var nextRendition int
 		var readerRetry *int
 		var playedResolution string
@@ -1730,6 +1769,7 @@ func (a *app) hgShowEpisode(h *hgApp, hp *hgPlayer, ep hg.Episode, o hgOpened, r
 		startPos = 0
 	}
 	hp.applySpeed(a.rateOf(modeHongguo))
+	hp.resumeTo, hp.resumeTries, hp.resumeTried = startPos, 0, time.Time{}
 	if startPos > 0 {
 		hp.seekMedia(startPos)
 	} else {
@@ -1759,6 +1799,7 @@ func (a *app) hgShowEpisode(h *hgApp, hp *hgPlayer, ep hg.Episode, o hgOpened, r
 			hp.savedAt = time.Now()
 		} else {
 			_ = h.hist.RecordProgressAsync(hp.series, ep, startPos)
+			h.hist.SetListedEpisodes(hp.series.ID, hg.EpisodeTotal(hp.episodes)) // the record may be new
 			h.trackRev++
 			hp.savedAt = time.Now()
 			a.hgRecordWatch(hp.series, ep, startPos, dur)
@@ -1823,6 +1864,9 @@ func (a *app) hgCheckpoint(force bool) {
 		return
 	}
 	pos := hp.currentPos()
+	if hp.resumeMissed(pos) {
+		return
+	}
 	if hp.openedUnchanged && hp.openedEpID == ep.ID && hp.openedEpIdx == ep.Index && (pos-hp.openedPos).Abs() < time.Second {
 		return
 	}
@@ -2093,6 +2137,28 @@ func (a *app) hgPrefetchEpisode(hp *hgPlayer, ep hg.Episode) {
 	}()
 }
 
+// hgOpensAhead reports whether the next episode opens beside the one playing.
+// Media Engines share one D3D11 device, and Source Reader uses none, so it
+// opens ahead on any GPU.
+func (a *app) hgOpensAhead() bool {
+	return a.hgOpenAhead && (!a.hgOneEngine || a.hgSourceReader)
+}
+
+// hgOldIntelDriver reports whether gpus, as gpuNames lists them, has an Intel
+// GPU on a driver numbered 20 or lower, the last Intel made for its 4th and
+// 5th generation. On an HD Graphics 4600 with 20.19.15.5171, opening the next
+// episode while one played hung the UI thread for good in the playing one's
+// TransferVideoFrame (#1442). Only that driver is known to; the older ones are
+// taken to be like it.
+func hgOldIntelDriver(gpus []string) bool {
+	return slices.ContainsFunc(gpus, func(gpu string) bool {
+		name, version, _ := strings.Cut(gpu, " 驱动 ")
+		major, _, _ := strings.Cut(version, ".")
+		n, err := strconv.Atoi(major)
+		return err == nil && n <= 20 && strings.HasPrefix(name, "Intel")
+	})
+}
+
 // hgOpenEpisodeAhead opens ep, resolved already, paused, so that the switch to
 // it only has to play it. Opening it takes Media Foundation 0.1s and up, and
 // where Source Reader plays it (#1196), as long as the whole file downloads.
@@ -2102,11 +2168,11 @@ func (a *app) hgOpenEpisodeAhead(hp *hgPlayer, ep hg.Episode) {
 	ahead := &hgAhead{cancel: cancel, done: make(chan struct{})}
 	pb, warm, warmURL := *hp.prefetchPB, hp.prefetchWarm, hp.prefetchURL
 	hp.prefetchAhead, hp.prefetchWarm = ahead, nil
-	open := a.hgOpener(hp, ep)
+	open := a.hgOpener(hp.quality, false)
 	go func() {
 		defer close(ahead.done)
 		defer warm.Close()
-		ahead.opened = open(ctx, &pb, warm, warmURL, hgPlaybackStart{})
+		ahead.opened = open(ctx, ep, &pb, warm, warmURL, hgPlaybackStart{})
 	}()
 }
 
@@ -2149,6 +2215,7 @@ func (a *app) hgTickAt(hp *hgPlayer, at, dur time.Duration, now time.Time) {
 		if cur := hp.currentPos(); cur > 0 {
 			pos = cur
 		}
+		pos = max(pos, hp.resumeTo)
 		a.post(func() {
 			if a.hg != h || h.player != hp || hp.loadGen != gen || hp.loading {
 				return
@@ -2172,6 +2239,9 @@ func (a *app) hgTickAt(hp *hgPlayer, at, dur time.Duration, now time.Time) {
 		}
 		hp.seeking = false
 		hp.lastAt = at
+		return
+	}
+	if hp.settleResume(at, now) {
 		return
 	}
 	if hp.paused {
@@ -2199,7 +2269,7 @@ func (a *app) hgTickAt(hp *hgPlayer, at, dur time.Duration, now time.Time) {
 			if hp.prefetchCh == nil && (at >= dur*3/4 || at >= hgPrefetchAfter && left <= hgPrefetchLeft) {
 				a.hgPrefetchEpisode(hp, nextEp)
 			}
-		} else if a.hgOpenAhead && hp.prefetchPB != nil && hp.prefetchAhead == nil && left <= onOff(a.hgSourceReader, hgAheadReaderLeft, hgAheadLeft) {
+		} else if a.hgOpensAhead() && hp.prefetchPB != nil && hp.prefetchAhead == nil && left <= onOff(a.hgSourceReader, hgAheadReaderLeft, hgAheadLeft) {
 			a.hgOpenEpisodeAhead(hp, nextEp)
 		}
 	}

@@ -1345,7 +1345,7 @@ func (a *app) pluginFeedTopBar(c *ui.Context, p *pluginApp) {
 				in.Focus()
 				p.feed.wantSearchFocus = false
 			}
-			if in.Submitted() {
+			if searchEntered(c, in, p.searchQuery) {
 				a.pluginSearchFor(p, p.searchQuery)
 			} else if in.Changed() {
 				a.pluginSuggestFor(p)
@@ -1354,11 +1354,7 @@ func (a *app) pluginFeedTopBar(c *ui.Context, p *pluginApp) {
 				if iconButton(c.Key(prefix+"-search-clear"), iconClose, 12, pal.muted, "清空搜索").Clicked() {
 					p.searchQuery = ""
 					p.suggests, p.sugFor = nil, ""
-					p.sugSeq++
-					if p.sugTimer != nil {
-						p.sugTimer.Stop()
-						p.sugTimer = nil
-					}
+					p.cancelSuggest()
 				}
 			}
 			ui.Box(c).Width(1).Height(16).Background(pal.hairline)
@@ -1877,6 +1873,7 @@ func (a *app) pluginFeedLeftPane(c *ui.Context, p *pluginApp, key string, src fe
 }
 
 func (a *app) pluginFeedListRow(c *ui.Context, p *pluginApp, key string, src feedWorkspaceSource, rank int, card plugin.CatalogCard, active, read bool, onSelect func()) {
+	card = p.bindPoster(card)
 	s := p.uiScale()
 	author := feedCardAuthor(card)
 	v := p.feedVote(card.ID)
@@ -2473,6 +2470,7 @@ func (a *app) pluginFeedReaderQuestionMeta(c *ui.Context, p *pluginApp, key stri
 }
 
 func (a *app) pluginFeedVideoBody(c *ui.Context, p *pluginApp, key string, card plugin.CatalogCard, contentW float32) {
+	card = p.bindPoster(card)
 	s := p.uiScale()
 	stageH := min(tlPx(330, s), max(tlPx(160, s), contentW*9/16))
 	stage := ui.ButtonBase(c.Key(key + ":stage")).FillWidth().Height(stageH).Radius(10).Clip().
