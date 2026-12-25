@@ -52,7 +52,7 @@ export interface SessionState {
   mode: "oauth" | "cookie" | "guest";
   oauthToken: string;
   hasRedditSession: boolean;
-  hasTokenV2: boolean;
+  tokenV2: string;
 }
 
 export interface RedditViewer {
@@ -145,6 +145,7 @@ export interface NormalizedUserCommentCard {
   subreddit: string;
   author: string;
   body: string;
+  photos: NormalizedPhoto[];
   score: number;
   liked: boolean;
   saved: boolean;
@@ -162,6 +163,8 @@ export interface NormalizedReply {
   liked: boolean;
   createdUtcSec: number;
   replyTo?: string;
+  authorFullname: string; // "t2_<id>"，已注销的作者没有
+  images: string[];
 }
 
 export interface NormalizedCommentThread {
@@ -176,6 +179,8 @@ export interface NormalizedCommentThread {
   replies: NormalizedReply[];
   moreChildIds: string[];
   moreCount: number;
+  authorFullname: string;
+  images: string[];
 }
 
 export interface ListingResult {
@@ -316,12 +321,24 @@ function isUsableImageUrl(u: string): boolean {
   return true;
 }
 
+// 「\_」是字面的「_」：先换成私用区字符，免得被当成格式，最后再还原。
+const ESCAPABLE = "\\`*_{}[]()#+-.!>~|^<";
+
+function sameLink(label: string, url: string): boolean {
+  const bare = (u: string) => u.replace(/^https?:\/\/(?:www\.)?/i, "").replace(/\/$/, "");
+  return bare(label) === bare(url);
+}
+
 function cleanInlineMarkdown(line: string): string {
+  const unescape = (t: string) => t.replace(/[\uE000-\uE01F]/g, (c) => ESCAPABLE[c.charCodeAt(0) - 0xe000] || "");
+  const escaped = line.replace(/\\([\\`*_{}\[\]()#+\-.!>~|^<])/g, (_m, c) =>
+    String.fromCharCode(0xe000 + ESCAPABLE.indexOf(c)),
+  );
   // Markdown links: [label](url)
-  let s = line.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)(?:\s+"[^"]*")?\)/g, (_m, label, url) => {
+  let s = escaped.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)(?:\s+"[^"]*")?\)/g, (_m, label, url) => {
     const lbl = trimStr(label);
     const cleanUrl = trimStr(url);
-    if (!lbl || lbl === cleanUrl) return cleanUrl;
+    if (!lbl || sameLink(unescape(lbl), unescape(cleanUrl))) return cleanUrl;
     // Subreddit / user mention links like [r/golang](https://reddit.com/r/golang)
     if (/^\/?[ru]\/[A-Za-z0-9_-]+$/i.test(lbl)) return lbl.replace(/^\//, "");
     return `${lbl} (${cleanUrl})`;
@@ -335,7 +352,47 @@ function cleanInlineMarkdown(line: string): string {
   s = s.replace(/(^|[\s(（\[【,;，。！？:：])\*([^*\n]+)\*(?=$|[\s)）\]】,;，。！？:：.])/g, "$1$2");
   // Superscript ^word or ^(words)
   s = s.replace(/\^\(([^)]+)\)/g, "$1");
-  return s;
+  return unescape(s);
+}
+
+// 标题、列表与普通行；引用里面也会有这些。
+function cleanBlockLine(line: string): string {
+  const trimmed = line.trim();
+  const heading = /^#{1,6}\s+(.*)$/.exec(trimmed);
+  if (heading) return cleanInlineMarkdown(heading[1]);
+  const item = /^[-*+]\s+(.*)$/.exec(trimmed);
+  if (item) return `• ${cleanInlineMarkdown(item[1])}`;
+  const ord = /^(\d+\.)\s+(.*)$/.exec(trimmed);
+  if (ord) return `${ord[1]} ${cleanInlineMarkdown(ord[2])}`;
+  return cleanInlineMarkdown(line);
+}
+
+// 正文里的图片是网址或 ![](id)，取出来单独显示，说明文字留在正文。
+function takeInlineImages(raw: unknown, metadata: any): { text: string; photos: NormalizedPhoto[] } {
+  const photos: NormalizedPhoto[] = [];
+  const take = (target: string): boolean => {
+    const giphy = /^giphy\|([A-Za-z0-9]+)/.exec(target);
+    if (giphy) {
+      photos.push({ url: `https://i.giphy.com/media/${giphy[1]}/480w_s.jpg`, width: 0, height: 0 });
+      return true;
+    }
+    const file = /^https:\/\/(?:preview|i)\.redd\.it\/([A-Za-z0-9]+)\.(?:jpe?g|png|gif|webp)(?:\?|$)/i.exec(target);
+    const meta = metadata?.[target] || (file && metadata?.[file[1]]);
+    const still = meta?.e === "AnimatedImage" ? meta.p?.[meta.p.length - 1] : null;
+    const src = still?.u ? still : meta?.s;
+    const url = decodeUrl(src?.u || src?.gif) || (file ? decodeUrl(target) : "");
+    if (!url) return false;
+    photos.push({ url, width: parseNum(src?.x), height: parseNum(src?.y) });
+    return true;
+  };
+  const text = trimStr(raw).replace(
+    /(!?)\[([^\]]*)\]\(([^\s)]+)(?:\s+"[^"]*")?\)|https:\/\/(?:preview|i)\.redd\.it\/[^\s)\]]+/g,
+    (all, bang, label, target) => {
+      if (!take(target || all)) return bang && !/^https?:/i.test(target) ? "[表情]" : all;
+      return !label || bang || /^https?:/i.test(label) ? "" : label;
+    },
+  );
+  return { text, photos };
 }
 
 export function cleanRedditMarkdown(raw: unknown): string {
@@ -371,29 +428,13 @@ export function cleanRedditMarkdown(raw: unknown): string {
     if (/^(?:[-*_]\s*){3,}$/.test(trimmed)) {
       continue;
     }
-    // Headings
-    if (/^#{1,6}\s+/.test(trimmed)) {
-      out.push(cleanInlineMarkdown(trimmed.replace(/^#{1,6}\s+/, "")));
+    // Blockquotes (preserve quote marker cleanly); a line that starts with >! is a spoiler
+    if (/^>(?!!)/.test(trimmed)) {
+      const quoted = cleanBlockLine(trimmed.replace(/^(?:>(?!!)\s?)+/, ""));
+      out.push(quoted && `> ${quoted}`);
       continue;
     }
-    // Blockquotes (preserve quote marker cleanly)
-    if (/^>\s?/.test(trimmed)) {
-      const qBody = trimmed.replace(/^(?:>\s?)+/, "");
-      out.push(`> ${cleanInlineMarkdown(qBody)}`);
-      continue;
-    }
-    // Unordered list items
-    if (/^[-*+]\s+/.test(trimmed)) {
-      out.push(`• ${cleanInlineMarkdown(trimmed.replace(/^[-*+]\s+/, ""))}`);
-      continue;
-    }
-    // Ordered list items
-    const ord = /^(\d+\.)\s+(.*)$/.exec(trimmed);
-    if (ord) {
-      out.push(`${ord[1]} ${cleanInlineMarkdown(ord[2])}`);
-      continue;
-    }
-    out.push(cleanInlineMarkdown(rawLine));
+    out.push(cleanBlockLine(rawLine));
   }
 
   return out
@@ -581,15 +622,15 @@ export function getSession(): SessionState {
     }
   }
   const hasRedditSession = Boolean(trimStr(cookies.reddit_session));
-  const hasTokenV2 = Boolean(trimStr(cookies.token_v2));
-  const hasCookie = hasRedditSession || hasTokenV2;
+  const tokenV2 = trimStr(cookies.token_v2);
+  const hasCookie = hasRedditSession || Boolean(tokenV2);
   if (oauthToken) {
     return {
       signedIn: true,
       mode: "oauth",
       oauthToken,
       hasRedditSession,
-      hasTokenV2,
+      tokenV2,
     };
   }
   if (hasCookie) {
@@ -598,7 +639,7 @@ export function getSession(): SessionState {
       mode: "cookie",
       oauthToken: "",
       hasRedditSession,
-      hasTokenV2,
+      tokenV2,
     };
   }
   return {
@@ -606,7 +647,7 @@ export function getSession(): SessionState {
     mode: "guest",
     oauthToken: "",
     hasRedditSession: false,
-    hasTokenV2: false,
+    tokenV2: "",
   };
 }
 
@@ -891,12 +932,12 @@ export function updateCachedPostInteraction(
   cachePost(post);
 }
 
-export function cacheComments(barePostId: string, sortKey: string, res: PostCommentsResult): void {
+function cacheComments(barePostId: string, sortKey: string, res: PostCommentsResult): void {
   if (!barePostId) return;
   cacheWrite(`rd_cm:${barePostId}:${sortKey}`, JSON.stringify({ epoch: currentEpoch(), at: nowMs(), res }));
 }
 
-export function getCachedComments(barePostId: string, sortKey: string): PostCommentsResult | null {
+function getCachedComments(barePostId: string, sortKey: string): PostCommentsResult | null {
   if (!barePostId) return null;
   try {
     const raw = cacheRead(`rd_cm:${barePostId}:${sortKey}`);
@@ -945,15 +986,14 @@ export function getCachedReplyBucket(barePostId: string, rootFullname: string): 
 }
 
 export function savePageCursor(feedKey: string, page: number, after: string): void {
-  cacheWrite(
-    `rd_cur:${feedKey}:${page}`,
-    JSON.stringify({ epoch: currentEpoch(), after }),
-  );
+  // 不放 cacheSet：那里只有 40 格，看几个标签的帖子就会把游标挤掉，列表就提前到底。
+  // 「__」开头的 KV 只在内存里。
+  kvSet(`__rd_cur:${feedKey}:${page}`, JSON.stringify({ epoch: currentEpoch(), after }));
 }
 
 export function loadPageCursor(feedKey: string, page: number): string {
   try {
-    const raw = cacheRead(`rd_cur:${feedKey}:${page}`);
+    const raw = kvGet(`__rd_cur:${feedKey}:${page}`);
     if (!raw) return "";
     const parsed = JSON.parse(raw);
     if (parsed.epoch !== currentEpoch()) return "";
@@ -992,6 +1032,33 @@ function looksLikeBlockHtml(text: string): boolean {
   );
 }
 
+// 风控页。另一种「whoa there, pardner … Try logging in」页说的是凭据没被认可，不算在内。
+function isNetworkBlock(text: string): boolean {
+  return /blocked by network security|you've been blocked/i.test(text);
+}
+
+function networkBlockHint(path: string): string {
+  if (path.includes("/search.json")) {
+    return "Reddit 风控拦截了关键词搜索，不是账号问题。可以改搜 r/社区名、u/用户名，或粘贴帖子链接";
+  }
+  if (/\/new\.json/.test(path)) return "Reddit 风控拦截了「最新」排序，不是账号问题，请换其他排序";
+  return "Reddit 风控拦截了这个请求，不是账号问题，请稍后重试";
+}
+
+// 与登录无关的拒绝不提「登录」，免得用户白白重新登录。
+function accessError(session: SessionState, status: number, text: string, path: string): ApiError {
+  if (!session.signedIn) {
+    return new ApiError("Reddit 限制了当前网络的访客访问，请先登录 Reddit 账号后再继续浏览", status);
+  }
+  if (isNetworkBlock(text)) {
+    return new ApiError(`${networkBlockHint(path)} (HTTP ${status})`, status);
+  }
+  if (status === 403 && text.includes('"reason"')) {
+    return new ApiError("Reddit 拒绝访问，这里可能是私密或受限的社区 (HTTP 403)", status);
+  }
+  return new ApiError(`Reddit 登录凭据已失效，请重新登录 Reddit 账号 (HTTP ${status})`, status);
+}
+
 function buildRequestHeaders(session: SessionState, isPost = false, modhash = ""): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: "application/json, text/plain, */*",
@@ -1019,24 +1086,78 @@ function appendRawJson(pathAndQuery: string): string {
   return pathAndQuery + (pathAndQuery.includes("?") ? "&" : "?") + "raw_json=1";
 }
 
-export async function redditGetJson(pathAndQuery: string): Promise<any> {
-  const session = getSession();
-  const base = apiBase(session.mode);
-  const fullPath = pathAndQuery.startsWith("/") ? pathAndQuery : "/" + pathAndQuery;
-  const url = base + appendRawJson(fullPath);
+// www.reddit.com 的风控对已登录会话也拦这几种列表（/best 与评论不拦），
+// oauth.reddit.com 则凭同一会话的 token_v2 放行；评论反而会被后者拦，不能整体切换。
+// 「最新」和搜索两边都拦。头像接口两边都行，oauth 更快。
+const TOKEN_PATH = /^\/(?:(?:r\/[^/?]+\/)?(?:hot|top|rising)|api\/user_data_by_account_ids)\.json(?:\?|$)/;
 
-  const resp = await fetch(url, {
+// token_v2 约一天过期。带着 reddit_session 而不带 token_v2 访问首页，Reddit 会签发新的，
+// 由宿主从 Set-Cookie 存回会话。
+async function renewTokenV2(stale: string): Promise<string> {
+  const base = apiBase("cookie") + "/";
+  const cookie = host
+    .getCookieHeader(base)
+    .split("; ")
+    .filter((pair) => !pair.startsWith("token_v2="))
+    .join("; ");
+  const resp = await fetch(base, {
+    method: "GET",
+    headers: { Accept: "text/html", "User-Agent": WEB_UA, Cookie: cookie },
+  });
+  await resp.text();
+  const next = getSession().tokenV2;
+  return next === stale ? "" : next;
+}
+
+async function sendGet(session: SessionState, fullPath: string, signal?: AbortSignal) {
+  const resp = await fetch(apiBase(session.mode) + appendRawJson(fullPath), {
     method: "GET",
     headers: buildRequestHeaders(session, false),
+    signal,
+  });
+  return { resp, text: await resp.text() };
+}
+
+async function sendWithToken(session: SessionState, fullPath: string, signal?: AbortSignal) {
+  const send = (token: string) => sendGet({ ...session, mode: "oauth", oauthToken: token }, fullPath, signal);
+  const canRenew = session.hasRedditSession;
+  const token = session.tokenV2 || (canRenew ? await renewTokenV2("") : "");
+  if (!token) return sendGet(session, fullPath, signal);
+  const first = await send(token);
+  const refused =
+    first.resp.status === 401 || (first.resp.status === 403 && /whoa there, pardner/i.test(first.text));
+  if (!refused || !canRenew) return first;
+  const renewed = await renewTokenV2(token);
+  return renewed ? send(renewed) : first;
+}
+
+export async function redditGetFeedHtml(path: string): Promise<string> {
+  const session = getSession();
+  const resp = await fetch(apiBase("cookie") + path, {
+    method: "GET",
+    headers: { Accept: "text/html", "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8", "User-Agent": WEB_UA },
   });
   const text = await resp.text();
+  if (resp.status === 401 || resp.status === 403) throw accessError(session, resp.status, text, path);
+  if (!resp.ok) throw new ApiError(`Reddit 首页推荐加载失败 (HTTP ${resp.status})`, resp.status);
+  return text;
+}
+
+export async function redditGetJson(pathAndQuery: string, signal?: AbortSignal): Promise<any> {
+  const session = getSession();
+  const fullPath = pathAndQuery.startsWith("/") ? pathAndQuery : "/" + pathAndQuery;
+  // token 只发给 Reddit，不发给用户自设的镜像站。
+  const viaToken =
+    session.mode === "cookie" &&
+    TOKEN_PATH.test(fullPath) &&
+    (isDefaultRedditBase(configuredBase()) || isLoopbackBase());
+  const { resp, text } = viaToken
+    ? await sendWithToken(session, fullPath, signal)
+    : await sendGet(session, fullPath, signal);
   const ct = trimStr(resp.headers?.get?.("content-type")).toLowerCase();
 
   if (resp.status === 401 || resp.status === 403 || ct.includes("text/html") || looksLikeBlockHtml(text)) {
-    if (!session.signedIn) {
-      throw new ApiError("Reddit 限制了当前网络的访客访问，请先登录 Reddit 账号后再继续浏览", resp.status);
-    }
-    throw new ApiError(`Reddit 登录凭据已失效或无权访问，请先登录 Reddit 账号重试 (HTTP ${resp.status})`, resp.status);
+    throw accessError(session, resp.status, text, fullPath);
   }
   if (resp.status === 429) {
     throw new ApiError("Reddit 请求过于频繁，请稍后重试 (HTTP 429)", 429);
@@ -1056,12 +1177,7 @@ export async function redditGetJson(pathAndQuery: string): Promise<any> {
   if (json && typeof json === "object" && !Array.isArray(json)) {
     captureModhash(json);
     if (json.error === 403 || json.error === 401) {
-      throw new ApiError(
-        session.signedIn
-          ? "Reddit 登录凭据已失效，请先登录 Reddit 账号重试"
-          : "Reddit 限制访客访问，请先登录 Reddit 账号",
-        parseNum(json.error),
-      );
+      throw accessError(session, parseNum(json.error), text, fullPath);
     }
   }
   return json;
@@ -1102,6 +1218,7 @@ export async function redditPostForm(path: string, fields: Record<string, string
   });
   const text = await resp.text();
   if (resp.status === 401 || resp.status === 403 || looksLikeBlockHtml(text)) {
+    if (isNetworkBlock(text)) throw accessError(session, resp.status, text, fullPath);
     throw new ApiError(`Reddit 认证失败或无权操作，请先登录 Reddit 账号 (HTTP ${resp.status})`, resp.status);
   }
   if (resp.status === 429) {
@@ -1313,7 +1430,8 @@ export function normalizePost(thing: any): NormalizedPost | null {
   const subreddit = trimStr(d.subreddit);
   const author = trimStr(d.author) || "[deleted]";
   const title = decodeEntities(trimStr(d.title));
-  const selftext = cleanRedditMarkdown(d.selftext);
+  const inline = d.is_gallery ? { text: d.selftext, photos: [] } : takeInlineImages(d.selftext, d.media_metadata);
+  const selftext = cleanRedditMarkdown(inline.text);
   const over18 = Boolean(d.over_18);
   const spoiler = Boolean(d.spoiler);
   const isOC = Boolean(d.is_original_content);
@@ -1391,6 +1509,10 @@ export function normalizePost(thing: any): NormalizedPost | null {
       posterUrl = imgUrl;
       if (w > 0 && h > 0) posterAspect = w / h;
     }
+  } else if (inline.photos.length > 0) {
+    photos = inline.photos;
+    posterUrl = photos[0].url;
+    if (photos[0].width > 0 && photos[0].height > 0) posterAspect = photos[0].width / photos[0].height;
   } else if (!d.is_self && destUrl && /^https?:\/\//i.test(destUrl) && !isRedditPostSelfUrl(destUrl)) {
     const domain = trimStr(d.domain) || extractHostname(destUrl);
     const imgUrl = preview?.url || "";
@@ -1447,13 +1569,15 @@ function normalizeUserCommentCard(thing: any): NormalizedUserCommentCard | null 
   const bareId = trimStr(d.id);
   if (!bareId) return null;
   const linkId = trimStr(d.link_id);
+  const inline = takeInlineImages(d.body, d.media_metadata);
   return {
     id: `t1_${bareId}`,
     workId: linkId || `t1_${bareId}`,
     linkTitle: decodeEntities(trimStr(d.link_title)),
     subreddit: trimStr(d.subreddit),
     author: trimStr(d.author) || "[deleted]",
-    body: cleanRedditMarkdown(d.body),
+    body: cleanRedditMarkdown(inline.text),
+    photos: inline.photos,
     score: parseNum(d.score),
     liked: d.likes === true,
     saved: Boolean(d.saved),
@@ -1490,6 +1614,11 @@ function parseListing(json: any): ListingResult {
 
 // ---------- 评论树归一化 ----------
 
+function commentBody(d: any): { text: string; images: string[] } {
+  const { text, photos } = takeInlineImages(d.body, d.media_metadata);
+  return { text: cleanRedditMarkdown(text), images: photos.map((p) => p.url) };
+}
+
 function flattenNestedReplies(
   repliesNode: any,
   parentAuthor: string,
@@ -1525,11 +1654,12 @@ function flattenNestedReplies(
       author,
       isAuthor: Boolean(d.is_submitter),
       pinned: Boolean(d.stickied),
-      text: cleanRedditMarkdown(d.body),
+      ...commentBody(d),
       score: parseNum(d.score),
       liked: d.likes === true,
       createdUtcSec: parseNum(d.created_utc),
       replyTo: depth >= 2 && parentAuthor ? `u/${parentAuthor}` : undefined,
+      authorFullname: trimStr(d.author_fullname),
     });
     if (d.replies && typeof d.replies === "object") {
       flattenNestedReplies(d.replies, author, depth + 1, outReplies, moreIds, moreCountRef);
@@ -1556,13 +1686,14 @@ export function parseCommentThingToThread(child: any): NormalizedCommentThread |
     author,
     isAuthor: Boolean(d.is_submitter),
     pinned: Boolean(d.stickied),
-    text: cleanRedditMarkdown(d.body),
+    ...commentBody(d),
     score: parseNum(d.score),
     liked: d.likes === true,
     createdUtcSec: parseNum(d.created_utc),
     replies,
     moreChildIds,
     moreCount: moreCountRef.total,
+    authorFullname: trimStr(d.author_fullname),
   };
 }
 
@@ -1642,11 +1773,73 @@ export async function fetchListing(path: string, params: Record<string, string> 
   return parseListing(json);
 }
 
-export async function fetchPostAndComments(
-  barePostId: string,
-  redditSort = "confidence",
-): Promise<PostCommentsResult> {
-  const qs = `?sort=${encodeURIComponent(redditSort)}&limit=100&depth=8&sr_detail=1`;
+const REDDIT_SORTS: Record<string, string> = { best: "confidence", top: "top", new: "new" };
+
+// 打开帖子时 detail 与 comments 同时要这同一份数据：后到的等先到的取完，直接用缓存。
+export async function loadPostAndComments(barePostId: string, sortKey = "best"): Promise<PostCommentsResult> {
+  const cached = getCachedComments(barePostId, sortKey);
+  if (cached) return cached;
+  if (host.cacheGet) {
+    host.cacheGet(`rd_cm:${barePostId}:${sortKey}`, true);
+    const loaded = getCachedComments(barePostId, sortKey);
+    if (loaded) return loaded;
+  }
+  const res = await fetchPostAndComments(barePostId, REDDIT_SORTS[sortKey]);
+  cacheComments(barePostId, sortKey, res);
+  return res;
+}
+
+const AVATARS_KEY = "rd_avatars";
+const AVATARS_KEPT = 500;
+
+export interface CommentPerson {
+  author_id?: string;
+  author_fullname?: string;
+  avatar?: string;
+}
+
+// 评论里只有作者 ID，头像要另外批量查。已查过的直接填上，返回还没查过的人。
+export function fillKnownAvatars<T extends CommentPerson>(people: T[]): T[] {
+  const known = readAvatars();
+  const missing: Record<string, T> = {};
+  for (const p of people) {
+    const id = p.author_fullname || "";
+    if (!id.startsWith("t2_")) continue;
+    if (known[id] === undefined) missing[id] = p;
+    else p.avatar = known[id] || undefined;
+  }
+  return Object.values(missing);
+}
+
+function readAvatars(): Record<string, string> {
+  try {
+    return JSON.parse(cacheRead(AVATARS_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+// 查得慢或失败就先不显示，下次再查。
+export async function fetchAvatars(ids: string[], timeoutMs: number): Promise<void> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const users = await redditGetJson(`/api/user_data_by_account_ids.json?ids=${ids.join(",")}`, ac.signal);
+    let known = readAvatars();
+    if (Object.keys(known).length > AVATARS_KEPT) known = {};
+    for (const id of ids) {
+      const url = decodeUrl(users?.[id]?.profile_img);
+      known[id] = isUsableImageUrl(url) ? url : "";
+    }
+    cacheWrite(AVATARS_KEY, JSON.stringify(known));
+  } catch { /* 头像不值得让评论报错 */ } finally {
+    clearTimeout(timer);
+  }
+}
+
+// limit 数的是连同楼中楼在内的评论。取 100 条要慢半秒左右，其余的滚动时再取。
+async function fetchPostAndComments(barePostId: string, redditSort: string): Promise<PostCommentsResult> {
+  const qs = `?sort=${encodeURIComponent(redditSort)}&limit=30&depth=8&sr_detail=1`;
   const cachedSub = normalizeSubredditName(getCachedPost(barePostId)?.subreddit || "");
   const path =
     cachedSub && isValidSubredditName(cachedSub)
@@ -1745,11 +1938,12 @@ export async function fetchMoreChildren(
         author,
         isAuthor: Boolean(d.is_submitter),
         pinned: Boolean(d.stickied),
-        text: cleanRedditMarkdown(d.body),
+        ...commentBody(d),
         score: parseNum(d.score),
         liked: d.likes === true,
         createdUtcSec: parseNum(d.created_utc),
         replyTo: parentAuthor ? `u/${parentAuthor}` : undefined,
+        authorFullname: trimStr(d.author_fullname),
       });
     } else {
       const parsed = parseCommentThingToThread(th);

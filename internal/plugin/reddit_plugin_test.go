@@ -825,7 +825,7 @@ func TestRedditAuthenticatedFlowCommentsInteractAndSearch(t *testing.T) {
 		t.Fatalf("home page 1 = %+v err=%v", pg1, err)
 	}
 	pg2, err := inst.BrowseCatalog(ctx, BrowseQuery{Kind: "home", Filters: map[string]string{"category": "best"}, Page: 2})
-	if err != nil || len(pg2.Cards) != 1 || pg2.Cards[0].ID != "t3_p2" || pg2.HasMore {
+	if err != nil || len(pg2.Cards) != 1 || pg2.Cards[0].ID != "t3_p2" {
 		t.Fatalf("home page 2 = %+v err=%v", pg2, err)
 	}
 
@@ -1123,5 +1123,568 @@ func TestRedditSettingsAndOAuthMode(t *testing.T) {
 	authGuest, err := inst.AuthStatus(ctx)
 	if err != nil || authGuest.SignedIn {
 		t.Fatalf("AuthStatus after clearing OAuth = %+v err=%v", authGuest, err)
+	}
+}
+
+// Reddit's network security refuses hot/top/rising listings on
+// www.reddit.com to a signed-in session, and serves them to the same session's
+// token_v2 as a Bearer token. It refuses new and search either way.
+func TestRedditSessionTokenReadsListingsWebRefuses(t *testing.T) {
+	t.Parallel()
+	const blockPage = `<!doctype html><html><head><title>Blocked</title></head><body>You've been blocked by network security.</body></html>`
+	var (
+		mu       sync.Mutex
+		issued   int
+		valid    string
+		searches int
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		block := func() {
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, blockPage)
+		}
+		bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		switch r.URL.Path {
+		case "/":
+			if ck := r.Header.Get("Cookie"); !strings.Contains(ck, "reddit_session=") || strings.Contains(ck, "token_v2=") {
+				t.Errorf("renewal sent the wrong cookies: %q", ck)
+			}
+			issued++
+			valid = "tok" + string(rune('0'+issued))
+			http.SetCookie(w, &http.Cookie{Name: "token_v2", Value: valid, Path: "/"})
+		case "/best.json":
+			if bearer != "" {
+				block()
+				return
+			}
+			_ = json.NewEncoder(w).Encode(redditListing("", redditPostThing(map[string]any{"id": "best1", "title": "Best", "subreddit": "golang"})))
+		case "/search.json":
+			searches++
+			block()
+		case "/new.json":
+			block()
+		case "/r/secret/hot.json":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"reason":"private","message":"Forbidden","error":403}`)
+		case "/hot.json", "/r/all/hot.json", "/r/popular/hot.json":
+			if bearer == "" {
+				block()
+				return
+			}
+			if bearer != valid {
+				w.Header().Set("Content-Type", "text/html")
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, `<html><body>whoa there, pardner! Your request has been blocked due to a network policy. Try logging in</body></html>`)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(redditListing("t3_next", redditPostThing(map[string]any{
+				"id": "vid" + r.URL.Query().Get("after"), "title": "Listed", "subreddit": "golang", "is_video": true,
+				"secure_media": map[string]any{"reddit_video": map[string]any{"hls_url": "https://v.redd.it/x/HLSPlaylist.m3u8", "height": 720}},
+			})))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	inst := openRedditTestInstance(t, srv.URL)
+	ctx := context.Background()
+	if err := inst.ImportCookie("reddit_session=sess_1; loid=l1"); err != nil {
+		t.Fatalf("ImportCookie: %v", err)
+	}
+	browse := func(q BrowseQuery) (BrowsePage, error) { return inst.BrowseCatalog(ctx, q) }
+	mustList := func(what string, q BrowseQuery) {
+		t.Helper()
+		if page, err := browse(q); err != nil || len(page.Cards) != 1 {
+			t.Fatalf("%s = %d cards, err=%v; want 1 card", what, len(page.Cards), err)
+		}
+	}
+
+	mustList("community", BrowseQuery{Kind: "explore", Page: 1, Filters: map[string]string{"category": "all"}})
+	mustList("home by hot", BrowseQuery{Kind: "home", Page: 1, Filters: map[string]string{"category": "hot"}})
+	mustList("home by best", BrowseQuery{Kind: "home", Page: 1})
+
+	mu.Lock()
+	if issued != 1 {
+		t.Errorf("token renewed %d times while valid, want 1", issued)
+	}
+	valid = "expired-on-the-server"
+	mu.Unlock()
+	mustList("popular after the token expired", BrowseQuery{Kind: "popular", Page: 1})
+
+	mustList("video page 1", BrowseQuery{Kind: "video", Page: 1})
+	mustList("video page 2", BrowseQuery{Kind: "video", Page: 2})
+	mu.Lock()
+	if searches != 1 {
+		t.Errorf("video feed searched %d times, want 1: page 2 goes on in the listing page 1 came from", searches)
+	}
+	renewals := issued
+	mu.Unlock()
+
+	// Signing in again helps with neither of these, so neither may ask for it.
+	for what, q := range map[string]BrowseQuery{
+		"关键词搜索": {Query: "golang", Page: 1},
+		"「最新」":  {Kind: "home", Page: 1, Filters: map[string]string{"category": "new"}},
+		"私密":    {Kind: "explore", Page: 1, Filters: map[string]string{"category": "secret"}},
+	} {
+		_, err := browse(q)
+		if err == nil || !strings.Contains(err.Error(), what) || strings.Contains(err.Error(), "登录") {
+			t.Errorf("error = %v, want one that says %s and not 登录", err, what)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if issued != renewals {
+		t.Errorf("a private community renewed the token")
+	}
+}
+
+// Opening a post asks for its detail and its comments at once, and Reddit gives
+// both in one answer. It names comment authors without their pictures.
+func TestRedditOpenPostAsksOnceAndShowsAvatars(t *testing.T) {
+	t.Parallel()
+	comment := func(id, user string, replies ...map[string]any) map[string]any {
+		d := map[string]any{"id": id, "author": user, "author_fullname": "t2_" + user, "body": "text " + id}
+		if len(replies) > 0 {
+			d["replies"] = redditListing("", replies...)
+		}
+		return map[string]any{"kind": "t1", "data": d}
+	}
+	var (
+		mu          sync.Mutex
+		commentReqs int
+		avatarReqs  []string
+		explorePath string
+		hang        = make(chan struct{})
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(r.URL.Path, "/comments/"):
+			mu.Lock()
+			commentReqs++
+			mu.Unlock()
+			time.Sleep(80 * time.Millisecond)
+			id := "post1"
+			user := "bob"
+			if strings.Contains(r.URL.Path, "post2") {
+				id, user = "post2", "slow"
+			}
+			if strings.Contains(r.URL.Path, "post3") {
+				id, user = "post3", "gina"
+			}
+			_ = json.NewEncoder(w).Encode([]any{
+				redditListing("", redditPostThing(map[string]any{"id": id, "title": "Post", "subreddit": "golang", "author": "op"})),
+				redditListing("", comment("c1", user, comment("r1", "carol"), comment("r2", "dave"), comment("r3", "erin"), comment("r4", "frank"))),
+			})
+		case r.URL.Path == "/api/user_data_by_account_ids.json":
+			ids := r.URL.Query().Get("ids")
+			mu.Lock()
+			avatarReqs = append(avatarReqs, ids)
+			mu.Unlock()
+			if strings.Contains(ids, "t2_slow") {
+				select {
+				case <-hang:
+				case <-r.Context().Done():
+				}
+				return
+			}
+			out := map[string]any{}
+			for id := range strings.SplitSeq(ids, ",") {
+				out[id] = map[string]any{"name": id, "profile_img": "https://styles.redditmedia.com/" + id + ".png"}
+			}
+			_ = json.NewEncoder(w).Encode(out)
+		case strings.HasSuffix(r.URL.Path, "/hot.json"):
+			mu.Lock()
+			explorePath = r.URL.Path
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(redditListing(""))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	defer close(hang)
+
+	inst := openRedditTestInstance(t, srv.URL)
+	ctx := context.Background()
+	if err := inst.ImportCookie("reddit_session=s1; token_v2=tok"); err != nil {
+		t.Fatalf("ImportCookie: %v", err)
+	}
+
+	var (
+		wg   sync.WaitGroup
+		page CommentsPage
+	)
+	wg.Go(func() {
+		if _, err := inst.Detail(ctx, "post1"); err != nil {
+			t.Errorf("Detail: %v", err)
+		}
+	})
+	wg.Go(func() {
+		var err error
+		if page, err = inst.Comments(ctx, "post1", "", "", ""); err != nil {
+			t.Errorf("Comments: %v", err)
+		}
+	})
+	wg.Wait()
+	if commentReqs != 1 {
+		t.Errorf("opening a post asked for its comments %d times, want 1", commentReqs)
+	}
+	avatar := func(user string) string { return "https://styles.redditmedia.com/t2_" + user + ".png" }
+	if len(page.Comments) != 1 || len(page.Comments[0].Replies) != 3 {
+		t.Fatalf("comments = %+v, want 1 with 3 replies shown", page.Comments)
+	}
+	if got := page.Comments[0].Avatar; got != avatar("bob") {
+		t.Errorf("comment avatar = %q", got)
+	}
+	if got := page.Comments[0].Replies[0].Avatar; got != avatar("carol") {
+		t.Errorf("reply avatar = %q", got)
+	}
+	more, err := inst.Comments(ctx, "post1", "", page.Comments[0].ID, page.Comments[0].ReplyCursor)
+	if err != nil || len(more.Replies) != 1 || more.Replies[0].Avatar != avatar("frank") {
+		t.Errorf("expanded replies = %+v, err %v; want frank with an avatar", more.Replies, err)
+	}
+	before := len(avatarReqs)
+	if _, err := inst.Comments(ctx, "post1", "", "", ""); err != nil || len(avatarReqs) != before {
+		t.Errorf("showing the comments again asked for avatars again: %v, err %v", avatarReqs, err)
+	}
+
+	// The app shows the comments first and asks for the pictures after.
+	later, err := inst.Comments(WithAvatarsLater(ctx), "post3", "", "", "")
+	if err != nil || len(later.Comments) != 1 || later.Comments[0].Avatar != "" || len(avatarReqs) != before {
+		t.Errorf("comments first = %+v, err %v; want them without waiting for avatars", later.Comments, err)
+	}
+	pics, err := inst.Comments(ctx, "post3", later.AvatarsCursor, "", "")
+	if err != nil || pics.Avatars["gina"] != avatar("gina") {
+		t.Errorf("avatars after = %v, err %v", pics.Avatars, err)
+	}
+
+	start := time.Now()
+	page, err = inst.Comments(ctx, "post2", "", "", "")
+	if err != nil || len(page.Comments) != 1 {
+		t.Fatalf("comments with avatars hanging = %+v, err %v", page.Comments, err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("hanging avatars held the comments back %v", d)
+	}
+
+	chs, err := inst.Channels(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range chs[2].Filters[0].Options {
+		if o.Label != "AI" {
+			continue
+		}
+		if _, err := inst.BrowseCatalog(ctx, BrowseQuery{Kind: "explore", Page: 1, Filters: map[string]string{"category": o.Value}}); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(explorePath, "LocalLLaMA+") {
+			t.Errorf("the AI tab reads %s, one community only", explorePath)
+		}
+	}
+}
+
+// The cache a plugin shares keeps few entries, and every post listed takes one:
+// going through other tabs must not end a list early.
+func TestRedditListGoesOnAfterOtherTabs(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		sub := strings.Split(r.URL.Path, "/")[2]
+		posts := make([]map[string]any, 15)
+		for i := range posts {
+			posts[i] = redditPostThing(map[string]any{"id": sub + r.URL.Query().Get("after") + string(rune('a'+i)), "title": "P", "subreddit": sub})
+		}
+		_ = json.NewEncoder(w).Encode(redditListing("next", posts...))
+	}))
+	defer srv.Close()
+	inst := openRedditTestInstance(t, srv.URL)
+	browse := func(sub string, page int) int {
+		t.Helper()
+		p, err := inst.BrowseCatalog(context.Background(), BrowseQuery{Kind: "explore", Page: page, Filters: map[string]string{"category": sub}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(p.Cards)
+	}
+	for _, sub := range []string{"first", "second", "third", "fourth", "fifth"} {
+		browse(sub, 1)
+	}
+	if n := browse("first", 2); n != 15 {
+		t.Errorf("page 2 of the first tab has %d posts, want 15", n)
+	}
+}
+
+// An account that joined one community gets a home of a few posts, the same by
+// every sort, with no next page. All of Reddit goes in between and after them.
+func TestRedditHomeOfFewCommunitiesGoesOn(t *testing.T) {
+	t.Parallel()
+	var (
+		mu         sync.Mutex
+		many       bool
+		popularReq int
+	)
+	posts := func(prefix string, n int, sub func(i int) string) []map[string]any {
+		out := make([]map[string]any, n)
+		for i := range out {
+			out[i] = redditPostThing(map[string]any{"id": prefix + string(rune('a'+i)), "title": "P", "subreddit": sub(i)})
+		}
+		return out
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		after := r.URL.Query().Get("after")
+		sort := strings.TrimSuffix(r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:], ".json")
+		popular := func(i int) string { return "pop" + string(rune('a'+i)) }
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/r/popular/"):
+			popularReq++
+			_ = json.NewEncoder(w).Encode(redditListing("pnext"+after, posts("pop"+sort+after, 5, popular)...))
+		case many:
+			_ = json.NewEncoder(w).Encode(redditListing("hnext", posts("many"+after, 5, popular)...))
+		case sort == "rising":
+			_ = json.NewEncoder(w).Encode(redditListing(""))
+		default:
+			_ = json.NewEncoder(w).Encode(redditListing("", posts("trade", 5, func(int) string { return "Trading" })...))
+		}
+	}))
+	defer srv.Close()
+	inst := openRedditTestInstance(t, srv.URL)
+	ctx := context.Background()
+	if err := inst.ImportCookie("reddit_session=s1; token_v2=tok"); err != nil {
+		t.Fatal(err)
+	}
+	browse := func(sort string, page int) (ids []string, more bool) {
+		t.Helper()
+		p, err := inst.BrowseCatalog(ctx, BrowseQuery{Kind: "home", Page: page, Filters: map[string]string{"category": sort}})
+		if err != nil {
+			t.Fatalf("%s page %d: %v", sort, page, err)
+		}
+		for _, c := range p.Cards {
+			ids = append(ids, c.ID)
+		}
+		return ids, p.HasMore
+	}
+
+	seen := map[string]bool{}
+	for page := 1; page <= 3; page++ {
+		ids, more := browse("best", page)
+		if len(ids) < 5 || !more {
+			t.Fatalf("page %d has %d posts, more=%v; the list ended", page, len(ids), more)
+		}
+		for _, id := range ids {
+			if seen[id] {
+				t.Errorf("page %d repeats %s", page, id)
+			}
+			seen[id] = true
+		}
+	}
+	best, _ := browse("best", 1)
+	hot, _ := browse("hot", 1)
+	if !slices.Contains(best, "t3_tradea") || !strings.HasPrefix(best[1], "t3_popbest") {
+		t.Errorf("推荐 = %v, want the joined community and others in turn", best)
+	}
+	if slices.Equal(best, hot) || !slices.ContainsFunc(hot, func(id string) bool { return strings.HasPrefix(id, "t3_pophot") }) {
+		t.Errorf("热门 = %v, the same as 推荐", hot)
+	}
+	if ids, more := browse("rising", 1); len(ids) == 0 || !more {
+		t.Errorf("上升 = %v, more=%v; want posts", ids, more)
+	}
+	feed, err := inst.HomeFeed(ctx, "")
+	if err != nil || !feed.HasMore {
+		t.Fatalf("HomeFeed = %+v, err %v; want more", feed, err)
+	}
+	if next, err := inst.HomeFeed(ctx, feed.NextCursor); err != nil || len(next.Sections) == 0 {
+		t.Errorf("HomeFeed's next page = %+v, err %v", next, err)
+	}
+
+	// A home of many communities stays the account's own.
+	mu.Lock()
+	many = true
+	mu.Unlock()
+	browse("best", 1)
+	mu.Lock()
+	popularReq = 0
+	mu.Unlock()
+	for page := 1; page <= 2; page++ {
+		ids, _ := browse("best", page)
+		if slices.ContainsFunc(ids, func(id string) bool { return strings.HasPrefix(id, "t3_pop") }) {
+			t.Errorf("page %d of a full home = %v, has posts from outside it", page, ids)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if popularReq != 0 {
+		t.Errorf("a full home asked for others' posts %d times", popularReq)
+	}
+}
+
+// reddit.com's home recommends from everywhere, whatever the account joined.
+// The JSON API has none of that: it is in the web page's own feed, as HTML.
+func TestRedditHomeRecommends(t *testing.T) {
+	t.Parallel()
+	post := func(id, sub, kind, href, inner string) string {
+		return `<shreddit-post class="block" permalink="/r/` + sub + `/comments/` + id + `/x/" content-href="` + href +
+			`" comment-count="17" created-timestamp="2026-12-24T06:34:38.128000+0000" domain="example.com" id="t3_` + id +
+			`" post-title="Tom &amp; Jerry &#39;` + id + `&#39;" post-type="` + kind + `" score="982" author="alice" subreddit-name="` + sub +
+			`" user-logged-in><img src="https://styles.redditmedia.com/t5_1/styles/communityIcon_` + sub + `.png?width=48&amp;s=1">` + inner + `</shreddit-post>`
+	}
+	next := `/svc/shreddit/feeds/home-feed?after=abc%3D%3D&amp;distance=4&amp;sort=BEST`
+	page1 := `<shreddit-ad-post id="t3_ad" post-title="Buy"></shreddit-ad-post>` +
+		post("text1", "golang", "text", "https://www.reddit.com/r/golang/comments/text1/x/",
+			`<div id="b" property="schema:articleBody" dir="auto"> <p> First &amp; best. </p><ul><li>one</li></ul> </div>`) +
+		post("gal1", "pics", "gallery", "https://www.reddit.com/gallery/gal1",
+			`<div slot="post-media-container"><ul><li slot="page-1"><img src="https://preview.redd.it/a.jpg?width=640" width="860" height="480"><zoomable-img><img src="https://i.redd.it/a.jpg"></zoomable-img></li><li slot="page-2"><img width="100" height="200" data-lazy-src="https://preview.redd.it/b.jpg?width=640&amp;s=2"></li></ul></div>`) +
+		post("vid1", "videos", "video", "https://v.redd.it/v1",
+			`<div slot="post-media-container"><div style="aspect-ratio: 1.76"></div><shreddit-player src="https://v.redd.it/v1/HLSPlaylist.m3u8?a=1&amp;v=1" poster="https://external-preview.redd.it/v1.png?s=1" packaged-media-json="{&quot;playbackMp4s&quot;:{&quot;duration&quot;:29,&quot;permutations&quot;:[{&quot;source&quot;:{&quot;dimensions&quot;:{&quot;height&quot;:720,&quot;width&quot;:1280},&quot;url&quot;:&quot;https://packaged-media.redd.it/v1.mp4&quot;}}]}}"></shreddit-player></div>`) +
+		post("link1", "news", "link", "https://example.com/story",
+			`<div slot="thumbnail"><img src="https://external-preview.redd.it/l.jpg?width=140&amp;height=70"></div>`) +
+		post("adult1", "nsfw", "image", "https://i.redd.it/n.jpg", `<i telemetry="{&quot;nsfw&quot;:true}"></i>`) +
+		`<faceplate-partial src="` + next + `"></faceplate-partial>`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/svc/shreddit/feeds/home-feed" {
+			t.Errorf("home read %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		switch r.URL.Query().Get("after") {
+		case "":
+			_, _ = io.WriteString(w, page1)
+		case "abc==":
+			_, _ = io.WriteString(w, post("last1", "golang", "text", "", ""))
+		}
+	}))
+	defer srv.Close()
+	inst := openRedditTestInstance(t, srv.URL)
+	ctx := context.Background()
+	if err := inst.ImportCookie("reddit_session=s1; token_v2=tok"); err != nil {
+		t.Fatal(err)
+	}
+	home := func(page int) BrowsePage {
+		t.Helper()
+		p, err := inst.BrowseCatalog(ctx, BrowseQuery{Kind: "home", Page: page, Filters: map[string]string{"category": "best"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	p1 := home(1)
+	if len(p1.Cards) != 4 || !p1.HasMore {
+		t.Fatalf("page 1 = %d posts, more=%v; want 4 without the ad and the NSFW one", len(p1.Cards), p1.HasMore)
+	}
+	text, gallery, video, link := p1.Cards[0], p1.Cards[1], p1.Cards[2], p1.Cards[3]
+	if text.Title != "Tom & Jerry 'text1'" || text.Area != "r/golang" || text.Description != "First & best.\n\n• one" ||
+		!strings.Contains(text.AvatarURL, "communityIcon_golang.png?width=48&s=1") || text.Social == nil || text.Social.Comments != 17 || text.Social.Likes != 982 {
+		t.Errorf("text post = %+v, social %+v", text, text.Social)
+	}
+	if len(gallery.Media) != 2 || gallery.Media[0].URL != "https://i.redd.it/a.jpg" || gallery.Media[1].URL != "https://preview.redd.it/b.jpg?width=640&s=2" {
+		t.Errorf("gallery = %+v", gallery.Media)
+	}
+	if !video.Playable || video.PosterURL != "https://external-preview.redd.it/v1.png?s=1" {
+		t.Errorf("video = %+v", video)
+	}
+	if s, err := inst.ResolvePlayable(ctx, video.ID, ""); err != nil || s.StreamURL != "https://v.redd.it/v1/HLSPlaylist.m3u8?a=1&v=1" {
+		t.Errorf("video plays %q, err %v", s.StreamURL, err)
+	}
+	if link.LinkCard == nil || link.LinkCard.URL != "https://example.com/story" || link.LinkCard.ImageURL == "" {
+		t.Errorf("link = %+v", link.LinkCard)
+	}
+	if p2 := home(2); len(p2.Cards) != 1 || p2.Cards[0].ID != "t3_last1" || p2.HasMore {
+		t.Errorf("page 2 = %+v", p2)
+	}
+}
+
+// Pictures in a comment or a post's text come as their addresses, and
+// Markdown escapes and quotes as they were typed.
+func TestRedditTextPicturesAndEscapes(t *testing.T) {
+	t.Parallel()
+	const (
+		pic  = "https://preview.redd.it/dfl6k4.jpeg?width=320&format=pjpg&s=61716a"
+		pic2 = "https://preview.redd.it/jzpz.png?width=1080&s=b783"
+	)
+	image := func(u string) map[string]any {
+		return map[string]any{"e": "Image", "status": "valid", "s": map[string]any{"u": u, "x": 320, "y": 207}}
+	}
+	comment := func(id, body string, meta map[string]any, replies ...map[string]any) map[string]any {
+		d := map[string]any{"id": id, "author": "bob", "body": body, "media_metadata": meta}
+		if len(replies) > 0 {
+			d["replies"] = redditListing("", replies...)
+		}
+		return map[string]any{"kind": "t1", "data": d}
+	}
+	posts := map[string]string{
+		"esc00":   `Source: [https://x.com/gramnel\_/status/21?2A=l&s=20](https://x.com/gramnel_/status/21?2A=l&s=20) by \*me\*, [Docs](https://go.dev)`,
+		"quote00": "> # Why not?\n> \n> Because **no**\n> - one\n\n>!Snape!< did it",
+		"pics00":  "Look:\n\n" + pic2 + "\n\nNice",
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := strings.TrimSuffix(r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:], ".json")
+		if _, ok := posts[id]; !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]any{
+			redditListing("", redditPostThing(map[string]any{"id": id, "title": "T", "subreddit": "golang", "is_self": true, "selftext": posts[id],
+				"media_metadata": map[string]any{"jzpz": image(pic2)}})),
+			redditListing("",
+				comment("c1", pic, map[string]any{"dfl6k4": image(pic)},
+					comment("r1", "He can fix her.\n\n"+pic2+"\n\n  \n", map[string]any{"jzpz": image(pic2)})),
+				comment("c2", "![gif](giphy|EGZf)", map[string]any{"giphy|EGZf": map[string]any{"status": "invalid"}}),
+				comment("c3", "[my cat]("+pic+") and [a site](https://example.com/x)", map[string]any{"dfl6k4": image(pic)}),
+			),
+		})
+	}))
+	defer srv.Close()
+	inst := openRedditTestInstance(t, srv.URL)
+	ctx := context.Background()
+	if err := inst.ImportCookie("reddit_session=s1; token_v2=tok"); err != nil {
+		t.Fatal(err)
+	}
+	text := func(id string) WorkDetail {
+		t.Helper()
+		d, err := inst.Detail(ctx, "t3_"+id+"00")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	if got, want := text("esc").Description, "Source: https://x.com/gramnel_/status/21?2A=l&s=20 by *me*, Docs (https://go.dev)"; got != want {
+		t.Errorf("escapes\n got %q\nwant %q", got, want)
+	}
+	if got, want := text("quote").Description, "> Why not?\n\n> Because no\n> • one\n\nSnape did it"; got != want {
+		t.Errorf("quote\n got %q\nwant %q", got, want)
+	}
+	d := text("pics")
+	if d.Description != "Look:\n\nNice" || len(d.Card.Media) != 1 || d.Card.Media[0].URL != pic2 {
+		t.Errorf("post with a picture in its text = %q, media %+v", d.Description, d.Card.Media)
+	}
+
+	page, err := inst.Comments(ctx, "t3_esc00", "", "", "")
+	if err != nil || len(page.Comments) != 3 || len(page.Comments[0].Replies) != 1 {
+		t.Fatalf("comments = %+v, err %v", page.Comments, err)
+	}
+	for _, c := range []struct {
+		it     CommentItem
+		text   string
+		images []string
+	}{
+		{page.Comments[0], "", []string{pic}},
+		{page.Comments[0].Replies[0].CommentItem, "He can fix her.", []string{pic2}},
+		{page.Comments[1], "", []string{"https://i.giphy.com/media/EGZf/480w_s.jpg"}},
+		{page.Comments[2], "my cat and a site (https://example.com/x)", []string{pic}},
+	} {
+		if c.it.Text != c.text || !slices.Equal(c.it.Images, c.images) {
+			t.Errorf("comment %s = %q with %v, want %q with %v", c.it.ID, c.it.Text, c.it.Images, c.text, c.images)
+		}
 	}
 }

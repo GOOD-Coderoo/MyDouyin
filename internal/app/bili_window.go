@@ -64,6 +64,7 @@ type biliWindow struct {
 
 	theater     bool
 	theaterPrev bool
+	tookScreen  bool // as app.tookScreen
 	winFS       bool
 	pinned      bool
 	clear       bool
@@ -704,39 +705,41 @@ func (bw *biliWindow) fullScreen() bool {
 	return bw.winFS
 }
 
-func (bw *biliWindow) setFullScreen(on bool) {
+// enlarged and takeScreen are app.enlarged and app.takeScreen for this window.
+func (bw *biliWindow) enlarged() bool { return bw.theater || bw.tookScreen && bw.fullScreen() }
+
+func (bw *biliWindow) takeScreen(on bool) {
+	if on == bw.fullScreen() || !on && !bw.tookScreen {
+		return
+	}
+	bw.tookScreen = on
 	if bw.win != nil {
 		bw.win.SetFullScreen(on)
 	} else {
 		bw.winFS = on
 	}
+}
+
+func (bw *biliWindow) setFullScreen(on bool) {
+	bw.takeScreen(on)
 	bw.theater = on
 	bw.invalidate()
 }
 
 func (bw *biliWindow) toggleFullScreen() {
-	on := !bw.fullScreen()
+	on, took := !(bw.theater && bw.fullScreen()), bw.tookScreen
 	if on {
 		bw.theaterPrev = bw.theater
 	}
-	if bw.win != nil {
-		bw.win.SetFullScreen(on)
-	} else {
-		bw.winFS = on
-	}
-	bw.theater = on || bw.theaterPrev
+	bw.takeScreen(on)
+	bw.theater = on || took && bw.theaterPrev
 	bw.invalidate()
 }
 
 func (bw *biliWindow) toggleTheater() {
-	if bw.fullScreen() {
-		if bw.win != nil {
-			bw.win.SetFullScreen(false)
-		} else {
-			bw.winFS = false
-		}
-	}
-	bw.theater = !bw.theater || bw.fullScreen()
+	took := bw.tookScreen
+	bw.takeScreen(false)
+	bw.theater = !bw.theater || took && bw.fullScreen()
 	bw.invalidate()
 }
 
@@ -984,7 +987,7 @@ func (bw *biliWindow) ensureOSWindow() {
 	})
 	w.OnLeaveFullScreen(func() {
 		if bw.win == w {
-			bw.theater = false
+			bw.theater, bw.tookScreen = false, false
 			w.SetAlwaysOnTop(bw.pinned)
 			bw.invalidate()
 		}
@@ -1105,7 +1108,7 @@ func (bw *biliWindow) escape() {
 			return
 		}
 	}
-	if bw.theater || bw.fullScreen() {
+	if bw.enlarged() {
 		bw.setFullScreen(false)
 	}
 }
@@ -1116,7 +1119,7 @@ func (bw *biliWindow) drawBoostBadge(c *ui.Context) {
 	}
 	ui.Row(c.Key("boost")).Absolute().Top(18).Left(0).Right(0).Justify(ui.Center).PassThrough().ZIndex(20).Children(func() {
 		ui.Row(c).Height(30).PaddingX(14).Radius(15).AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.55)).Children(func() {
-			ui.Text(c, tl(fmt.Sprintf("%g 倍速播放中 ▸▸", bw.app.boostRateValue()))).FontSize(13).FontWeight(600).TextColor(white)
+			ui.Text(c, tl(fmt.Sprintf("%g 倍速播放中 ▸▸", bw.app.boostRateValue()))).FontSize(13).FontWeight(boldWeight(600)).TextColor(white)
 		})
 	})
 }

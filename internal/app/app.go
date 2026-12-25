@@ -659,6 +659,7 @@ type app struct {
 	dockLabels     bool          // 侧栏显示文字: the dock's names stay under its icons (#151)
 	theater        bool          // 网页全屏: the video fills the window, the dock and bars away
 	theaterPrev    bool          // theater as it was when full screen came on, which leaving it by toggle restores (#24)
+	tookScreen     bool          // the player made the window full screen, and takes it out again; false for one the user made so (#1544)
 	winFS          bool          // window full-screen state when win is nil (tests)
 	topLeftEnd     float32       // the top bar's left group's right edge, as laid out last (searchField)
 	topRightX      float32       // the top-right buttons' left edge, as laid out last
@@ -953,10 +954,13 @@ type app struct {
 	modes                 modeLayout // their order and the ones hidden from the lists (#197)
 	dyDock                dockLayout
 	biliSidebar           dockLayout
-	edge                  modeDock      // the mode switcher out of the window's left edge
-	edgeModesOpen         bool          // the other modes listed beside a dock at the edge over a video (#890)
-	dockOff               bool          // 边缘浮窗 off: the left edge brings no dock out
-	localFavDockOff       bool          // 本地收藏 is left out of the sidebars localFavDockRow draws it in
+	edge                  modeDock            // the mode switcher out of the window's left edge
+	edgeModesOpen         bool                // the other modes listed beside a dock at the edge over a video (#890)
+	dockOff               bool                // 边缘浮窗 off: the left edge brings no dock out
+	localFavDockOff       bool                // 本地收藏 is left out of the sidebars modeDock draws
+	hiddenDocks           map[string][]string // what modeDock's sidebars hide, by appMode.String (#1540)
+	sidebarMode           appMode             // whose sidebar 设置 lists, once sidebarModeSet
+	sidebarModeSet        bool
 	dragTrack             modeDragTrack // a mode dragged out of the menu or the dock, to go beside (split_drag.go)
 	hg                    *hgApp
 	bili                  *biliApp
@@ -1072,6 +1076,9 @@ type app struct {
 	newRRService         func(rr.Config) rr.Service // test hook for lazy Renren Video service creation
 	openRRStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	openExternalURL      func(rawURL string) error // test hook for external browser launches
+	linkEmbeds           map[string]*linkEmbed     // what links in posts lead to, by address (link_embeds.go)
+	linkEmbedSlots       chan struct{}             // how many are asked for at once
+	linkEmbedTransport   http.RoundTripper         // tests' own
 	linksInBrowser       bool                      // links to what another channel shows go to the browser (#1443)
 	newTVService         func(tvbox.Config) tvbox.Service
 	newFQService         func(fq.Config) (*fq.Service, error) // test hook for lazy Fanqie novel service creation
@@ -4010,7 +4017,7 @@ func (a *app) escape() {
 		if a.hgCloseAuthDialogs() {
 			return
 		}
-		if a.theater || a.fullScreen() {
+		if a.enlarged() {
 			a.setFullScreen(false)
 			return
 		}
@@ -4043,7 +4050,7 @@ func (a *app) escape() {
 				return
 			}
 		}
-		if a.theater || a.fullScreen() {
+		if a.enlarged() {
 			a.setFullScreen(false)
 			return
 		}
@@ -4079,7 +4086,7 @@ func (a *app) escape() {
 				return
 			}
 		}
-		if a.theater || a.fullScreen() {
+		if a.enlarged() {
 			a.setFullScreen(false)
 			return
 		}
@@ -4108,7 +4115,7 @@ func (a *app) escape() {
 				return
 			}
 		}
-		if a.theater || a.fullScreen() {
+		if a.enlarged() {
 			a.setFullScreen(false)
 			return
 		}
@@ -7156,7 +7163,7 @@ func (a *app) shutdown(source string) {
 // Leave fullscreen before the first frame, keeping normal bounds and maximize.
 func (a *app) restoreLaunchWindow(goos string) {
 	if goos == "windows" && a.fullScreen() {
-		a.setFullScreen(false)
+		a.setWindowFull(false)
 	}
 }
 
@@ -7225,6 +7232,7 @@ func (a *app) watchWindow() {
 	a.win.OnFocus(a.windowFocused)
 	a.followWhileMinimized(a.win)
 	a.win.OnLeaveFullScreen(func() {
+		a.tookScreen = false
 		a.syncAlwaysOnTop()
 		a.healWindowBoundsLater()
 	})

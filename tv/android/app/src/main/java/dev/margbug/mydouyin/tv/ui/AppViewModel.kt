@@ -49,6 +49,8 @@ import dev.margbug.mydouyin.tv.core.CoreEvent
 import dev.margbug.mydouyin.tv.core.CoreException
 import dev.margbug.mydouyin.tv.core.CoreRuntime
 import dev.margbug.mydouyin.tv.core.CoreStart
+import dev.margbug.mydouyin.tv.core.DanmakuInfo
+import dev.margbug.mydouyin.tv.core.DanmakuMode
 import dev.margbug.mydouyin.tv.core.Detail
 import dev.margbug.mydouyin.tv.core.DmConversation
 import dev.margbug.mydouyin.tv.core.DmThread
@@ -91,6 +93,7 @@ import dev.margbug.mydouyin.tv.core.Shelf
 import dev.margbug.mydouyin.tv.core.SuggestResponse
 import dev.margbug.mydouyin.tv.core.ToastLevel
 import dev.margbug.mydouyin.tv.core.TvSettings
+import dev.margbug.mydouyin.tv.core.TvSkipRule
 import dev.margbug.mydouyin.tv.core.TvboxSources
 import dev.margbug.mydouyin.tv.core.VerifyChallenge
 import dev.margbug.mydouyin.tv.core.WATCH_LATER_FOLDER
@@ -155,10 +158,13 @@ import dev.margbug.mydouyin.tv.remote.openActionFor
 import dev.margbug.mydouyin.tv.remote.saveTvUpDownKeyBehavior
 import dev.margbug.mydouyin.tv.DeepLink
 import dev.margbug.mydouyin.tv.ui.phone.DouyinGridAspect
+import dev.margbug.mydouyin.tv.ui.phone.DownloadPhase
 import dev.margbug.mydouyin.tv.ui.phone.DownloadsStore
 import dev.margbug.mydouyin.tv.ui.phone.EpisodeSwitchCue
 import dev.margbug.mydouyin.tv.ui.phone.PhoneOverlayPrefs
 import dev.margbug.mydouyin.tv.ui.phone.offlineEpisodes
+import dev.margbug.mydouyin.tv.ui.phone.phase
+import dev.margbug.mydouyin.tv.ui.phone.skipSummary
 import dev.margbug.mydouyin.tv.ui.phone.pendingEpisode
 import dev.margbug.mydouyin.tv.ui.phone.PhoneNavStack
 import dev.margbug.mydouyin.tv.ui.phone.PhoneRoute
@@ -1055,6 +1061,8 @@ internal data class WebLoginUi(
     val importing: Boolean = false,
     val error: String = "",
     val searchQuery: String? = null,
+    /** The verification this login is made in place of: retried once signed in, dismissed if not (#1520). */
+    val insteadOf: VerificationUi? = null,
 ) {
     val startUrl: String
         get() = if (site == WebLoginSite.DOUYIN && !searchQuery.isNullOrBlank()) {
@@ -1726,8 +1734,10 @@ class AppViewModel internal constructor(
     var liveList by mutableStateOf<LiveList?>(null)
         private set
     private val livePreferredQualityBySource = HashMap<Mode, String>()
-    /** The on-demand quality a source plays at, this run, after a finer one failed to decode (#763). */
-    private val decodableQualityBySource = HashMap<Mode, String>()
+    /** A title's step down after a quality failed to decode (#763): what it plays at, and what was asked before. */
+    private class StepDown(val asked: String, val plays: String)
+    /** By [stepDownKey], for this run: other titles start at the quality asked for (#1546). */
+    private val stepDowns = HashMap<String, StepDown>()
     private var liveRecoveryRoomKey = ""
     private var liveAutoDowngradeCount = 0
     private var liveFreshReconnectAttempted = false
@@ -1878,6 +1888,7 @@ class AppViewModel internal constructor(
                     refreshBookmarks()
                     launch { c.events(onConnected = { viewModelScope.launch { refreshCompanion() } }).collect(::onEvent) }
                     refreshHistory()
+                    downloads.refresh() // 继续观看 plays what is downloaded from disk
                     syncHongguoCloud(force = true)
                     launch { refreshCompanion() }
                     refreshRemoteUrl()
@@ -3058,12 +3069,20 @@ class AppViewModel internal constructor(
 
     /** A drama's finished downloads while one of them plays, so its next episode plays from disk too (#1068). */
     private var offlineDrama: List<DownloadItem>? = null
+    /** Offline play that began in 继续观看 streams on after the last downloaded episode, as it did before (#1542). */
+    private var offlineStreamsOn = false
 
     /**
      * Plays a finished download from the core's loopback file server, without asking the platform again. A drama's
-     * other finished episodes come along as its episodes, so auto-play and the picker go on offline (#1068).
+     * other finished episodes come along as its episodes, so auto-play and the picker go on offline (#1068). It
+     * goes on from [startAtSec], by default where the episode was left (#1542).
      */
-    internal fun openDownload(item: DownloadItem, seekFromEndMs: Long? = null) {
+    internal fun openDownload(
+        item: DownloadItem,
+        seekFromEndMs: Long? = null,
+        startAtSec: Int = item.positionSec,
+        streamsOn: Boolean = false,
+    ) {
         val c = client ?: return
         val drama = offlineEpisodes(downloads.items, item).takeIf { eps -> eps.size > 1 && eps.any { it.jobId == item.jobId } }
         val card = MediaCard(
@@ -3075,7 +3094,9 @@ class AppViewModel internal constructor(
             cover = item.cover,
             isVertical = item.aspect == "9:16",
             episode = item.episodeIndex + 1,
+            totalEpisodes = item.totalEpisodes,
         )
+        val last = drama == null || drama.last().jobId == item.jobId
         val session = PlaySession(
             sessionId = "",
             source = item.source,
@@ -3089,9 +3110,15 @@ class AppViewModel internal constructor(
             streamType = item.streamType,
             episodes = drama?.map { Episode(index = it.episodeIndex, id = it.episodeId, title = "第 ${it.episodeIndex + 1} 集") }.orEmpty(),
             currentEpisodeIndex = item.episodeIndex,
+            resumePositionSec = startAtSec,
+            skipIntroSec = item.skipIntroSec,
+            skipOutroSec = item.skipOutroSec,
+            nextCard = if (streamsOn && last && card.episode < item.totalEpisodes) card.copy(subtitle = "", episode = card.episode + 1) else null,
+            danmaku = if (item.danmakuEndpoint.isEmpty()) DanmakuInfo() else DanmakuInfo(true, DanmakuMode.VOD, item.danmakuEndpoint),
         )
         resolveJob?.cancel()
         offlineDrama = drama
+        offlineStreamsOn = streamsOn
         playbackQueue = null
         liveList = null
         playOrigin = card
@@ -3103,6 +3130,39 @@ class AppViewModel internal constructor(
             origin = card,
             seekFromEndMs = seekFromEndMs,
         )
+    }
+
+    /** Opens [card] of 继续观看, from its file when the episode it was left at is downloaded (#1542). */
+    internal fun openHistoryCard(card: MediaCard) {
+        val saved = downloads.items.firstOrNull {
+            it.phase == DownloadPhase.COMPLETED && it.source == card.source && it.id == card.id && it.episodeIndex == card.episodeIndex
+        } ?: return openCard(card)
+        if (unlockFirst(card.source) { openHistoryCard(card) }) return
+        parkBackgroundAudio(card.source)
+        // Downloaded after it was watched online: only the record knows where it was left.
+        val recorded = card.progressSec.takeIf { !saved.watched && (card.durationSec == 0 || it < card.durationSec - 15) } ?: 0
+        openDownload(saved, startAtSec = saved.positionSec.takeIf { it > 0 } ?: recorded, streamsOn = true)
+    }
+
+    /** Keeps how much of the MyTV title playing is skipped at either end of every episode (#1542). */
+    internal fun setSkip(introSec: Int, outroSec: Int) {
+        val c = client ?: return
+        val s = playback.session ?: return
+        viewModelScope.launch {
+            try {
+                val rule = c.setTvboxSkip(TvSkipRule(s.id, introSec, outroSec))
+                playback.setSkip(rule.id, rule.introSec, rule.outroSec)
+                // An episode already resolved carries the rule before this one.
+                clearPrefetched()
+                val on = rule.introSec > 0 || rule.outroSec > 0
+                if (on && !settings.skipIntroOutro) updateSettings { it.copy(skipIntroOutro = true) }
+                showToast(if (on) "${skipSummary(rule.introSec, rule.outroSec)}，整部剧生效" else "已关闭这部剧的片头片尾跳过")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showError(e)
+            }
+        }
     }
 
     /** The latest 「AI 找片」 question on the phone search page and the plugin's answer. */
@@ -3839,18 +3899,27 @@ class AppViewModel internal constructor(
         return copy(routeId = opened, episodeIndex = s.currentEpisodeIndex, episodeId = "")
     }
 
-    private fun PlayRequest.withDecodableQuality(): PlayRequest =
-        if (quality.isNotEmpty()) this else copy(quality = decodableQualityBySource[source].orEmpty())
+    private fun stepDownKey(r: PlayRequest) = "${r.source.id}|${r.id}"
+
+    /** A title that stepped down starts there when played again, unless another quality is asked for. */
+    private fun PlayRequest.withDecodableQuality(): PlayRequest {
+        val down = stepDowns[stepDownKey(this)] ?: return this
+        return if (quality.isEmpty() || quality == down.asked) copy(quality = down.plays) else this
+    }
+
+    /** The quality [r] was asked for in, before any step down of its title. */
+    private fun askedQuality(r: PlayRequest): String =
+        stepDowns[stepDownKey(r)]?.takeIf { it.plays == r.quality }?.asked ?: r.quality
 
     /**
      * Plays the title on at a lower resolution after its stream failed to decode twice (#763), or
-     * once when it is beyond every decoder (#930). Later titles from the source start at that quality.
+     * once when it is beyond every decoder (#930). Only this title: the next may well decode (#1546).
      */
     internal fun onVodDecodeFailure(failedLines: Int? = null): Boolean {
         val s = playback.session ?: return false
         val r = playback.request ?: return false
         val next = lowerResolutionQuality(s.qualities, failedLines) ?: return false
-        decodableQualityBySource[s.source] = next.id
+        stepDowns[stepDownKey(r)] = StepDown(asked = askedQuality(r), plays = next.id)
         val resumeSec = (playback.positionMs() / 1000).toInt()
         showToast("当前画质无法解码，已切换至${next.label}")
         playback.prepareSwitch(playOrigin)
@@ -3988,8 +4057,8 @@ class AppViewModel internal constructor(
         }
         if (r.source == Mode.DOUYIN) rememberDouyinQuality(id, isLive)
         if (r.source == Mode.HONGGUO && !isLive) rememberHongguoQuality(id)
-        // Later titles follow the pick, not the step down before it (#1278).
-        if (!isLive) decodableQualityBySource.remove(r.source)
+        // The title follows the pick, not the step down before it (#1278).
+        if (!isLive) stepDowns.remove(stepDownKey(r))
         val resumeSec = if (isLive) null else (playback.positionMs() / 1000).toInt()
         val name = playback.session?.qualities?.firstOrNull { it.id == id }?.label?.ifEmpty { id } ?: id
         switchStream(r.copy(quality = id), resumeSec, name) { s -> s.qualities.any { it.active && it.id == id } }
@@ -4079,7 +4148,7 @@ class AppViewModel internal constructor(
     fun playEpisode(index: Int, seekFromEndMs: Long? = null) {
         val s = playback.session ?: return
         offlineDrama?.takeIf { s.sessionId.isEmpty() && it.first().id == s.id }?.let { drama ->
-            drama.firstOrNull { it.episodeIndex == index }?.let { openDownload(it, seekFromEndMs = seekFromEndMs) }
+            drama.firstOrNull { it.episodeIndex == index }?.let { openDownload(it, seekFromEndMs = seekFromEndMs, streamsOn = offlineStreamsOn) }
             return
         }
         val r = playback.request ?: return
@@ -4415,13 +4484,13 @@ class AppViewModel internal constructor(
     }
 
     /**
-     * A quality picked while playing a queue carries to the next card from the same source. Douyin's
-     * picks are its saved preferences, which the core applies to a request naming none (#835), so a
-     * change in 设置 reaches the next video too.
+     * A quality picked while playing a queue carries to the next card from the same source, but not one
+     * the title stepped down to (#1546). Douyin's picks are its saved preferences, which the core applies
+     * to a request naming none (#835), so a change in 设置 reaches the next video too.
      */
     private fun queuedRequestFor(card: MediaCard): PlayRequest {
         val now = playback.request
-        val carried = now?.quality?.takeIf { now.source == card.source && card.source != Mode.DOUYIN }.orEmpty()
+        val carried = now?.takeIf { it.source == card.source && card.source != Mode.DOUYIN }?.let(::askedQuality).orEmpty()
         val request = requestFor(card).copy(quality = carried)
         return if (card.isLive) request else request.withDecodableQuality()
     }
@@ -6188,7 +6257,9 @@ class AppViewModel internal constructor(
     }
 
     internal fun closeWebLogin() {
-        if (webLogin?.importing != true) webLogin = null
+        val open = webLogin?.takeIf { !it.importing } ?: return
+        webLogin = null
+        open.insteadOf?.onDismiss?.invoke()
     }
 
     internal fun prepareDouyinLogin(view: android.webkit.WebView) = bridge?.prepareDouyinLogin(view)
@@ -6215,6 +6286,18 @@ class AppViewModel internal constructor(
         val v = verification
         verification = null
         v?.onDismiss?.invoke()
+    }
+
+    /**
+     * Signs in on this device in place of the verification shown, then retries what failed. The WebViews forget the
+     * login in use first, or the page would just show it signed in again (#1520).
+     */
+    internal fun signInInsteadOfVerifying() {
+        val v = verification?.takeIf { !it.passing } ?: return
+        verification = null
+        bridge?.forgetDouyinWebLogin()
+        startLogin(v.mode, preferWeb = true)
+        webLogin = webLogin?.copy(insteadOf = v)
     }
 
     /** The page answered the held-back read: the core keeps the page's cookies and reads through it, then [VerificationUi.retry]. */
@@ -6266,6 +6349,7 @@ class AppViewModel internal constructor(
             loadModes()
             invalidateMode(m)
             if (current.searchQuery != null) retrySearch()
+            current.insteadOf?.retry?.invoke()
         }
     }
 

@@ -725,7 +725,7 @@ func (a *app) livePhotoBadge(c *ui.Context, s *slot) {
 	b.Background(ui.RGBA(0, 0, 0, onOff[float32](b.Hovered(), 0.65, 0.45)))
 	b.Children(func() {
 		ui.Icon(c, iconLivePhoto).Size(14, 14).TextColor(white)
-		ui.Text(c, tl(onOff(done || b.Hovered(), "实况 · 再播一遍", "实况"))).FontSize(12).FontWeight(600).TextColor(white)
+		ui.Text(c, tl(onOff(done || b.Hovered(), "实况 · 再播一遍", "实况"))).FontSize(12).FontWeight(boldWeight(600)).TextColor(white)
 	})
 	if b.Clicked() {
 		a.replayClip()
@@ -891,7 +891,7 @@ func (a *app) albumControls(c *ui.Context, s *slot, w, alpha float32, active boo
 			if iconButton(c.Key("theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
 				a.toggleTheater()
 			}
-			full := a.fullScreen()
+			full := a.videoFull()
 			if iconButton(c.Key("full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.toggleFullScreen()
 			}

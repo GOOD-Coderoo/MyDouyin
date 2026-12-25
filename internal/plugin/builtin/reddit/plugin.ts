@@ -5,13 +5,15 @@
 // importCookie / logout / settingsSchema / callAction。
 
 import {
+  ApiError,
   WEB_UA,
   REDDIT_REFERER,
   NormalizedCommentThread,
   NormalizedPost,
   NormalizedReply,
   NormalizedUserCommentCard,
-  PostCommentsResult,
+  kvGet,
+  kvSet,
   trimStr,
   formatDurationSec,
   fmtRelativeTime,
@@ -28,8 +30,6 @@ import {
   invalidateCaches,
   getCachedPost,
   updateCachedPostInteraction,
-  cacheComments,
-  getCachedComments,
   clearCachedComments,
   cacheReplyBucket,
   getCachedReplyBucket,
@@ -44,7 +44,9 @@ import {
   fetchMe,
   getViewerUsername,
   fetchListing,
-  fetchPostAndComments,
+  loadPostAndComments,
+  fillKnownAvatars,
+  fetchAvatars,
   fetchMoreChildren,
   fetchSubredditSuggest,
   fetchUserAbout,
@@ -54,6 +56,7 @@ import {
   mutateSubscribe,
   mutateComment,
 } from "./api";
+import { fetchRecommended } from "./home";
 
 // ---------- 契约类型（与 internal/plugin/types.go 对齐） ----------
 
@@ -235,6 +238,9 @@ export interface CommentItem {
   author: string;
   author_id?: string;
   author_handle?: string;
+  author_fullname?: string; // 只供插件自己查头像
+  avatar?: string;
+  images?: string[];
   text: string;
   time_text?: string;
   like_count?: number;
@@ -259,6 +265,8 @@ export interface CommentsPage {
   replies?: CommentReplyItem[];
   reply_cursor?: string;
   reply_has_more?: boolean;
+  avatars_cursor?: string;
+  avatars?: Record<string, string>;
 }
 
 export interface UserProfile {
@@ -284,6 +292,7 @@ export interface AuthInfo {
 
 // ---------- 频道定义 ----------
 
+// 没有「最新」：Reddit 的风控对插件一律拦截这个排序。
 const HOME_CHANNEL = {
   id: "home",
   title: "首页",
@@ -295,7 +304,6 @@ const HOME_CHANNEL = {
       options: [
         { value: "best", label: "推荐" },
         { value: "hot", label: "热门" },
-        { value: "new", label: "最新" },
         { value: "rising", label: "上升" },
       ],
     },
@@ -313,22 +321,22 @@ const POPULAR_CHANNEL = {
       options: [
         { value: "hot", label: "热门" },
         { value: "top", label: "精华" },
-        { value: "new", label: "最新" },
         { value: "rising", label: "上升" },
       ],
     },
   ],
 };
 
+// 一个主题合看几个社区，写法同 reddit.com/r/a+b。
 const DEFAULT_EXPLORE_OPTIONS = [
   { value: "all", label: "全站" },
-  { value: "technology", label: "科技" },
-  { value: "programming", label: "编程" },
-  { value: "LocalLLaMA", label: "AI" },
-  { value: "worldnews", label: "资讯" },
-  { value: "gaming", label: "游戏" },
-  { value: "movies", label: "影视" },
-  { value: "AskReddit", label: "问答" },
+  { value: "technology+gadgets+hardware+Futurology+science", label: "科技" },
+  { value: "programming+webdev+ExperiencedDevs+Python+golang", label: "编程" },
+  { value: "LocalLLaMA+OpenAI+ClaudeAI+singularity+StableDiffusion", label: "AI" },
+  { value: "worldnews+news+geopolitics+UpliftingNews", label: "资讯" },
+  { value: "gaming+Games+pcgaming+Steam+NintendoSwitch", label: "游戏" },
+  { value: "movies+television+anime+netflix", label: "影视" },
+  { value: "AskReddit+explainlikeimfive+NoStupidQuestions+askscience", label: "问答" },
 ];
 
 const VIDEO_CHANNEL = {
@@ -486,7 +494,8 @@ function userCommentToCard(c: NormalizedUserCommentCard): CatalogCard {
     content_kind: "gallery",
     area: c.subreddit ? `r/${c.subreddit}` : undefined,
     actors: [c.author],
-    poster_url: "",
+    poster_url: c.photos[0]?.url || "",
+    media: c.photos.length ? c.photos : undefined,
     description: c.body,
     playable: false,
     poster_aspect: 1.0,
@@ -512,6 +521,8 @@ function replyToContract(r: NormalizedReply): CommentReplyItem {
     author: r.author,
     author_id: r.author,
     author_handle: `u/${r.author}`,
+    author_fullname: r.authorFullname || undefined,
+    images: r.images.length ? r.images : undefined,
     is_author: r.isAuthor || undefined,
     pinned: r.pinned || undefined,
     text: r.text,
@@ -550,6 +561,8 @@ function threadToComment(barePostId: string, th: NormalizedCommentThread): Comme
     author: th.author,
     author_id: th.author,
     author_handle: `u/${th.author}`,
+    author_fullname: th.authorFullname || undefined,
+    images: th.images.length ? th.images : undefined,
     is_author: th.isAuthor || undefined,
     pinned: th.pinned || undefined,
     text: th.text,
@@ -580,12 +593,7 @@ async function resolvePost(rawId: string): Promise<NormalizedPost | null> {
   if (!bare) return null;
   const cached = getCachedPost(bare);
   if (cached) return cached;
-  const det = await fetchPostAndComments(bare, "confidence");
-  if (det.post) {
-    cacheComments(bare, "best", det);
-    return det.post;
-  }
-  return null;
+  return (await loadPostAndComments(bare)).post;
 }
 
 // ---------- 分页辅助 ----------
@@ -600,7 +608,8 @@ async function pagedListing(
   if (page > 1 && !after) {
     return { posts: [] as NormalizedPost[], commentCards: [] as NormalizedUserCommentCard[], after: "" };
   }
-  const reqParams = after ? { ...params, after } : params;
+  // 首屏少取几条，早点显示。
+  const reqParams = after ? { ...params, after } : { limit: "15", ...params };
   const res = await fetchListing(path, reqParams);
   if (res.after) {
     savePageCursor(feedKey, page + 1, res.after);
@@ -677,25 +686,88 @@ function parseUserListSpec(raw: string): { prefix: string; username: string } {
   return { prefix: "", username: "" };
 }
 
-async function fetchVideoFeedListing(after: string) {
-  let res = await fetchListing("/search.json", {
-    q: "site:v.redd.it",
-    sort: "hot",
-    t: "week",
-    include_over_18: getShowNsfw() ? "on" : "off",
-    after,
-  });
-  let playable = res.posts.filter((p) => p.playable && p.videoVariants.length > 0);
-  if (!after && playable.length === 0) {
-    const fb = await fetchListing("/r/popular/hot.json", { limit: "50" }).catch(() => ({
-      posts: [] as NormalizedPost[],
-      commentCards: [] as NormalizedUserCommentCard[],
-      after: "",
-    }));
-    playable = fb.posts.filter((p) => p.playable && p.videoVariants.length > 0);
-    res = fb;
+// 视频流先用搜索；搜索被拦或没有结果时改从热门里挑视频，游标加前缀，后续页接着翻热门。
+const POPULAR_CURSOR = "popular:";
+
+async function fetchVideoFeedListing(cursor: string) {
+  const playable = (posts: NormalizedPost[]) => posts.filter((p) => p.playable && p.videoVariants.length > 0);
+  if (!cursor.startsWith(POPULAR_CURSOR)) {
+    try {
+      const res = await fetchListing("/search.json", {
+        q: "site:v.redd.it",
+        sort: "hot",
+        t: "week",
+        include_over_18: getShowNsfw() ? "on" : "off",
+        after: cursor,
+      });
+      const posts = playable(res.posts);
+      if (cursor || posts.length > 0) return { posts, after: res.after };
+    } catch (err) {
+      if (cursor || !(err instanceof ApiError) || err.status !== 403) throw err;
+    }
   }
-  return { posts: playable, after: res.after };
+  const res = await fetchListing("/r/popular/hot.json", {
+    limit: "100",
+    after: cursor.slice(POPULAR_CURSOR.length),
+  });
+  return { posts: playable(res.posts), after: res.after && POPULAR_CURSOR + res.after };
+}
+
+const HOME_FEED_CURSOR = "feed:";
+const HOME_MIX_CURSOR = "mix:";
+const HOME_MIN_COMMUNITIES = 3;
+const KV_HOME_MIXED = "rd_home_mixed";
+
+// 「推荐」是 reddit.com 首页的个性化推荐，与订阅无关。取不到时，以及其余排序，用 JSON 接口：
+// 它只有订阅社区近一天的帖子，订阅少时几条就到底，各种排序也一个样。
+// 这时与全站同一排序的帖子交替着排，并接着往下翻；订阅够多的首页保持原样。
+// 混排的游标是 mix:<首页 after>:<全站 after>，首页到底后前者为空。
+async function fetchHomeListing(sort: string, cursor: string) {
+  const limit: Record<string, string> = cursor ? {} : { limit: "15" };
+  const popular = (after: string) => fetchListing(`/r/popular/${sort}.json`, { ...limit, after });
+  if (!getSession().signedIn) {
+    return fetchListing(`/r/popular/${sort === "best" ? "hot" : sort}.json`, { ...limit, after: cursor });
+  }
+  if (sort === "best" && (!cursor || cursor.startsWith(HOME_FEED_CURSOR))) {
+    const page = await fetchRecommended(cursor.slice(HOME_FEED_CURSOR.length)).catch((err) => {
+      if (cursor) throw err;
+      return null;
+    });
+    if (cursor || page?.posts.length) return { posts: page!.posts, after: page!.after && HOME_FEED_CURSOR + page!.after };
+  }
+  const mixing = cursor.startsWith(HOME_MIX_CURSOR);
+  const [homeAfter, popularAfter] = mixing ? cursor.slice(HOME_MIX_CURSOR.length).split(":") : [cursor, ""];
+
+  // 上次混排过，这次多半还要，两边同时取。
+  const early = mixing || (!cursor && kvGet(KV_HOME_MIXED) === "1") ? popular(popularAfter) : null;
+  early?.catch(() => {});
+  const home = mixing && !homeAfter
+    ? { posts: [] as NormalizedPost[], after: "" }
+    : await fetchListing(`/${sort}.json`, { ...limit, after: homeAfter });
+  const communities = new Set(home.posts.map((p) => p.subreddit.toLowerCase())).size;
+  const mix = mixing || !home.after || communities < HOME_MIN_COMMUNITIES;
+  if (!cursor) kvSet(KV_HOME_MIXED, mix ? "1" : "");
+  if (!mix) return { posts: home.posts, after: home.after };
+
+  let others: { posts: NormalizedPost[]; after: string };
+  try {
+    others = await (early || popular(popularAfter));
+  } catch (err) {
+    if (home.posts.length === 0) throw err;
+    // 先给订阅的，下一页再试全站的。
+    return { posts: home.posts, after: `${HOME_MIX_CURSOR}${home.after}:${popularAfter}` };
+  }
+  const [first, second] = sort === "best" ? [home.posts, others.posts] : [others.posts, home.posts];
+  const posts: NormalizedPost[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < Math.max(first.length, second.length); i++) {
+    for (const p of [first[i], second[i]]) {
+      if (!p || seen.has(p.bareId)) continue;
+      seen.add(p.bareId);
+      posts.push(p);
+    }
+  }
+  return { posts, after: others.after ? `${HOME_MIX_CURSOR}${home.after}:${others.after}` : home.after };
 }
 
 // ---------- 插件导出 Hooks ----------
@@ -710,8 +782,7 @@ export async function channels(): Promise<any[]> {
 
 export async function homeFeed(cursor: string): Promise<HomeFeed> {
   const signedIn = getSession().signedIn;
-  const path = signedIn ? "/best.json" : "/r/popular/hot.json";
-  const res = await fetchListing(path, cursor ? { after: cursor } : {});
+  const res = await fetchHomeListing("best", trimStr(cursor));
   const cards = res.posts.map(postToCard);
   return {
     sections: cards.length
@@ -775,9 +846,8 @@ export async function browseCatalog(q: BrowseQuery): Promise<BrowsePage> {
     if (/^https?:\/\/(?:[\w-]+\.)?(?:reddit\.com|redd\.it)\//i.test(query)) {
       const bare = extractBarePostId(query);
       if (bare) {
-        const det = await fetchPostAndComments(bare, "confidence");
+        const det = await loadPostAndComments(bare);
         if (det.post) {
-          cacheComments(bare, "best", det);
           return { cards: [postToCard(det.post)], page: 1, has_more: false };
         }
         return { cards: [], page: 1, has_more: false };
@@ -896,10 +966,11 @@ export async function browseCatalog(q: BrowseQuery): Promise<BrowsePage> {
 
   // 8. 首页频道（home）
   const cat = normalizeHomeSort(trimStr(q?.filters?.category) || "best");
-  const path = signedIn
-    ? `/${cat}.json`
-    : `/r/popular/${cat === "best" ? "hot" : cat}.json`;
-  const res = await pagedListing(`home:${signedIn ? "auth" : "guest"}:${cat}`, page, path);
+  const feedKey = `home:${signedIn ? "auth" : "guest"}:${cat}`;
+  const after = page > 1 ? loadPageCursor(feedKey, page) : "";
+  if (page > 1 && !after) return { cards: [], page, has_more: false };
+  const res = await fetchHomeListing(cat, after);
+  if (res.after) savePageCursor(feedKey, page + 1, res.after);
   const cards = res.posts.map(postToCard);
   return { cards, page, has_more: Boolean(res.after && cards.length > 0) };
 }
@@ -947,11 +1018,9 @@ export async function detail(variantID: string): Promise<WorkDetail> {
 
   let post: NormalizedPost | null = null;
   try {
-    const det = await fetchPostAndComments(bare, "confidence");
-    if (det.post) {
-      post = det.post;
-      cacheComments(bare, "best", det);
-    }
+    const det = await loadPostAndComments(bare);
+    // 单独缓存的那份记着之后的点赞和收藏。
+    post = getCachedPost(bare) || det.post;
   } catch (err) {
     post = getCachedPost(bare);
     if (!post) throw err;
@@ -1047,14 +1116,46 @@ export async function resolvePlayable(token: string, preferredProviderID: string
   };
 }
 
-function mapCommentSort(rawCursor: string): { sortKey: string; redditSort: string } {
+function commentSortKey(rawCursor: string): string {
   const cur = trimStr(rawCursor).toLowerCase();
-  if (cur === "sort:top") return { sortKey: "top", redditSort: "top" };
-  if (cur === "sort:new") return { sortKey: "new", redditSort: "new" };
-  return { sortKey: "best", redditSort: "confidence" };
+  return cur === "sort:top" ? "top" : cur === "sort:new" ? "new" : "best";
 }
 
+const AVATARS_CURSOR = "avatars:";
+
+// avatarsLater：先给评论，没查过的头像由 avatars_cursor 再要一次；不带它的旧版应用等头像查完。
 export async function comments(
+  workID: string,
+  cursor: string,
+  rootCommentID: string,
+  replyCursor: string,
+  avatarsLater = false,
+): Promise<CommentsPage> {
+  if (cursor.startsWith(AVATARS_CURSOR)) {
+    const people = cursor.slice(AVATARS_CURSOR.length).split(",").map((pair) => {
+      const [author_fullname, author_id] = pair.split("~");
+      return { author_fullname, author_id, avatar: "" };
+    });
+    await fetchAvatars(people.map((p) => p.author_fullname), 10000);
+    fillKnownAvatars(people);
+    const avatars: Record<string, string> = {};
+    for (const p of people) if (p.avatar) avatars[p.author_id] = p.avatar;
+    return { comments: [], avatars };
+  }
+  const page = await commentsPage(workID, cursor, rootCommentID, replyCursor);
+  const people = [...page.comments, ...page.comments.flatMap((c) => c.replies || []), ...(page.replies || [])];
+  const missing = fillKnownAvatars(people);
+  if (missing.length > 0 && avatarsLater) {
+    page.avatars_cursor = AVATARS_CURSOR + missing.map((p) => `${p.author_fullname}~${p.author_id}`).join(",");
+  } else if (missing.length > 0) {
+    // 评论在等着，别等太久。
+    await fetchAvatars(missing.map((p) => p.author_fullname || ""), 1200);
+    fillKnownAvatars(people);
+  }
+  return page;
+}
+
+async function commentsPage(
   workID: string,
   cursor: string,
   rootCommentID: string,
@@ -1181,15 +1282,8 @@ export async function comments(
     };
   }
 
-  const { sortKey, redditSort } = mapCommentSort(cur);
-  let det: PostCommentsResult | null = null;
-  if (sortKey === "best" && (cur === "" || cur.toLowerCase() === "sort:best")) {
-    det = getCachedComments(barePostId, "best");
-  }
-  if (!det) {
-    det = await fetchPostAndComments(barePostId, redditSort);
-    cacheComments(barePostId, sortKey, det);
-  }
+  const sortKey = commentSortKey(cur);
+  const det = await loadPostAndComments(barePostId, sortKey);
   const items = det.threads.map((th) => threadToComment(barePostId, th));
   const nextCursor = det.moreTopIds.length
     ? `more:${sortKey}:${det.moreTopIds.slice(0, 150).join(",")}`

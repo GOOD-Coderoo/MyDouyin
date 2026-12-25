@@ -1079,7 +1079,7 @@ func (a *app) focusSearch(c *ui.Context, mode appMode) {
 		}
 		box = &p.searchBox
 	}
-	if a.theater || a.fullScreen() {
+	if a.enlarged() {
 		if mode == modeLive {
 			a.liveExitFullScreen()
 		} else {
@@ -1715,7 +1715,7 @@ func (a *app) boostBadge(c *ui.Context) {
 	}
 	ui.Row(c.Key("boost")).Absolute().Top(top).Left(0).Right(0).Justify(ui.Center).PassThrough().ZIndex(20).Children(func() {
 		ui.Row(c).Height(height).PaddingX(pad).Radius(height / 2).AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.55)).Children(func() {
-			ui.Text(c, tl(fmt.Sprintf("%g 倍速播放中 ▸▸", a.boostRateValue()))).FontSize(font).FontWeight(600).TextColor(white)
+			ui.Text(c, tl(fmt.Sprintf("%g 倍速播放中 ▸▸", a.boostRateValue()))).FontSize(font).FontWeight(boldWeight(600)).TextColor(white)
 		})
 	})
 }
@@ -1940,11 +1940,11 @@ func (in *indicator) draw(c *ui.Context, top float32) {
 			Background(ui.RGBA(0, 0, 0, 0.65)).Border(1, white.Alpha(0.2)). // over a white picture, 4.8:1 for the label
 			Opacity(1-p).Scale(0.97+0.06*p, 0.97+0.06*p).TransformOrigin(0, 0.5).Children(func() {
 			if in.value == "" {
-				ui.Text(c, tl(in.label)).FontSize(13).FontWeight(600).TextColor(white)
+				ui.Text(c, tl(in.label)).FontSize(13).FontWeight(boldWeight(600)).TextColor(white)
 				return
 			}
 			ui.Text(c, tl(in.label)).FontSize(12).TextColor(white.Alpha(0.75))
-			ui.Text(c, tl(in.value)).FontSize(16).FontWeight(600).FontFeatures("tnum").TextColor(white)
+			ui.Text(c, tl(in.value)).FontSize(16).FontWeight(boldWeight(600)).FontFeatures(digitFeatures(c)).TextColor(white)
 		})
 	})
 }
@@ -1960,17 +1960,12 @@ func (in *indicator) elsewhere(c *ui.Context) {
 }
 
 // toggleTheater fills the window with the video (网页全屏), or not; out of
-// full screen either way. MyYouTube opens its next video as this left it
+// the full screen it took either way. MyYouTube opens its next video as this left it
 // (#130); Escape only leaves it.
 func (a *app) toggleTheater() {
-	if a.fullScreen() {
-		if a.win != nil {
-			a.win.SetFullScreen(false)
-		} else {
-			a.winFS = false
-		}
-	}
-	a.theater = !a.theater || a.fullScreen()
+	took := a.tookScreen
+	a.takeScreen(false)
+	a.theater = !a.theater || took && a.fullScreen()
 	if a.ytPlaying() {
 		a.ytTheater = a.theater
 	}

@@ -69,6 +69,7 @@ func contractFixtures() map[string]any {
 	settings.BackgroundPlayback = true
 	settings.Incognito = true
 	settings.ReleaseSource = "wget.la"
+	settings.PluginMarketURLs = []string{"https://plugins.example.com/index.json"}
 	settings.RefreshOnEnter = true
 	settings.BiliSponsor = true
 	settings.BiliSponsorServer = "https://bsb.example.com"
@@ -105,6 +106,7 @@ func contractFixtures() map[string]any {
 				Verify: &VerifyChallenge{
 					PageURL:  "https://www.douyin.com/user/self",
 					ProbeURL: "https://www.douyin.com/aweme/v1/web/comment/list/reply/?device_platform=webapp&aid=6383&channel=channel_pc_web&item_id=1&comment_id=2&cut_version=1&cursor=0&count=20&item_type=0",
+					ProbeHeaders: map[string]string{"bd-ticket-guard-version": "2"},
 				},
 			},
 		},
@@ -492,6 +494,7 @@ func contractFixtures() map[string]any {
 			"engineUrl":     "http://192.168.1.10:43221",
 			"filterAds":     true,
 		},
+		"tvSkipRule":       TVSkipRule{ID: "site::42", IntroSec: 90, OutroSec: 60},
 		"addSourceRequest": TVSourceInput{Kind: "disk", Name: "家里 NAS", URL: "http://192.168.1.20:5005", Type: "webdav", Username: "admin", Password: "secret", Token: ""},
 		"importSourcesRequest": TVImportInput{
 			Text: `{"urls":[{"name":"主源","url":"https://example.com/a.json"}]}`,
@@ -512,8 +515,10 @@ func contractFixtures() map[string]any {
 			Cover: "https://example.com/cover.jpg", Aspect: "16:9", EpisodeIndex: 0, EpisodeID: "ep1", Quality: "80",
 			MediaType: "video", StreamType: "progressive", Status: DownloadCompleted, Progress: 1,
 			BytesDone: 52428800, BytesTotal: 52428800,
-			FilePath:  "/data/user/0/dev.margbug.mydouyin.tv/files/core/downloads/dl-1.mp4",
-			FileURL:   "http://127.0.0.1:43210/api/v1/downloads/dl-1/file?token=abc",
+			FilePath:        "/data/user/0/dev.margbug.mydouyin.tv/files/core/downloads/dl-1.mp4",
+			FileURL:         "http://127.0.0.1:43210/api/v1/downloads/dl-1/file?token=abc",
+			DanmakuEndpoint: "/api/v1/downloads/dl-1/danmaku",
+			TotalEpisodes:   12, PositionSec: 145, DurationSec: 620, Watched: true, SkipIntroSec: 90, SkipOutroSec: 60,
 			CreatedAt: "2026-12-03T18:00:00Z", UpdatedAt: "2026-12-03T18:05:00Z",
 		}}},
 		"eventDownloadUpdated": Event{

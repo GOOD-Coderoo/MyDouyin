@@ -636,6 +636,13 @@
         "bytesTotal": 52428800,
         "filePath": "/data/user/0/dev.margbug.mydouyin.tv/files/core/downloads/dl-1.mp4",
         "fileUrl": "http://127.0.0.1:43210/api/v1/downloads/dl-1/file?token=abc",
+        "danmakuEndpoint": "/api/v1/downloads/dl-1/danmaku",
+        "totalEpisodes": 12,
+        "positionSec": 145,
+        "durationSec": 620,
+        "watched": true,
+        "skipIntroSec": 90,
+        "skipOutroSec": 60,
         "error": "",
         "createdAt": "2026-12-03T18:00:00Z",
         "updatedAt": "2026-12-03T18:05:00Z"
@@ -748,7 +755,10 @@
       "action": "companion",
       "verify": {
         "pageUrl": "https://www.douyin.com/user/self",
-        "probeUrl": "https://www.douyin.com/aweme/v1/web/comment/list/reply/?device_platform=webapp\u0026aid=6383\u0026channel=channel_pc_web\u0026item_id=1\u0026comment_id=2\u0026cut_version=1\u0026cursor=0\u0026count=20\u0026item_type=0"
+        "probeUrl": "https://www.douyin.com/aweme/v1/web/comment/list/reply/?device_platform=webapp\u0026aid=6383\u0026channel=channel_pc_web\u0026item_id=1\u0026comment_id=2\u0026cut_version=1\u0026cursor=0\u0026count=20\u0026item_type=0",
+        "probeHeaders": {
+          "bd-ticket-guard-version": "2"
+        }
       }
     }
   },
@@ -774,6 +784,13 @@
       "bytesTotal": 10000,
       "filePath": "",
       "fileUrl": "",
+      "danmakuEndpoint": "",
+      "totalEpisodes": 0,
+      "positionSec": 0,
+      "durationSec": 0,
+      "watched": false,
+      "skipIntroSec": 0,
+      "skipOutroSec": 0,
       "error": "",
       "createdAt": "2026-12-03T18:00:00Z",
       "updatedAt": "2026-12-03T18:01:00Z"
@@ -1527,6 +1544,9 @@
     "backgroundPlayback": true,
     "incognito": true,
     "releaseSource": "wget.la",
+    "pluginMarketURLs": [
+      "https://plugins.example.com/index.json"
+    ],
     "refreshOnEnter": true,
     "biliSponsor": true,
     "biliSponsorServer": "https://bsb.example.com",
@@ -1581,6 +1601,11 @@
     "total": 18145861,
     "path": "/data/user/0/dev.margbug.mydouyin.tv/cache/core/update/1/mydouyin-tv-0.2.91-arm64-v8a.apk",
     "error": ""
+  },
+  "tvSkipRule": {
+    "id": "site::42",
+    "introSec": 90,
+    "outroSec": 60
   },
   "tvUpdate": {
     "current": "0.2.90",
