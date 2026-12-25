@@ -87,6 +87,7 @@ type settings struct {
 	BiliDefaultSpeed      float64       `json:"biliDefaultSpeed,omitempty"` // B 站全局默认倍速 (#576); 0 = 记住上次
 	VolumeStepPercent     int           `json:"volumeStepPercent,omitempty"`
 	WheelVolumeStepPct    int           `json:"wheelVolumeStepPct,omitempty"` // 滚轮音量步进 (#1000)
+	VolumeStepsRev        int           `json:"volumeStepsRev,omitempty"`     // volumeStepsRev as the two steps were saved (#1529)
 	SeekStepSec           int           `json:"seekStepSec,omitempty"`        // 快进 / 快退步进 (#1046)
 	VolumeBoost           bool          `json:"volumeBoost,omitempty"`        // 超 100% 音量增益 (#922)
 	VolumeMax             int           `json:"volumeMax,omitempty"`          // its ceiling in percent, one of volumeMaxSteps
@@ -115,6 +116,7 @@ type settings struct {
 	BiliDockOrder         []string      `json:"biliDockOrder,omitempty"`
 	HiddenBiliDock        []string      `json:"hiddenBiliDock,omitempty"`
 	EdgeDockOff           bool          `json:"edgeDockOff,omitempty"` // the window's left edge brings no mode dock out
+	LocalFavDockOff       bool          `json:"localFavDockOff,omitempty"` // 本地收藏 hidden in the sidebars but 抖音's and B 站's, which list theirs (#1512)
 	HGDirect              *bool         `json:"hgDirect,omitempty"`
 	HGSignerURL           string        `json:"hgSignerURL,omitempty"`
 	HGSignerToken         string        `json:"hgSignerToken,omitempty"`
@@ -122,6 +124,7 @@ type settings struct {
 	HGRankContent         string        `json:"hgRankContent,omitempty"`
 	HGOrbitSource         int           `json:"hgOrbitSource,omitempty"`
 	HGFeedScope           string        `json:"hgFeedScope,omitempty"`           // what 红果刷剧 plays: "" for all, 真人剧 or 漫剧
+	DyMusicLoop           bool          `json:"dyMusicLoop,omitempty"`           // 单曲循环 for 抖音音乐 (#1481)
 	HGFeedEpisodes        bool          `json:"hgFeedEpisodes,omitempty"`        // 刷剧's navigation goes to the next episode, not drama
 	HGWheelAction         string        `json:"hgWheelAction,omitempty"`         // "volume" or "episode" (default)
 	HGNextSeason          *bool         `json:"hgNextSeason,omitempty"`          // nil or true: a season's last episode goes on to the next season's first (#189)
@@ -143,6 +146,7 @@ type settings struct {
 	ProxyURL              string        `json:"proxyUrl,omitempty"`              // TikTok's proxy, http(s):// or socks5://; "" finds the system's
 	TikTokRegion          string        `json:"tiktokRegion,omitempty"`          // e.g. "US", "JP", "GB"
 	TikTokAutoTranslate   *bool         `json:"tiktokAutoTranslate,omitempty"`   // nil or true auto-translates TikTok captions & comments (#1190)
+	CommentBilingual      bool          `json:"commentBilingual,omitempty"`      // 自动双语: YouTube's comments and X's replies translate by themselves (#1510)
 	Subtitles             *bool         `json:"subtitles,omitempty"`             // nil or true shows WebVTT subtitles on TikTok, a local video and in plugins
 	SubTranslate          *bool         `json:"subTranslate,omitempty"`          // nil or true translates TikTok's non-Chinese subtitles to Chinese
 	SubtitleSize          float32       `json:"subtitleSize,omitempty"`          // 字幕大小, a scale of subSizes; 0 for 标准
@@ -158,6 +162,7 @@ type settings struct {
 	KeepOverlays          bool          `json:"keepOverlays,omitempty"`          // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
 	RevealOnSwitch        bool          `json:"revealOnSwitch,omitempty"`        // 切换视频时显示文案 in 沉浸播放 (#765)
 	KeepIdleCaption       bool          `json:"keepIdleCaption,omitempty"`       // 空闲时保留标题 in 沉浸播放 (#795)
+	FSHideProgressBar     bool          `json:"fullscreenHideProgress,omitempty"` // 全屏隐藏进度条 (#1513)
 	ClearScreen           bool          `json:"clearScreen,omitempty"`           // 清屏模式: video alone, no title/rail/danmaku or bar flash on switch (#247)
 	ClearDanmaku          bool          `json:"clearDanmaku,omitempty"`          // 清屏时保留弹幕, as the bar's 弹幕 or B left it in 清屏 (#902)
 	LiveChatHidden        bool          `json:"liveChatHidden,omitempty"`        // Douyin chat opens by default in existing settings (#952)
@@ -240,7 +245,8 @@ type settings struct {
 	BiliPauseOnSwitch     bool           `json:"biliPauseOnSwitch,omitempty"`
 	BiliFocusMainOnReturn bool           `json:"biliFocusMainOnReturn,omitempty"`
 	BiliNoHoverPreview    bool           `json:"biliNoHoverPreview,omitempty"`
-	BiliReplyAutoLoad     bool           `json:"biliReplyAutoLoad,omitempty"` // 楼中楼回复自动加载 (#1164); off, a thread pages by 加载更多回复
+	BiliWatchLaterReverse bool           `json:"biliWatchLaterReverse,omitempty"` // 稍后再看 shown last to first (#1532)
+	ReplyAutoLoad         bool           `json:"biliReplyAutoLoad,omitempty"` // 楼中楼回复自动加载, B站's alone at first (#1164), then every mode's (#1505)
 	LiveWindowSize        [2]int         `json:"liveWindowSize,omitzero"`
 	LiveRoomDelays        map[string]int `json:"liveRoomDelays,omitempty"`  // MyLive per-room playback delay in seconds (1..30)
 	BiliWindowSize        [2]int         `json:"biliWindowSize,omitzero"`   // last normal video window size in DIPs
@@ -407,6 +413,7 @@ func (s settings) equal(other settings) bool {
 		maps.Equal(normalizePluginThemes(s.PluginThemes), normalizePluginThemes(other.PluginThemes)) &&
 		s.VolumeStepPercent == other.VolumeStepPercent &&
 		s.WheelVolumeStepPct == other.WheelVolumeStepPct &&
+		s.VolumeStepsRev == other.VolumeStepsRev &&
 		s.SeekStepSec == other.SeekStepSec &&
 		s.HoldForward == other.HoldForward &&
 		s.VolumeBoost == other.VolumeBoost &&
@@ -431,6 +438,7 @@ func (s settings) equal(other settings) bool {
 		slices.Equal(s.BiliDockOrder, other.BiliDockOrder) &&
 		slices.Equal(s.HiddenBiliDock, other.HiddenBiliDock) &&
 		s.EdgeDockOff == other.EdgeDockOff &&
+		s.LocalFavDockOff == other.LocalFavDockOff &&
 		d1 == d2 &&
 		s.HGSignerURL == other.HGSignerURL &&
 		s.HGSignerToken == other.HGSignerToken &&
@@ -438,6 +446,7 @@ func (s settings) equal(other settings) bool {
 		s.HGRankContent == other.HGRankContent &&
 		s.HGOrbitSource == other.HGOrbitSource &&
 		s.HGFeedScope == other.HGFeedScope &&
+		s.DyMusicLoop == other.DyMusicLoop &&
 		s.HGFeedEpisodes == other.HGFeedEpisodes &&
 		s.HGWheelAction == other.HGWheelAction &&
 		eqBoolPtr(s.HGNextSeason, other.HGNextSeason, true) &&
@@ -455,6 +464,7 @@ func (s settings) equal(other settings) bool {
 		s.ProxyURL == other.ProxyURL &&
 		s.TikTokRegion == other.TikTokRegion &&
 		eqBoolPtr(s.TikTokAutoTranslate, other.TikTokAutoTranslate, true) &&
+		s.CommentBilingual == other.CommentBilingual &&
 		eqBoolPtr(s.Subtitles, other.Subtitles, true) &&
 		eqBoolPtr(s.SubTranslate, other.SubTranslate, true) &&
 		eqBoolPtr(s.YTSubtitles, other.YTSubtitles, true) &&
@@ -475,6 +485,7 @@ func (s settings) equal(other settings) bool {
 		s.KeepOverlays == other.KeepOverlays &&
 		s.RevealOnSwitch == other.RevealOnSwitch &&
 		s.KeepIdleCaption == other.KeepIdleCaption &&
+		s.FSHideProgressBar == other.FSHideProgressBar &&
 		s.ClearScreen == other.ClearScreen &&
 		s.ClearDanmaku == other.ClearDanmaku &&
 		s.LiveChatHidden == other.LiveChatHidden &&
@@ -538,7 +549,8 @@ func (s settings) equal(other settings) bool {
 		s.BiliPauseOnSwitch == other.BiliPauseOnSwitch &&
 		s.BiliFocusMainOnReturn == other.BiliFocusMainOnReturn &&
 		s.BiliNoHoverPreview == other.BiliNoHoverPreview &&
-		s.BiliReplyAutoLoad == other.BiliReplyAutoLoad &&
+		s.BiliWatchLaterReverse == other.BiliWatchLaterReverse &&
+		s.ReplyAutoLoad == other.ReplyAutoLoad &&
 		s.LiveWindowSize == other.LiveWindowSize &&
 		maps.Equal(normalizeLiveRoomDelays(s.LiveRoomDelays), normalizeLiveRoomDelays(other.LiveRoomDelays)) &&
 		s.BiliWindowSize == other.BiliWindowSize &&
@@ -921,6 +933,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 		a.launchPage = s.StartPage
 	}
 	a.modes, a.dockOff = parseModeLayoutWithRegistry(s.ModeOrder, s.HiddenModes, reg), s.EdgeDockOff
+	a.localFavDockOff = s.LocalFavDockOff
 	a.dyDock = parseDyDockLayout(s.DockOrder, s.HiddenDock)
 	a.setHiddenPickTabs(s.HiddenDouyinPickTabs)
 	a.setPickLayout(pickLayout(s.PickLayout))
@@ -938,6 +951,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	if slices.ContainsFunc(hgFeedScopes, func(sc struct{ label, value string }) bool { return sc.value == s.HGFeedScope }) {
 		a.hgFeedScope = s.HGFeedScope
 	}
+	a.dyMusic.loop = s.DyMusicLoop
 	a.hgFeedEpisodes = s.HGFeedEpisodes
 	a.hgWheelVolume = s.HGWheelAction == "volume"
 	a.hgNextSeasonOff = s.HGNextSeason != nil && !*s.HGNextSeason
@@ -1052,8 +1066,8 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	}
 	a.settingsSave.boostRate = normalizeBoostRate(s.BoostRate)
 	a.applyRate()
-	a.volumeStepPct = s.VolumeStepPercent
-	a.wheelStepPct = s.WheelVolumeStepPct
+	a.volumeStepPct = savedVolumeStep(s.VolumeStepPercent, s.VolumeStepsRev)
+	a.wheelStepPct = savedVolumeStep(s.WheelVolumeStepPct, s.VolumeStepsRev)
 	a.seekStepSec = s.SeekStepSec
 	a.holdForward = onOff(s.HoldForward == holdForwardSeekID, holdSeek, holdBoost)
 	a.speedStep = s.SpeedStep
@@ -1074,6 +1088,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.ytSubTransOnly = s.YTSubTransOnly
 	a.ttAutoTranslate = s.TikTokAutoTranslate == nil || *s.TikTokAutoTranslate
 	a.ttAutoTransSet = true
+	a.commentBilingual = s.CommentBilingual
 	a.subSize = s.SubtitleSize
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
 	if slices.ContainsFunc(pipShapes, func(p struct{ value, label string }) bool { return p.value == s.PipShape }) {
@@ -1091,6 +1106,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.keepOverlay = s.KeepOverlays
 	a.revealOnSwitch = s.RevealOnSwitch
 	a.keepIdleCaption = s.KeepIdleCaption
+	a.fsHideProgress = s.FSHideProgressBar
 	a.setClear(s.ClearScreen)
 	a.clearDanmaku = s.ClearDanmaku
 	a.setLiveChatHidden(s.LiveChatHidden)
@@ -1161,7 +1177,8 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.settingsSave.biliWheelVolumeOff = s.BiliWheelVolumeOff
 	a.settingsSave.biliPauseOnSwitch = s.BiliPauseOnSwitch
 	a.settingsSave.biliNoHoverPreview = s.BiliNoHoverPreview
-	a.settingsSave.biliReplyAutoLoad = s.BiliReplyAutoLoad
+	a.settingsSave.biliWatchLaterReverse = s.BiliWatchLaterReverse
+	a.settingsSave.replyAutoLoad = s.ReplyAutoLoad
 	a.settingsSave.liveWindowSize = s.LiveWindowSize
 	a.settingsSave.liveRoomDelays = normalizeLiveRoomDelays(s.LiveRoomDelays)
 	a.settingsSave.biliWindowSize = s.BiliWindowSize
@@ -1327,6 +1344,7 @@ func (a *app) current() settings {
 		ModeSpeeds:            a.modeSpeeds(),
 		VolumeStepPercent:     a.volumeStep(),
 		WheelVolumeStepPct:    a.wheelVolumeStep(),
+		VolumeStepsRev:        volumeStepsRev,
 		SeekStepSec:           seekStepOf(a.seekStepSec),
 		HoldForward:           onOff(a.holdForward == holdSeek, holdForwardSeekID, ""),
 		VolumeBoost:           a.volumeBoost,
@@ -1355,6 +1373,7 @@ func (a *app) current() settings {
 		BiliDockOrder:         biliOrder,
 		HiddenBiliDock:        hiddenBili,
 		EdgeDockOff:           a.dockOff,
+		LocalFavDockOff:       a.localFavDockOff,
 		HGDirect:              &hgDirect,
 		HGSignerURL:           strings.TrimSpace(a.hgSignerURL),
 		HGSignerToken:         strings.TrimSpace(a.hgSignerToken),
@@ -1362,6 +1381,7 @@ func (a *app) current() settings {
 		HGRankContent:         a.settingsSave.hgRankContent,
 		HGOrbitSource:         int(a.settingsSave.hgOrbitSource),
 		HGFeedScope:           a.hgFeedScope,
+		DyMusicLoop:           a.dyMusic.loop,
 		HGFeedEpisodes:        a.hgFeedEpisodes,
 		HGWheelAction:         onOff(a.hgWheelVolume, "volume", "episode"),
 		HGNextSeason:          nextSeason,
@@ -1383,6 +1403,7 @@ func (a *app) current() settings {
 		ProxyURL:              a.proxyURL,
 		TikTokRegion:          region,
 		TikTokAutoTranslate:   onOff(!a.ttAutoTransSet || a.ttAutoTranslate, (*bool)(nil), new(false)),
+		CommentBilingual:      a.commentBilingual,
 		Subtitles:             subs,
 		SubTranslate:          subTr,
 		YTSubtitles:           new(!a.ytSubtitlesOff),
@@ -1403,6 +1424,7 @@ func (a *app) current() settings {
 		KeepOverlays:          a.keepOverlay,
 		RevealOnSwitch:        a.revealOnSwitch,
 		KeepIdleCaption:       a.keepIdleCaption,
+		FSHideProgressBar:     a.fsHideProgress,
 		ClearScreen:           a.clear,
 		ClearDanmaku:          a.clearDanmaku,
 		LiveChatHidden:        a.liveChatHidden,
@@ -1475,7 +1497,8 @@ func (a *app) current() settings {
 		BiliWheelVolumeOff:    a.settingsSave.biliWheelVolumeOff,
 		BiliPauseOnSwitch:     a.settingsSave.biliPauseOnSwitch,
 		BiliNoHoverPreview:    a.settingsSave.biliNoHoverPreview,
-		BiliReplyAutoLoad:     a.settingsSave.biliReplyAutoLoad,
+		BiliWatchLaterReverse: a.settingsSave.biliWatchLaterReverse,
+		ReplyAutoLoad:         a.settingsSave.replyAutoLoad,
 		LiveWindowSize:        a.settingsSave.liveWindowSize,
 		LiveRoomDelays:        normalizeLiveRoomDelays(a.settingsSave.liveRoomDelays),
 		BiliWindowSize:        a.settingsSave.biliWindowSize,
@@ -1560,7 +1583,8 @@ type settingsWriter struct {
 	biliWheelVolumeOff    bool
 	biliPauseOnSwitch     bool
 	biliNoHoverPreview    bool
-	biliReplyAutoLoad     bool
+	biliWatchLaterReverse bool
+	replyAutoLoad         bool
 	liveWindowSize        [2]int
 	liveRoomDelays        map[string]int
 	biliWindowSize        [2]int
@@ -1888,6 +1912,8 @@ func (a *app) keyNote(id keyActionID) string {
 		return onOff(a.bossErr != "", a.bossErr, "暂停并藏起窗口，再按一次回来；在别的程序里也能按")
 	case actStealth:
 		return onOff(a.stealth.keyErr != "", a.stealth.keyErr, stealthKeyNote)
+	case actPipThrough:
+		return onOff(a.pipThrough.keyErr != "", a.pipThrough.keyErr, pipThroughKeyNote)
 	case actGlobalPlay:
 		return onOff(a.globalPlayErr != "", a.globalPlayErr, globalPlayKeyNote)
 	case actGlobalMute:
@@ -2949,12 +2975,6 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					}
 				}
 			})
-			s.row("楼中楼回复自动加载", "展开评论的回复后滚到底自动加载下一页；关闭时点「加载更多回复」一次加载一页，一级评论不受影响", func() {
-				on := a.settingsSave.biliReplyAutoLoad
-				if ui.Switch(c.Key("biliReplyAutoLoad"), &on).Label(tl("楼中楼回复自动加载开关")).Changed() {
-					a.settingsSave.biliReplyAutoLoad = on
-				}
-			})
 			for i, what := range [2]struct{ key, title, note string }{
 				{"biliRightClick", "B 站画面右键单击", "在 B 站视频画面上按一下鼠标右键"},
 				{"biliRightDouble", "B 站画面右键双击", "设了双击时，单击会稍等片刻确认不是双击"},
@@ -3324,6 +3344,9 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 				ui.Switch(c.Key("keepIdleCaption"), &a.keepIdleCaption).Label(tl("空闲时保留标题开关"))
 			})
 		}
+		s.row("全屏隐藏进度条", "全屏播放时，控制栏隐藏后不再显示画面底部的细进度条。动一下鼠标，控制栏和进度条照常出现", func() {
+			ui.Switch(c.Key("fsHideProgress"), &a.fsHideProgress).Label(tl("全屏隐藏进度条开关"))
+		})
 		s.row("在应用内打开链接", "评论、简介和帖子里指向其他频道或已安装插件的视频、作者等链接，直接在对应频道打开。关闭后交给系统浏览器；按住 Alt 点击或右键也可临时用浏览器打开", func() {
 			on := !a.linksInBrowser
 			if ui.Switch(c.Key("linksInApp"), &on).Label(tl("在应用内打开链接开关")).Changed() {
@@ -3418,6 +3441,9 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 			s.seg("commentsBelow", "互动面板位置选择", cur, []string{"右侧", "下方"}, func(v string) {
 				a.commentsBelow = v == "下方"
 			})
+		})
+		s.row("楼中楼回复自动加载", "TikTok、B 站、YouTube、红果、人人视频与番茄的评论展开回复后，滚到底自动加载下一页；关闭时点一次按钮加载一批。抖音始终手动展开，一级评论不受影响", func() {
+			ui.Switch(c.Key("replyAutoLoad"), &a.settingsSave.replyAutoLoad).Label(tl("楼中楼回复自动加载开关"))
 		})
 		s.row("竖屏宽屏三栏布局", "抖音窗口足够宽且播放竖屏视频时，左栏常驻相关推荐或合集、右栏常驻评论区，点头像或按 F 在右栏原位切到 TA的作品；横屏视频、窗口变窄或互动面板在下方时收起左栏", func() {
 			ui.Switch(c.Key("threeCol"), &a.threeCol).Label(tl("竖屏宽屏三栏布局开关"))
@@ -3629,6 +3655,12 @@ func (a *app) settingsLookBody(s *settingsUI) {
 		}
 		s.row("侧栏显示文字", "左侧栏图标下方常驻名称，宽度不变", func() {
 			ui.Switch(c.Key("dockLabels"), &a.dockLabels).Label(tl("侧栏显示文字开关"))
+		})
+		s.row("侧栏显示本地收藏", "用于红果、人人、YouTube、MyTV 和插件的左侧栏。抖音和 B 站在各自的侧栏设置里单独显示或隐藏。隐藏后仍可从「历史」里打开本地收藏", func() {
+			on := !a.localFavDockOff
+			if ui.Switch(c.Key("localFavDock"), &on).Label(tl("侧栏显示本地收藏开关")).Changed() {
+				a.localFavDockOff = !on
+			}
 		})
 		s.row("自动隐藏侧栏", "左侧栏收起让内容用满宽度，鼠标移到窗口左边缘时滑出", func() {
 			modes := []dockAwayMode{dockAwayOff, dockAwayPlaying, dockAwayAlways}

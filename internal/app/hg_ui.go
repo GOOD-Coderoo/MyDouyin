@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -117,14 +118,12 @@ func (a *app) hgDock(c *ui.Context, h *hgApp, winH float32) {
 		{key: "track", icon: iconDrama, label: "追剧", root: hgRootTrack},
 	}
 
-	dock, look := a.dockFrame(c, "hg-dock", winH, len(items)+3, 1) // 历史, 本地收藏, 下载列表 and their divider
+	dock, look := a.dockFrame(c, "hg-dock", winH, len(items)+2+a.localFavDockRows(), 1) // 历史, 本地收藏, 下载列表 and their divider
 	dock.Children(func() {
 		if dockRow(c, "hg-dock:hist", iconHistory, "历史", a.hubUI.open && a.hubUI.mode != hubPanelBookmarks, pal.strong, look, "") {
 			a.openHubHistory()
 		}
-		if dockRow(c, "hg-dock:local-fav", iconStar, "本地收藏", a.hubUI.open && a.hubUI.mode == hubPanelBookmarks, pal.strong, look, "") {
-			a.openHubBookmarks()
-		}
+		a.localFavDockRow(c, "hg-dock:local-fav", pal.strong, look)
 		if dockRow(c, "hg-dock:downloads", iconDownload, "下载列表", a.dl.open, pal.strong, look, "") { // #315
 			a.dl.open = true
 		}
@@ -732,7 +731,7 @@ type hgTrackCache struct {
 	favHasFanqie        bool
 	favSourceCounts     [3]int
 	resv                [3][]hgReservation
-	upcoming            []hgParsedSeason // reservations still to come, for 已追剧 (#978)
+	upcoming            []hgParsedSeason // reservations still to come, for 新季已预约 (#978)
 	resvGroups          [3][]hgSeasonGroup[hgReservation]
 	unread              int
 }
@@ -761,6 +760,9 @@ func hgWatchedSummary(done []hgTrackEntry) (dramas, episodes int) {
 // 我的追剧, update snapshots, and detail cache so a drama whose cloud history
 // row omitted episode_cnt or album_id evaluates hgSeriesDone and multi-season
 // grouping consistently with 我的追剧 (#1277).
+//
+// A season not followed that 我的追剧 goes on in is its 最近观看 row, so it is
+// watched, or not, under both (#1528).
 func hgEnrichRecentEntries(seen, allFavs []hgTrackEntry, updates map[string]hgTrackSnapshot, details map[string]*hgDetailCacheEntry) {
 	favByID := make(map[string]hgTrackEntry, len(allFavs))
 	for _, f := range allFavs {
@@ -779,6 +781,15 @@ func hgEnrichRecentEntries(seen, allFavs []hgTrackEntry, updates map[string]hgTr
 		}
 		if d := details[e.SeriesID]; d != nil {
 			e.countEpisodes(hgTrackSnapshot{}, d)
+		}
+	}
+	for i := range allFavs {
+		next := &allFavs[i].next
+		j := slices.IndexFunc(seen, func(e hgTrackEntry) bool { return next.SeriesID != "" && e.SeriesID == next.SeriesID })
+		if j >= 0 {
+			album := cmp.Or(seen[j].AlbumID, next.AlbumID)
+			*next = seen[j].WatchEntry
+			next.AlbumID = album
 		}
 	}
 }
@@ -856,9 +867,9 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 			h.trackSourceFilter = hgFavSourceAll
 			watch.fqSourceFilter = hgFavSourceAll
 		}
+		hgEnrichRecentEntries(seen, allFavs, h.updates.byID, h.detailCache)
 		cache.favs, cache.favGroups = hgSplitTrack(hgFilterFavoritesBySource(allFavs, h.trackSourceFilter))
 		cache.favGroups[0] = hgOrderTrackUnwatchedFirst(cache.favGroups[0])
-		hgEnrichRecentEntries(seen, allFavs, h.updates.byID, h.detailCache)
 		recent, recentGroups := hgSplitTrack(seen)
 		cache.watchedSummary = hgWatchedSummaryText(recent[2])
 		copy(cache.recent[:], recent[:])
@@ -1058,12 +1069,13 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 			if e.EpisodeCount > 0 {
 				ui.Text(c, tl(fmt.Sprintf("共%d集", e.EpisodeCount))).FontSize(12).TextColor(pal.muted).SingleLine()
 			}
+			h.trackNoteTag(c, g)
 			if onlyHere {
 				hgTag(c, "仅本机", pal.muted)
 			}
 		}
 		actions := func() {
-			if st := h.trackStatus(g); ui.Button(c.Key("track-watch:"+s.ID), tl(st.label())).Clicked() {
+			if st := hgTrackGroupStatus(g); ui.Button(c.Key("track-watch:"+s.ID), tl(st.label())).Clicked() {
 				a.hgTrackOpen(st, g)
 			}
 			switch {

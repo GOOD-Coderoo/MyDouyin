@@ -254,6 +254,11 @@ type ytCommentFeed struct {
 	threads map[string]*ytReplyThread
 	trans   map[string]*ytCommentTrans // translations by comment ID, once asked for (#1125)
 	list    ui.ListState
+
+	// 一键翻译 and 自动双语 (comment_bilingual_1510.go).
+	transQueue   []yt.Comment
+	transRunning int // batches on their way
+	transSeen    int // how many comments were loaded when last queued
 }
 
 func newYTCommentFeed() *ytCommentFeed {
@@ -1845,7 +1850,7 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 			a.ytControlsBar(c, yp, at, dur, alpha)
 		}
 		if !a.clear && yp.pl.vp != nil {
-			a.miniProgress(c, "yt-mini-progress", yp.at, dur, !yp.paused, alpha, pal.accent)
+			a.miniProgress(c, "yt-mini-progress", a.fullScreen(), yp.at, dur, !yp.paused, alpha, pal.accent)
 		}
 		if !a.clear {
 			a.ytSponsorOverlay(c, yp, at, alpha > 0.05)
@@ -2360,6 +2365,7 @@ func (a *app) ytDrawerComments(c *ui.Context, y *ytApp, yp *ytPlayer) {
 	if cf == nil {
 		return
 	}
+	a.ytCommentTransBar(c, yp)
 	n := len(cf.items)
 	cf.list.KeepOffset = true
 	a.scrollables.addList(&cf.list)
@@ -2395,7 +2401,7 @@ func (a *app) ytCommentItem(c *ui.Context, y *ytApp, yp *ytPlayer, cm yt.Comment
 			a.ytAvatar(c, y, cm.Avatar, cm.Author, cmAvatar)
 			ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 				ytCommenterLine(c, yp, cm, cmText-2)
-				a.ytCommentText(c, ytCommentShown(yp, cm), cmText)
+				a.ytCommentBody(c, yp, cm, cmText)
 				a.ytCommentMeta(c, yp, cm)
 				a.ytCommentReplies(c, y, yp, cm)
 			})
@@ -2469,7 +2475,7 @@ func (a *app) ytCommentReplies(c *ui.Context, y *ytApp, yp *ytPlayer, cm yt.Comm
 				a.ytAvatar(c, y, rep.Avatar, rep.Author, cmReplyAvatar)
 				ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 					ytCommenterLine(c, yp, rep, cmReplyText-2)
-					a.ytCommentText(c, ytCommentShown(yp, rep), cmReplyText)
+					a.ytCommentBody(c, yp, rep, cmReplyText)
 					a.ytCommentMeta(c, yp, rep)
 				})
 			})
@@ -2492,7 +2498,7 @@ func (a *app) ytCommentReplies(c *ui.Context, y *ytApp, yp *ytPlayer, cm yt.Comm
 				a.ytToggleReplies(yp, cm)
 			}
 		})
-		th.auto.load(c, row, len(th.items), th.hasMore && th.cont != "" && !th.loading && th.err == "", func() { a.ytLoadReplies(yp, th) })
+		a.autoLoadReplies(c, &th.auto, row, len(th.items), th.hasMore && th.cont != "" && !th.loading && th.err == "", func() { a.ytLoadReplies(yp, th) })
 	})
 }
 

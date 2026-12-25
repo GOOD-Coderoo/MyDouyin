@@ -181,6 +181,30 @@ func SeedMarketItems() []MarketItem {
 			}
 		}
 	}
+	var jfPNG []byte
+	var jfCaps []string
+	jfVer := "0.1.0"
+	if sub, err := fs.Sub(builtinFS, "builtin/jellyfin"); err == nil {
+		if m, merr := readManifestFromFS(sub, true, ""); merr == nil {
+			jfPNG = m.PNGBytes
+			jfCaps = slices.Clone(m.Capabilities)
+			if strings.TrimSpace(m.Version) != "" {
+				jfVer = strings.TrimSpace(m.Version)
+			}
+		}
+	}
+	var rdPNG []byte
+	var rdCaps []string
+	rdVer := "0.1.0"
+	if sub, err := fs.Sub(builtinFS, "builtin/reddit"); err == nil {
+		if m, merr := readManifestFromFS(sub, true, ""); merr == nil {
+			rdPNG = m.PNGBytes
+			rdCaps = slices.Clone(m.Capabilities)
+			if strings.TrimSpace(m.Version) != "" {
+				rdVer = strings.TrimSpace(m.Version)
+			}
+		}
+	}
 	return []MarketItem{
 		{
 			ID:            "dongpian",
@@ -361,6 +385,42 @@ func SeedMarketItems() []MarketItem {
 			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/emby-" + embyVer + ".mdp",
 			Official:      true,
 			IconPNG:       embyPNG,
+		},
+		{
+			ID:            "jellyfin",
+			Name:          "MyJellyfin",
+			Label:         "Jellyfin",
+			LabelEn:       "Jellyfin",
+			Version:       jfVer,
+			Author:        "MyDouyin Official",
+			Description:   "纯原生 Jellyfin 媒体库客户端：支持账号密码与 API 密钥及 Quick Connect 直连（兼容 10.8 至 10.11+）、继续观看/接下来播放与动态媒体库频道、多版本 4K 原片直连与 HLS 转码回退、外挂多语言字幕、多音轨切换、弹弹play 弹幕匹配、TMDB 元数据补全与播放进度双向同步",
+			DescriptionEn: "Native Jellyfin client (10.8–10.11+) with password, API key & Quick Connect auth, Continue Watching, Next Up, dynamic library channels, multi-version 4K DirectPlay & HLS transcode fallback, external multi-format subtitles, multi-audio tracks, Dandanplay danmaku, TMDB enrichment, and playback progress sync",
+			Group:         GroupVODDrama,
+			AccentColor:   "#00A4DC",
+			Capabilities:  jfCaps,
+			Tags:          []string{"官方精选", "Jellyfin", "NAS 媒体库", "Quick Connect", "原片直连", "弹幕", "进度同步"},
+			TagsEn:        []string{"Official", "Jellyfin", "NAS Media", "Quick Connect", "DirectPlay", "Danmaku", "Progress Sync"},
+			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/jellyfin-" + jfVer + ".mdp",
+			Official:      true,
+			IconPNG:       jfPNG,
+		},
+		{
+			ID:            "reddit",
+			Name:          "MyReddit",
+			Label:         "Reddit",
+			LabelEn:       "Reddit",
+			Version:       rdVer,
+			Author:        "MyDouyin Official",
+			Description:   "Reddit 社区信息流与讨论：首页推荐、全站热门、分类与自选 Subreddit、多图图集、v.redd.it 音视频播放、跨站转发、外链卡片、多级嵌套评论排序与投票收藏互动，支持 Cookie 导入与可选 OAuth Token",
+			DescriptionEn: "Reddit feeds and discussions: Home, Popular, Explore and pinned Subreddits, full image galleries, v.redd.it HLS/MP4 videos, crossposts, link cards, nested comment trees with sorting, voting/saving/commenting, Cookie import and optional OAuth Bearer token",
+			Group:         GroupVideoCommunity,
+			AccentColor:   "#FF4500",
+			Capabilities:  rdCaps,
+			Tags:          []string{"官方精选", "Reddit", "社区讨论", "图集视频", "嵌套评论", "OAuth"},
+			TagsEn:        []string{"Official", "Reddit", "Communities", "Media & Video", "Threads", "OAuth"},
+			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/reddit-" + rdVer + ".mdp",
+			Official:      true,
+			IconPNG:       rdPNG,
 		},
 	}
 }

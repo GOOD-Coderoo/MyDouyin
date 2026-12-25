@@ -307,7 +307,7 @@ data class ChannelTab(val id: String, val title: String, val kind: ChannelKind =
 @Serializable
 data class ChannelsResponse(
     val channels: List<ChannelTab> = emptyList(),
-    /** Every tab, hidden ones too, for 设置 to offer; only 抖音 sends it (#753). */
+    /** Every tab, hidden ones too, for 设置 to offer; only 抖音 and MyTV, whose core settings hide tabs, send it (#753). */
     val all: List<ChannelTab> = emptyList(),
 )
 
@@ -984,7 +984,12 @@ data class HistoryResponse(
     val items: List<MediaCard> = emptyList(),
     /** Every platform with a record, those past the limit included, for 观看记录's filter (#1117). */
     val modes: List<Mode> = emptyList(),
+    /** The platforms whose own history could not be read: only this device's records of them are in [items] (#1515). */
+    val failed: List<HistoryFailure> = emptyList(),
 )
+
+@Serializable
+data class HistoryFailure(val mode: Mode, val message: String = "")
 
 @Serializable
 data class SourceEntry(
@@ -1019,6 +1024,21 @@ data class AddSourceResult(
     val kind: String = "",
     val name: String = "",
 )
+
+/** `POST /api/v1/tvbox/sources/import`: pasted text, or a file's, naming any number of subscriptions (#1514). */
+@Serializable
+data class ImportSourcesRequest(val text: String, val name: String = "")
+
+@Serializable
+data class ImportSourcesResult(
+    val added: List<AddSourceResult> = emptyList(),
+    /** Subscriptions there already, or named twice. */
+    val duplicates: Int = 0,
+    val failed: List<ImportSourceFailure> = emptyList(),
+)
+
+@Serializable
+data class ImportSourceFailure(val name: String = "", val message: String = "")
 
 @Serializable
 data class TvboxSources(

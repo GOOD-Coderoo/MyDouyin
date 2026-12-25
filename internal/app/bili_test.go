@@ -89,6 +89,8 @@ type stubBiliService struct {
 	searchPGCFn     func(ctx context.Context, keyword string, page int) ([]bili.PGCSeason, bool, error)
 	searchLiveFn    func(ctx context.Context, keyword string, page int) ([]bili.LiveRoom, bool, error)
 	liveRecFn       func(ctx context.Context, page int) ([]bili.LiveRoom, bool, error)
+	liveAreasFn     func(ctx context.Context) ([]bili.LiveAreaGroup, error)
+	liveAreaRoomsFn func(ctx context.Context, groupID, areaID int64, page int) ([]bili.LiveRoom, bool, error)
 	liveFollowingFn func(ctx context.Context, page int) ([]bili.LiveRoom, bool, error)
 	liveRoomInfoFn  func(ctx context.Context, roomID int64) (bili.LiveRoom, error)
 	livePlayURLFn   func(ctx context.Context, roomID int64, qn int) (bili.LivePlayback, error)
@@ -686,6 +688,26 @@ func (s *stubBiliService) LiveRecommend(ctx context.Context, page int) ([]bili.L
 	s.mu.Unlock()
 	if fn != nil {
 		return fn(ctx, page)
+	}
+	return nil, false, nil
+}
+
+func (s *stubBiliService) LiveAreas(ctx context.Context) ([]bili.LiveAreaGroup, error) {
+	s.mu.Lock()
+	fn := s.liveAreasFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx)
+	}
+	return nil, nil
+}
+
+func (s *stubBiliService) LiveAreaRooms(ctx context.Context, groupID, areaID int64, page int) ([]bili.LiveRoom, bool, error) {
+	s.mu.Lock()
+	fn := s.liveAreaRoomsFn
+	s.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, groupID, areaID, page)
 	}
 	return nil, false, nil
 }
@@ -1457,7 +1479,7 @@ func TestBiliSubtitlesChaptersAndInteractions(t *testing.T) {
 	// Post comment and like existing comment.
 	a.bili.player.cmDraft = "做得很棒"
 	a.biliPostComment(a.bili.player.commentPanel())
-	a.biliToggleCommentLike(a.bili.player.comments, 555)
+	a.biliToggleCommentLike(a.bili.player.commentPanel(), 555)
 	waitUntil(t, a, tt, "comment posted", func() bool {
 		return len(a.bili.player.comments.items) == 2 && a.bili.player.comments.items[0].Content == "做得很棒"
 	})
@@ -2392,7 +2414,7 @@ func TestBiliPictureWheelSetting(t *testing.T) {
 	a.setVolume(0.5, false)
 	tt.Wheel(420, 320, 0, 40)
 	tt.Frame()
-	if a.volume != 0.4 {
+	if a.volume != 0.45 {
 		t.Fatalf("default wheel volume = %v", a.volume)
 	}
 	a.openSettings(settingsWatch)
@@ -2415,14 +2437,14 @@ func TestBiliPictureWheelSetting(t *testing.T) {
 	tt.Frame()
 	tt.Wheel(420, 320, 0, 40)
 	tt.Frame()
-	if bp.footScroll.Y <= 0 || a.volume != 0.4 {
+	if bp.footScroll.Y <= 0 || a.volume != 0.45 {
 		t.Fatalf("description offset = %v, volume = %v", bp.footScroll.Y, a.volume)
 	}
 	bp.footScroll.Y = bp.footScroll.MaxY
 	tt.Frame()
 	tt.Scroll(420, 320, 0, 400)
 	tt.Frame()
-	if first, _ := bp.comments.list.Visible(); first == 0 || a.volume != 0.4 || a.bili.player != bp {
+	if first, _ := bp.comments.list.Visible(); first == 0 || a.volume != 0.45 || a.bili.player != bp {
 		t.Fatalf("first comment = %d, volume = %v", first, a.volume)
 	}
 }

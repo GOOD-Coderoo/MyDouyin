@@ -1476,14 +1476,16 @@ func (a *app) usersRow(c *ui.Context, us []dy.User, rooms []dy.Video) {
 	ui.ScrollHorizontal(c).Height(84+barGutter).Padding(0, 18, barGutter, 18).Gap(4).AlignItems(ui.Center).Children(func() {
 		live := make(map[string]bool, len(rooms))
 		liveUID := make(map[string]bool, len(rooms))
-		for _, v := range rooms {
+		for i, v := range rooms {
 			if v.AuthorID != "" {
 				live[v.AuthorID] = true
 			}
 			if v.AuthorUID != "" {
 				liveUID[v.AuthorUID] = true
 			}
-			a.followLiveAvatar(c.Key(dyLiveKey(v)), v)
+			if a.followLiveAvatar(c.Key(dyLiveKey(v)), v) {
+				a.openLiveRooms(rooms, i)
+			}
 		}
 		seen := make(map[string]bool, len(us))
 		for _, u := range us {
@@ -1508,7 +1510,8 @@ func (a *app) usersRow(c *ui.Context, us []dy.User, rooms []dy.Video) {
 	})
 }
 
-func (a *app) followLiveAvatar(c *ui.Context, v dy.Video) {
+// followLiveAvatar reports whether the avatar, not the name, was clicked.
+func (a *app) followLiveAvatar(c *ui.Context, v dy.Video) (watch bool) {
 	ui.Column(c).Width(68).Gap(2).AlignItems(ui.Center).Children(func() {
 		b := ui.ButtonBase(c.Key("watch")).Size(62, 54).Radius(10).Center().FocusRing(false).
 			Cursor(ui.CursorPointer).Label(tl("观看" + v.Author + "的直播"))
@@ -1523,9 +1526,7 @@ func (a *app) followLiveAvatar(c *ui.Context, v dy.Video) {
 				ui.Text(c, tl("直播中")).FontSize(10).FontWeight(700).TextColor(white).SingleLine()
 			})
 		})
-		if b.Clicked() {
-			a.openAccountLive(v)
-		}
+		watch = b.Clicked()
 		if v.AuthorID == "" {
 			ui.Text(c, tl(v.Author)).FontSize(11.5).TextColor(pal.muted).SingleLine().MaxWidth(64)
 			return
@@ -1542,6 +1543,7 @@ func (a *app) followLiveAvatar(c *ui.Context, v dy.Video) {
 			a.openAuthor(a.cur(), v.Author, v.AuthorID)
 		}
 	})
+	return watch
 }
 
 // mineHeader tops 我的: the user's profile, and the tabs of their videos,
@@ -2818,7 +2820,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 			c.After(controlsHideAfter)
 		}
 		if !s.v.IsAlbum() && s.v.Live == nil {
-			a.miniProgress(c, "mini-progress", func() time.Duration {
+			a.miniProgress(c, "mini-progress", a.fullScreen(), func() time.Duration {
 				if s.vp != nil {
 					return s.at()
 				}
@@ -3319,6 +3321,9 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			space -= width
 			return space >= 0
 		}
+		if _, ok := a.shortVideoBookmarkItem(s); single && ok {
+			space -= barFolderNeed
+		}
 		showClock := reserve(110)
 		rotate := reserve(50)
 		picture := reserve(155)
@@ -3475,6 +3480,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 				if !live {
 					a.speedMenu(c)
 				}
+				a.barFolderButton(c, s)
 				place(extras, func() {
 					if !live && !a.isTikTok() && !local { // 稍后再看 is Douyin's own
 						on := a.later[s.v.ID]
@@ -3571,7 +3577,23 @@ func (a *app) inPip(c *ui.Context, cover *ui.Bitmap) {
 		if ui.Button(c.Key("pip-back"), tl("回到这里播放")).Clicked() {
 			a.setPip(false)
 		}
+		if a.pipThrough.on && ui.Button(c.Key("pip-through-off"), tl(a.pipThroughLabel())).Clicked() {
+			a.togglePipThrough()
+			a.redraw()
+		}
 	})
+}
+
+// pipIndicator is where 小窗 says a value just set: what it plays may keep
+// its own.
+func (a *app) pipIndicator() *indicator {
+	if _, lcell := a.livePipCell(); lcell != nil {
+		return &lcell.indicator
+	}
+	if a.biliPlaying() && a.bili.player != nil && a.bili.player.owner != nil {
+		return &a.bili.player.owner.indicator
+	}
+	return &a.indicator
 }
 
 // pipView is 小窗: the current video alone, 红果's episode (#150) or B 站's
@@ -3585,6 +3607,7 @@ func (a *app) pipView(c *ui.Context) {
 	if a.fqReaderPip() {
 		c.OnWindowShortcut(0, ui.KeyEscape, a.leavePip)
 		a.fqReaderView(c)
+		a.indicator.draw(c, 12)
 		return
 	}
 	a.beginMenus(&a.pipMenus)
@@ -3688,14 +3711,7 @@ func (a *app) pipView(c *ui.Context) {
 		// Over the background, which takes the wheel: it comes up to box
 		// whatever shows, as the next video loads too.
 		ui.Box(c.Key("pip-wheel")).Absolute().Top(0).Left(0).Right(0).Bottom(0)
-		in := &a.indicator
-		switch {
-		case lcell != nil:
-			in = &lcell.indicator
-		case bp != nil && bp.owner != nil:
-			in = &bp.owner.indicator
-		}
-		in.draw(c, 12)
+		a.pipIndicator().draw(c, 12)
 		paused, title, remark := a.paused, "", ""
 		// What the bar has for what plays: the progress, the step to the
 		// previous (-1) or next (+1) one, and the comments flying at w×h.
@@ -3870,7 +3886,7 @@ func (a *app) pipView(c *ui.Context) {
 		ui.Box(c.Key("pip-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(func(ev ui.InputEvent) bool {
 			return a.pipPictureInput(ev, toggle, startPipSystemDrag)
 		})
-		if !box.Hovered() && !paused && !*speedOpen {
+		if a.pipThrough.on || !box.Hovered() && !paused && !*speedOpen {
 			return
 		}
 		ui.Column(c).Absolute().Left(0).Right(0).Bottom(0).Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.6), 180).Children(func() {
@@ -3907,6 +3923,11 @@ func (a *app) pipView(c *ui.Context) {
 					if iconButton(c.Key("pip-pin"), onOff(a.pipPinned(), iconPinFilled, iconPin), 16, onOff(a.pipPinned(), vid.accent, white), pipPinLabel).
 						Tooltip(tl(pipPinLabel)).Clicked() {
 						a.togglePipAlwaysOnTop()
+					}
+					through := a.pipThroughLabel()
+					if iconButton(c.Key("pip-through"), iconMouseThrough, 16, white, through).Tooltip(tl(through)).Clicked() {
+						a.togglePipThrough()
+						a.redraw()
 					}
 					if iconButton(c.Key("pip-stealth"), iconEyeOff, 16, onOff(a.stealth.on, vid.accent, white), onOff(a.stealth.on, "关闭隐身模式", "隐身模式")).Clicked() {
 						a.toggleStealth()
@@ -6332,10 +6353,10 @@ func (a *app) replyThreadActions(c *ui.Context, sh *sheet, cm dy.Comment) {
 			a.toggleReplies(cm)
 		}
 	})
-	// TikTok's 展开更多 pages an open thread as its end shows; 抖音's
-	// 继续展开 reveals five at a time, as Douyin's does, at a press.
+	// 抖音's 继续展开 reveals five at a time, as Douyin's does, always at a
+	// press.
 	if open && a.isTikTok() {
-		th.auto.load(c, row, len(th.items), !th.fetching && !th.verifying && !th.done && th.msg == "" && len(th.items) < cm.Replies, func() { a.moreReplies(th) })
+		a.autoLoadReplies(c, &th.auto, row, len(th.items), !th.fetching && !th.verifying && !th.done && th.msg == "" && len(th.items) < cm.Replies, func() { a.moreReplies(th) })
 	}
 }
 
@@ -7332,6 +7353,9 @@ func (a *app) dmPanel(c *ui.Context, d *dms) {
 								}
 								ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 									ui.Text(c, tl(ch.Peer.Name)).FontSize(13.5).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).Grow(1)
+									if ch.Muted {
+										ui.Box(c).Label(tl("免打扰")).Children(func() { ui.Icon(c, iconBellOff).Size(12, 12).TextColor(pal.faint) })
+									}
 									ui.Text(c, tl(ago(m.Time, time.Now()))).FontSize(11).TextColor(pal.faint)
 								})
 								text := m.Text
@@ -7346,8 +7370,12 @@ func (a *app) dmPanel(c *ui.Context, d *dms) {
 							}
 							if w := a.dmWatch; w != nil && w.account == d.account && w.unread[ch.ID] > 0 {
 								n := w.unread[ch.ID]
-								ui.Box(c).MinWidth(18).Height(18).PaddingX(5).Radius(9).Background(pal.accent).Center().Children(func() {
-									ui.Text(c, tl(onOff(n > 99, "99+", fmt.Sprint(n)))).FontSize(11).FontWeight(700).TextColor(white)
+								bg, fg := pal.accent, white
+								if ch.Muted {
+									bg, fg = pal.press, pal.muted
+								}
+								ui.Box(c).MinWidth(18).Height(18).PaddingX(5).Radius(9).Background(bg).Center().Children(func() {
+									ui.Text(c, tl(onOff(n > 99, "99+", fmt.Sprint(n)))).FontSize(11).FontWeight(700).TextColor(fg)
 								})
 							}
 						})
@@ -7849,6 +7877,7 @@ var (
 	iconPip            = strokeIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="12" width="7" height="5" rx="1"/>`)
 	iconSwap           = strokeIcon(`<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>`)
 	iconPipBack        = strokeIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m15 15-6-6"/><path d="M9 13V9h4"/>`)
+	iconMouseThrough   = strokeIcon(`<path d="m9 9 5 12 1.8-5.2L21 14z"/><path d="M7.2 2.2 8 5.1"/><path d="m5.1 8-2.9-.8"/><path d="M14 4.1 12 6"/><path d="m6 12-1.9 2"/>`)
 	iconVolume         = strokeIcon(`<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>`)
 	iconMuted          = strokeIcon(`<path d="M11 5 6 9H3v6h3l5 4z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/>`)
 	iconFillWindow     = strokeIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 10V8h2"/><path d="M16 14v2h-2"/>`)
@@ -7858,12 +7887,14 @@ var (
 	iconLayers         = strokeIcon(`<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>`)
 	iconShare          = fillIcon(`<path d="M13.5 4.5v3.6C7.2 8.8 3.6 12.7 3 19.5c2.3-3.2 5.4-4.9 10.5-5v3.9L21 11z"/>`)
 	iconMusic          = strokeIcon(`<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>`)
+	iconRepeatOne      = strokeIcon(`<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><path d="M11 10h1v4"/>`)
 	iconHeadphones     = strokeIcon(`<path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>`)
 	iconMore           = fillIcon(`<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>`)
 	iconLink           = strokeIcon(`<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>`)
 	iconGlobe          = strokeIcon(`<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18z"/>`)
 	iconChat           = strokeIcon(`<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>`)
 	iconBell           = strokeIcon(`<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>`)
+	iconBellOff        = strokeIcon(`<path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="m2 2 20 20"/>`)
 	iconClose          = strokeIcon(`<path d="M18 6 6 18"/><path d="m6 6 12 12"/>`)
 	iconNext           = strokeIcon(`<path d="m9 18 6-6-6-6"/>`)
 	iconZoomIn         = strokeIcon(`<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/><path d="M11 8v6"/><path d="M8 11h6"/>`)

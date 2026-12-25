@@ -198,7 +198,11 @@ func (a *app) pluginView(c *ui.Context) {
 		a.coverMenu(root, p.img, pluginFirstNonEmpty(card.PosterURL, pl.card.PosterURL), p.id, pluginFirstNonEmpty(card.Title, pl.card.Title), pl.card.ID)
 	}
 	root.Children(func() {
-		a.mainVideo.background(c, pal.bg)
+		if pluginIsFeed(p) || pluginIsTimeline(p) {
+			a.mainVideo.background(c, pal.bg, pageWash())
+		} else {
+			a.mainVideo.background(c, pal.bg)
+		}
 		if a.theater && a.pluginPlaying() {
 			ui.Row(c.Key(prefix + "-theater-row")).Fill().AlignItems(ui.Stretch).Children(func() {
 				a.pluginPlayerView(c, p, p.top())
@@ -220,10 +224,14 @@ func (a *app) pluginView(c *ui.Context) {
 			a.pluginTopBar(c, p)
 			body := ui.Column(c.Key(prefix + "-main-body")).Grow(1).MinHeight(0).PaddingStart(a.pageLeft())
 			if pluginIsTimeline(p) {
-				p.tl.wheel.feed = nil
+				p.tl.wheel.feed, p.tl.wheel.reader = nil, ui.Rect{}
+				a.pluginTimelineMeasure(c, p)
 				body.HandleInput(a.pluginTimelineWheel(p, body.Bounds()))
 			}
 			body.Children(func() {
+				if p.tl.readerW > 0 && a.pluginTimelineSplitView(c, p) {
+					return
+				}
 				if top := p.top(); top != nil {
 					switch top.kind {
 					case pluginPageSearch:
@@ -295,18 +303,16 @@ func (a *app) pluginDock(c *ui.Context, p *pluginApp, winH float32) {
 	if pluginIsFeed(p) {
 		chans := p.feedChannels()
 		cur, _ := p.feedChannel()
-		dock, look := a.dockFrame(c, prefix, winH, len(chans)+2, 1)
+		dock, look := a.dockFrame(c, prefix, winH, len(chans)+1+a.localFavDockRows(), 1)
 		dock.Children(func() {
 			if dockRow(c, prefix+":hist", iconHistory, "历史", a.hubUI.open && a.hubUI.mode != hubPanelBookmarks, pal.accent, look, "") {
 				a.openHubHistory()
 			}
-			if dockRow(c, prefix+":local-fav", iconStar, "本地收藏", a.hubUI.open && a.hubUI.mode == hubPanelBookmarks, pal.accent, look, "") {
-				a.openHubBookmarks()
-			}
+			a.localFavDockRow(c, prefix+":local-fav", pal.accent, look)
 			ui.Box(c.Key(prefix+"-div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
 			for _, ch := range chans {
 				on := len(p.stack) == 0 && ch.ID == cur.ID
-				if dockRow(c, prefix+":ch:"+ch.ID, pluginFeedDockIcon(ch.ID), pluginFirstNonEmpty(ch.Title, ch.ID), on, pal.accent, look, "") {
+				if dockRow(c, prefix+":ch:"+ch.ID, pluginFeedDockIcon(ch.ID), pluginFirstNonEmpty(ch.Title, ch.ID), on, feedBlueTextColor(), look, "") {
 					a.pluginFeedSelect(p, ch.ID)
 				}
 			}
@@ -316,20 +322,18 @@ func (a *app) pluginDock(c *ui.Context, p *pluginApp, winH float32) {
 	if pluginIsSocialFeed(p) {
 		chans := p.waterfallChannels()
 		cur, _ := p.waterfallChannel()
-		dock, look := a.dockFrame(c, prefix, winH, len(chans)+2, 1)
+		dock, look := a.dockFrame(c, prefix, winH, len(chans)+1+a.localFavDockRows(), 1)
 		dock.Children(func() {
 			if dockRow(c, prefix+":hist", iconHistory, "历史", a.hubUI.open && a.hubUI.mode != hubPanelBookmarks, pal.accent, look, "") {
 				a.openHubHistory()
 			}
-			if dockRow(c, prefix+":local-fav", iconStar, "本地收藏", a.hubUI.open && a.hubUI.mode == hubPanelBookmarks, pal.accent, look, "") {
-				a.openHubBookmarks()
-			}
+			a.localFavDockRow(c, prefix+":local-fav", pal.accent, look)
 			ui.Box(c.Key(prefix+"-div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
 			for _, ch := range chans {
-				on := len(p.stack) == 0 && ch.ID == cur.ID
+				on := p.listPage() == nil && ch.ID == cur.ID
 				icon := pluginWaterfallChannelIcon(p, ch.ID)
 				if pluginIsTimeline(p) {
-					icon = pluginTimelineDockIcon(ch.ID)
+					icon = pluginTimelineDockIcon(p, ch.ID)
 				}
 				if dockRow(c, prefix+":ch:"+ch.ID, icon, pluginFirstNonEmpty(ch.Title, ch.ID), on, pal.accent, look, "") {
 					a.pluginWaterfallSelect(p, ch.ID)
@@ -338,14 +342,12 @@ func (a *app) pluginDock(c *ui.Context, p *pluginApp, winH float32) {
 		})
 		return
 	}
-	dock, look := a.dockFrame(c, prefix, winH, len(items)+2, 1)
+	dock, look := a.dockFrame(c, prefix, winH, len(items)+1+a.localFavDockRows(), 1)
 	dock.Children(func() {
 		if dockRow(c, prefix+":hist", iconHistory, "历史", a.hubUI.open && a.hubUI.mode != hubPanelBookmarks, pal.accent, look, "") {
 			a.openHubHistory()
 		}
-		if dockRow(c, prefix+":local-fav", iconStar, "本地收藏", a.hubUI.open && a.hubUI.mode == hubPanelBookmarks, pal.accent, look, "") {
-			a.openHubBookmarks()
-		}
+		a.localFavDockRow(c, prefix+":local-fav", pal.accent, look)
 		ui.Box(c.Key(prefix+"-div-hist")).Height(1).Margin(2, 10).Background(pal.hairline)
 		for _, it := range items {
 			on := len(p.stack) == 0 && p.root == it.root
@@ -382,14 +384,6 @@ func (a *app) pluginTopBar(c *ui.Context, p *pluginApp) {
 		if pluginReaderHome(p) {
 			return // the home's centered search field takes its place
 		}
-		if pluginIsTimeline(p) {
-			winW, _ := a.roomSize(c)
-			onSearch := p.top() != nil && p.top().kind == pluginPageSearch && p.top().user == nil
-			if onSearch || winW-a.pageLeft() >= timelineWideMin {
-				return // right sidebar or search header hosts the x.com search pill
-			}
-		}
-
 		left, fieldW := a.searchField(c)
 		focused := c.Focused(p.searchBox)
 		field := ui.Row(c.Key(prefix+"-search-field")).Absolute().Top(10).Left(left).Width(fieldW).Height(36).
@@ -474,6 +468,12 @@ func (a *app) pluginTopRight(c *ui.Context, nameW float32) {
 	}
 	if pluginIsFeed(p) {
 		a.pluginFeedTopRight(c, p)
+	}
+	if pluginIsTimeline(p) {
+		if p.supportsTranslate() {
+			a.pluginTimelineAutoTranslateToggle(c, p, "pl-"+p.id+"-autotrans")
+		}
+		a.pluginScaleToggle(c, p, "pl-"+p.id+"-scale")
 	}
 	if p.webSession == nil && !p.hasCap(plugin.CapCookieAuth) {
 		return

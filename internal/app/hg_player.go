@@ -209,6 +209,7 @@ type hgPlayer struct {
 	prefetchWarm  *media.WarmVideo
 	prefetchAhead *hgAhead // the next episode, opened before this one ends
 	prefetchGen   int
+	frozenAt      time.Time // when an episode was last opened again for a frozen picture
 
 	// Danmaku playback state.
 	danmaku   []hg.Danmaku
@@ -1093,6 +1094,9 @@ func (a *app) hgPlayEpisode(idx int) {
 	ep := hp.episodes[idx]
 	progress, watched := hgMergedProgress(h, hp.series.ID)
 	resume := progress.ResumePosition(ep)
+	if h.hist != nil {
+		h.hist.KeepFinished(hp.series, progress.FinishedEpisodes)
+	}
 	// An episode before the one 继续播放 opens is one the user went back to:
 	// the one way the series' synced progress goes back (#1026).
 	if watched && h.hist != nil && ep.Index > 0 && ep.Index < progress.EpisodeIndex && idx != hgResumeEpisodeIndex(hp.episodes, progress) {
@@ -1657,7 +1661,8 @@ func (a *app) hgOpener(quality string, preview bool) func(ctx context.Context, e
 				if !readerTried && !onlyUnsupported && (retry || hgSourceReaderError(hg.ClassifyError(err).Code)) {
 					log.Printf("hongguo: Media Engine rejected stream %d (%v), opening it with Source Reader", i, err)
 					readerErr := openReader()
-					readerNeeded = readerNeeded || viaReader
+					// A frozen picture is this episode's: the next tries Media Engine.
+					readerNeeded = readerNeeded || viaReader && !errors.Is(err, errPictureFrozen)
 					// A stall has no HRESULT. The reader can now tell us why.
 					if errors.Is(err, errNoPicture) {
 						err = readerErr
@@ -1758,6 +1763,9 @@ func (a *app) hgShowEpisode(h *hgApp, hp *hgPlayer, ep hg.Episode, o hgOpened, r
 	hp.activeQuality = o.resolution
 	hp.releaseHold()
 	hp.pl = o.pl
+	if sp, ok := o.pl.vp.(*streamPlayer); ok {
+		sp.movesAlways = runtime.GOOS == "windows"
+	}
 	if videoPictureReady(o.pl.vp) {
 		hp.seamlessSwitch = false
 	}
@@ -2176,6 +2184,11 @@ func (a *app) hgOpenEpisodeAhead(hp *hgPlayer, ep hg.Episode) {
 	}()
 }
 
+// hgFrozenAgain is how soon after a frozen picture another has Source Reader,
+// which decodes without the GPU, play that episode rather than Media Engine
+// again (#1511).
+const hgFrozenAgain = 5 * time.Minute
+
 // hgTick advances playback housekeeping once per frame: seek settling,
 // periodic checkpointing, getting the next episode ready, danmaku paging,
 // and EOF auto-next.
@@ -2197,6 +2210,9 @@ func (a *app) hgTickAt(hp *hgPlayer, at, dur time.Duration, now time.Time) {
 		switch {
 		case info.UnsupportedCodec != "":
 			return
+		case errors.Is(perr, errPictureFrozen):
+			pb := hp.pb
+			cached = &pb
 		case hp.readerRetry != nil && (hgSourceReaderError(info.Code) || hgStalledBeforePicture(hp.pl.vp, perr)):
 			pb := hp.pb
 			cached = &pb
@@ -2223,6 +2239,13 @@ func (a *app) hgTickAt(hp *hgPlayer, at, dur time.Duration, now time.Time) {
 			ep, ok := hp.currentEpisode()
 			if !ok {
 				return
+			}
+			if errors.Is(perr, errPictureFrozen) { // several frames may see it before this runs, once
+				if hp.readerRetry != nil && !hp.frozenAt.IsZero() && now.Sub(hp.frozenAt) < hgFrozenAgain {
+					start = hgPlaybackStart{candidate: *hp.readerRetry, mediaEngineErr: perr}
+				}
+				hp.frozenAt = now
+				log.Printf("hongguo: opening %s again at %v for its frozen picture, Source Reader %v", ep.ID, pos.Round(time.Second), start.mediaEngineErr != nil)
 			}
 			hp.releasePlayer()
 			hp.loadingDelay = hgLoadingOverlayDelay
@@ -2667,7 +2690,7 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 
 		a.hgControls(c, hp, at, dur, bounds.W, alpha, wantControls)
 		if !a.clear && hp.pl.vp != nil {
-			a.miniProgress(c, "hg-mini-progress", hp.at, dur, !hp.paused, alpha, pal.accent)
+			a.miniProgress(c, "hg-mini-progress", a.fullScreen(), hp.at, dur, !hp.paused, alpha, pal.accent)
 		}
 		a.boostBadge(c)
 	})
@@ -2830,6 +2853,8 @@ func (a *app) hgStageStatusOverlay(c *ui.Context, hp *hgPlayer) {
 	case hp.errInfo.Kind != hg.ErrKindNone:
 		errInfo = hp.errInfo
 		onRetry = a.hgRetryPlayback
+	case hp.pl.vp != nil && errors.Is(hp.pl.vp.Err(), errPictureFrozen):
+		// hgTick opens it again at once.
 	case hp.pl.vp != nil && hp.pl.vp.Err() != nil && !errors.Is(hp.pl.vp.Err(), io.EOF):
 		hp.pl.logShown("hongguo", hp.series.ID, hp.pl.vp.Err().Error())
 		errInfo = hgClassifyPlaybackError(hp.pb, hp.pl.vp.Err())

@@ -60,6 +60,8 @@ import dev.margbug.mydouyin.tv.core.ErrorAction
 import dev.margbug.mydouyin.tv.core.ErrorDetail
 import dev.margbug.mydouyin.tv.core.FeedPage
 import dev.margbug.mydouyin.tv.core.FilterGroup
+import dev.margbug.mydouyin.tv.core.HistoryFailure
+import dev.margbug.mydouyin.tv.core.ImportSourcesRequest
 import dev.margbug.mydouyin.tv.core.InteractAction
 import dev.margbug.mydouyin.tv.core.InteractRequest
 import dev.margbug.mydouyin.tv.core.BlockedAuthor
@@ -432,6 +434,7 @@ internal enum class DouyinRecommendOrient(val key: String, val label: String) {
 }
 private const val PREF_DOUYIN_AUTO_LANDSCAPE = "douyinAutoLandscape"
 private const val PREF_DOUYIN_LANDSCAPE_HIDES_INFO = "douyinLandscapeHidesInfo"
+private const val PREF_HONGGUO_PROGRESS_HIDDEN = "hongguoProgressHidden"
 private const val PREF_TABLET_SIDEBAR_COLLAPSED = "tabletSidebarCollapsed"
 
 /** The id of 媒体库's 稍后观看 shelf (yt.BrowseWatchLater). */
@@ -442,7 +445,7 @@ internal const val YOUTUBE_HISTORY = "FEhistory"
 
 /** The feeds ([AppViewModel.feedKey]) with a list of what was watched, which the core hides in 无痕模式 (#1151). */
 private val HISTORY_FEEDS = setOf(
-    "tvbox/discover", "bili/mine", "renren/mine", "ximalaya/mine", "youtube/library", "douyin/history", "fanqie/recent", "emby/home", "radio/mine",
+    "tvbox/discover", "bili/mine", "renren/mine", "ximalaya/mine", "youtube/library", "douyin/history", "fanqie/recent", "emby/home", "jellyfin/home", "radio/mine",
 )
 
 /** The modes [TvSettings.refreshOnEnter] loads anew each time one is switched to (#1154). */
@@ -1408,6 +1411,15 @@ class AppViewModel internal constructor(
         modePreferences.edit().putBoolean(PREF_DOUYIN_LANDSCAPE_HIDES_INFO, on).apply()
     }
 
+    /** 红果隐藏进度条 (#1500): the phone player shows a drama's progress only while it is paused. Off by default. */
+    var hongguoProgressHidden by mutableStateOf(modePreferences.getBoolean(PREF_HONGGUO_PROGRESS_HIDDEN, false))
+        private set
+
+    fun updateHongguoProgressHidden(on: Boolean) {
+        hongguoProgressHidden = on
+        modePreferences.edit().putBoolean(PREF_HONGGUO_PROGRESS_HIDDEN, on).apply()
+    }
+
     /** 推荐画幅 (#1101): Douyin 推荐 keeps every video, the portrait ones or the landscape ones. Kept across launches. */
     internal var douyinRecommendOrient by mutableStateOf(DouyinRecommendOrient.of(modePreferences.getString(PREF_DOUYIN_RECOMMEND_ORIENT, null)))
         private set
@@ -1547,8 +1559,26 @@ class AppViewModel internal constructor(
     private var groupMemory by mutableStateOf(
         ModeGroupMemory.decode(modePreferences.all["groupModes"] as? String),
     )
-    var channels by mutableStateOf<Load<List<ChannelTab>>>(Load.Loading)
-        private set
+    /** The mode's tabs as the core lists them. */
+    private var coreChannels by mutableStateOf<Load<List<ChannelTab>>>(Load.Loading)
+    internal val tabLayouts = TabLayouts(modePreferences)
+
+    /** The top bar's tabs, arranged as the user left them (#1494). */
+    val channels: Load<List<ChannelTab>>
+        get() = when (val loaded = coreChannels) {
+            is Load.Ready -> Load.Ready(tabLayouts.of(mode).shown(loaded.value))
+            else -> loaded
+        }
+
+    /** [channels] in the core's order, by which the mode's first page is told apart whatever the user put first. */
+    internal val channelsInCoreOrder: List<ChannelTab>
+        get() {
+            val shown = channels.valueOrNull.orEmpty()
+            return coreChannels.valueOrNull.orEmpty().filter { it in shown }
+        }
+
+    /** The mode's tab of [kind], one hidden from the top bar too: other pages still lead to it. */
+    internal fun channelOf(kind: ChannelKind): ChannelTab? = coreChannels.valueOrNull?.firstOrNull { it.kind == kind }
     var channelId by mutableStateOf<String?>(null)
         private set
     var page by mutableStateOf(Page.FEED)
@@ -1751,6 +1781,14 @@ class AppViewModel internal constructor(
     var historyModes by mutableStateOf<List<Mode>>(emptyList())
         private set
 
+    /** The platforms whose own history the last read of [history] is without (#1515). */
+    var historyFailed by mutableStateOf<List<HistoryFailure>>(emptyList())
+        private set
+
+    /** Whether a pull on 片库's list is still re-reading [history], which stays up meanwhile (#1515). */
+    var historyPulled by mutableStateOf(false)
+        private set
+
     /** 片库 › 观看记录's platform filter (#1117); null is 全部. */
     var historyFilter by mutableStateOf<Mode?>(null)
         private set
@@ -1780,6 +1818,10 @@ class AppViewModel internal constructor(
     var liveGroups by mutableStateOf<Load<List<LiveGroup>>>(Load.Loading)
         private set
     var toast by mutableStateOf<ToastUi?>(null)
+        private set
+
+    /** Names the quality or route being opened, up until it plays or fails, as the one before plays on meanwhile (#1516). */
+    var streamSwitch by mutableStateOf<ToastUi?>(null)
         private set
     /** The netdisk code a MyTV site waits to be scanned, null when none does (#1411). */
     var tvboxQr by mutableStateOf<CoreEvent.TvboxQr?>(null)
@@ -2166,7 +2208,7 @@ class AppViewModel internal constructor(
     /** MyTV has no subscription yet (`need_source`): go to its source manager, or the phone remote. */
     fun openSources() {
         leaveOverlays()
-        val tab = channels.valueOrNull?.firstOrNull { it.kind == ChannelKind.SOURCES }
+        val tab = channelOf(ChannelKind.SOURCES)
         if (mode == Mode.TVBOX && tab != null) {
             selectChannel(tab)
             run(Effect.FocusContent)
@@ -2299,11 +2341,11 @@ class AppViewModel internal constructor(
     private fun loadChannels(m: Mode) {
         val c = client ?: return
         channelsJob?.cancel()
-        channels = Load.Loading
+        coreChannels = Load.Loading
         channelsJob = viewModelScope.launch {
             val result = runCatching { c.channels(m) }
             ensureActive()
-            channels = result.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) })
+            coreChannels = result.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) })
             val list = channels.valueOrNull.orEmpty()
             if (list.none { it.id == channelId }) {
                 val start = preferredHongguoStart.takeIf { m == Mode.HONGGUO }
@@ -2318,7 +2360,7 @@ class AppViewModel internal constructor(
         }
     }
 
-    fun currentChannel(): ChannelTab? = channels.valueOrNull?.firstOrNull { it.id == channelId }
+    fun currentChannel(): ChannelTab? = coreChannels.valueOrNull?.firstOrNull { it.id == channelId }
 
     fun selectChannel(tab: ChannelTab, showFeed: Boolean = true) {
         channelId = tab.id
@@ -2960,7 +3002,9 @@ class AppViewModel internal constructor(
      * says it has several or is a plugin's (懂片帝), whose search and feed cards do not count episodes (#979).
      */
     private fun opensAtSeriesResume(card: MediaCard): Boolean = card.episode == 0 &&
-        (card.totalEpisodes > 1 || (card.totalEpisodes == 0 && (card.source == Mode.DONGPIAN || modeInfo(card.source).isPlugin)))
+        (card.totalEpisodes > 1 || (card.totalEpisodes == 0 && isPluginSource(card.source)))
+
+    private fun isPluginSource(source: Mode) = source == Mode.DONGPIAN || modeInfo(source).isPlugin
 
     /** A series card that names no episode resumes where the core's detail says it was left (iOS `startEpisodeIndex == nil`). */
     private fun playSeriesAtResume(card: MediaCard) {
@@ -3828,6 +3872,8 @@ class AppViewModel internal constructor(
         request: PlayRequest,
         startAtSec: Int? = null,
         seekFromEndMs: Long? = null,
+        errorPrefix: String = "",
+        onOpened: ((PlaySession) -> Unit)? = null,
         beforeOpen: (() -> Unit)? = null,
     ) {
         val c = client ?: return
@@ -3868,18 +3914,37 @@ class AppViewModel internal constructor(
                             if (playback.session == null) intent(UiIntent.ClosePlayer)
                         },
                     ) {
-                        resolve(request, startAtSec, seekFromEndMs, beforeOpen)
+                        resolve(request, startAtSec, seekFromEndMs, errorPrefix, onOpened, beforeOpen)
                     }
                     return@launch
                 }
-                showError(e)
+                showError(e, errorPrefix)
                 playback.failSwitch(detail.message)
                 if (playback.session == null) intent(UiIntent.ClosePlayer)
                 return@launch
             }
             if (inShortFeed) beforeOpen?.invoke()
-            onSessionResolved(checkNotNull(pending), request, startAtSec, seekFromEndMs)
+            val opened = checkNotNull(pending)
+            onSessionResolved(opened, request, startAtSec, seekFromEndMs)
+            onOpened?.invoke(opened)
         }
+    }
+
+    /**
+     * Opens the quality or route called [name] in place of the one playing. The core may take many seconds, and a
+     * plugin whose line fails opens another one instead, so both are said: silence read as a tap that did nothing (#1516).
+     */
+    private fun switchStream(request: PlayRequest, resumeSec: Int?, name: String, took: (PlaySession) -> Boolean) {
+        if (client == null) return
+        resolve(request, resumeSec, errorPrefix = "没能切换到「$name」：", onOpened = { s ->
+            val instead = s.qualities.firstOrNull { it.active }?.label
+            if (instead != null && isPluginSource(s.source) && !took(s)) {
+                showToast("「$name」暂时放不了，已换到「$instead」", ToastLevel.WARN)
+            }
+        })
+        val notice = ToastUi("正在切换到「$name」…", ToastLevel.INFO, SystemClock.uptimeMillis())
+        streamSwitch = notice
+        resolveJob?.invokeOnCompletion { if (streamSwitch === notice) streamSwitch = null }
     }
 
     private fun onSessionResolved(
@@ -3926,7 +3991,8 @@ class AppViewModel internal constructor(
         // Later titles follow the pick, not the step down before it (#1278).
         if (!isLive) decodableQualityBySource.remove(r.source)
         val resumeSec = if (isLive) null else (playback.positionMs() / 1000).toInt()
-        resolve(r.copy(quality = id), resumeSec)
+        val name = playback.session?.qualities?.firstOrNull { it.id == id }?.label?.ifEmpty { id } ?: id
+        switchStream(r.copy(quality = id), resumeSec, name) { s -> s.qualities.any { it.active && it.id == id } }
     }
 
     /**
@@ -3990,9 +4056,12 @@ class AppViewModel internal constructor(
                 r.copy(routeId = id, episodeId = current.id)
             s.source == Mode.BILI && current != null && r.routeId == "season" && id != r.routeId ->
                 r.copy(id = current.id, routeId = id, episodeIndex = 0, episodeId = current.ref.toString())
+            // A plugin's qualities are its lines, which the core puts before the route (#1516).
+            isPluginSource(s.source) -> r.copy(routeId = id, quality = "")
             else -> r.copy(routeId = id)
         }
-        resolve(request, resumeSec)
+        val name = s.routes.firstOrNull { it.id == id }?.name?.ifEmpty { id } ?: id
+        switchStream(request, resumeSec, name) { opened -> opened.routes.any { it.active && it.id == id } }
     }
 
     /**
@@ -5052,14 +5121,16 @@ class AppViewModel internal constructor(
         resolve(r, startAtSec = null)
     }
 
-    fun playLiveChannel(index: Int) {
+    /** [keepLive]: the other rooms of a live grid go on playing beside this one (#1508). */
+    fun playLiveChannel(index: Int, keepLive: Boolean = false) {
         val l = liveList ?: return
         val card = l.flat.getOrNull(index) ?: return
         liveList = l.copy(index = index)
         playOrigin = card
         resetLiveRecoveryState()
         playback.resetLiveRecovery()
-        resolve(liveRequestFor(card))
+        val request = liveRequestFor(card)
+        resolve(if (keepLive) request.copy(keepLive = true) else request)
     }
 
     /** ↑↓, CH± or a swipe on live (#352): the channel's name shows at once, before its stream resolves. */
@@ -5302,15 +5373,21 @@ class AppViewModel internal constructor(
 
     private var historyJob: Job? = null
 
-    fun refreshHistory() {
+    fun refreshHistory(pulled: Boolean = false) {
         val c = client ?: return
         historyJob?.cancel()
-        historyJob = viewModelScope.launch {
+        val job = viewModelScope.launch {
             val result = runCatching { c.history() }
             ensureActive()
-            result.onSuccess { historyModes = it.modes }
+            result.onSuccess {
+                historyModes = it.modes
+                historyFailed = it.failed
+            }
             history = result.fold({ Load.Ready(it.items) }, { Load.Failed(errorOf(it)) })
         }
+        historyJob = job
+        historyPulled = pulled
+        job.invokeOnCompletion { if (historyJob === job) historyPulled = false }
         historyFilter?.let(::loadFilteredHistory)
     }
 
@@ -5734,16 +5811,20 @@ class AppViewModel internal constructor(
             update = when (result) {
                 ApkInstallResult.SessionCommitted -> cur
                 ApkInstallResult.StartedFallback -> cur.copy(installing = false)
-                is ApkInstallResult.Failed -> UpdateUi.Failed(result.message, cur.update)
+                is ApkInstallResult.Failed -> installFailed(cur.update, result.message).also(::recordInstallFailure)
             }
         }
     }
 
     private fun onInstallEvent(event: ApkInstallEvent) {
         val (next, notice) = applyInstallEvent(update, event)
+        if (next is UpdateUi.Failed && next !== update) recordInstallFailure(next)
         update = next
         if (notice != null) showToast(notice)
     }
+
+    /** 诊断信息 keeps it once the update card has moved on (#1200). */
+    private fun recordInstallFailure(failed: UpdateUi.Failed) = playback.diagnostics.record("update_install ${failed.message}")
 
     fun allowInstalls() {
         val ready = update as? UpdateUi.Ready
@@ -5950,6 +6031,44 @@ class AppViewModel internal constructor(
             return
         }
         updateSettings { it.copy(hiddenDouyinChannels = next) }
+    }
+
+    /** Each mode's tabs in the core's order, hidden ones too, for 顶栏标签 to arrange (#1494). */
+    internal val tabCatalog = mutableStateMapOf<Mode, Load<List<ChannelTab>>>()
+
+    internal fun loadTabCatalog(m: Mode) {
+        val c = client ?: return
+        if (tabCatalog[m] !is Load.Ready) tabCatalog[m] = Load.Loading
+        viewModelScope.launch {
+            val r = runCatching { c.allChannels(m) }
+            if (r.isSuccess || tabCatalog[m] !is Load.Ready) tabCatalog[m] = r.fold({ Load.Ready(it) }, { Load.Failed(errorOf(it)) })
+        }
+    }
+
+    /** 抖音's tabs and MyTV's 网盘 are hidden by the core's settings, which other devices share; the rest here. */
+    internal fun tabShown(m: Mode, tab: ChannelTab): Boolean = when {
+        m == Mode.DOUYIN -> tab.id !in settings.hiddenDouyinChannels
+        m == Mode.TVBOX && tab.kind == ChannelKind.DISK -> !settings.hideTvboxDisk
+        else -> tab.id !in tabLayouts.of(m).hidden
+    }
+
+    internal fun toggleTab(m: Mode, tab: ChannelTab) {
+        val shown = tabShown(m, tab)
+        if (shown && tabCatalog[m]?.valueOrNull.orEmpty().none { it.id != tab.id && tabShown(m, it) }) {
+            showToast("至少保留一个顶栏标签", ToastLevel.WARN)
+            return
+        }
+        when {
+            m == Mode.DOUYIN -> updateSettings {
+                it.copy(hiddenDouyinChannels = if (shown) it.hiddenDouyinChannels + tab.id else it.hiddenDouyinChannels - tab.id)
+            }
+            m == Mode.TVBOX && tab.kind == ChannelKind.DISK -> updateSettings { it.copy(hideTvboxDisk = shown) }
+            else -> {
+                tabLayouts.update(m) { it.copy(hidden = if (shown) it.hidden + tab.id else it.hidden - tab.id) }
+                val left = channels.valueOrNull.orEmpty()
+                if (m == mode && left.none { it.id == channelId }) left.firstOrNull()?.let { selectChannel(it, showFeed = false) }
+            }
+        }
     }
 
     fun toggleDouyinPickTab(id: Int) {
@@ -7486,6 +7605,7 @@ class AppViewModel internal constructor(
             onError("请填写片源地址")
             return
         }
+        if (kind == "sub" && !isOneSourceAddress(cleanUrl)) return importSources(cleanUrl, name, onError, onDone)
         viewModelScope.launch {
             runCatching {
                 c.addSource(
@@ -7516,6 +7636,46 @@ class AppViewModel internal constructor(
                     else -> message
                 })
             }
+        }
+    }
+
+    /**
+     * Adds every subscription [text] names, or [text] itself where it is one configuration (#1514). Some that
+     * failed go to [onError], with those added already in the list.
+     */
+    fun importSources(text: String, name: String = "", onError: (String) -> Unit = ::showErrorMessage, onDone: () -> Unit = {}) {
+        val c = client ?: return onError("内核未就绪，请稍后重试")
+        viewModelScope.launch {
+            runCatching { c.importSources(ImportSourcesRequest(text, name.trim())) }.onSuccess { res ->
+                if (res.added.isNotEmpty()) {
+                    refreshSources()
+                    invalidateMode(Mode.TVBOX)
+                    loadChannels(Mode.TVBOX)
+                }
+                if (res.failed.isNotEmpty()) {
+                    onError(importReport(res))
+                } else {
+                    showToast(importSummary(res))
+                    onDone()
+                }
+            }.onFailure { onError(errorOf(it).message.ifEmpty { "导入失败，请稍后重试" }) }
+        }
+    }
+
+    /** [importSources] with the text of the .json or .txt file picked. */
+    fun importSourceFile(uri: Uri, name: String = "", onError: (String) -> Unit = ::showErrorMessage, onDone: () -> Unit = {}) {
+        val resolver = getApplication<Application>().contentResolver
+        viewModelScope.launch {
+            val text = try {
+                withContext(Dispatchers.IO) { sourceFileText(resolver.readDocument(uri, 2, "文件")) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalArgumentException) {
+                return@launch onError(e.message ?: "无法读取文件")
+            } catch (_: Exception) {
+                return@launch onError("无法读取文件")
+            }
+            if (text.isBlank()) onError("这个文件是空的") else importSources(text, name, onError, onDone)
         }
     }
 

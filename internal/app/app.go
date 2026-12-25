@@ -242,6 +242,7 @@ type page struct {
 	list         []*slot
 	grid         bool
 	playing      bool   // a grid page playing its idx
+	liveStrip    bool   // the rooms of a 直播中 strip, or one of an account, opened by hand (openLiveRooms)
 	liveOnly     bool   // dedicated 直播 page: never filtered by skipLive
 	dmShares     bool   // shares from one conversation occupy a single back-stack entry
 	watchHistory bool   // by when each was watched, the latest first, live rooms among the videos
@@ -561,8 +562,8 @@ type app struct {
 	defaultSpeeds  [modeCount]float64  // per-mode global default speed (#576); 0 remembers last speed
 	pluginSpeeds   map[string]float64  // per-plugin speeds keyed by plugin ID
 	speedStep      float64             // 调速步进, one of speedSteps; 0 for the default
-	volumeStepPct  int                 // 音量步进 in percent; 0 defaults to 10
-	wheelStepPct   int                 // 滚轮音量步进 in percent (#1000), apart from the keys'; 0 defaults to 10
+	volumeStepPct  int                 // 音量步进 in percent; 0 defaults to 5
+	wheelStepPct   int                 // 滚轮音量步进 in percent (#1000), apart from the keys'; 0 defaults to 5
 	seekStepSec    int                 // 快进 / 快退步进 in seconds (#1046); 0 defaults to 5
 	holdForward    holdForward         // 长按前进键行为 (#1045)
 	volumeBoost    bool                // 超 100% 音量增益: the volume goes up to volumeMaxPct (#922)
@@ -627,6 +628,7 @@ type app struct {
 	keepOverlay     bool // 沉浸播放 off: Douyin's bar, caption and rail stay while it plays (#143)
 	revealOnSwitch  bool // 切换视频时显示文案: in 沉浸播放 a switch shows the caption and bar until they idle out again (#765)
 	keepIdleCaption bool // 空闲时保留标题: in 沉浸播放 keep a single unshaded author + title line after controls hide (#795)
+	fsHideProgress  bool // 全屏隐藏进度条: no miniProgress in 全屏 (#1513)
 	turnToastsOff   bool // 点赞 / 收藏操作提示 off: a like or a save turns its icon without the toast saying so (#976)
 	worksStepOff    bool // 打开「TA的作品」时优先切换作者作品 off: the wheel and keys step the feed until 正在播放 locates the video (#1003)
 
@@ -689,13 +691,14 @@ type app struct {
 	pipWins        []pipWindow      // every 小窗 window opened that has not reported closed (#977)
 	newPip         func() pipWindow // a test's 小窗 window; nil opens a real one
 	pipPress       pipPress
-	pipUnpinned    bool      // false keeps 小窗 pinned over other windows by default (#531)
-	pipRatio       float64   // the width/height 小窗 was last shaped to (fitPip), 0 for none yet
-	pipShape       string    // 小窗方向, a pipShapes value: "" follows the picture (#371)
-	pipNavAt       time.Time // 小窗's last wheel or ↑/↓ step (pipStep)
-	stealth        stealth   // 隐身模式 (#370)
-	alwaysOnTop    bool      // 窗口置顶: session-only, resets to false on restart
-	seeThrough     float64   // how see-through the pinned window and 小窗 are, 0 (opaque) to maxSeeThrough (#15)
+	pipUnpinned    bool       // false keeps 小窗 pinned over other windows by default (#531)
+	pipRatio       float64    // the width/height 小窗 was last shaped to (fitPip), 0 for none yet
+	pipShape       string     // 小窗方向, a pipShapes value: "" follows the picture (#371)
+	pipNavAt       time.Time  // 小窗's last wheel or ↑/↓ step (pipStep)
+	stealth        stealth    // 隐身模式 (#370)
+	pipThrough     pipThrough // 小窗鼠标穿透 (#1523)
+	alwaysOnTop    bool       // 窗口置顶: session-only, resets to false on restart
+	seeThrough     float64    // how see-through the pinned window and 小窗 are, 0 (opaque) to maxSeeThrough (#15)
 	// minimizeToTray hides the window in the tray as it is minimized, and
 	// trayKeepsPlaying keeps what plays playing there (#362).
 	// alwaysShowTray keeps the system tray icon resident from launch (#503).
@@ -953,6 +956,7 @@ type app struct {
 	edge                  modeDock      // the mode switcher out of the window's left edge
 	edgeModesOpen         bool          // the other modes listed beside a dock at the edge over a video (#890)
 	dockOff               bool          // 边缘浮窗 off: the left edge brings no dock out
+	localFavDockOff       bool          // 本地收藏 is left out of the sidebars localFavDockRow draws it in
 	dragTrack             modeDragTrack // a mode dragged out of the menu or the dock, to go beside (split_drag.go)
 	hg                    *hgApp
 	bili                  *biliApp
@@ -963,6 +967,7 @@ type app struct {
 	yt                    *ytApp
 	ytWeb                 ytWeb
 	rr                    *rrApp
+	rrSaves               int // watch progress 人人视频 has been given, by any tab
 	tv                    *tvApp
 	fq                    *fqApp
 	liveVolumes           map[int]float64
@@ -1017,6 +1022,7 @@ type app struct {
 	ttAutoTranslate      bool         // TikTok 标题与评论自动翻译 (#1190)
 	ttAutoTransSet       bool         // whether settings supplied tiktokAutoTranslate
 	ttTrans              ttTransState // TikTok auto-translation cache & batch queue (#1190)
+	commentBilingual     bool         // 自动双语 on YouTube's comments and X's replies (#1510)
 	subtitleLang         string
 	subtitleOpen         bool
 	aiSub                aiSubState
@@ -2432,7 +2438,7 @@ func (a *app) setVolumeBoost(on bool, pct int) {
 
 // setVolume sets the sound of every video, muted or at v from 0 to maxVolume.
 func (a *app) setVolume(v float64, muted bool) {
-	a.volume, a.muted = max(0, min(a.maxVolume(), v)), muted
+	a.volume, a.muted = max(0, min(a.maxVolume(), cleanVolume(v))), muted
 	a.refreshTrayMenu()
 	a.videoMuteOn = a.shownVideoMuted()
 	a.videoMuteAppliedKey = a.temporaryMuteKey()
@@ -2580,6 +2586,7 @@ func (a *app) setPip(on bool) {
 	a.pipOn = true
 	a.pipGen++
 	a.pipPress = pipPress{}
+	a.applyPipThroughKey()
 	a.pipRatio = 0 // shaped to the picture as it first shows
 	open := a.newPip
 	if open == nil {
@@ -2599,6 +2606,7 @@ func (a *app) setPip(on bool) {
 			a.pipVideo.hide()
 			a.pip, a.pipOn = nil, false
 			a.pipPress = pipPress{}
+			a.endPipThrough()
 			a.showMain()
 			a.redraw()
 		}
@@ -2623,6 +2631,7 @@ func (a *app) dismissPip() {
 	a.pipPress = pipPress{}
 	a.pipVideo.hide()
 	a.pip = nil
+	a.endPipThrough()
 	a.closePips()
 	a.redraw()
 }
@@ -5998,13 +6007,14 @@ func (pl players) pause() {
 }
 
 // step moves to the next (+1) or previous (-1) video. A wheel's momentum sends
-// events for a second after the finger lifts, so one step per 400 ms.
+// events for a second after the finger lifts, so one step per 400 ms, or per
+// liveStripWait through a strip's rooms.
 func (a *app) step(d int) {
-	now := time.Now()
-	if now.Sub(a.lastNav) < 400*time.Millisecond {
+	now, p := time.Now(), a.cur()
+	if now.Sub(a.lastNav) < onOff(p.liveStrip, liveStripWait, 400*time.Millisecond) {
 		return
 	}
-	a.stepVideo(a.cur(), d, now)
+	a.stepVideo(p, d, now)
 }
 
 func (a *app) stepVideo(p *page, d int, now time.Time) {

@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -314,8 +315,8 @@ func TestMP4SplitRequiresProgressiveAAC(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			data, _ := mp4SplitFixture(test.codec, test.fragmented, 2*(mp4SplitBlock+vodHeadCacheSize))
-			if patch, ok := mp4AudioTrackPatch(data[:vodHeadCacheSize], uint64(len(data))); ok {
-				t.Fatalf("unsupported MP4 offered a patch at %d", patch.offset)
+			if _, _, ok := mp4SplitTracks(data[:vodHeadCacheSize], uint64(len(data))); ok {
+				t.Fatal("an unsupported MP4 splits")
 			}
 		})
 	}
@@ -991,5 +992,207 @@ func TestMP4SplitAsksForTheNextBlockAhead(t *testing.T) {
 	}
 	if from := next(); from != at(2) {
 		t.Fatalf("in the second block, asked for the bytes from %d, want the third, %d", from, at(2))
+	}
+}
+
+// The sound's own reader sees the file with the picture's track renamed, and
+// lets go of the blocks it skips over: it seldom reads one to its end (#1501).
+func TestMP4SplitReaderSkipsThePicture(t *testing.T) {
+	data, _ := mp4SplitFixture("mp4a", false, 12*mp4SplitBlock)
+	_, cdn := newCountingCDN(t, data)
+	proxyURL, route := openMP4SplitTestRoute(t, cdn)
+	s := route.mp4
+	s.active.Store(true)
+	video := strings.TrimSuffix(proxyURL, "stream.mp4") + mp4SplitVideo
+	r := &mp4SplitReader{split: s, ctx: t.Context()}
+	want := bytes.Clone(data)
+	copy(want[bytes.Index(want, []byte("trak")):], "free")
+	read := func(at int) {
+		t.Helper()
+		got := make([]byte, 1000)
+		if _, err := r.Seek(int64(at), io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := io.ReadFull(r, got); err != nil || !bytes.Equal(got, want[at:at+len(got)]) {
+			t.Fatalf("read %d bytes at %d: %v", n, at, err)
+		}
+	}
+	read(0)
+	read(len(s.head) - 500) // across the head's end
+	for i := range 11 {
+		at := len(s.head) + i*mp4SplitBlock
+		readMP4ProxyRange(t, video, at, at+mp4SplitBlock-1)
+		read(at + 5000)
+	}
+	s.mu.Lock()
+	held := len(s.recent)
+	s.mu.Unlock()
+	if held > mp4SplitKeep {
+		t.Fatalf("%d blocks held behind both readers, want %d at most", held, mp4SplitKeep)
+	}
+	if _, err := r.Seek(0, io.SeekEnd); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := r.Read(make([]byte, 10)); n != 0 || err != io.EOF {
+		t.Fatalf("at the end of the file: %d, %v", n, err)
+	}
+}
+
+// A connection kept from the preflight that has gone silent gives way to a
+// new range after mp4SplitRestTimeout (#1501).
+func TestMP4SplitLeavesASilentPreflightConnection(t *testing.T) {
+	old := mp4SplitRestTimeout
+	mp4SplitRestTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { mp4SplitRestTimeout = old })
+	data, _ := mp4SplitFixture("mp4a", false, 2*vodHeadCacheSize)
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") != "bytes=0-" {
+			http.ServeContent(w, r, "stream.mp4", time.Time{}, bytes.NewReader(data))
+			return
+		}
+		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-%d/%d", len(data)-1, len(data)))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(data[:vodHeadCacheSize])
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(cdn.Close)
+	proxyURL, route := openMP4SplitTestRoute(t, cdn)
+	if route.headRest == nil {
+		t.Fatal("the preflight kept no connection")
+	}
+	route.mp4.active.Store(true)
+	start := time.Now()
+	got := readMP4ProxyRange(t, strings.TrimSuffix(proxyURL, "stream.mp4")+mp4SplitVideo, vodHeadCacheSize, vodHeadCacheSize+99)
+	if !bytes.Equal(got, data[vodHeadCacheSize:vodHeadCacheSize+100]) {
+		t.Fatal("wrong bytes from the new range")
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("waited %v on the silent connection", took)
+	}
+}
+
+// seekFixture is a 10 s MP4 of a hundred frames of 100 KB, its keyframes at
+// 0 and 7 s.
+func seekFixture() (data []byte, frames int) {
+	u32 := func(vs ...uint32) (b []byte) {
+		for _, v := range vs {
+			b = binary.BigEndian.AppendUint32(b, v)
+		}
+		return b
+	}
+	build := func(at uint32) []byte {
+		track := func(handler, codec string, entry []byte, tables ...[]byte) []byte {
+			mdhd := buildMP4FullBox("mdhd", 0, 0, u32(0, 0, 1000, 10_000, 0))
+			hdlr := buildMP4FullBox("hdlr", 0, 0, append(make([]byte, 4), handler...))
+			stsd := buildMP4FullBox("stsd", 0, 0, append(u32(1), buildMP4Box(codec, entry)...))
+			minf := buildMP4Box("minf", buildMP4Box("stbl", bytes.Join(append(tables, stsd), nil)))
+			return buildMP4Box("trak", buildMP4Box("mdia", bytes.Join([][]byte{mdhd, hdlr, minf}, nil)))
+		}
+		return buildMP4Box("moov", append(
+			track("vide", "avc1", make([]byte, 78),
+				buildMP4FullBox("stts", 0, 0, u32(2, 40, 100, 60, 100)),
+				buildMP4FullBox("stss", 0, 0, u32(2, 1, 71)),
+				buildMP4FullBox("stsz", 0, 0, u32(100<<10, 100)),
+				buildMP4FullBox("stsc", 0, 0, u32(1, 1, 100, 1)),
+				buildMP4FullBox("stco", 0, 0, u32(1, at))),
+			track("soun", "mp4a", append(make([]byte, 28), buildESDS([2]byte{0x11, 0x90})...))...))
+	}
+	ftyp := buildMP4Box("ftyp", []byte("isom\x00\x00\x00\x01isom"))
+	frames = len(ftyp) + len(build(0)) + 8
+	return bytes.Join([][]byte{ftyp, build(uint32(frames)), buildMP4Box("mdat", make([]byte, 100*100<<10))}, nil), frames
+}
+
+// A seek asks for all from the keyframe to the frame at once, not for each
+// block as the one before comes in (#1059).
+func TestMP4SplitSeekAsksForItsBlocksAtOnce(t *testing.T) {
+	data, frames := seekFixture()
+	for _, tc := range []struct {
+		at         time.Duration
+		key, frame int
+	}{{0, 0, 0}, {3284 * time.Millisecond, 0, 32}, {6950 * time.Millisecond, 0, 69}, {8 * time.Second, 70, 80}} {
+		key, frame, ok := mp4SeekSpan(data[:vodHeadCacheSize], uint64(len(data)), tc.at)
+		if !ok || int(key) != frames+tc.key*100<<10 || int(frame) != frames+tc.frame*100<<10 {
+			t.Errorf("a seek to %v reads from %d to %d (%v)", tc.at, key, frame, ok)
+		}
+	}
+	if _, _, ok := mp4SeekSpan(data[:vodHeadCacheSize], uint64(len(data)), time.Minute); ok {
+		t.Error("a seek past the end has a frame")
+	}
+
+	asked := make(chan string, 16)
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") == "bytes=0-" {
+			http.ServeContent(w, r, "stream.mp4", time.Time{}, bytes.NewReader(data))
+			return
+		}
+		asked <- r.Header.Get("Range") // and answers nothing
+		<-r.Context().Done()
+	}))
+	t.Cleanup(cdn.Close)
+	_, route := openMP4SplitTestRoute(t, cdn)
+	route.dropHeadRest()
+	route.mp4.seekTo(6950 * time.Millisecond)
+	got := map[string]bool{}
+	for range 4 {
+		select {
+		case r := <-asked:
+			got[r] = true
+		case <-time.After(5 * time.Second):
+			t.Fatalf("asked only for %v", got)
+		}
+	}
+	for i := range 4 {
+		from := vodHeadCacheSize + i*mp4SplitBlock
+		if want := fmt.Sprintf("bytes=%d-%d", from, from+mp4SplitBlock-1); !got[want] {
+			t.Errorf("did not ask for %s: %v", want, got)
+		}
+	}
+}
+
+// Closing the player ends the reads under way. That is no fault of the CDN's
+// to log a retry for, as a report took it (#1059).
+func TestMP4SplitCloseIsNoRetry(t *testing.T) {
+	data, _ := mp4SplitFixture("mp4a", false, mp4SplitBlock)
+	asked := make(chan struct{}, 4)
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") == "bytes=0-" {
+			http.ServeContent(w, r, "stream.mp4", time.Time{}, bytes.NewReader(data))
+			return
+		}
+		asked <- struct{}{}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(cdn.Close)
+	_, route := openMP4SplitTestRoute(t, cdn)
+	route.dropHeadRest()
+	var logged bytes.Buffer
+	videoDiag.mu.Lock()
+	oldLog := videoDiag.log
+	videoDiag.log = log.New(&logged, "", 0)
+	videoDiag.mu.Unlock()
+	wasOn := videoDiag.on.Swap(true)
+	t.Cleanup(func() {
+		videoDiag.on.Store(wasOn)
+		videoDiag.mu.Lock()
+		videoDiag.log = oldLog
+		videoDiag.mu.Unlock()
+	})
+	block := route.mp4.block(0)
+	<-asked
+	route.mp4.disable()
+	if got := block.bytesAt(t.Context(), 0); got != nil {
+		t.Fatalf("read %d bytes the CDN never sent", len(got))
+	}
+	videoDiag.mu.Lock()
+	got := logged.String()
+	videoDiag.mu.Unlock()
+	if strings.Contains(got, "split MP4 range") {
+		t.Errorf("closing logged %q", got)
+	}
+	if route.mp4.failed.Load() {
+		t.Error("closing failed the split")
 	}
 }

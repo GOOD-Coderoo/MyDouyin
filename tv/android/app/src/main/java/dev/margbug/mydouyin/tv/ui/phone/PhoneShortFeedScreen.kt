@@ -557,7 +557,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             StageGestures(
                 vm, live,
                 onPause = ::playPause,
-                tapTogglesControls = douyinLandscape,
+                tapTogglesControls = douyinLandscape || !clean && tapOnlyShowsControls(hidden, session, vm.settings.doubleTapLike),
                 onToggleControls = {
                     if (douyinLandscape) {
                         landscapeControls = if (clean || controlsHidden) LandscapeControls.ALL else LandscapeControls.TURN_ONLY
@@ -599,9 +599,12 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             if (douyinLandscape) landscapeControls = LandscapeControls.HIDDEN else hidden = true
         }
         val controlsOpacity = look.effectiveControlsAlpha()
+        val paused = userPaused || !pb.isPlaying && pb.player?.playWhenReady == false
+        // 红果隐藏进度条 (#1500): pausing brings the bar back to seek with, and it stays while a finger is on it.
+        val progressHidden = vm.hongguoProgressHidden && session?.source == Mode.HONGGUO && !paused && scrubMs == null
         if (douyinLandscape && chrome) {
             LandscapePlayPauseKey(
-                paused = userPaused || !pb.isPlaying && pb.player?.playWhenReady == false,
+                paused = paused,
                 onClick = ::playPause,
                 modifier = Modifier.align(Alignment.Center).alpha(controlsOpacity),
             )
@@ -639,7 +642,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 }
             }
         }
-        if ((controlsHidden || locked) && !douyinLandscape && hasProgress && !clean && !drawer && !options && !douyinShare && !listening && !inPip) {
+        if ((controlsHidden || locked) && !douyinLandscape && hasProgress && !progressHidden && !clean && !drawer && !options && !douyinShare && !listening && !inPip) {
             FeedPeekProgress(scrubMs ?: positionMs, durationMs, look, Modifier.align(Alignment.BottomCenter))
         }
         if (clean && !listening && !inPip && !locked) {
@@ -673,6 +676,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 } else null,
                 positionMs = positionMs,
                 durationMs = if (hasProgress) durationMs else 0L,
+                progressHidden = progressHidden,
                 scrubMs = scrubMs,
                 onScrub = { target ->
                     if (target != null && scrubMs == null) scrubStartMs = positionMs
@@ -869,7 +873,7 @@ private fun StageGestures(
     vm: AppViewModel,
     live: Boolean,
     onPause: () -> Unit,
-    /** Whether a single tap shows or hides the controls rather than pausing: Douyin in landscape (#1080). */
+    /** Whether a single tap shows or hides the controls rather than pausing: Douyin in landscape (#1080), [tapOnlyShowsControls]. */
     tapTogglesControls: Boolean,
     onToggleControls: () -> Unit,
     onLike: (Offset) -> Unit,
@@ -970,6 +974,7 @@ private fun ShortBottomChrome(
     turn: TurnState?,
     positionMs: Long,
     durationMs: Long,
+    progressHidden: Boolean,
     scrubMs: Long?,
     onScrub: (Long?) -> Unit,
     onSeek: (Long) -> Unit,
@@ -1095,7 +1100,7 @@ private fun ShortBottomChrome(
             )
         }
         if (slides != null) PhotoProgressRow(slides, Modifier.alpha(controlsOpacity))
-        if (durationMs > 0L) FeedProgressRow(positionMs, durationMs, scrubMs, onScrub, onSeek, look)
+        if (durationMs > 0L) FeedProgressRow(positionMs, durationMs, scrubMs, onScrub, onSeek, look, progressHidden)
     }
 }
 
@@ -1461,6 +1466,8 @@ private fun moreActions(
     onToggleClean = toggleClean,
     autoplayNext = vm.settings.autoplayNext.takeIf { session.source == Mode.HONGGUO && vm.swipeStepsEpisodes },
     onAutoplayNext = { enabled -> vm.updateSettings { it.copy(autoplayNext = enabled) } },
+    progressHidden = vm.hongguoProgressHidden.takeIf { session.source == Mode.HONGGUO },
+    onProgressHidden = vm::updateHongguoProgressHidden,
     onDownload = if (session.isLive || session.photos.isNotEmpty()) null else ({ enqueueDownload(vm, session, card) }),
     onDownloadCover = vm.sessionCoverUrl(session).takeIf { it.isNotBlank() }?.let { url -> { vm.downloadCover(url) } },
     onShare = if (session.source == Mode.DOUYIN) onDouyinShare else ({ share(context, session, card) }),

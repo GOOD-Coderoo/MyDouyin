@@ -123,6 +123,7 @@ internal const val TVBOX_DISK_TAB_SETTING = "MyTV（影视）显示网盘页"
 internal enum class SettingsSubpage(val title: String) {
     DANMAKU("弹幕与双语字幕"),
     PLATFORMS("平台显隐与分组"),
+    TABS("顶栏标签排序与显隐"),
     ACCOUNTS("平台账号与代理"),
     PLUGINS("插件市场"),
     OVERLAY("界面显隐与防烧屏"),
@@ -930,6 +931,14 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                 }
                 if (Mode.HONGGUO !in hidden) add {
                     SettingsValueRow(PhoneIcons.Play, "红果偏好分辨率", hongguoResolutionLabel(s.hongguoResolution)) { openPicker(hongguoResolutionPicker(vm)) }
+                }
+                if (Mode.HONGGUO !in hidden) add {
+                    SettingsSwitchRow(
+                        PhoneIcons.EyeOff,
+                        "红果隐藏进度条",
+                        vm.hongguoProgressHidden,
+                        subtitle = "播放时不显示底部进度条，暂停时显示；左右滑动画面仍可快进快退",
+                    ) { on -> vm.updateHongguoProgressHidden(on) }
                 }
                 if (Mode.TVBOX !in hidden) add {
                     SettingsSwitchRow(

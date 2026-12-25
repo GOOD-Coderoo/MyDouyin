@@ -308,7 +308,7 @@ internal fun PhoneBrowseScreen(
             // The phone shell already wraps 发现 in pull-to-refresh; the tablet sidebar shell does not.
             if (tablet) {
                 PhonePullToRefreshBox(
-                    refreshing = tab != null && vm.feeds[vm.feedKey(vm.mode, tab.id)]?.load is Load.Loading,
+                    refreshing = vm.browseListRefreshing(),
                     onRefresh = vm::refreshCurrentBrowseList,
                     modifier = Modifier.fillMaxSize(),
                 ) { body() }
@@ -395,8 +395,9 @@ private fun EditorialFeed(vm: AppViewModel, tab: ChannelTab) {
     val page = load.value.let { it.copy(items = vm.shownCards(key, it.items)) }
     if (firstPageCount == 0) firstPageCount = page.items.size
     val mode = vm.mode
-    val sections = remember(page, firstPageCount, vm.hongguoList, mode, tab) {
-        phoneBrowseSections(mode, tab, vm.channels.valueOrNull.orEmpty(), page, firstPageCount, vm.hongguoList)
+    val channels = vm.channelsInCoreOrder
+    val sections = remember(page, firstPageCount, vm.hongguoList, mode, tab, channels) {
+        phoneBrowseSections(mode, tab, channels, page, firstPageCount, vm.hongguoList)
     }
     val gridItems = sections.filterIsInstance<PhoneBrowseSection.Grid>().flatMap { it.items }
     val playlist = page.items
