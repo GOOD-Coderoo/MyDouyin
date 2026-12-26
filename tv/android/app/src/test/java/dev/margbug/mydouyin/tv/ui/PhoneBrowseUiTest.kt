@@ -190,6 +190,26 @@ class PhoneBrowseUiTest {
     }
 
     @Test
+    fun tvboxLivePickerJumpsToAnySource() {
+        core.route = { req, _ ->
+            when (req.requestUrl!!.encodedPath) {
+                "/api/v1/modes/tvbox/channels" -> PhoneTestCore.json("""{"channels":[{"id":"live","title":"直播","kind":"live"}]}""")
+                "/api/v1/tvbox/live/groups" -> PhoneTestCore.json(
+                    """{"groups":[{"name":"源一","channels":[{"id":"one","name":"一台"}]},{"name":"源二","channels":[{"id":"two","name":"二台"}]}]}""",
+                )
+                else -> null
+            }
+        }
+        val vm = core.readyVm(Mode.TVBOX)
+        compose.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
+        core.await { vm.liveGroups is Load.Ready && vm.currentChannel()?.id == "live" }
+
+        compose.onNodeWithText("直播源 · 源一 (1)").performClick()
+        compose.onNodeWithText("源二 · 1 个频道").assertIsDisplayed().performClick()
+        compose.onNodeWithText("二台").assertIsDisplayed()
+    }
+
+    @Test
     fun liveChannelsLeadWithTheMultiLiveCalloutAndUseLiveRooms() {
         val tab = ChannelTab("live", "直播", ChannelKind.LIVE)
         val page = FeedPage(items = List(6) { MediaCard(Mode.BILI, "l$it", "直播间$it", isLive = true) })

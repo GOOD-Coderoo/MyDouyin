@@ -617,13 +617,19 @@ private fun PhoneTvboxLive(vm: AppViewModel) {
     }
     if (groups.isEmpty()) return StatusMessage("还没有直播源：在「片库 › 影视源」添加 M3U / TXT 直播源")
     var selected by rememberSaveable { mutableIntStateOf(0) }
+    var pickerOpen by rememberSaveable { mutableStateOf(false) }
     val gi = selected.coerceIn(0, groups.lastIndex)
     val tokens = MyDouyinColors.current
     Column(Modifier.fillMaxSize()) {
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            itemsIndexed(groups, key = { i, g -> "${g.name}:$i" }) { i, g ->
-                PhoneChip("${g.name} · ${g.channels.size}", i == gi, onClick = { selected = i })
-            }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            PhoneChip(
+                label = "直播源 · ${groups[gi].name} (${groups[gi].channels.size})",
+                selected = false,
+                onClick = { pickerOpen = true },
+                modifier = Modifier.fillMaxWidth(),
+                leadingIcon = PhoneIcons.Sliders,
+                trailingIcon = PhoneIcons.ChevronDown,
+            )
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = phoneListBottomPadding())) {
             itemsIndexed(groups[gi].channels, key = { i, ch -> "${ch.id}:$i" }) { ci, ch ->
@@ -637,6 +643,33 @@ private fun PhoneTvboxLive(vm: AppViewModel) {
                     PhoneIcon(PhoneIcons.Play, null, Modifier.size(14.dp), tint = tokens.textTertiary)
                 }
                 PhoneHairlineDivider(Modifier.padding(start = 48.dp))
+            }
+        }
+    }
+    if (pickerOpen) {
+        PhoneRootSheet {
+            PhoneBottomSheet(onDismiss = { pickerOpen = false }) {
+                val sheet = this
+                Column(
+                    Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PhoneText("选择直播源", style = PhoneTypography.sheetTitle)
+                    LazyColumn(
+                        Modifier.fillMaxWidth().weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        itemsIndexed(groups, key = { i, g -> "${g.name}:$i" }) { i, group ->
+                            PhoneChip(
+                                label = "${group.name} · ${group.channels.size} 个频道",
+                                selected = i == gi,
+                                onClick = { sheet.dismiss { selected = i; pickerOpen = false } },
+                                modifier = Modifier.fillMaxWidth(),
+                                leadingIcon = PhoneIcons.ListIcon,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
