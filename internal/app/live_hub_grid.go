@@ -427,7 +427,6 @@ func (a *app) liveGainForCell(cell *liveCell) (float64, bool) {
 }
 
 func (a *app) livePlayStream(cell *liveCell) {
-	volumeNow.Store(a.loudness())
 	cell.pl.vp.Play()
 	cell.applyVolume(a.liveGainForCell(cell))
 	if cell.pl.live != nil {

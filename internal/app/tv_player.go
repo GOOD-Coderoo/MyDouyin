@@ -613,7 +613,6 @@ func (a *app) tvTogglePlay() {
 		a.tvCheckpoint(true)
 		tp.pauseMedia()
 	} else {
-		volumeNow.Store(a.loudness())
 		tp.playMedia(a.sound(modeTVBox))
 	}
 }
@@ -1407,7 +1406,6 @@ func (a *app) tvFinishStream(tp *tvPlayer, gen int, ctx context.Context, cancel 
 	if !a.tvApplyStart(tp, tp.duration()) && resume > 0 && !tp.live {
 		tp.seekMedia(resume) // checked again once the duration is known
 	}
-	volumeNow.Store(a.loudness())
 	if c := tp.cast; c != nil {
 		tp.paused = true // the renderer plays it
 		if !c.pending && c.src != tp.streamURL() {

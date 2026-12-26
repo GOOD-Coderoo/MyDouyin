@@ -126,10 +126,27 @@ func (a *app) movable(m appMode) bool {
 	return sideable(m) && playing
 }
 
-// sound is the gain and the mute m's player plays at: the volume and the
-// mute of the pane m shows in, silent under 全局静音 (#981) and over a
-// short video muted for itself (#980).
+// sound is the gain and the mute m's player plays at: those of its pane, and
+// in the main pane its tab's 标签页音量 and mute on top (#1615).
 func (a *app) sound(m appMode) (float64, bool) {
+	volume, muted := a.paneSound(m)
+	if a.split.on && m == a.split.side {
+		return volume, muted
+	}
+	t := a.soundTab(m)
+	if muted || t != nil && t.muted {
+		return 0, true
+	}
+	if !a.tabsOwnVolume() {
+		volume *= browserTabVolumeScale(t)
+	}
+	return volume, false
+}
+
+// paneSound is the volume and the mute of the pane m shows in, as its slider
+// shows them, silent under 全局静音 (#981) and over a short video muted for
+// itself (#980).
+func (a *app) paneSound(m appMode) (float64, bool) {
 	volume, muted := a.volume, a.muted
 	if a.split.on && m == a.split.side {
 		volume, muted = a.sideVolume(), a.split.sideMuted

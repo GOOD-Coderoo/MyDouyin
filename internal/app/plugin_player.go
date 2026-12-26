@@ -1084,7 +1084,6 @@ func (a *app) pluginTogglePlayFor(p *pluginApp) {
 		pl.pauseMedia()
 		a.pluginEmitPlayProgress(p, pl, plugin.PlayEventPause, pl.currentPos(), pl.duration(), true)
 	} else {
-		volumeNow.Store(a.loudness())
 		pl.playMedia(a.sound(p.mode()))
 		pl.lastProgressSentAt = a.clockNow()
 		a.pluginEmitPlayProgress(p, pl, plugin.PlayEventProgress, pl.currentPos(), pl.duration(), false)
@@ -1879,7 +1878,6 @@ func (a *app) pluginResolveAndPlay(p *pluginApp, pl *pluginPlayer, episodeToken,
 					pl.resume = 0
 				}
 			}
-			volumeNow.Store(a.loudness())
 			pl.paused = pauseOnOpen(pl.isLive())
 			if pl.paused {
 				pl.pauseMedia()
@@ -2263,7 +2261,6 @@ func (a *app) pluginSwitchLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 					pl.seekMedia(swapPos)
 				}
 			}
-			volumeNow.Store(a.loudness())
 			if keepAliveVideo {
 				pl.paused = wasPaused
 			} else {

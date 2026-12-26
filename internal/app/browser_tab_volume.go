@@ -38,6 +38,38 @@ func (a *app) tabVolume(t *browserTab) float64 {
 	return browserTabVolumeScale(t)
 }
 
+// soundTab is the tab whose session of m is in place: the one shown, or one
+// behind it that browserWithTab runs or whose audiobook plays on.
+func (a *app) soundTab(m appMode) *browserTab {
+	var s any
+	switch m {
+	case modeDouyin, modeTikTok, modeLive: // only the tab shown has theirs in place
+	case modeBili:
+		s = a.bili
+	case modeYouTube:
+		s = a.yt
+	case modeHongguo:
+		s = a.hg
+	case modeFanqie:
+		s = a.fq
+	case modeRenren:
+		s = a.rr
+	case modeTVBox:
+		s = a.tv
+	case modeXimalaya:
+		s = a.xm
+	default:
+		s = a.plugins[a.resolvePluginID(m)]
+	}
+	if t := a.browserBackgroundTabOf(s); t != nil {
+		return t
+	}
+	if t := a.browserActiveTab(); t != nil && t.kind == browserTabMode && t.mode == m {
+		return t
+	}
+	return nil
+}
+
 // keepTabVolume writes the volume just set back to the tab shown.
 func (a *app) keepTabVolume() {
 	if t := a.browserTabByID(a.browser.activeID); t != nil && a.tabsOwnVolume() {

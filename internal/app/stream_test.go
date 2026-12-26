@@ -126,7 +126,7 @@ func TestStreamPlayerDrawsAndLoops(t *testing.T) {
 	if p.Playing() || tt.Image().RGBAAt(80, 45) != frozen {
 		t.Fatal("paused picture kept moving")
 	}
-	pl.play(false)
+	pl.play(1, false)
 	if !p.Playing() {
 		t.Fatal("player did not resume")
 	}

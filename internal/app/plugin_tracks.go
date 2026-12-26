@@ -759,7 +759,6 @@ func (a *app) pluginSelectMKVAudioTrack(p *pluginApp, pl *pluginPlayer, trackNum
 			if swapPos > 0 {
 				pl.seekMedia(swapPos)
 			}
-			volumeNow.Store(a.loudness())
 			pl.paused = wasPaused
 			if pl.paused {
 				pl.pauseMedia()
@@ -887,7 +886,6 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 			if swapPos > 0 {
 				pl.seekMedia(swapPos)
 			}
-			volumeNow.Store(a.loudness())
 			pl.paused = wasPaused
 			if pl.paused {
 				pl.pauseMedia()

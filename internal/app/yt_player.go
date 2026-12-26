@@ -1164,7 +1164,6 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 			if resume > 0 {
 				yp.seekMedia(resume)
 			}
-			volumeNow.Store(a.loudness())
 			yp.paused = keepPaused || pauseOnOpen(yp.isLive())
 			if yp.paused {
 				yp.applyVolume(a.sound(modeYouTube))

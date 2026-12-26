@@ -2402,19 +2402,9 @@ func (a *app) setLiveQuality(q string) {
 	a.fill()
 }
 
-// volumeNow is the volume streams play at, which the player of a stream
-// reads as it plays; the view sets it.
-var volumeNow atomicFloat
-
 // loudnessNormNow is whether streams level their loudness (音量均衡): a
 // stream takes it as it opens, and again whenever its sound is set.
 var loudnessNormNow atomic.Bool
-
-// atomicFloat is a float64 that goroutines read and write.
-type atomicFloat struct{ bits atomic.Uint64 }
-
-func (f *atomicFloat) Load() float64   { return math.Float64frombits(f.bits.Load()) }
-func (f *atomicFloat) Store(v float64) { f.bits.Store(math.Float64bits(v)) }
 
 // loudness is the gain the sound plays at: the volume, or none when muted,
 // while 全局静音 is on (#981) or over a video muted for itself (#980).
@@ -2470,7 +2460,6 @@ func (a *app) setVolume(v float64, muted bool) {
 	a.videoMuteOn = a.shownVideoMuted()
 	a.videoMuteAppliedKey = a.temporaryMuteKey()
 	g := a.loudness()
-	volumeNow.Store(g)
 	for _, p := range a.pages {
 		for _, s := range p.list {
 			if s.ap != nil {
@@ -5902,6 +5891,7 @@ func (a *app) sync() {
 	}
 	p := a.cur()
 	now := a.clockNow()
+	gain, _ := a.sound(a.mode)
 	for i, s := range p.list {
 		switch {
 		case !s.opened():
@@ -5909,10 +5899,10 @@ func (a *app) sync() {
 			if a.pickPrev.paused {
 				s.pause()
 			} else {
-				s.play(a.pickPrev.sound)
+				s.play(gain, a.pickPrev.sound)
 			}
 		case !a.paused && (s == a.searchInline || i == p.idx && p.plays()):
-			s.play(true)
+			s.play(gain, true)
 			s.clock.run(now)
 		default:
 			s.pause()
@@ -5992,21 +5982,21 @@ func (a *app) syncAwake() {
 	}
 }
 
-// play plays pl's picture, and its sound if sound, else none of it.
-func (pl players) play(sound bool) {
+// play plays pl's picture, and its sound at gain if sound, else none of it.
+func (pl players) play(gain float64, sound bool) {
 	if pl.vp != nil {
 		pl.vp.Play()
 	}
 	if pl.music != nil {
 		pl.music.SetLoudnessNorm(loudnessNormNow.Load())
 		pl.music.SetMuted(!sound)
-		pl.music.SetVolume(volumeNow.Load())
+		pl.music.SetVolume(gain)
 		pl.music.Play()
 	}
 	if pl.live != nil {
 		pl.live.SetLoudnessNorm(loudnessNormNow.Load())
 		pl.live.SetMuted(!sound)
-		pl.live.SetVolume(volumeNow.Load())
+		pl.live.SetVolume(gain)
 		pl.live.Play()
 	}
 	if pl.ap != nil {

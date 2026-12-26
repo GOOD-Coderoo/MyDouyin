@@ -2828,7 +2828,7 @@ func (a *app) postTab(s any, fn func()) {
 		played := a.browserTabPlaying(t)
 		a.browserWithTab(t, fn)
 		if !played && a.browserTabPlaying(t) {
-			a.browserApplyTabVolume(t) // fn knows the shown tab's only
+			a.browserApplyTabVolume(t) // silent while in the tray (trayHushed)
 			a.browserFollowBackground()
 		}
 	})
@@ -2843,7 +2843,7 @@ func (a *app) browserBackgroundTabOf(s any) *browserTab {
 			continue
 		}
 		switch s {
-		case t.bili, t.yt, t.hg, t.rr, t.tv, t.plugin:
+		case t.bili, t.yt, t.hg, t.fq, t.rr, t.tv, t.xm, t.plugin:
 			return t
 		}
 	}
@@ -2859,7 +2859,6 @@ func (a *app) browserWithTab(t *browserTab, fn func()) {
 	if a.tabsOwnVolume() {
 		defer swapIn(&a.volume, a.ownTabVolume(t))()
 		defer swapIn(&a.muted, t.muted)()
-		defer func(v float64) { volumeNow.Store(v) }(volumeNow.Load())
 	}
 	switch t.mode {
 	case modeBili:

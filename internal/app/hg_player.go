@@ -1797,7 +1797,6 @@ func (a *app) hgShowEpisode(h *hgApp, hp *hgPlayer, ep hg.Episode, o hgOpened, r
 		hp.lastAt = 0
 		hp.resume = 0
 	}
-	volumeNow.Store(a.loudness())
 	hp.paused = pauseOnOpen()
 	if hp.paused {
 		hp.pauseMedia()
@@ -1955,7 +1954,6 @@ func (a *app) hgTogglePlay() {
 		hp.pauseMedia()
 		a.hgCheckpoint(true)
 	} else {
-		volumeNow.Store(a.loudness())
 		hp.playMedia(a.sound(modeHongguo))
 	}
 	a.syncFollowAway()

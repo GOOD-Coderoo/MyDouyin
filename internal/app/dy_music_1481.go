@@ -278,7 +278,7 @@ func (a *app) watchDyMusic(pl *dyMusicPlayer) {
 
 func (a *app) applyDyMusicVolume() {
 	if pl := a.dyMusic.now; pl != nil && pl.audio != nil {
-		v := volumeNow.Load()
+		v, _ := a.sound(modeDouyin)
 		pl.audio.SetMuted(v == 0)
 		pl.audio.SetVolume(v)
 	}

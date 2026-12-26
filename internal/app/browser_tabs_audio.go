@@ -53,7 +53,6 @@ func (a *app) browserApplyTabVolume(t *browserTab) {
 	own := a.tabsOwnVolume()
 	if own && active { // 标签页音量 or a tab's mute may have set t's
 		a.volume, a.muted = a.ownTabVolume(t), t.muted
-		volumeNow.Store(a.loudness())
 	}
 	muted := a.globalMute || a.muted && !own || t.muted || (!active && a.trayHushed())
 	if active && a.shownVideoMuted() {
@@ -121,6 +120,9 @@ func (a *app) browserApplyTabVolume(t *browserTab) {
 			}
 		}
 		applySlot(held)
+		if active {
+			a.applyDyMusicVolume()
+		}
 		if active && a.clip != nil {
 			if a.clip.pl.ap != nil {
 				a.clip.pl.ap.SetVolume(gain)

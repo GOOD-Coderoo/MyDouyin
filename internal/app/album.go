@@ -547,7 +547,8 @@ func (a *app) syncClip() {
 		}
 	case (a.albumPlaying(s) || c.replay) != c.pl.vp.Playing():
 		if a.albumPlaying(s) || c.replay {
-			c.pl.play(s.v.Album.MusicURL == "")
+			gain, _ := a.sound(a.mode)
+			c.pl.play(gain, s.v.Album.MusicURL == "")
 		} else {
 			c.pl.pause()
 		}
