@@ -2723,6 +2723,9 @@ class AppViewModel internal constructor(
 
     fun bookmarked(card: MediaCard) = bookmarks.valueOrNull.orEmpty().any { it.source == card.source && it.id == card.id }
 
+    /** Whether [source] has a collect of its own; a plugin without one (懂片帝) has only 本地收藏 (#1586). */
+    internal fun siteCollects(source: Mode): Boolean = modeInfo(source).let { !it.isPlugin || it.declares(CAP_INTERACT) }
+
     fun bookmarkLabel(card: MediaCard) = if (bookmarked(card)) "取消本地收藏" else "加入本地收藏"
 
     fun toggleBookmark(card: MediaCard) {
@@ -7949,6 +7952,7 @@ internal fun modeSearchButtonLabel(info: ModeInfo): String = "搜索${info.label
 /** Plugin manifest capabilities behind the core's login endpoints (`internal/plugin/types.go`). */
 internal const val CAP_QR_LOGIN = "qr_login"
 internal const val CAP_COOKIE_AUTH = "cookie_auth"
+private const val CAP_INTERACT = "interact"
 
 private fun ModeInfo?.declares(capability: String) = this?.capabilities?.any { it.equals(capability, ignoreCase = true) } == true
 

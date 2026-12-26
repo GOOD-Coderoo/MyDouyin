@@ -524,8 +524,12 @@ internal fun PhoneDetailScreen(
         }
     }
 
+    // A site with no collecting of its own (懂片帝) saves to 本地收藏 (#1586).
+    val savesLocally = baseDet?.canCollect == false
+    val collected = if (savesLocally) vm.bookmarked(baseCard) else baseDet?.collected == true
     val collectLabel = when {
         baseDet == null -> ""
+        savesLocally -> vm.bookmarkLabel(baseCard)
         book -> if (baseDet.collected) "移出书架" else "加入书架"
         audio -> if (baseDet.collected) "取消订阅" else "订阅"
         else -> if (baseDet.collected) "取消收藏" else "收藏"
@@ -537,7 +541,7 @@ internal fun PhoneDetailScreen(
     }
     val toggleCollect = {
         haptics.tap()
-        vm.toggleDetailAction(InteractAction.COLLECT)
+        if (savesLocally) vm.toggleBookmark(baseCard) else vm.toggleDetailAction(InteractAction.COLLECT)
     }
     val toggleFollow = {
         haptics.tap()
@@ -590,8 +594,8 @@ internal fun PhoneDetailScreen(
             ) {
                 item("hero") {
                     val heroCircles = buildList {
-                        if (baseDet?.canCollect == true) {
-                            add(HeroCircle(if (baseDet.collected) PhoneIcons.StarFilled else PhoneIcons.Star, collectLabel, if (baseDet.collected) StarGold else Color.White, toggleCollect))
+                        if (baseDet != null) {
+                            add(HeroCircle(if (collected) PhoneIcons.StarFilled else PhoneIcons.Star, collectLabel, if (collected) StarGold else Color.White, toggleCollect))
                         }
                         if (canDownload && activeDet != null) add(HeroCircle(PhoneIcons.Download, "离线下载", Color.White, ::download))
                         if (novel != null) add(HeroCircle(PhoneIcons.BookOpen, "阅读原著小说", Color.White) { vm.openReader(novel) })
@@ -834,7 +838,7 @@ internal fun PhoneDetailScreen(
             }
             if (moreOpen) {
                 val rows = buildList {
-                    if (baseDet?.canCollect == true) add(MoreRow(if (baseDet.collected) PhoneIcons.StarFilled else PhoneIcons.Star, collectLabel, toggleCollect))
+                    if (baseDet != null) add(MoreRow(if (collected) PhoneIcons.StarFilled else PhoneIcons.Star, collectLabel, toggleCollect))
                     if (followLabel != null) add(MoreRow(if (baseDet?.followed == true) PhoneIcons.HeartFilled else PhoneIcons.Heart, "$followLabel · $studio", toggleFollow))
                     add(MoreRow(PhoneIcons.Comment, "查看$commentLabel", ::openComments))
                     if (canDownload && activeDet != null) add(MoreRow(PhoneIcons.Download, "离线下载", ::download))

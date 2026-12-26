@@ -819,12 +819,12 @@ internal enum class PhoneCardAction(val icon: ImageVector, val destructive: Bool
 
 internal fun phoneCardActionsFor(
     card: MediaCard, canDislike: Boolean, fromHistory: Boolean, youtubeRecommended: Boolean = false, youtubeHistory: Boolean = false,
-    canBlockAuthor: Boolean = false, fanqieRecent: Boolean = false, videoNote: Boolean = false,
+    canBlockAuthor: Boolean = false, fanqieRecent: Boolean = false, videoNote: Boolean = false, siteCollects: Boolean = true,
 ): List<PhoneCardAction> = buildList {
     val reservation = card.reservationOnly()
     if (!card.isUserCard && !card.isDynamicPostCard && !reservation) add(PhoneCardAction.PLAY)
     if (cardSupportsDetailMenu(card) && !reservation && !videoNote) add(PhoneCardAction.DETAIL)
-    if (!card.isUserCard && (!card.isDynamicPostCard || card.isPhotoNote) && !card.isLive && !reservation) add(PhoneCardAction.COLLECT)
+    if (siteCollects && !card.isUserCard && (!card.isDynamicPostCard || card.isPhotoNote) && !card.isLive && !reservation) add(PhoneCardAction.COLLECT)
     if (!card.isUserCard && !reservation) add(PhoneCardAction.BOOKMARK)
     if (cardSupportsCreatorMenu(card)) add(PhoneCardAction.CREATOR)
     if (card.cover.isNotBlank()) add(PhoneCardAction.COVER)
@@ -878,6 +878,7 @@ internal fun PhoneCardActionSheet(vm: AppViewModel, target: CardMenuTarget, onDi
         fanqieRecent = card.source == Mode.FANQIE && target.feedKey == vm.feedKey(Mode.FANQIE, "recent"),
         canBlockAuthor = vm.canBlockDouyinAuthor(card.source, card.authorId, target.feedKey),
         videoNote = vm.opensAsVideoNote(card),
+        siteCollects = vm.siteCollects(card.source),
     )
     val blockAuthor = stringResource(R.string.dy_block_author) + if (card.author.isNotBlank()) " · ${card.author}" else ""
     val haptics = rememberPhoneHaptics()
