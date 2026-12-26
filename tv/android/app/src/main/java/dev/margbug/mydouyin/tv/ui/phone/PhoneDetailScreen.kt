@@ -101,6 +101,7 @@ import dev.margbug.mydouyin.tv.ui.DetailUi
 import dev.margbug.mydouyin.tv.ui.ErrorPane
 import dev.margbug.mydouyin.tv.ui.Load
 import dev.margbug.mydouyin.tv.ui.LocalCoverUrl
+import dev.margbug.mydouyin.tv.ui.StatusBarBackingEffect
 import dev.margbug.mydouyin.tv.ui.WATCHED_LABEL
 import dev.margbug.mydouyin.tv.ui.buildDetailEpisodeGroups
 import dev.margbug.mydouyin.tv.ui.formatCountCN
@@ -580,6 +581,7 @@ internal fun PhoneDetailScreen(
         }
     }
 
+    StatusBarBackingEffect(dark = true)
     MyDouyinTvTheme(accent = theme.action, darkTheme = true, onAccent = Color.White) {
         Box(
             modifier = Modifier

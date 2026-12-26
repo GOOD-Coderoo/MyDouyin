@@ -85,6 +85,7 @@ import dev.margbug.mydouyin.tv.ui.Load
 import dev.margbug.mydouyin.tv.ui.LocalCoverUrl
 import dev.margbug.mydouyin.tv.ui.ModeIcon
 import dev.margbug.mydouyin.tv.ui.Page
+import dev.margbug.mydouyin.tv.ui.StatusBarBackingEffect
 import dev.margbug.mydouyin.tv.ui.designsystem.BlackHoleDarkTokens
 import dev.margbug.mydouyin.tv.ui.designsystem.GlassBackdrop
 import dev.margbug.mydouyin.tv.ui.designsystem.LiquidGlass
@@ -148,6 +149,8 @@ internal fun PhoneShell(
 ) {
     val tokens = MyDouyinColors.current
     val immersive = vm.immersiveBrowseChrome && vm.page == Page.FEED
+    // 私信 opens over the feed as a page of the theme's own.
+    if (immersive && vm.dm == null) StatusBarBackingEffect(dark = true)
     var audioMenuOpen by remember { mutableStateOf(false) }
     val glass = vm.liquidGlassDock
     // The swipe feed under 红果's bar is a video surface, which a recording could leave black.

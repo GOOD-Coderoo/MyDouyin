@@ -110,6 +110,12 @@ internal class PhoneTestCore(private val compose: AndroidComposeTestRule<Activit
         val app = compose.activity.application
         if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
         val vm = AppViewModel(app, startRuntime = { _, _ -> dev.margbug.mydouyin.tv.core.CoreStart.LibraryMissing("test") })
+        connect(vm, mode)
+        return vm
+    }
+
+    /** Wires [vm], whose own core did not start, to the mock one. */
+    fun connect(vm: AppViewModel, mode: Mode) {
         compose.awaitMain { vm.core != CoreUi.Starting }
         val c = CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString(), token = "t")).also { clients += it }
         AppViewModel::class.java.getDeclaredField("client").apply {
@@ -121,7 +127,6 @@ internal class PhoneTestCore(private val compose: AndroidComposeTestRule<Activit
             invoke(vm, CoreUi.Ready)
         }
         compose.runMain { vm.selectMode(mode) }
-        return vm
     }
 
     companion object {

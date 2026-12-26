@@ -370,6 +370,7 @@ class XimalayaBackgroundPlaybackTest {
             assertEquals(2, notif.actions.size)
             assertEquals("暂停", notif.actions[0].title.toString())
             assertEquals("停止", notif.actions[1].title.toString())
+            assertEquals("a silhouette, not a filled mode icon (#1607)", android.R.drawable.ic_media_play, notif.smallIcon.resId)
             val video = service.buildNotification("视频", "作者", isPlaying = true, canSkip = true)
             assertEquals(listOf("上一个", "暂停", "下一个"), video.actions.map { it.title.toString() })
 

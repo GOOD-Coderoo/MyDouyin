@@ -86,7 +86,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewModelScope
 import androidx.compose.ui.zIndex
 import androidx.tv.material3.MaterialTheme
@@ -198,12 +197,7 @@ private fun PhoneReader(vm: AppViewModel, reader: ReaderUi, overlay: ReaderOverl
             }
         }
     }
-    DisposableEffect(window, paper.isDarkPaper) {
-        val bars = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-        val original = bars?.isAppearanceLightStatusBars ?: false
-        bars?.isAppearanceLightStatusBars = !paper.isDarkPaper
-        onDispose { bars?.isAppearanceLightStatusBars = original }
-    }
+    StatusBarBackingEffect(dark = paper.isDarkPaper)
     LaunchedEffect(window, automatic, speaking) {
         val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         if (automatic || speaking) window?.addFlags(flag) else window?.clearFlags(flag)
