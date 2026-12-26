@@ -193,10 +193,13 @@ class NativeReverseBridgeTest {
         evalAs(restarted, "another")
         assertEquals("an account switched to in the core still takes over", listOf("sessionid=another"), held())
 
-        manager.setCookie("https://www.douyin.com/", "sessionid=unfinished; Domain=.douyin.com; Path=/")
+        manager.setCookie("https://www.douyin.com/", "sessionid=signedIn; Domain=.douyin.com; Path=/")
         restarted.signingInToDouyin = { true }
         evalAs(restarted, "another")
-        assertEquals("a login under way is not a renewed one", listOf("sessionid=another"), held())
+        assertEquals("the login just made waits for the app to read it (#1590)", listOf("sessionid=signedIn"), held())
+        restarted.signingInToDouyin = { false }
+        evalAs(restarted, "another")
+        assertEquals("one given up is not a renewed one", listOf("sessionid=another"), held())
         restarted.stop()
         shadowOf(Looper.getMainLooper()).idle()
     }

@@ -684,17 +684,22 @@ internal class AgreedLogin(private val prefs: SharedPreferences) {
 
     fun clear() = prefs.edit().remove(KEY).apply()
 
-    /** [seeds] with the login the WebViews renewed in place of the one it replaced, or [seeds] as they are. */
+    /**
+     * [seeds] with the login the WebViews renewed in place of the one it replaced, or [seeds] as they are. While the
+     * user signs in, the WebViews' login is theirs: writing the one before over it signed them out again before the
+     * app had read the new one (#1590), so the call fails until they are through.
+     */
     fun current(manager: CookieManager, seeds: List<SeedCookie>, signingIn: Boolean): List<SeedCookie> {
         val saved = seeds.firstOrNull { it.name == "sessionid" }?.value ?: return seeds
-        if (signingIn) {
-            clear()
-            return seeds
-        }
         val held = manager.getCookie(WebLoginSite.DOUYIN.cookieUrl).orEmpty().split(';').associate { part ->
             part.substringBefore('=').trim() to part.substringAfter('=', "").trim()
         }
         val renewed = held["sessionid"].orEmpty()
+        if (signingIn) {
+            clear()
+            check(renewed == saved) { "正在登录抖音，登录完成后再试" }
+            return seeds
+        }
         if (renewed.isEmpty() || renewed == saved || prefs.getString(KEY, null) != digest(saved)) {
             agree(saved)
             return seeds
