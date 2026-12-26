@@ -1118,7 +1118,10 @@ func (a *app) hgTrackGroupListCard(c *ui.Context, h *hgApp, tab int, g hgSeasonG
 							ui.Text(c, tl(g.BaseTitle)).FontSize(14.5).FontWeight(boldWeight(600)).
 								TextColor(onOff(openBtn.Hovered(), pal.strong, pal.text)).SingleLine().Shrink(1).MinWidth(0)
 							hgTag(c, hgDramaText(g, false), pal.accent)
-							hgUpdateBadge(c, primary)
+							ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
+								hgReleaseTag(c, h.groupRelease(g))
+								hgUpdateBadge(c, primary)
+							})
 						})
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							if tab == 0 {
@@ -1204,6 +1207,7 @@ func (a *app) hgTrackSeasonSubRow(c *ui.Context, h *hgApp, tab int, m hgSeasonMe
 					if e.EpisodeCount > 0 {
 						ui.Text(c, tl(fmt.Sprintf("共%d集", e.EpisodeCount))).FontSize(11.5).TextColor(pal.muted).SingleLine()
 					}
+					hgReleaseTag(c, h.releaseOf(e.SeriesID))
 					if onlyHere {
 						hgTag(c, "仅本机", pal.muted)
 					}
@@ -1465,9 +1469,10 @@ func (a *app) hgTrackWaterfallCard(c *ui.Context, h *hgApp, tab int, g hgSeasonG
 				if coverBtn.Hovered() {
 					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(255, 255, 255, 0.06))
 				}
-				if primary.update != "" {
-					ui.Row(c).Absolute().Bottom(32).Left(8).Children(func() { hgUpdateBadge(c, primary) })
-				}
+				ui.Column(c).Absolute().Bottom(32).Left(8).Gap(4).AlignItems(ui.Start).Children(func() {
+					hgUpdateBadge(c, primary)
+					hgReleaseCoverTag(c, h.groupRelease(g))
+				})
 				if tab == 0 {
 					if badge, tone := hgGroupSourceBadge(g, showSource); badge != "" {
 						ui.Row(c).Absolute().Top(8).Left(8).Height(22).PaddingX(8).Radius(11).
@@ -1594,7 +1599,7 @@ func (a *app) hgTrackWaterfallSeasonItem(c *ui.Context, h *hgApp, tab int, m hgS
 		if head.Clicked() {
 			a.hgOpenDetail(s)
 		}
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
 			if tab == 0 {
 				if badge, tone := hgFavSourceBadge(e, showSource); badge != "" {
 					hgTag(c, badge, tone)
@@ -1604,6 +1609,9 @@ func (a *app) hgTrackWaterfallSeasonItem(c *ui.Context, h *hgApp, tab int, m hgS
 			ui.Text(c, tl(hgTrackProgressText(tab, e))).FontSize(11).TextColor(pal.accent).SingleLine().Shrink(1).MinWidth(0)
 			if e.EpisodeCount > 0 {
 				ui.Text(c, tl(fmt.Sprintf("共%d集", e.EpisodeCount))).FontSize(10.5).TextColor(pal.muted).SingleLine()
+			}
+			if label, tone := hgReleaseLabel(h.releaseOf(e.SeriesID)); label != "" {
+				ui.Text(c, tl(label)).FontSize(10.5).FontWeight(boldWeight(600)).TextColor(tone).SingleLine()
 			}
 			if onlyHere {
 				ui.Text(c, tl("仅本机")).FontSize(10.5).TextColor(pal.faint).SingleLine()

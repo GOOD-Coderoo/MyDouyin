@@ -943,6 +943,8 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 		return
 	}
 
+	a.hgLoadReleases(c, h, cache.favs[0], recent)
+
 	split := cache.favs[:]
 	groupSplit := cache.favGroups[:]
 	emptyText := "还没有追剧收藏，在剧集详情页点击「追剧」即可加入"
@@ -1080,7 +1082,8 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 				}
 			}
 		}
-		a.hgListCard(c, h, "track", s, s.Title, func() { a.hgOpenTrackCard(tab, e) }, meta, e.UpdatedAt, actions)
+		beside := func() { hgReleaseTag(c, h.groupRelease(g)) }
+		a.hgListCard(c, h, "track", s, s.Title, beside, func() { a.hgOpenTrackCard(tab, e) }, meta, e.UpdatedAt, actions)
 	}).Grow(1).Padding(4, 0, 12, 0)
 }
 
@@ -1095,7 +1098,7 @@ func (a *app) hgOpenTrackCard(tab int, e hgTrackEntry) {
 	a.hgOpenDetail(e.series())
 }
 
-func (a *app) hgListCard(c *ui.Context, h *hgApp, key string, s hg.Series, title string, open func(), meta func(), when time.Time, actions func()) {
+func (a *app) hgListCard(c *ui.Context, h *hgApp, key string, s hg.Series, title string, beside, open, meta func(), when time.Time, actions func()) {
 	openable := open != nil
 	ui.Box(c).Padding(5, 24+barGutter, 5, 24).Children(func() {
 		ui.Row(c.Key(key+"-item:"+s.ID)).FillWidth().Padding(12, 14).Gap(14).Radius(12).
@@ -1115,8 +1118,13 @@ func (a *app) hgListCard(c *ui.Context, h *hgApp, key string, s hg.Series, title
 					}
 				})
 				ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-					ui.Text(c, tl(title)).FontSize(14.5).FontWeight(boldWeight(600)).
-						TextColor(onOff(openable && openBtn.Hovered(), pal.strong, pal.text)).SingleLine()
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, tl(title)).FontSize(14.5).FontWeight(boldWeight(600)).
+							TextColor(onOff(openable && openBtn.Hovered(), pal.strong, pal.text)).SingleLine().Shrink(1).MinWidth(0)
+						if beside != nil {
+							ui.Row(c).Gap(8).Shrink(0).AlignItems(ui.Center).Children(beside)
+						}
+					})
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(meta)
 					if when := ago(when, time.Now()); when != "" {
 						ui.Text(c, tl(when)).FontSize(11.5).TextColor(pal.faint).SingleLine()

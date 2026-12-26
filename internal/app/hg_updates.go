@@ -226,6 +226,7 @@ func (a *app) hgUpdateTick(c *ui.Context, manual bool) {
 				}
 				return
 			}
+			h.noteReleases(ids, series, now)
 			for i, s := range series {
 				h.applyTrackUpdate(s, seasons[i], favs)
 			}
