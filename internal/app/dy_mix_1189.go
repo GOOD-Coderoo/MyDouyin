@@ -322,7 +322,7 @@ func (a *app) recordMixWatched(v dy.Video) {
 	if v.Mix.ID == "" || (v.ID == "" && v.Mix.Episode <= 0) {
 		return
 	}
-	if a.hub != nil && a.hub.Paused() {
+	if a.hub != nil && a.hub.Pause().For(hub.Douyin) {
 		return
 	}
 	s := a.dyMixStore()

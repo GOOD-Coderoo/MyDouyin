@@ -985,7 +985,7 @@ func (a *app) pluginPosterCardWithAspect(
 				})
 			}
 			release := ""
-			if p.dramaPosters() && !a.incognito {
+			if p.dramaPosters() && !a.incognitoFor(p.hubSource()) {
 				if e, ok := p.hist.Get(card.ID); ok && (e.PositionSec > 0 || e.EpisodeNum > 0 || len(e.Watched) > 0) {
 					release, badgeOverride = pluginWatchCaption(e)
 					card.PositionSec, card.DurationSec, card.ProgressPercent = e.PositionSec, e.DurationSec, 0
@@ -1090,10 +1090,10 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 
 		if reader {
 			// 无痕模式 hides it with the other records (#1151).
-			if sec := pluginReadingSection(p.hist.List(), p.homeSections, p.readSync.cards); len(sec.Cards) > 0 && !a.incognito {
+			if sec := pluginReadingSection(p.hist.List(), p.homeSections, p.readSync.cards); len(sec.Cards) > 0 && !a.incognitoFor(p.hubSource()) {
 				a.pluginTiles(c, p, prefix+"-home-reading", sec, innerW)
 			}
-		} else if entries, pages := p.hist.Page(p.historyPage, cols); pages > 0 && !a.incognito {
+		} else if entries, pages := p.hist.Page(p.historyPage, cols); pages > 0 && !a.incognitoFor(p.hubSource()) {
 			p.historyPage = min(p.historyPage, pages-1)
 			a.pluginContinueWatchingRail(c, p, entries, pages, cardW)
 		}
@@ -1213,7 +1213,7 @@ func (a *app) pluginHomeHead(c *ui.Context, p *pluginApp) {
 			ui.Text(c, tl(title)).FontSize(20).FontWeight(boldWeight(700)).TextColor(pal.strong)
 			ui.Text(c, tl(sub)).FontSize(12.5).TextColor(pal.muted)
 		})
-		if p.dramaPosters() && !a.incognito {
+		if p.dramaPosters() && !a.incognitoFor(p.hubSource()) {
 			works, episodes := p.hist.WatchedSummary()
 			ui.Text(c, tl(fmt.Sprintf("已看完：%d 部，合计：%d 集", works, episodes))).FontSize(13).FontWeight(boldWeight(600)).TextColor(pal.muted).SingleLine().Margin(0, 8, 0, 8)
 		}

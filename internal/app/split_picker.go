@@ -678,7 +678,7 @@ func (a *app) sidePickerTVMine(c *ui.Context, playing bool, w float32) {
 	if t.store != nil {
 		hist, favs = t.store.History(), t.store.Favorites()
 	}
-	if a.incognito {
+	if a.incognitoFor(hub.TVBox) {
 		hist = nil // hidden with 观看记录, not deleted (#1151)
 	}
 	st := splitPickLayout(w, true)

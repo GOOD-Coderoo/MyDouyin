@@ -231,6 +231,7 @@ type settings struct {
 	Lang                  string        `json:"lang,omitempty"`                  // 界面语言: "" for Chinese, "en" for English (#228)
 
 	IsolatedSearch      map[hub.Source]bool `json:"isolatedSearch,omitempty"`
+	IncognitoSources    map[hub.Source]bool `json:"incognitoSources,omitempty"`    // 按平台单独设置: where 无痕模式 differs from Incognito (#1603)
 	SearchRetentionDays int                 `json:"searchRetentionDays,omitempty"` // 搜索历史保留天数: 0/365=1年, -1=长期保存 (#1252)
 
 	// CommentFind is 评论区查找's 加载更多 and 自动加载更多评论 (#1048).
@@ -551,6 +552,7 @@ func (s settings) equal(other settings) bool {
 		equalWindowBounds(s.WindowBounds, other.WindowBounds) &&
 		s.WheelZoom == other.WheelZoom &&
 		s.Incognito == other.Incognito &&
+		maps.Equal(s.IncognitoSources, other.IncognitoSources) &&
 		s.RefreshOnEnter == other.RefreshOnEnter &&
 		s.RefreshSavesProgress == other.RefreshSavesProgress &&
 		s.EscapeRefresh == other.EscapeRefresh &&
@@ -1191,12 +1193,12 @@ func (a *app) applySettings(s settings, load bool, file string) {
 		a.windowBounds = cloneWindowBounds(s.WindowBounds)
 	}
 	a.wheelZoom = s.WheelZoom
-	a.incognito = s.Incognito
+	a.incognito, a.incognitoSources = s.Incognito, maps.Clone(s.IncognitoSources)
 	a.refreshOnEnter = s.RefreshOnEnter
 	a.mouseGestures = s.MouseGestures
 	a.mouseSideNavigationConfigured = true
 	a.mouseSideNavigation = s.MouseSideNavigation == nil || *s.MouseSideNavigation
-	a.hub.SetPaused(a.incognito)
+	a.hub.SetPause(a.incognitoPause())
 	a.wheelZoomStep, a.wheelZoomMin, a.wheelZoomMax = s.WheelZoomStep, s.WheelZoomMin, s.WheelZoomMax
 	a.setUIFont(s.UIFont)
 	setUIBoldMax(s.UIBoldMax)
@@ -1524,6 +1526,7 @@ func (a *app) current() settings {
 		WindowBounds:          a.savedMainWindowBounds(),
 		WheelZoom:             a.wheelZoom,
 		Incognito:             a.incognito,
+		IncognitoSources:      maps.Clone(a.incognitoSources),
 		RefreshOnEnter:        a.refreshOnEnter,
 		RefreshSavesProgress:  a.refreshSavesProgress,
 		EscapeRefresh:         a.escapeRefresh,
@@ -3247,6 +3250,22 @@ func (a *app) settingsChannelsBody(s *settingsUI, includeAccounts bool) {
 		s.row("无痕模式（停止并隐藏观看记录）", "开启后不再记录观看进度，观看记录与继续观看暂时隐藏；已有记录不会删除，关闭后恢复显示", func() {
 			if ui.Switch(c.Key("incognito"), &a.incognito).Label(tl("无痕模式开关")).Changed() {
 				a.applyIncognito()
+			}
+		})
+		pill := ""
+		if n := len(a.incognitoSources); n > 0 {
+			pill = fmt.Sprintf("%d 个单独设置", n)
+		}
+		s.disclosure("incognito-sources", "按平台单独设置", "只给某个平台开启或关闭无痕模式，其余跟随上面的总开关", pill, pill != "", &a.hubUI.incognitoOpen, func() {
+			for _, src := range a.allHubSources() {
+				label := a.hubSourceLabel(src)
+				_, own := a.incognitoSources[src]
+				s.row(label, onOff(own, "已单独设置，不随总开关变化", ""), func() {
+					on := a.incognitoFor(src)
+					if ui.Switch(c.Key("incognito:"+string(src)), &on).Label(tl(fmt.Sprintf("%s 无痕模式", label))).Changed() {
+						a.setIncognitoFor(src, on)
+					}
+				})
 			}
 		})
 	})

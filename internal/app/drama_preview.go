@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/hg"
+	"douyin/internal/hub"
 	"douyin/internal/media"
 	"douyin/internal/plugin"
 	"douyin/internal/rr"
@@ -19,7 +20,7 @@ var errNoPreview = errors.New("no preview available")
 func (a *app) previewPluginEpisode(p *pluginApp, pv *pluginHoverPreview, card plugin.CatalogCard) {
 	inst := p.inst
 	e, _ := p.hist.Get(card.ID)
-	if a.incognito {
+	if a.incognitoFor(p.hubSource()) {
 		e = plugin.HistoryEntry{}
 	}
 	a.loadHoverVideo(pv, func(ctx context.Context) (players, error) {
@@ -60,7 +61,7 @@ func (a *app) hgCoverPreview(c *ui.Context, h *hgApp, cover ui.Element, s hg.Ser
 	}
 	svc, open := h.svc, a.hgOpener("480p", true)
 	entry, _ := hgMergedProgress(h, s.ID)
-	if a.incognito {
+	if a.incognitoFor(hub.Hongguo) {
 		entry = hg.WatchEntry{}
 	}
 	a.loadHoverVideo(pv, func(ctx context.Context) (players, error) {

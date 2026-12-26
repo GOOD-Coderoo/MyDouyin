@@ -901,7 +901,7 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 // pluginEmitPlayProgress asynchronously reports a playback lifecycle or
 // position event to plugins implementing plugin.PlayProgressReporter.
 func (a *app) pluginEmitPlayProgress(p *pluginApp, pl *pluginPlayer, event string, pos, dur time.Duration, paused bool) {
-	if a == nil || p == nil || pl == nil || p.inst == nil || a.incognito {
+	if a == nil || p == nil || pl == nil || p.inst == nil || a.incognitoFor(p.hubSource()) {
 		return
 	}
 	if !p.hasCap(plugin.CapPlayProgress) {

@@ -61,7 +61,7 @@ func newFanqieMode(e *env) (adapter, error) {
 	}
 	cfg := fq.DefaultConfig(dir)
 	cfg.DirectoryTTL = fqDirectoryTTL
-	cfg.Paused = func() bool { return e.hub.Paused() }
+	cfg.Paused = func(string) bool { return e.hub.Paused() }
 	if dir != "" {
 		cfg.Secrets = fq.NewFileSecretStore(filepath.Join(dir, "fanqie-session.json"))
 	}

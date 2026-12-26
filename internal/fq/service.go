@@ -1384,7 +1384,7 @@ func (s *Service) UploadCloudProgress(ctx context.Context, req CloudProgressUplo
 // upload so Close() can wait briefly for it before tearing down HTTP pools.
 // In 无痕模式 it sends nothing.
 func (s *Service) UploadCloudProgressAsync(req CloudProgressUpload, timeout time.Duration, onDone func(error)) {
-	if s.store.incognito() {
+	if s.store.incognito(BuiltinSourceID) {
 		return
 	}
 	if timeout <= 0 {

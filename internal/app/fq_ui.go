@@ -913,7 +913,8 @@ func (a *app) fqRecentView(c *ui.Context, f *fqApp) {
 	inset := fqPageInset(winW)
 
 	recent := f.recent
-	if a.incognito {
+	incognito := a.incognitoFor(hub.Fanqie)
+	if incognito {
 		recent = nil // hidden, not deleted (#1151)
 	}
 
@@ -935,8 +936,8 @@ func (a *app) fqRecentView(c *ui.Context, f *fqApp) {
 			ui.Box(c).Size(60, 60).Radius(18).Center().Background(pal.hover).Children(func() {
 				ui.Icon(c, iconHistory).Size(26, 26).TextColor(pal.muted)
 			})
-			ui.Text(c, tl(onOff(a.incognito, "无痕模式已开启", "还没有阅读记录"))).FontSize(15.5).FontWeight(boldWeight(600)).TextColor(pal.strong)
-			ui.Text(c, tl(onOff(a.incognito, "不再记录阅读进度，已有记录暂时隐藏，在设置 → 观看记录里关闭后恢复显示。",
+			ui.Text(c, tl(onOff(incognito, "无痕模式已开启", "还没有阅读记录"))).FontSize(15.5).FontWeight(boldWeight(600)).TextColor(pal.strong)
+			ui.Text(c, tl(onOff(incognito, "不再记录阅读进度，已有记录暂时隐藏，在设置 → 观看记录里关闭后恢复显示。",
 				"读过的小说与章节进度会保存在本地"))).FontSize(12.5).TextColor(pal.muted)
 			if ui.Button(c.Key("fq-recent-mall"), tl("逛逛书城")).Clicked() {
 				a.fqSelectRoot(fqRootMall)

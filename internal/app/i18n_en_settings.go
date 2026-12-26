@@ -879,6 +879,13 @@ var enTextSettings = map[string]string{
 	"YouTube 自动加载多语言字幕":                       "Automatically load multi-language subtitles on YouTube",
 	"视频没有所选画质时，优先选用最接近的较低画质，没有更低的则选用最接近的较高画质": "If this quality is unavailable, use the closest lower one, or the closest higher one when there is none",
 
+	// 无痕模式按平台设置 (#1603)
+	"按平台单独设置": "Set per platform",
+	"只给某个平台开启或关闭无痕模式，其余跟随上面的总开关": "Turn Incognito on or off for one platform only; the rest follow the switch above",
+	"已单独设置，不随总开关变化": "Set on its own; the main switch doesn't change it",
+	"%d 个单独设置": "%d set apart",
+	"%s 无痕模式": "%s Incognito",
+
 	// Windows 任务管理器显示名称 (#1549)
 	"打开": "Open",
 	"默认": "Default",

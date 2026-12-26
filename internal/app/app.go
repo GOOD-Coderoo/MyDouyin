@@ -934,6 +934,7 @@ type app struct {
 	backup                   backupState // the settings' 备份 page (#189)
 
 	isolatedSearch       map[hub.Source]bool
+	incognitoSources     map[hub.Source]bool // where 无痕模式 is set apart from incognito; replaced, never changed (#1603)
 	searchRetentionDays  int        // 搜索历史保留时长（天）；0=默认 365 天，-1=长期保存 (#1252)
 	hub                  *hub.Log   // the cross-mode watch timeline and recent searches (hub_ui.go)
 	hubUI                hubUIState // its 历史 / 全部来源搜索 panel
