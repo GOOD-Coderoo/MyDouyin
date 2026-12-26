@@ -696,6 +696,7 @@ func (a *app) view(c *ui.Context) {
 		a.windowSeeThroughKeys(c, true, false)
 	}
 	a.windowZoomKeys(c, false)
+	a.openSettingsKeys(c, modalOpen, textFocused)
 	root := ui.Box(c).Fill().Font(t.Font).HandleInput(a.windowWheel)
 	a.mainVideo.wheel = a.windowWheel
 	a.dragTrack.watch(root)
