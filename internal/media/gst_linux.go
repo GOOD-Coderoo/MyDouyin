@@ -91,7 +91,7 @@ func probeGStreamerHWDecoders() hwDecoders {
 	return hwDecoders{}
 }
 
-// probeGstInspect lists the va and nvcodec plugins; a plugin it does not find
+// probeGstInspect lists the plugins of the decoders; a plugin it does not find
 // is an answer, no decoders of its.
 func probeGstInspect() (hwDecoders, error) {
 	tool, err := exec.LookPath("gst-inspect-1.0")
@@ -101,7 +101,11 @@ func probeGstInspect() (hwDecoders, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gstProbeWait)
 	defer cancel()
 	var listed strings.Builder
-	for _, plugin := range []string{"va", "nvcodec"} {
+	plugins := []string{"va", "vaapi", "nvcodec"}
+	if strings.Contains(os.Getenv("GST_PLUGIN_FEATURE_RANK"), "vulkan") { // counts only ranked up
+		plugins = append(plugins, "vulkan")
+	}
+	for _, plugin := range plugins {
 		out, err := exec.CommandContext(ctx, tool, plugin).Output()
 		var exit *exec.ExitError
 		if err != nil && (!errors.As(err, &exit) || ctx.Err() != nil) {
@@ -174,15 +178,15 @@ func probeGstLibrary() (hw hwDecoders, err error) {
 	}
 }
 
-// SupportsHEVCHardware reports whether the local GPU exposes a GStreamer VA-API
-// or NVDEC HEVC hardware decoder.
+// SupportsHEVCHardware reports whether the local GPU exposes a GStreamer
+// hardware decoder of HEVC.
 func SupportsHEVCHardware() bool {
 	probeLinuxHWCodecs()
 	return hwCodecs.hevc
 }
 
-// SupportsAV1Hardware reports whether the local GPU exposes a GStreamer VA-API
-// or NVDEC AV1 hardware decoder.
+// SupportsAV1Hardware reports whether the local GPU exposes a GStreamer
+// hardware decoder of AV1.
 func SupportsAV1Hardware() bool {
 	probeLinuxHWCodecs()
 	return hwCodecs.av1
