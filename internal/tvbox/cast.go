@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -61,7 +62,11 @@ func DiscoverCastDevices(ctx context.Context) ([]CastDevice, error) {
 		return nil, fmt.Errorf("tvbox: SSDP listen: %w", err)
 	}
 	defer conn.Close()
-	if err := sendMSearch(conn); err != nil {
+	if runtime.GOOS == "ios" {
+		// iOS lets an app send multicast only with an entitlement Apple grants
+		// by request; UPnP 1.1 has devices answer a search sent to them alone.
+		go sweepMSearch(conn, lan.UnicastTargets(lan.LocalInterfaces()), ssdpAddr.Port)
+	} else if err := sendMSearch(conn); err != nil {
 		return nil, err
 	}
 	end := time.Now().Add(castListenWindow)
@@ -128,13 +133,7 @@ func sendMSearch(conn *net.UDPConn) error {
 	sent := 0
 	send := func() {
 		for _, st := range castSearchTargets {
-			msg := "M-SEARCH * HTTP/1.1\r\n" +
-				"HOST: 239.255.255.250:1900\r\n" +
-				"MAN: \"ssdp:discover\"\r\n" +
-				"MX: 2\r\n" +
-				"ST: " + st + "\r\n" +
-				"USER-AGENT: MyTV/1.0 UPnP/1.1\r\n\r\n"
-			if _, err := conn.WriteToUDP([]byte(msg), ssdpAddr); err != nil {
+			if _, err := conn.WriteToUDP(mSearch("239.255.255.250:1900", st), ssdpAddr); err != nil {
 				lastErr = err
 			} else {
 				sent++
@@ -151,6 +150,29 @@ func sendMSearch(conn *net.UDPConn) error {
 		return fmt.Errorf("tvbox: SSDP M-SEARCH: %w", lastErr)
 	}
 	return nil
+}
+
+func mSearch(host, target string) []byte {
+	return []byte("M-SEARCH * HTTP/1.1\r\n" +
+		"HOST: " + host + "\r\n" +
+		"MAN: \"ssdp:discover\"\r\n" +
+		"MX: 2\r\n" +
+		"ST: " + target + "\r\n" +
+		"USER-AGENT: MyTV/1.0 UPnP/1.1\r\n\r\n")
+}
+
+// sweepMSearch sends each search target to every host in turn, a while apart:
+// the first round also has the system look up who is there.
+func sweepMSearch(conn *net.UDPConn, hosts []net.IP, port int) {
+	for i, st := range castSearchTargets {
+		if i > 0 {
+			time.Sleep(700 * time.Millisecond)
+		}
+		for _, ip := range hosts {
+			to := &net.UDPAddr{IP: ip, Port: port}
+			_, _ = conn.WriteToUDP(mSearch(to.String(), st), to)
+		}
+	}
 }
 
 func castHostAllowed(host string, sender *net.UDPAddr) bool {

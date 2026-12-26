@@ -209,7 +209,7 @@ func parseMDNS(b []byte, from *net.UDPAddr) (Peer, bool) {
 // broadcast get no reply (such as 5 GHz Wi-Fi routers isolating L2 broadcasts).
 func Discover(ctx context.Context, wait time.Duration) ([]Peer, error) {
 	ifs := LocalInterfaces()
-	return discoverWith(ctx, wait, DiscoveryPort, broadcastAddrs(ifs), func() []net.IP { return lanUnicastTargets(ifs) }, true)
+	return discoverWith(ctx, wait, DiscoveryPort, broadcastAddrs(ifs), func() []net.IP { return UnicastTargets(ifs) }, true)
 }
 
 func discoverWith(ctx context.Context, wait time.Duration, probePort int, bcasts []net.IP, unicastTargets func() []net.IP, sendMDNS bool) ([]Peer, error) {
@@ -612,7 +612,9 @@ func rankLANIPs(ips []net.IP) []string {
 	return out
 }
 
-func lanUnicastTargets(ifs []LANInterface) []net.IP {
+// UnicastTargets are the other hosts of the LAN's /24s, for a sweep where
+// multicast and broadcast do not go through.
+func UnicastTargets(ifs []LANInterface) []net.IP {
 	var nets []*net.IPNet
 	for _, ifc := range ifs {
 		nets = append(nets, ifc.IPv4...)

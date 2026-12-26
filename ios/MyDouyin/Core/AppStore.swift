@@ -123,6 +123,7 @@ final class AppStore {
     /// The live player's layout as last chosen; one room until then (#1111).
     private(set) var liveGridLayout: LiveGridLayout
     private let defaults: UserDefaults
+    let cast = CastStore()
 
     var settings = AppSettings() {
         didSet {

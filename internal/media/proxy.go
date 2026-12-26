@@ -1952,6 +1952,11 @@ func ExposeLANCoreProxy(ctx context.Context, source string, opts StreamOptions, 
 	if err != nil {
 		return "", nil, err
 	}
+	// iOS may have taken the listener's socket back while the app was in the
+	// background (EnsureLoopbackAlive).
+	if _, err := lanProxy.EnsureLoopbackAlive(); err != nil {
+		return "", nil, err
+	}
 	opts.passthrough = vod
 	if muxed, ok := muxedForExternal(opts); ok {
 		opts = muxed

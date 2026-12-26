@@ -1240,6 +1240,30 @@ struct CoreCompanionStatus: Codable, Sendable, Hashable {
     @Lenient var saved: [CoreSavedCompanion] = []
 }
 
+/// A television on the LAN the core can send a stream to (#1587).
+struct CoreCastDevice: Codable, Sendable, Hashable {
+    var id: String
+    var name: String
+}
+
+/// What a television was sent.
+struct CoreCastSession: Codable, Sendable, Hashable {
+    var device: CoreCastDevice
+    @Lenient var title: String = ""
+}
+
+/// GET /api/v1/cast/devices: a fresh scan, some 3 s long, and the cast under way.
+struct CoreCastStatus: Codable, Sendable, Hashable {
+    @Lenient var devices: [CoreCastDevice] = []
+    var casting: CoreCastSession? = nil
+}
+
+struct CoreCastRequest: Codable, Sendable, Hashable {
+    var sessionId: String
+    var deviceId: String
+    var title: String
+}
+
 struct CoreCompanionSyncResult: Codable, Sendable, Hashable {
     @Lenient var files: Int = 0
     @Lenient var history: Int = 0

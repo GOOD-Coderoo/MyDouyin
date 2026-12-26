@@ -146,6 +146,7 @@ final class LongPlayerViewController: UIViewController {
     private let stageEpisodePill = PillBadgeView()
     private let liveGridButton = UIButton(type: .system)
     private let airPlayButton = AVRoutePickerView()
+    private let castButton = UIButton(type: .system)
     private let pipButton = UIButton(type: .system)
     private let moreButton = UIButton(type: .system)
     private let fullscreenButton = UIButton(type: .system)
@@ -1014,6 +1015,10 @@ final class LongPlayerViewController: UIViewController {
             airPlayButton.heightAnchor.constraint(equalToConstant: 40),
         ])
 
+        configurePlainHUDIcon(castButton, systemName: "tv", size: 16)
+        castButton.accessibilityLabel = "投屏"
+        castButton.addTarget(self, action: #selector(didTapCast), for: .touchUpInside)
+
         configurePlainHUDIcon(pipButton, systemName: "pip.enter", size: 16)
         pipButton.addTarget(self, action: #selector(didTapPiP), for: .touchUpInside)
 
@@ -1027,6 +1032,7 @@ final class LongPlayerViewController: UIViewController {
         topBar.addArrangedSubview(UIView())
         topBar.addArrangedSubview(liveGridButton)
         topBar.addArrangedSubview(airPlayButton)
+        topBar.addArrangedSubview(castButton)
         topBar.addArrangedSubview(pipButton)
         topBar.addArrangedSubview(moreButton)
 
@@ -2174,6 +2180,7 @@ final class LongPlayerViewController: UIViewController {
         applyScrubberStyle()
         airPlayButton.activeTintColor = accentColor
         airPlayButton.isHidden = useGrid
+        castButton.isHidden = useGrid || offlineDownload != nil
         tabUnderline.backgroundColor = accentColor
 
         if isLiveMode {
@@ -2483,6 +2490,12 @@ final class LongPlayerViewController: UIViewController {
         )
         gridConfig?.baseForegroundColor = liveLayout == .single ? .white : Theme.positive
         liveGridButton.configuration = gridConfig
+    }
+
+    @objc private func didTapCast() {
+        CastSheetController.present(store: store, session: session, from: self) { [weak self] in
+            self?.engine.pause()
+        }
     }
 
     private func rebuildMoreMenu() {

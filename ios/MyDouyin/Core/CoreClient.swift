@@ -279,6 +279,18 @@ final class CoreClient: Sendable {
         try await send("DELETE", ["play", sessionId])
     }
 
+    func castDevices() async throws -> CoreCastStatus {
+        try await get(["cast", "devices"])
+    }
+
+    func cast(_ request: CoreCastRequest) async throws -> CoreCastSession {
+        try await send("POST", ["cast"], body: request)
+    }
+
+    func stopCast() async throws {
+        try await send("DELETE", ["cast"])
+    }
+
     func reportProgress(_ report: CoreProgressReport) async throws {
         try await send("POST", ["play", "progress"], body: report)
     }

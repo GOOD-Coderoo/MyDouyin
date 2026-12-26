@@ -1356,6 +1356,12 @@ final class ShortFeedViewController: UIViewController {
         present(sheet, animated: true)
     }
 
+    private func presentCast() {
+        CastSheetController.present(store: store, session: pool.activeEngine?.state.session, from: self) { [weak self] in
+            self?.setPausedFromRemote(true)
+        }
+    }
+
     private func presentScalePicker(from anchor: UIView) {
         let sheet = UIAlertController(title: "画面缩放", message: nil, preferredStyle: .actionSheet)
         for option in VideoScaleOption.allCases {
@@ -1923,6 +1929,12 @@ final class ShortFeedViewController: UIViewController {
             })
         }
 
+        if activeCell?.showsPhotos != true {
+            sheet.addAction(UIAlertAction(title: "投屏", style: .default) { [weak self] _ in
+                self?.presentCast()
+            })
+        }
+
         if case .dramaRecommend = page {
             sheet.addAction(UIAlertAction(title: "剧集详情", style: .default) { [weak self] _ in
                 guard let self else { return }
@@ -2122,6 +2134,12 @@ final class ShortFeedViewController: UIViewController {
                 systemImage: "aspectratio"
             ) { [weak self] in
                 self?.presentScalePicker(from: sourceView)
+            })
+        }
+
+        if activeCell?.showsPhotos != true {
+            extraActions.append(DouyinShareUtilityAction(id: "cast", title: "投屏", systemImage: "tv") { [weak self] in
+                self?.presentCast()
             })
         }
 
