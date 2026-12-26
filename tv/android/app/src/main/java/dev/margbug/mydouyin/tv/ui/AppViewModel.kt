@@ -93,6 +93,7 @@ import dev.margbug.mydouyin.tv.core.Shelf
 import dev.margbug.mydouyin.tv.core.SuggestResponse
 import dev.margbug.mydouyin.tv.core.ToastLevel
 import dev.margbug.mydouyin.tv.core.TvSettings
+import dev.margbug.mydouyin.tv.core.VideoScaleMode
 import dev.margbug.mydouyin.tv.core.TvSkipRule
 import dev.margbug.mydouyin.tv.core.TvboxSources
 import dev.margbug.mydouyin.tv.core.VerifyChallenge
@@ -462,6 +463,7 @@ internal const val YOUTUBE_SUBS = "subs"
 internal const val PREF_THEME_MODE = "themeMode"
 internal const val PREF_TOUCH_ORIENTATION = "touchOrientation"
 internal const val PREF_TV_PLAYER_CLOCK = "tvPlayerClock"
+internal const val PREF_TV_LONG_VIDEO_SCALE = "tvLongVideoScale"
 internal const val PREF_TV_SHORT_PROGRESS_HIDDEN = "tvShortProgressHidden"
 internal const val PREF_INTERFACE_MODE = "interfaceMode"
 
@@ -1523,6 +1525,17 @@ class AppViewModel internal constructor(
     }
 
     fun cycleTvPlayerClockMode() = chooseTvPlayerClockMode(TvPlayerClockMode.next(tvPlayerClockMode))
+
+    /** 画面比例 of the TV long-video player (#1609); short videos have their own in the settings. */
+    var tvLongVideoScale by mutableStateOf(
+        modePreferences.getString(PREF_TV_LONG_VIDEO_SCALE, null).let { id -> VideoScaleMode.entries.firstOrNull { it.id == id } } ?: VideoScaleMode.DEFAULT,
+    )
+        private set
+
+    fun chooseTvLongVideoScale(mode: VideoScaleMode) {
+        modePreferences.edit().putString(PREF_TV_LONG_VIDEO_SCALE, mode.id).apply()
+        tvLongVideoScale = mode
+    }
 
     /** The TV short feed's bottom progress line stays off while playing, as 清屏 leaves it (#1157). */
     var tvShortProgressHidden by mutableStateOf(modePreferences.getBoolean(PREF_TV_SHORT_PROGRESS_HIDDEN, false))

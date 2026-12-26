@@ -606,7 +606,12 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
         Row(Modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().testTag(TV_LIVE_VIDEO_PANE_TAG)) {
                 if (audio == null) {
-                    PlayerSurface(pb, Modifier.align(Alignment.Center).size(fittedVideoSize(maxWidth, maxHeight, pb.videoAspect)))
+                    val scale = if (state.live) VideoScaleMode.FIT_CENTER else vm.tvLongVideoScale
+                    PlayerSurface(
+                        pb,
+                        Modifier.align(if (scale == VideoScaleMode.FIT_TOP) Alignment.TopCenter else Alignment.Center)
+                            .requiredSize(tvVideoSurfaceSize(maxWidth, maxHeight, pb.videoAspect, scale)),
+                    )
                 } else {
                     val station = vm.currentPlayerCard()?.takeIf { session?.source?.id == "radio" }
                     AudioPlayerStage(audio, vm.settings.oledPureBlack, Modifier.fillMaxSize()) {
@@ -1106,7 +1111,7 @@ private fun PlayerChrome(
 }
 
 internal enum class DrawerTab(val label: String) {
-    EPISODES("选集"), COLLECTION("合集"), ROUTES("线路"), CHAPTERS("章节"), QUALITY("画质"), AUDIO_QUALITY("音质"), AUDIO_TRACK("音轨"), SPEED("倍速"), SUBTITLES("字幕"), DANMAKU("弹幕"), SKIP("片头片尾"), INTRO("简介"), COMMENTS("评论"), INTERACT("互动"), SLEEP("定时");
+    EPISODES("选集"), COLLECTION("合集"), ROUTES("线路"), CHAPTERS("章节"), QUALITY("画质"), AUDIO_QUALITY("音质"), AUDIO_TRACK("音轨"), SPEED("倍速"), SCALE("画面比例"), SUBTITLES("字幕"), DANMAKU("弹幕"), SKIP("片头片尾"), INTRO("简介"), COMMENTS("评论"), INTERACT("互动"), SLEEP("定时");
 
     fun labelFor(source: Mode): String = when {
         source == Mode.XIMALAYA && this == ROUTES -> "选集区间"
@@ -1164,7 +1169,7 @@ internal fun drawerEpisodes(s: PlaySession, tab: DrawerTab): DrawerEpisodes {
     return DrawerEpisodes(route.episodes, current, route.id)
 }
 
-/** [touch] adds the phone-only tabs: 简介 is read and copied by hand, not with a remote. */
+/** [touch] adds the phone-only tabs, as 简介 is read and copied by hand, and leaves out the TV's 画面比例. */
 internal fun drawerTabs(
     s: PlaySession,
     touch: Boolean = false,
@@ -1183,6 +1188,7 @@ internal fun drawerTabs(
     if (s.audioQualities.isNotEmpty()) add(DrawerTab.AUDIO_QUALITY)
     if (s.audioTracks.size > 1 || embeddedAudioTracks.size > 1) add(DrawerTab.AUDIO_TRACK)
     if (!s.isLive) add(DrawerTab.SPEED)
+    if (!touch && !s.isLive && s.source != Mode.XIMALAYA && s.source.id != "radio") add(DrawerTab.SCALE)
     if (s.subtitles.isNotEmpty()) add(DrawerTab.SUBTITLES)
     if (s.danmaku.supported) add(DrawerTab.DANMAKU)
     if (s.skipIntroSec > 0 || s.skipOutroSec > 0) add(DrawerTab.SKIP)
@@ -1493,6 +1499,9 @@ private fun BottomDrawer(
                     DrawerTab.AUDIO_TRACK -> itemsIndexed(effectiveAudioTracks, key = { i, t -> "${t.id}:$i" }) { _, t -> PillButton(t.label, { if (!t.active) vm.switchAudioTrack(t.id); picked() }, selected = t.active) }
                     DrawerTab.SPEED -> items(PlaybackController.SPEEDS) { sp ->
                         PillButton(speedText(sp), { pb.setPlaybackSpeed(sp); picked() }, selected = pb.speed == sp)
+                    }
+                    DrawerTab.SCALE -> items(VideoScaleMode.entries) { mode ->
+                        PillButton(mode.label, { vm.chooseTvLongVideoScale(mode); picked() }, selected = vm.tvLongVideoScale == mode)
                     }
                     DrawerTab.SUBTITLES -> {
                         item { PillButton("关闭", { vm.updateSettings { it.copy(subtitlesEnabled = false) }; pb.selectSubtitle(null) }, selected = pb.subtitleId == null) }
