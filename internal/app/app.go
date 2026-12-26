@@ -738,6 +738,7 @@ type app struct {
 	tray          trayHandle
 	trayVisTimer  *time.Timer
 	trayTipBase   string
+	trayIconID    string // taskMgrIconID of what it shows
 	newTray       func() (trayHandle, error) // nil uses mygo.NewTray when a.win != nil
 	setDockVisFn  func(visible bool)         // nil uses mygo.App.Dock.Show/Hide when a.win != nil
 	trayCheckWait time.Duration              // 0 uses 400ms for post-layout occlusion recheck (#1214)
@@ -812,6 +813,8 @@ type app struct {
 	taskMgrNameBox       ui.Handle // focus handle for taskMgrName input
 	taskMgrBranchBox     ui.Handle // focus handle for taskMgrBranchName input
 	taskMgrRunningName   string    // alias process name currently active in this process
+	taskMgrIcon          *taskMgrIcon // the user's own icon, nil for the app's (#1598)
+	taskMgrRunningIcon   string    // taskMgrIconID of the icon in this process's alias
 	settingsTaskMgrOpen  bool      // whether Task Manager display name disclosure is open
 	taskMgrSettingsForce bool      // tests may force showing the Windows-only settings section
 	// rightClick and middleClick are what a click of the right and the middle
@@ -2686,7 +2689,7 @@ func (a *app) openPipWindow() pipWindow {
 		opts.MinWidth, opts.MinHeight = 340, 220
 		opts.Height = 420
 	}
-	return mygo.NewWindow(opts)
+	return a.newWindow(opts)
 }
 
 // pipMinSide is the least 小窗's shorter side can be.
@@ -7301,7 +7304,7 @@ func Run() error {
 		return err
 	}
 	a := &app{hgOpenAhead: runtime.GOOS == "windows", hgOneEngine: runtime.GOOS == "windows" && (hgOldIntelDriver(gpuNames()) || hgOldVega(gpuIDs())), c: c, previousExit: previous, dir: filepath.Join(cache, "Douyin", "videos"), cacheDir: filepath.Join(cache, "Douyin"),
-		taskMgrRunningName: activeTaskMgrRunningName,
+		taskMgrRunningName: activeTaskMgrRunningName, taskMgrRunningIcon: activeTaskMgrRunningIcon,
 		feed: &page{title: "推荐", next: c.Feed}, tabPages: map[int]*page{}}
 	a.picks = picksPage(c, "精选", 0)
 	a.tabPages[0] = a.picks
@@ -7330,6 +7333,7 @@ func Run() error {
 		a.pluginDevDirs = envPluginDevDirs()
 	}
 	a.loadSettings(settingsFile())
+	a.loadTaskMgrIcon()
 	log.Printf("settings: mode=%s path=%s", runtimeProfileMode(), a.settingsFile)
 	if applySoftwareRenderEnv(runtime.GOOS, a.softwareRender) {
 		log.Print("douyin: software UI rendering enabled (MYGO_GPU=0)")
@@ -7374,7 +7378,7 @@ func Run() error {
 			windowOptions.Position = &mygo.Point{X: r.X, Y: r.Y}
 			windowOptions.Width, windowOptions.Height = r.Width, r.Height
 		}
-		a.win = mygo.NewWindow(windowOptions)
+		a.win = a.newWindow(windowOptions)
 		a.restoreLaunchWindow(runtime.GOOS)
 		a.healWindowBounds(runtime.GOOS)
 		// Restore local account state after a.win exists so Bilibili's image

@@ -27,6 +27,7 @@ const (
 	winLoadLibraryAsDatafile = 0x00000002
 	winRTVersion             = 16
 	winVersionResID          = 1
+	winIconGroupResID        = 1 // the icon mygo build embeds and its windows load
 	winDefaultLangID         = 0x0409
 	winCertSectionTypeAny    = 255
 )
@@ -55,6 +56,7 @@ var (
 	enumResLangCB     uintptr
 
 	activeTaskMgrRunningName string
+	activeTaskMgrRunningIcon string
 	activeTaskMgrSourceExe   string
 )
 
@@ -67,9 +69,10 @@ func taskMgrSkipAlias() bool {
 		strings.TrimSpace(os.Getenv("DY_LIVE_WRITE")) != ""
 }
 
-type peVersionResource struct {
-	langID uint16
-	raw    []byte
+type peResource struct {
+	typ, id uint16
+	langID  uint16
+	raw     []byte
 }
 
 func nativePtr(addr uintptr) unsafe.Pointer {
@@ -111,12 +114,15 @@ func maybeLaunchTaskMgrAlias() (bool, error) {
 	aliasDir := taskMgrAliasDir(sourceExe)
 	meta := readTaskMgrAliasMeta(aliasDir)
 	configured := readConfiguredTaskMgrName(settingsFile())
+	icon, _ := os.ReadFile(taskMgrIconFile(settingsFile()))
+	iconID := taskMgrIconID(icon)
 
 	plan := planTaskMgrAlias(taskMgrAliasPlanInput{
 		isDev:          taskMgrSkipAlias(),
 		inTempDir:      isInTempDir(curExe),
 		hop:            hop,
 		configuredName: configured,
+		iconID:         iconID,
 		curExe:         curExe,
 		sourceExe:      sourceExe,
 		sourceExists:   sourceExists,
@@ -129,11 +135,11 @@ func maybeLaunchTaskMgrAlias() (bool, error) {
 	switch plan.action {
 	case aliasActionRun:
 		_ = os.Unsetenv(taskMgrAliasHopEnv)
-		activeTaskMgrRunningName = plan.runningName
+		activeTaskMgrRunningName, activeTaskMgrRunningIcon = plan.runningName, plan.runningIcon
 		if !sameAliasPath(curExe, sourceExe) {
 			_ = os.Setenv(taskMgrAliasSourceEnv, sourceExe)
 		}
-		cleanupAliasArtifacts(aliasDir, curExe, sourceExe, plan.staleExe, configured == "", true)
+		cleanupAliasArtifacts(aliasDir, curExe, sourceExe, plan.staleExe, configured == "" && iconID == "", true)
 		return false, nil
 
 	case aliasActionRelaunchOriginal:
@@ -154,9 +160,10 @@ func maybeLaunchTaskMgrAlias() (bool, error) {
 			meta.SourceSize == sourceSize &&
 			meta.SourceMtime == sourceMtime &&
 			meta.ProcessName == plan.processName &&
+			meta.IconID == iconID &&
 			strings.EqualFold(meta.ExeName, plan.exeName)
 		if !alreadyFresh {
-			if err := materializeTaskMgrAlias(curExe, sourceExe, sourceSize, sourceMtime, aliasDir, plan.targetExe, plan.exeName, plan.processName); err != nil {
+			if err := materializeTaskMgrAlias(curExe, sourceExe, sourceSize, sourceMtime, aliasDir, plan.targetExe, plan.exeName, plan.processName, icon); err != nil {
 				return false, err
 			}
 		}
@@ -175,9 +182,9 @@ func maybeLaunchTaskMgrAlias() (bool, error) {
 	return false, nil
 }
 
-func prepareTaskMgrAliasForRestart(processName string) error {
+func prepareTaskMgrAliasForRestart(processName string, icon []byte) error {
 	processName = normalizeTaskMgrName(processName)
-	if processName == "" || taskMgrSkipAlias() {
+	if taskMgrSkipAlias() {
 		return nil
 	}
 	curExe, err := portableExecutablePath()
@@ -207,10 +214,10 @@ func prepareTaskMgrAliasForRestart(processName string) error {
 	if !sameAliasPath(curExe, sourceExe) {
 		_ = os.Setenv(taskMgrAliasSourceEnv, sourceExe)
 	}
-	return materializeTaskMgrAlias(curExe, sourceExe, info.Size(), info.ModTime().UnixNano(), aliasDir, targetExe, exeName, processName)
+	return materializeTaskMgrAlias(curExe, sourceExe, info.Size(), info.ModTime().UnixNano(), aliasDir, targetExe, exeName, processName, icon)
 }
 
-func materializeTaskMgrAlias(curExe, sourceExe string, sourceSize, sourceMtime int64, aliasDir, targetExe, exeName, processName string) error {
+func materializeTaskMgrAlias(curExe, sourceExe string, sourceSize, sourceMtime int64, aliasDir, targetExe, exeName, processName string, icon []byte) error {
 	if err := os.MkdirAll(aliasDir, 0o755); err != nil {
 		return err
 	}
@@ -243,11 +250,11 @@ func materializeTaskMgrAlias(curExe, sourceExe string, sourceSize, sourceMtime i
 
 	stripAuthenticodeCerts(tmpPath)
 
-	resources, _ := readPEVersionResources(sourceExe)
-	if len(resources) == 0 {
-		resources = []peVersionResource{{langID: winDefaultLangID}}
+	resources, err := taskMgrAliasResources(sourceExe, processName, exeName, icon)
+	if err != nil {
+		return err
 	}
-	if err := updatePEVersionResources(tmpPath, resources, processName, exeName); err != nil {
+	if err := updatePEResources(tmpPath, resources); err != nil {
 		return err
 	}
 
@@ -280,6 +287,7 @@ func materializeTaskMgrAlias(curExe, sourceExe string, sourceSize, sourceMtime i
 		SourceSize:  sourceSize,
 		SourceMtime: sourceMtime,
 		ProcessName: processName,
+		IconID:      taskMgrIconID(icon),
 		ExeName:     exeName,
 		PrevExes:    mergePrevAliasExes(oldMeta, exeName),
 	}
@@ -314,7 +322,47 @@ func stripAuthenticodeCerts(exePath string) {
 	}
 }
 
-func readPEVersionResources(exePath string) ([]peVersionResource, error) {
+// taskMgrAliasResources are what the alias has in place of the source's
+// resources: the name in its version info and the icon, each when set.
+func taskMgrAliasResources(sourceExe, processName, exeName string, icon []byte) ([]peResource, error) {
+	var out []peResource
+	if processName != "" {
+		versions, _ := readPEResources(sourceExe, winRTVersion, winVersionResID)
+		if len(versions) == 0 {
+			versions = []peResource{{typ: winRTVersion, id: winVersionResID, langID: winDefaultLangID}}
+		}
+		for _, v := range versions {
+			raw, err := patchVersionInfo(v.raw, processName, exeName)
+			if err != nil {
+				return nil, err
+			}
+			v.raw = raw
+			out = append(out, v)
+		}
+	}
+	if icon == nil {
+		return out, nil
+	}
+	group, images, err := peIconResources(icon)
+	if err != nil {
+		return nil, err
+	}
+	groups, _ := readPEResources(sourceExe, winRTGroupIcon, winIconGroupResID)
+	if len(groups) == 0 {
+		groups = []peResource{{typ: winRTGroupIcon, id: winIconGroupResID, langID: winDefaultLangID}}
+	}
+	for _, g := range groups {
+		for i, img := range images {
+			out = append(out, peResource{typ: winRTIcon, id: uint16(i + 1), langID: g.langID, raw: img})
+		}
+		g.raw = group
+		out = append(out, g)
+	}
+	return out, nil
+}
+
+// readPEResources reads resource id of typ in each of its languages.
+func readPEResources(exePath string, typ, id uint16) ([]peResource, error) {
 	pathPtr, err := syscall.UTF16PtrFromString(exePath)
 	if err != nil {
 		return nil, err
@@ -336,15 +384,15 @@ func readPEVersionResources(exePath string) ([]peVersionResource, error) {
 			return 1
 		})
 	})
-	_, _, _ = procTaskMgrEnumResLanguagesW.Call(hMod, uintptr(winRTVersion), uintptr(winVersionResID), enumResLangCB, uintptr(unsafe.Pointer(&langs)))
+	_, _, _ = procTaskMgrEnumResLanguagesW.Call(hMod, uintptr(typ), uintptr(id), enumResLangCB, uintptr(unsafe.Pointer(&langs)))
 	runtime.KeepAlive(&langs)
 	if len(langs) == 0 {
 		langs = []uint16{winDefaultLangID}
 	}
 
-	var out []peVersionResource
+	var out []peResource
 	for _, langID := range langs {
-		hRes, _, _ := procTaskMgrFindResourceExW.Call(hMod, uintptr(winRTVersion), uintptr(winVersionResID), uintptr(langID))
+		hRes, _, _ := procTaskMgrFindResourceExW.Call(hMod, uintptr(typ), uintptr(id), uintptr(langID))
 		if hRes == 0 {
 			continue
 		}
@@ -361,12 +409,12 @@ func readPEVersionResources(exePath string) ([]peVersionResource, error) {
 			continue
 		}
 		raw := slices.Clone(unsafe.Slice((*byte)(nativePtr(ptr)), int(size)))
-		out = append(out, peVersionResource{langID: langID, raw: raw})
+		out = append(out, peResource{typ: typ, id: id, langID: langID, raw: raw})
 	}
 	return out, nil
 }
 
-func updatePEVersionResources(exePath string, resources []peVersionResource, fileDesc, exeName string) error {
+func updatePEResources(exePath string, resources []peResource) error {
 	pathPtr, err := syscall.UTF16PtrFromString(exePath)
 	if err != nil {
 		return err
@@ -384,21 +432,17 @@ func updatePEVersionResources(exePath string, resources []peVersionResource, fil
 	}()
 
 	for _, res := range resources {
-		patched, err := patchVersionInfo(res.raw, fileDesc, exeName)
-		if err != nil {
-			return err
-		}
 		r, _, uerr := procTaskMgrUpdateResourceW.Call(
 			hUpdate,
-			uintptr(winRTVersion),
-			uintptr(winVersionResID),
+			uintptr(res.typ),
+			uintptr(res.id),
 			uintptr(res.langID),
-			uintptr(unsafe.Pointer(&patched[0])),
-			uintptr(len(patched)),
+			uintptr(unsafe.Pointer(&res.raw[0])),
+			uintptr(len(res.raw)),
 		)
-		runtime.KeepAlive(patched)
+		runtime.KeepAlive(res.raw)
 		if r == 0 {
-			return fmt.Errorf("UpdateResourceW(lang=%#x): %w", res.langID, uerr)
+			return fmt.Errorf("UpdateResourceW(type=%d id=%d lang=%#x): %w", res.typ, res.id, res.langID, uerr)
 		}
 	}
 

@@ -284,7 +284,7 @@ func (lw *liveWindow) ensureOSWindow() {
 		Content:         ui.View(lw.view),
 	}
 	hidePlayerTitleBar(&opts, liveWindowBarH)
-	w := mygo.NewWindow(opts)
+	w := a.newWindow(opts)
 	lw.win = w
 	last := [2]int{r.Width, r.Height}
 	w.OnResize(func() {

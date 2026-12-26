@@ -138,7 +138,7 @@ func (a *app) openWindow(r mygo.Rectangle) *app {
 	opts := w.windowOptions()
 	opts.Position = &mygo.Point{X: r.X, Y: r.Y}
 	opts.Width, opts.Height = r.Width, r.Height
-	w.win = mygo.NewWindow(opts)
+	w.win = w.newWindow(opts)
 	w.syncAlwaysOnTop()
 	w.win.OnClose(func(*mygo.CloseEvent) { w.letGo() })
 	w.win.OnClosed(w.letGo)

@@ -886,11 +886,11 @@ var enTextSettings = map[string]string{
 	"%d 个单独设置": "%d set apart",
 	"%s 无痕模式": "%s Incognito",
 
-	// Windows 任务管理器显示名称 (#1549)
+	// Windows 任务管理器名称与图标 (#1549)
 	"打开": "Open",
 	"默认": "Default",
-	"任务管理器显示名称": "Task Manager display name",
-	"自定义 Windows 任务管理器中的进程主名称与展开分支名称，仅保存在本机": "Customize the main process name and expanded branch name in Windows Task Manager. Stored only on this computer",
+	"任务管理器名称与图标": "Task Manager name and icon",
+	"自定义任务管理器、任务栏、窗口和托盘里显示的名称与图标，仅保存在本机": "Customize the name and icon shown in Task Manager, the taskbar, windows and the tray. Stored only on this computer",
 	"任务管理器名称": "Task Manager name",
 	"显示在任务管理器进程列表主行及托盘提示，修改后需重启生效": "Shown on the main process row in Task Manager and in the tray tooltip. Restart required to apply",
 	"应用后将自动重启；进程文件名将显示为 %s": "Restarts automatically after applying; process file name will appear as %s",
@@ -898,11 +898,21 @@ var enTextSettings = map[string]string{
 	"分支名称（窗口标题）": "Branch name (window title)",
 	"显示在任务管理器展开后的子项以及各窗口标题，应用后立即生效无需重启": "Shown on expanded child rows in Task Manager and window titles. Takes effect immediately without restarting",
 	"留空则跟随任务管理器名称": "Leave empty to follow the Task Manager name",
-	"应用显示名称": "Apply display name",
+	"应用名称与图标": "Apply name and icon",
 	"应用并重启": "Apply & restart",
-	"修改进程主名称将自动重启应用以更新任务管理器显示": "Changing the main process name restarts the app automatically to update Task Manager",
+	"修改进程主名称或图标后，需要重启应用才能更新任务管理器显示": "After changing the main process name or the icon, a restart is needed to update Task Manager",
 	"仅修改分支名称会立即更新所有窗口标题，无需重启": "Changing only the branch name updates all window titles immediately without restarting",
 	"应用任务管理器名称失败：%s": "Failed to apply Task Manager name: %s",
 	"已更新任务管理器分支名称": "Updated Task Manager branch name",
 	"已恢复默认显示名称": "Restored default display name",
+	// 自定义图标 (#1598)
+	"自定义图标": "Custom icon",
+	"可选图片、.ico 或从 .exe 提取。窗口、任务栏和托盘立即更换，任务管理器在重启应用后更换": "Pick a picture or an .ico, or take it from an .exe. Windows, the taskbar and the tray change at once; Task Manager changes after a restart",
+	"选择图标": "Choose icon",
+	"图片或程序": "Pictures or programs",
+	"恢复默认图标": "Restore default icon",
+	"已更换窗口、任务栏和托盘图标": "Changed the window, taskbar and tray icons",
+	"已恢复默认图标": "Restored the default icon",
+	"更换图标失败：%s": "Couldn't change the icon: %s",
+	"这个程序里没有图标": "This program has no icon",
 }

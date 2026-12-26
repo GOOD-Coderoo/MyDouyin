@@ -106,7 +106,7 @@ func (a *app) ensureSplitWindow() {
 		Content:         ui.View(a.splitWindowView),
 	}
 	hidePlayerTitleBar(&opts, splitWindowBarH)
-	w := mygo.NewWindow(opts)
+	w := a.newWindow(opts)
 	a.splitWin = w
 	w.SetAlwaysOnTop(a.split.winPinned)
 	w.OnBlur(a.windowBlurred)

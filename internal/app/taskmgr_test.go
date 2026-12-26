@@ -420,11 +420,13 @@ func TestTaskMgrSettingsPersistenceAndBackup(t *testing.T) {
 
 type fakeTitledPip struct {
 	title string
+	icon  []byte
 }
 
 func (f *fakeTitledPip) Close()                 {}
 func (f *fakeTitledPip) OnClosed(func()) func() { return func() {} }
 func (f *fakeTitledPip) SetTitle(s string)      { f.title = s }
+func (f *fakeTitledPip) SetIcon(b []byte) error { f.icon = b; return nil }
 
 func TestTaskMgrWindowTitlesAndTray(t *testing.T) {
 	factory, created := fakeTrayFactory()
@@ -446,7 +448,7 @@ func TestTaskMgrWindowTitlesAndTray(t *testing.T) {
 
 	host.taskMgrName = "Windows 服务宿主"
 	host.taskMgrBranchName = "工作台"
-	host.syncAllWindowTitles()
+	host.syncAllWindows()
 
 	// Brand titles stay intact while OS titles follow disguise.
 	if host.windowTitle() != "MyDouyin" || host.splitWindowTitle() != "MyDouyin 副屏窗口" {
@@ -479,14 +481,14 @@ func TestTaskMgrWindowTitlesAndTray(t *testing.T) {
 
 	// Clearing branch falls back to process name for window titles.
 	host.taskMgrBranchName = ""
-	host.syncAllWindowTitles()
+	host.syncAllWindows()
 	if pip.title != "Windows 服务宿主" {
 		t.Fatalf("pip title with proc-only = %q, want Windows 服务宿主", pip.title)
 	}
 
 	// Clearing both restores default tray tooltip and open menu label.
 	host.taskMgrName = ""
-	host.syncAllWindowTitles()
+	host.syncAllWindows()
 	if tr.tip != "MyDouyin" || !hasMenuLabel(host.trayMenuItems(), "打开 MyDouyin") || pip.title != "MyDouyin 小窗" {
 		t.Fatalf("restored state mismatch: tip=%q pip=%q", tr.tip, pip.title)
 	}
@@ -503,7 +505,7 @@ func TestTaskMgrSettingsUIInteractions(t *testing.T) {
 	var prepared []string
 	var prepareErr error
 	var relaunched int
-	prepareTaskMgrAliasFn = func(name string) error {
+	prepareTaskMgrAliasFn = func(name string, _ []byte) error {
 		prepared = append(prepared, name)
 		return prepareErr
 	}
@@ -541,9 +543,9 @@ func TestTaskMgrSettingsUIInteractions(t *testing.T) {
 		}
 		t.Fatalf("could not click %q after scrolling", label)
 	}
-	clickScrolled("任务管理器显示名称")
+	clickScrolled("任务管理器名称与图标")
 	tt.Frame()
-	if !tt.HasText("任务管理器显示名称") || !tt.HasText("任务管理器名称") || !tt.HasText("分支名称（窗口标题）") {
+	if !tt.HasText("任务管理器名称与图标") || !tt.HasText("任务管理器名称") || !tt.HasText("分支名称（窗口标题）") {
 		t.Fatalf("taskmgr settings UI not rendered: %q", tt.Texts())
 	}
 

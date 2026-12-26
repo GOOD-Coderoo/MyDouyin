@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 	"log"
 	"os"
@@ -82,7 +83,7 @@ func isWindowsReservedDeviceName(stem string) bool {
 }
 
 func (d taskMgrDisguise) exeFilename(sourceBase string) string {
-	stem := normalizeTaskMgrName(d.ProcessName)
+	stem := normalizeTaskMgrName(cmp.Or(d.ProcessName, sourceBase)) // an icon alone keeps the app's name
 	for len(stem) >= 4 && strings.EqualFold(stem[len(stem)-4:], ".exe") {
 		stem = strings.TrimSpace(stem[:len(stem)-4])
 	}
@@ -130,8 +131,14 @@ func (a *app) trayToolTipBase() string {
 	return a.taskMgrDisguise().trayName()
 }
 
-func (a *app) syncAllWindowTitles() {
+// syncAllWindows gives every window and the tray the title and icon in use.
+func (a *app) syncAllWindows() {
 	h := a.hostApp()
+	setIcon := func(w interface{ SetIcon([]byte) error }) {
+		if err := w.SetIcon(h.windowIcon()); err != nil {
+			log.Printf("douyin: window icon: %v", err)
+		}
+	}
 	seenBili := map[*biliWindow]struct{}{}
 	seenLive := map[*liveWindow]struct{}{}
 	syncBili := func(wins []*biliWindow) {
@@ -144,6 +151,9 @@ func (a *app) syncAllWindowTitles() {
 			}
 			seenBili[bw] = struct{}{}
 			bw.syncTitle()
+			if bw.win != nil {
+				setIcon(bw.win)
+			}
 		}
 	}
 	syncLive := func(owner *app, wins []*liveWindow) {
@@ -156,19 +166,26 @@ func (a *app) syncAllWindowTitles() {
 			}
 			seenLive[lw] = struct{}{}
 			lw.win.SetTitle(owner.osWindowTitle(lw.cell.displayTitle()))
+			setIcon(lw.win)
 		}
 	}
 
 	for _, w := range h.allWindows() {
 		if w.win != nil {
 			w.win.SetTitle(w.osWindowTitle(tl(w.windowTitle())))
+			setIcon(w.win)
 		}
 		if w.splitWin != nil {
 			w.syncSplitWindowTitle()
+			setIcon(w.splitWin)
 		}
 		for _, pw := range w.pipWins {
-			if st, ok := pw.(interface{ SetTitle(string) }); ok {
+			if st, ok := pw.(interface {
+				SetTitle(string)
+				SetIcon([]byte) error
+			}); ok {
 				st.SetTitle(w.osWindowTitle(tl("MyDouyin 小窗")))
+				setIcon(st)
 			}
 		}
 		if w.bili != nil {
@@ -192,12 +209,19 @@ func (a *app) syncAllWindowTitles() {
 	h.refreshTrayMenu()
 }
 
+// taskMgrNeedsRestart is whether this process shows another name or icon in
+// Task Manager than it would after a restart.
+func (a *app) taskMgrNeedsRestart(proc string) bool {
+	h := a.hostApp()
+	return proc != h.taskMgrRunningName || taskMgrIconID(h.taskMgrIconPNG()) != h.taskMgrRunningIcon
+}
+
 func (a *app) applyTaskMgrDisguise(proc, branch string) {
 	h := a.hostApp()
 	d := normalizeTaskMgrDisguise(proc, branch)
-	needsRestart := d.ProcessName != h.taskMgrRunningName
-	if needsRestart && d.ProcessName != "" {
-		if err := prepareTaskMgrAliasFn(d.ProcessName); err != nil {
+	needsRestart := a.taskMgrNeedsRestart(d.ProcessName)
+	if needsRestart && (d.ProcessName != "" || h.taskMgrIcon != nil) {
+		if err := prepareTaskMgrAliasFn(d.ProcessName, h.taskMgrIconPNG()); err != nil {
 			a.toast = fmt.Sprintf(tl("应用任务管理器名称失败：%s"), err.Error())
 			a.redraw()
 			return
@@ -210,7 +234,7 @@ func (a *app) applyTaskMgrDisguise(proc, branch string) {
 	if err := h.flushSettings(); err != nil {
 		log.Printf("settings: flush taskmgr: %v", err)
 	}
-	h.syncAllWindowTitles()
+	h.syncAllWindows()
 	if needsRestart {
 		relaunchApp(h.resumeArgs(os.Args[1:])...)
 		return
@@ -224,6 +248,10 @@ func (a *app) applyTaskMgrDisguise(proc, branch string) {
 }
 
 func (a *app) resetTaskMgrDisguise() {
+	if err := a.setTaskMgrIcon(nil); err != nil {
+		a.toast = fmt.Sprintf(tl("更换图标失败：%s"), err.Error())
+		return
+	}
 	a.applyTaskMgrDisguise("", "")
 }
 
@@ -234,12 +262,12 @@ func (a *app) showTaskMgrSettings() bool {
 func (a *app) taskMgrSettingsSection(s *settingsUI) {
 	c := s.c
 	d := a.taskMgrDisguise()
-	pill := onOff(d.active(), "已启用", "默认")
-	s.disclosure("taskmgr", "任务管理器显示名称", "自定义 Windows 任务管理器中的进程主名称与展开分支名称，仅保存在本机", pill, d.active(), &a.settingsTaskMgrOpen, func() {
+	on := d.active() || a.hostApp().taskMgrIcon != nil
+	s.disclosure("taskmgr", "任务管理器名称与图标", "自定义任务管理器、任务栏、窗口和托盘里显示的名称与图标，仅保存在本机", onOff(on, "已启用", "默认"), on, &a.settingsTaskMgrOpen, func() {
 		draftProc := normalizeTaskMgrName(a.taskMgrNameDraft)
 		draftBranch := normalizeTaskMgrName(a.taskMgrBranchDraft)
-		needsRestart := draftProc != a.hostApp().taskMgrRunningName
-		hasAny := d.active() || draftProc != "" || draftBranch != ""
+		needsRestart := a.taskMgrNeedsRestart(draftProc)
+		hasAny := on || draftProc != "" || draftBranch != ""
 
 		procNote := "显示在任务管理器进程列表主行及托盘提示，修改后需重启生效"
 		if draftProc != "" {
@@ -259,9 +287,10 @@ func (a *app) taskMgrSettingsSection(s *settingsUI) {
 				a.applyTaskMgrDisguise(a.taskMgrNameDraft, a.taskMgrBranchDraft)
 			}
 		})
+		a.taskMgrIconRow(s)
 		applyLabel := onOff(needsRestart, "应用并重启", "应用")
-		actionNote := onOff(needsRestart, "修改进程主名称将自动重启应用以更新任务管理器显示", "仅修改分支名称会立即更新所有窗口标题，无需重启")
-		s.row("应用显示名称", actionNote, func() {
+		actionNote := onOff(needsRestart, "修改进程主名称或图标后，需要重启应用才能更新任务管理器显示", "仅修改分支名称会立即更新所有窗口标题，无需重启")
+		s.row("应用名称与图标", actionNote, func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				if ui.Button(c.Key("taskMgrApply"), tl(applyLabel)).Clicked() {
 					a.applyTaskMgrDisguise(a.taskMgrNameDraft, a.taskMgrBranchDraft)
