@@ -4,47 +4,20 @@ package netproxy
 
 import (
 	"net/url"
-	"strings"
 
 	mygonetproxy "github.com/egoist/mygo/netproxy"
+	"golang.org/x/net/http/httpproxy"
 )
 
+// readSystemProxies asks GIO, which reads GNOME's and KDE's settings. GIO also
+// answers with HTTP(S)_PROXY, but for example.com, not for the host NO_PROXY
+// may exempt: with those set, Resolver.Proxy reads the environment itself.
 func readSystemProxies() systemProxies {
-	return linuxSystemProxiesFrom(mygonetproxy.System)
-}
-
-func linuxSystemProxiesFrom(lookup func(*url.URL) *url.URL) systemProxies {
-	if lookup == nil {
+	if env := httpproxy.FromEnvironment(); env.HTTPProxy != "" || env.HTTPSProxy != "" {
 		return systemProxies{}
 	}
-	var s systemProxies
-	for _, target := range []struct {
-		scheme string
-		rawURL string
-	}{
-		{"http", "http://example.com"},
-		{"https", "https://example.com"},
-	} {
-		tu, err := url.Parse(target.rawURL)
-		if err != nil {
-			continue
-		}
-		pu := lookup(tu)
-		if pu == nil {
-			continue
-		}
-		switch strings.ToLower(pu.Scheme) {
-		case "socks", "socks5", "socks5h":
-			if s.socks == nil {
-				s.socks = pu
-			}
-		case "http", "https":
-			if target.scheme == "http" && s.http == nil {
-				s.http = pu
-			} else if target.scheme == "https" && s.https == nil {
-				s.https = pu
-			}
-		}
+	lookup := func(scheme string) *url.URL {
+		return mygonetproxy.System(&url.URL{Scheme: scheme, Host: "example.com"})
 	}
-	return s
+	return systemProxies{http: lookup("http"), https: lookup("https")}
 }
