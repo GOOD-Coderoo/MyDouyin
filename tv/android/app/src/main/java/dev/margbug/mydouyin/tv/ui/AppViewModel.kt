@@ -5447,13 +5447,21 @@ class AppViewModel internal constructor(
         val c = client ?: return
         historyJob?.cancel()
         val job = viewModelScope.launch {
-            val result = runCatching { c.history() }
+            val local = async { runCatching { c.history(remote = false) } }
+            val remote = async { runCatching { c.history() } }
+            val localResult = local.await()
             ensureActive()
-            result.onSuccess {
+            localResult.onSuccess {
                 historyModes = it.modes
                 historyFailed = it.failed
+                history = Load.Ready(it.items)
+            }.onFailure { history = Load.Failed(errorOf(it)) }
+            remote.await().onSuccess {
+                ensureActive()
+                historyModes = it.modes
+                historyFailed = it.failed
+                history = Load.Ready(it.items)
             }
-            history = result.fold({ Load.Ready(it.items) }, { Load.Failed(errorOf(it)) })
         }
         historyJob = job
         historyPulled = pulled

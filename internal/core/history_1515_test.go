@@ -18,10 +18,12 @@ type historyBili struct {
 	fakeBili
 	pages [][]bili.HistoryItem
 	err   error
+	calls int
 }
 
 func (f *historyBili) LoggedIn() bool { return true }
 func (f *historyBili) History(_ context.Context, cur bili.HistoryCursor) (bili.HistoryPage, error) {
+	f.calls++
 	if f.err != nil {
 		return bili.HistoryPage{}, f.err
 	}
@@ -32,6 +34,47 @@ func (f *historyBili) History(_ context.Context, cur bili.HistoryCursor) (bili.H
 // #1515: 观看记录 lists what was watched in B站's own app, past a first page
 // taken up by what this device played, with no other request before it; when
 // B站 refuses, the answer says so and keeps this device's records.
+func TestHistoryLocalSnapshotSkipsRemote1599(t *testing.T) {
+	fake := &historyBili{pages: [][]bili.HistoryItem{{{Business: "archive", Video: bili.Video{BVID: "BVremote", Title: "远端"}}}}}
+	swap(t, &newBiliService, func(bili.Config) tvBiliService { return fake })
+	c := startCore(t, Config{})
+	if err := os.MkdirAll(c.env.profileDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(c.env.profileDir, "bilibili-session.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.env.hub.Record(hub.Item{Source: hub.Bili, ID: "BVlocal", Title: "本机"})
+	var got historyResponse
+	if st := call(t, c, "GET", "/api/v1/hub/history?remote=false", nil, &got); st != 200 {
+		t.Fatalf("history snapshot: HTTP %d", st)
+	}
+	if len(got.Items) != 1 || got.Items[0].ID != "BVlocal" || fake.calls != 0 {
+		t.Fatalf("local snapshot = %+v, remote calls = %d", got.Items, fake.calls)
+	}
+}
+
+type blockedRecent1599 struct {
+	base
+	release <-chan struct{}
+}
+
+func (b blockedRecent1599) Recent(context.Context) ([]hub.Item, error) {
+	<-b.release
+	return nil, nil
+}
+
+func TestHistoryProviderTimeout1599(t *testing.T) {
+	swap(t, &historyProviderTimeout, 50*time.Millisecond)
+	release := make(chan struct{})
+	p := &recentProvider{m: ModeBili, a: blockedRecent1599{release: release}}
+	_, err := p.Recent(context.Background())
+	close(release)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("provider timeout = %v, want deadline exceeded", err)
+	}
+}
+
 func TestHistoryHasBilisOwnRecords(t *testing.T) {
 	now := time.Now()
 	record := func(id string, ago time.Duration) bili.HistoryItem {

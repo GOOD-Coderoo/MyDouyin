@@ -409,11 +409,14 @@ class CoreClient(
 
     // --- hub history ---
 
-    /** The newest [limit] records, as many as the core's own default (#1116), of [mode] alone when given (#1117). */
-    suspend fun history(limit: Int = 500, mode: Mode? = null): HistoryResponse =
+    /** The newest [limit] records, or a device-only snapshot when [remote] is false. */
+    suspend fun history(limit: Int = 500, mode: Mode? = null, remote: Boolean = true): HistoryResponse =
         get<HistoryResponse>(
             v1("hub", "history").addQueryParameter("limit", limit.toString())
-                .apply { if (mode != null) addQueryParameter("mode", mode.id) },
+                .apply {
+                    if (mode != null) addQueryParameter("mode", mode.id)
+                    if (!remote) addQueryParameter("remote", "false")
+                },
         )
 
     suspend fun deleteHistory(source: Mode, id: String) {
