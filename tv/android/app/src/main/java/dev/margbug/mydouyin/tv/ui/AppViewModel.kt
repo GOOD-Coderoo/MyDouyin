@@ -3209,6 +3209,15 @@ class AppViewModel internal constructor(
         if ((remote as? RemoteState.Modal)?.kind == ModalKind.DYNAMIC_POST && post != null) phoneNav.push(PhoneRoute.DynamicPost(post.card))
     }
 
+    /** The swipe player on screen, to come back to from the author's page about to cover it (#1593). */
+    private fun coveredShortFeed(): PhoneRoute.ShortFeed? {
+        val base = (remote as? RemoteState.Modal)?.returnTo ?: remote
+        val queue = playbackQueue
+        if (!touchRouting || base !is RemoteState.ShortFeed || queue == null) return null
+        val opened = playback.request?.takeIf { it.source == queue.current.source && it.id == queue.current.id }
+        return PhoneRoute.ShortFeed(queue, opened, (playback.positionMs() / 1000).toInt())
+    }
+
     /** Back on a stacked touch page shows the page under it; false leaves it to the state machine (back to the tabs). */
     private fun popPhoneRoute(): Boolean {
         if (!touchRouting || (remote != RemoteState.DetailSheet && remote != RemoteState.CreatorSheet)) return false
@@ -3237,6 +3246,13 @@ class AppViewModel internal constructor(
                 phoneNav.pop()
                 showPhoneRoute()
                 openDynamicPost(top.card)
+            }
+            is PhoneRoute.ShortFeed -> {
+                phoneNav.pop()
+                if (phoneNav.top == null) remote = RemoteState.BrowseContent else showPhoneRoute()
+                playbackQueue = top.queue
+                intent(UiIntent.PlayShort)
+                playQueuedCard(top.positionSec.takeIf { top.request != null }, top.request)
             }
             null -> Unit
         }
@@ -3436,6 +3452,7 @@ class AppViewModel internal constructor(
             videoWaterfall = touchRouting && source.isTwitter,
         )
         beginPhoneRoute()
+        coveredShortFeed()?.let(phoneNav::push)
         creator = ui
         if (touchRouting) phoneNav.push(PhoneRoute.Creator(ui))
         intent(UiIntent.OpenCreator)

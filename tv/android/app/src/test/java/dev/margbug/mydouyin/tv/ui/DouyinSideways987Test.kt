@@ -14,6 +14,9 @@ import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlayRequest
 import dev.margbug.mydouyin.tv.core.PlaySession
+import dev.margbug.mydouyin.tv.remote.KeyInput
+import dev.margbug.mydouyin.tv.remote.RemoteKey
+import dev.margbug.mydouyin.tv.remote.RemoteState
 import kotlinx.serialization.encodeToString
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -93,5 +96,29 @@ class DouyinSideways987Test {
         core.await { vm.creator != null }
         assertEquals("sec-d0", vm.creator?.authorId)
         assertEquals("recommend", vm.channelId)
+    }
+
+    /** #1593: back from the author's page goes to the video it was opened from, where it was, then to the search. */
+    @Test fun backFromTheAuthorReturnsToTheVideoThenTheSearch() {
+        val vm = core.readyVm(Mode.DOUYIN).also { vms += it }
+        compose.runMain { vm.showPage(Page.SEARCH) }
+        compose.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
+        val results = (0 until 4).map(::card)
+        compose.runMain { vm.openCard(results[2], results) }
+        core.await { vm.playback.session?.id == "d2" }
+        compose.runMain { vm.playback.seekTo(9_000) }
+
+        swipeLeftAt(0.5f)
+        core.await { vm.creator?.authorId == "sec-d2" && vm.remote == RemoteState.CreatorSheet }
+        assertNull(vm.playback.session)
+
+        compose.runMain { vm.onKey(KeyInput(RemoteKey.BACK)) }
+        core.await { vm.remote is RemoteState.ShortFeed && vm.playback.session?.id == "d2" }
+        assertEquals(results, vm.playbackQueue?.cards)
+        assertEquals(9_000L, vm.playback.positionMs())
+
+        compose.runMain { vm.onKey(KeyInput(RemoteKey.BACK)) }
+        assertEquals(RemoteState.BrowseContent, vm.remote)
+        assertEquals(Page.SEARCH, vm.page)
     }
 }
