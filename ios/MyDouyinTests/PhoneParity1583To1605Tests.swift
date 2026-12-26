@@ -86,4 +86,37 @@ final class PhoneParity1583To1605Tests: XCTestCase {
         try XCTUnwrap(track("已收藏") ?? track("已追剧")).sendActions(for: .touchUpInside)
         await waitFor("taken out", in: window) { asked().last == "DELETE" && !harness.store.isCollected(card) }
     }
+
+    /// #1601: MyTV 直播 names its source in one chip, which opens the list of them all.
+    func testTheLiveSourceIsPickedFromAList() async throws {
+        let harness = try DouyinHarness()
+        MockURLProtocol.route("/api/v1/modes/tvbox/channels", 200, Data(#"{"channels":[{"id":"live","title":"直播","kind":"live"}]}"#.utf8))
+        let names = (0..<30).map { "源\($0)" }
+        let options = names.map { #"{"value":"\#($0)","label":"\#($0)"}"# }.joined(separator: ",")
+        page("/api/v1/modes/tvbox/feed", [#"{"source":"tvbox","id":"live:a","title":"CCTV1","isLive":true}"#], filters: #"[{"key":"group","label":"分组","options":[\#(options)]}]"#)
+        let groups = names.map { #"{"name":"\#($0)","channels":[{"id":"a","name":"CCTV1"},{"id":"b","name":"CCTV2"}]}"# }.joined(separator: ",")
+        MockURLProtocol.route("/api/v1/tvbox/live/groups", 200, Data(#"{"groups":[\#(groups)]}"#.utf8))
+        harness.store.selectMode(.tvbox)
+        let browse = BrowseViewController(store: harness.store, router: harness.router)
+        window = harness.show(browse)
+
+        func chip(_ title: String) -> UIControl? { browse.view.shown(UIControl.self).last { $0.shows(title) } }
+        await waitFor("the source on screen", in: window) { chip("直播源 · 源0（1）▾") != nil }
+        XCTAssertFalse(browse.view.shows("源1"), "the others are in the list")
+        try XCTUnwrap(chip("直播源 · 源0（1）▾")).sendActions(for: .touchUpInside)
+        func list() -> UITableView? { (browse.presentedViewController as? UINavigationController)?.topViewController?.view as? UITableView }
+        await waitFor("the list", in: window) { list()?.shows("2 个频道") == true }
+        let table = try XCTUnwrap(list())
+        XCTAssertEqual(table.numberOfRows(inSection: 0), 30)
+        table.delegate?.tableView?(table, didSelectRowAt: IndexPath(row: 27, section: 0))
+        await waitFor("the other source", in: window) { chip("直播源 · 源27（1）▾") != nil }
+        let asked = try XCTUnwrap(MockURLProtocol.captured(path: "/api/v1/modes/tvbox/feed").last?.request.url)
+        let filter = URLComponents(url: asked, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "filter" }?.value
+        XCTAssertEqual(filter?.removingPercentEncoding, "group=源27")
+    }
+
+    private func page(_ path: String, _ cards: [String], next: String? = nil, filters: String = "[]") {
+        let more = next.map { #","nextCursor":"\#($0)","hasMore":true"# } ?? ""
+        MockURLProtocol.route(path, 200, Data(#"{"items":[\#(cards.joined(separator: ","))],"filters":\#(filters)\#(more)}"#.utf8))
+    }
 }

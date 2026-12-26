@@ -1848,6 +1848,16 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         reloadFeedContent(scrollToTop: false)
     }
 
+    private func presentLiveSourcePicker(_ group: FilterGroupItem, selected: String) {
+        let picker = LiveSourcePickerViewController(options: group.options, selected: selected, store: store) { [weak self] value in
+            self?.selectFilter(value, for: group)
+        }
+        let nav = UINavigationController(rootViewController: picker)
+        nav.sheetPresentationController?.detents = [.medium(), .large()]
+        nav.sheetPresentationController?.prefersGrabberVisible = true
+        present(nav, animated: true)
+    }
+
     private func mountOrReloadEmbeddedSwipe(
         key: FeedKey,
         items: [MediaCard],
@@ -3212,6 +3222,19 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
                 }
             } else {
                 selectedValue = ""
+            }
+            if let group, store.activeMode == .tvbox, activeChannel?.id == "live" {
+                // One chip names the source on screen and opens the list of them (#1601).
+                let count = currentFeedKey.map { shownItems($0).count } ?? 0
+                let chip = FilterOptionItem(value: selectedValue, label: "直播源 · \(selectedValue)（\(count)）▾")
+                cell.configure(
+                    group: FilterGroupItem(key: group.key, label: group.label, options: [chip]),
+                    selectedValue: selectedValue,
+                    accent: Theme.accent(for: .tvbox),
+                    toggle: nil,
+                    onSelect: { [weak self] _ in self?.presentLiveSourcePicker(group, selected: selectedValue) }
+                )
+                return cell
             }
             cell.configure(
                 group: group,

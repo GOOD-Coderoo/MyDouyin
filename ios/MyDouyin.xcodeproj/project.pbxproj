@@ -36,6 +36,7 @@
 		31F3676F7351D593A3EB410C /* DouyinShareSheetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 223945BF19259F021B956D6A /* DouyinShareSheetTests.swift */; };
 		3249E555F0E0AE9D7CA79A05 /* CoreWireModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9D745D8A9919115B6D0887C /* CoreWireModels.swift */; };
 		34CE926024C0AFF45265163F /* SearchAIAnswerCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E1E377EE982CC8753BE5F21 /* SearchAIAnswerCell.swift */; };
+		3D10E561A3CBBC49F612C632 /* LiveSourcePickerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 460B1D3D83915746E2CFB9D7 /* LiveSourcePickerViewController.swift */; };
 		431E62886DBF078780AB4995 /* LongPlayerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFBCE2F59325F28791B89CEE /* LongPlayerViewController.swift */; };
 		436840611A5FBA2F5269793C /* CoreMediaRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40CC06D683B1DCE5C14F7A0A /* CoreMediaRepository.swift */; };
 		45B47D0217922854FE884397 /* AppRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC6B17CE2AE22A9D911BA3E6 /* AppRouter.swift */; };
@@ -166,6 +167,7 @@
 		42A278713CC8B0AD85F41EF2 /* SearchViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchViewController.swift; sourceTree = "<group>"; };
 		44FE65D1B17DE84B532EBF52 /* DouyinDMViewControllers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DouyinDMViewControllers.swift; sourceTree = "<group>"; };
 		45DEA00360F71D8623450E5D /* CommentsSheetController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommentsSheetController.swift; sourceTree = "<group>"; };
+		460B1D3D83915746E2CFB9D7 /* LiveSourcePickerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveSourcePickerViewController.swift; sourceTree = "<group>"; };
 		47B65947B9E7951111B3F6D2 /* ZhihuFeedDesignTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZhihuFeedDesignTests.swift; sourceTree = "<group>"; };
 		4CD663D75F851893F201DEBB /* NativeReverseBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeReverseBridge.swift; sourceTree = "<group>"; };
 		4FBD858C137A7E0000128573 /* AudioPlaybackManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPlaybackManager.swift; sourceTree = "<group>"; };
@@ -285,6 +287,7 @@
 			isa = PBXGroup;
 			children = (
 				C5484FC7A33DB3609F82CD2D /* BrowseViewController.swift */,
+				460B1D3D83915746E2CFB9D7 /* LiveSourcePickerViewController.swift */,
 				2182137CAD1114F1175C43C9 /* MediaCardCells.swift */,
 			);
 			path = Browse;
@@ -742,6 +745,7 @@
 				FDC2A547D3B659CD2B9633CB /* InteractiveSwipeBack.swift in Sources */,
 				CB6745BE953F51F4FC22D2CD /* LibraryViewController.swift in Sources */,
 				29C122C044936E4EFD490C2B /* LiveRoomPickerViewController.swift in Sources */,
+				3D10E561A3CBBC49F612C632 /* LiveSourcePickerViewController.swift in Sources */,
 				FDED2326440CB2580270E4F5 /* LocalBookImporter.swift in Sources */,
 				431E62886DBF078780AB4995 /* LongPlayerViewController.swift in Sources */,
 				7BDE7E7EB3D11EC000B7C5C8 /* LoopbackResourceLoader.swift in Sources */,
