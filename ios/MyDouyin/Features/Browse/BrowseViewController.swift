@@ -309,6 +309,8 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
     private var lastFiltersByChannel: [ChannelFilterScope: [FilterGroupItem]] = [:]
     /// 跳过广告带货 and 屏蔽关键词 as the lists here have them applied.
     private var adRules = DouyinAdRules()
+    /// 推荐画幅, likewise.
+    private var orient: DouyinOrient
     /// 小红书's 发现 size as its cards here are laid out.
     private var xhsBrowsePercent: Int
     private var feedStates: [FeedKey: FeedState] = [:]
@@ -447,6 +449,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         self.store = store
         self.router = router
         xhsBrowsePercent = store.settings.xhsBrowsePercent
+        orient = store.settings.douyinOrient
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -1503,7 +1506,10 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
 
     private var currentFeedKey: FeedKey? {
         guard let channel = activeChannel, channel.kind != .inbox else { return nil }
-        return FeedKey(mode: store.activeMode, channelId: channel.id, filter: selectedFilter)
+        var filter = selectedFilter
+        // The core reads 仅竖屏's 推荐 from a source of mostly portrait videos, a list of its own (#1583).
+        if store.activeMode == .douyin, channel.id == "recommend", orient == .portrait { filter["orient"] = orient.rawValue }
+        return FeedKey(mode: store.activeMode, channelId: channel.id, filter: filter)
     }
 
     private func currentGridPosition() -> GridPosition {
@@ -1665,7 +1671,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         state.error = nil
         feedStates[key] = state
         let cursor = reset ? "" : state.nextCursor
-        let tweetVideosOnly = isTweetVideoFeed(key)
+        let goesPastEmptyPages = isTweetVideoFeed(key) || key.mode == .douyin && orient != .all
         feedTasks[key] = Task { [weak self] in
             guard let self else { return }
             var appendedItems: [MediaCard] = []
@@ -1674,12 +1680,12 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                 var page = try await self.store.media().feed(
                     mode: key.mode, channelId: key.channelId, cursor: cursor, filter: key.filter
                 )
-                if tweetVideosOnly {
-                    // A page of text and photos gives the swipe nothing: go on to one with a new video (#1452).
+                if goesPastEmptyPages {
+                    // A page of text and photos, or of the other shape, gives the swipe nothing: go on to one with a new video (#1452).
                     let watched = Set(reset ? [] : (self.feedStates[key]?.items ?? []).map(\.id))
                     var skipped = 0
                     while skipped < Self.maxVideolessPages, page.hasMore, !page.nextCursor.isEmpty,
-                          !page.snapshot.gridItems.contains(where: { $0.isTweetVideo && !watched.contains($0.id) }) {
+                          !self.shownItems(page.snapshot.gridItems, of: key).contains(where: { !watched.contains($0.id) }) {
                         skipped += 1
                         page = try await self.store.media().feed(
                             mode: key.mode, channelId: key.channelId, cursor: page.nextCursor, filter: key.filter
@@ -2844,27 +2850,32 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         shownItems(feedStates[key]?.items ?? [], of: key)
     }
 
-    /// What a feed shows of the cards it loaded: 推荐, App 推荐 and 精选 without the ads and keywords the rules leave out,
+    private func leavesOut(_ card: MediaCard, of channelId: String) -> Bool {
+        adRules.leavesOut(card, of: channelId) || orient.leavesOut(card, of: channelId)
+    }
+
+    /// What a feed shows of the cards it loaded: 推荐, App 推荐 and 精选 without what 推荐画幅 and the ad and keyword rules leave out,
     /// 推特's 刷视频 without the posts that have no video.
     private func shownItems(_ items: [MediaCard], of key: FeedKey) -> [MediaCard] {
-        if key.mode == .douyin { return items.filter { !adRules.leavesOut($0, of: key.channelId) } }
+        if key.mode == .douyin { return items.filter { !leavesOut($0, of: key.channelId) } }
         return isTweetVideoFeed(key) ? items.filter(\.isTweetVideo) : items
     }
 
-    /// Applies 跳过广告带货 and 屏蔽关键词 as just changed to what is loaded, and to the first pages kept for a cold start. The
+    /// Applies 推荐画幅, 跳过广告带货 and 屏蔽关键词 as just changed to what is loaded, and to the first pages kept for a cold start. The
     /// video on screen stays, or gives way to the next one left.
     private func applyAdRules() {
-        guard store.settings.douyinAds != adRules else { return }
+        guard store.settings.douyinAds != adRules || store.settings.douyinOrient != orient else { return }
         let swiping = embeddedKey.flatMap { $0.mode == .douyin ? $0 : nil }
         let before = swiping.map(shownItems) ?? []
         adRules = store.settings.douyinAds
+        orient = store.settings.douyinOrient
         for channelId in ["recommend", "app", "picks"] {
             store.dropCachedCards(mode: .douyin, channelId: channelId) { [adRules] in adRules.leavesOut($0, of: channelId) }
         }
         if let swiping, let page = embeddedSwipeVC?.currentPageIndex {
             let after = shownItems(swiping)
             if after != before {
-                embeddedPageIndexByKey[swiping] = before.prefix(page).count { !adRules.leavesOut($0, of: swiping.channelId) }
+                embeddedPageIndexByKey[swiping] = before.prefix(page).count { !leavesOut($0, of: swiping.channelId) }
                 embeddedLeadingItemKey = nil // the pages mounted are the old ones
             }
         }

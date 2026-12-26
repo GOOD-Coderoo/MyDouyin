@@ -876,6 +876,26 @@ struct DouyinAdRules: Hashable, Sendable {
     }
 }
 
+/// 推荐画幅 (#1583): which shape of video 抖音's 推荐 and App 推荐 keep.
+enum DouyinOrient: String, CaseIterable, Sendable {
+    case all, portrait, landscape
+
+    var title: String {
+        switch self {
+        case .all: return "不限"
+        case .portrait: return "仅竖屏"
+        case .landscape: return "仅横屏"
+        }
+    }
+
+    /// A live room, a square video and one of no known size always stay.
+    func leavesOut(_ card: MediaCard, of channelId: String) -> Bool {
+        guard self != .all, card.source == .douyin, ["recommend", "app"].contains(channelId), !card.isLive,
+              let width = card.extra["videoWidth"]?.intValue, let height = card.extra["videoHeight"]?.intValue else { return false }
+        return self == .portrait ? width > height : height > width
+    }
+}
+
 /// 默认清晰度 (#1577): the quality videos and live rooms start in. The raw value is the label the core matches, "" for
 /// each platform's own pick.
 enum DefaultQuality: String, CaseIterable, Sendable {
@@ -926,6 +946,8 @@ struct AppSettings: Hashable, Sendable {
     /// Authors 推荐 and App 推荐 leave out (#1373).
     var douyinBlockedAuthors: [CoreBlockedAuthor] = []
     var douyinAds = DouyinAdRules()
+    /// Kept by the app, not the core.
+    var douyinOrient: DouyinOrient = .all
     var tiktokRegion: String = "US"
     var overseasProxyURL: String = "http://127.0.0.1:7890"
     var tvboxUseProxy: Bool = false

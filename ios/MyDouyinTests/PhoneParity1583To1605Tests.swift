@@ -131,6 +131,45 @@ final class PhoneParity1583To1605Tests: XCTestCase {
         await waitFor("the site's", in: window) { library.view.shows("站点看过") && library.view.shows("本机看过") }
     }
 
+    /// #1583: 推荐画幅 in 设置 keeps one shape of video in 推荐, going past a page without any; 仅竖屏 asks the core for its own list.
+    func testRecommendOrientKeepsOneShape() async throws {
+        let harness = try DouyinHarness()
+        let store = harness.store
+        harness.stubChannels()
+        let feed = "/api/v1/modes/douyin/feed"
+        func video(_ id: String, _ w: Int, _ h: Int) -> String { #"{"source":"douyin","id":"\#(id)","title":"\#(id)","aspect":"9:16","extra":{"videoWidth":\#(w),"videoHeight":\#(h)}}"# }
+        page("\(feed)?cursor=", [video("tall", 720, 1280)], next: "2")
+        page("\(feed)?cursor=2", [video("wide", 1280, 720), video("square", 720, 720), video("tall2", 720, 1280)])
+        await store.refreshAll()
+
+        let settings = AccountAndProxyViewController(store: store)
+        window = harness.show(UINavigationController(rootViewController: settings))
+        let table = try XCTUnwrap(settings.view.shown(UITableView.self).first)
+        let row = IndexPath(row: store.douyinChannelCatalog.count + 2, section: 1)
+        await waitFor("the row", in: window) {
+            table.scrollToRow(at: row, at: .middle, animated: false)
+            table.layoutIfNeeded()
+            return table.cellForRow(at: row).map { $0.shows("推荐画幅") && $0.shows("不限") } == true
+        }
+        table.delegate?.tableView?(table, didSelectRowAt: row)
+        XCTAssertEqual((settings.presentedViewController as? UIAlertController)?.actions.map(\.title), ["不限 ✓", "仅竖屏", "仅横屏", "取消"])
+
+        store.settings.douyinOrient = .landscape
+        store.selectMode(.douyin)
+        let browse = BrowseViewController(store: store, router: harness.router)
+        window = harness.show(browse)
+        func works() -> UICollectionView? { browse.children.compactMap { $0 as? ShortFeedViewController }.first?.view.shown(UICollectionView.self).first }
+        await waitFor("the wide and the square", in: window) { works()?.numberOfItems(inSection: 0) == 2 && works()?.shows("wide") == true }
+
+        store.settings.douyinOrient = .portrait
+        await waitFor("the tall ones and the square", in: window) { works()?.numberOfItems(inSection: 0) == 3 && works()?.shows("tall") == true }
+        let asked = MockURLProtocol.captured(path: feed).compactMap { URLComponents(url: $0.request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "filter" }?.value }
+        XCTAssertEqual(Set(asked), ["", "orient=portrait"], "仅横屏 is only filtered here")
+
+        let restarted = AppStore(repository: MockMediaRepository.shared, defaults: try XCTUnwrap(UserDefaults(suiteName: "DouyinHarness")))
+        XCTAssertEqual(restarted.settings.douyinOrient, .portrait)
+    }
+
     private func page(_ path: String, _ cards: [String], next: String? = nil, filters: String = "[]") {
         let more = next.map { #","nextCursor":"\#($0)","hasMore":true"# } ?? ""
         MockURLProtocol.route(path, 200, Data(#"{"items":[\#(cards.joined(separator: ","))],"filters":\#(filters)\#(more)}"#.utf8))

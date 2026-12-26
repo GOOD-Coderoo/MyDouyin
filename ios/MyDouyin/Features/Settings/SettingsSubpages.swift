@@ -991,6 +991,23 @@ final class AccountAndProxyViewController: UIViewController {
         present(sheet, animated: true)
     }
 
+    private func presentOrientPicker(from indexPath: IndexPath) {
+        let sheet = UIAlertController(
+            title: "推荐画幅",
+            message: "「推荐」和「App 推荐」只留竖屏或横屏视频；直播、未知尺寸和方形的视频照常显示",
+            preferredStyle: .actionSheet
+        )
+        for orient in DouyinOrient.allCases {
+            let title = store.settings.douyinOrient == orient ? "\(orient.title) ✓" : orient.title
+            sheet.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+                self?.store.settings.douyinOrient = orient
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        anchorPopover(sheet, to: indexPath)
+        present(sheet, animated: true)
+    }
+
     private func presentQualityPicker(from indexPath: IndexPath) {
         let qualities = ["智能", "4K", "2K", "1080P", "720P"]
         let sheet = UIAlertController(
@@ -1038,7 +1055,7 @@ final class AccountAndProxyViewController: UIViewController {
     }
 
     private func adRow(at indexPath: IndexPath) -> (title: String, rule: WritableKeyPath<DouyinAdRules, Bool>)? {
-        let i = indexPath.row - store.douyinChannelCatalog.count - 2
+        let i = indexPath.row - store.douyinChannelCatalog.count - 3
         return adRows.indices.contains(i) ? adRows[i] : nil
     }
 
@@ -1140,7 +1157,7 @@ extension AccountAndProxyViewController: UITableViewDataSource, UITableViewDeleg
         guard let sec = Section(rawValue: section) else { return 0 }
         switch sec {
         case .network: return NetworkRow.allCases.count
-        case .douyin: return store.douyinChannelCatalog.count + 2 + adRows.count // 已屏蔽作者 and 屏蔽关键词 between them
+        case .douyin: return store.douyinChannelCatalog.count + 3 + adRows.count // 已屏蔽作者, 屏蔽关键词 and 推荐画幅 between them
         case .accounts: return accountModes.count
         }
     }
@@ -1257,6 +1274,17 @@ extension AccountAndProxyViewController: UITableViewDataSource, UITableViewDeleg
                 }
                 return cell
             }
+            if indexPath.row == store.douyinChannelCatalog.count + 2 {
+                let cell = tableView.dequeueReusableCell(withIdentifier: SettingsValueCell.reuseId, for: indexPath) as! SettingsValueCell
+                cell.configure(
+                    symbol: "aspectratio",
+                    badgeColor: Theme.accent(for: .douyin),
+                    title: "推荐画幅",
+                    value: store.settings.douyinOrient.title,
+                    showsDisclosure: true
+                )
+                return cell
+            }
             guard store.douyinChannelCatalog.indices.contains(indexPath.row) else {
                 let authors = indexPath.row == store.douyinChannelCatalog.count
                 let cell = tableView.dequeueReusableCell(withIdentifier: SettingsValueCell.reuseId, for: indexPath) as! SettingsValueCell
@@ -1322,6 +1350,7 @@ extension AccountAndProxyViewController: UITableViewDataSource, UITableViewDeleg
         case .douyin:
             if indexPath.row == store.douyinChannelCatalog.count { presentBlockedAuthors(from: indexPath) }
             if indexPath.row == store.douyinChannelCatalog.count + 1 { presentKeywords(from: indexPath) }
+            if indexPath.row == store.douyinChannelCatalog.count + 2 { presentOrientPicker(from: indexPath) }
 
         case .accounts:
             AuthLoginFlow.presentAccountActions(
