@@ -181,6 +181,7 @@ type settings struct {
 	CommentsBelow         bool          `json:"commentsBelow,omitempty"`         // 互动面板位置 下方: every mode's comments and live chat open under the video (#207, #325)
 	CommentsHeight        float32       `json:"commentsHeight,omitempty"`        // their height there, as the divider left it; 0 for the default
 	CommentsWidth         float32       `json:"commentsWidth,omitempty"`         // 抖音's comments' width beside the video, as its divider left it; 0 for the default (#226)
+	CommentsFullWidth     float32       `json:"commentsFullWidth,omitempty"`     // the same in full screen (#1608): -1 for the default; absent, as in older files, commentsWidth
 	ThreeCol              bool          `json:"threeCol,omitempty"`              // 竖屏宽屏三栏布局 (#982)
 	ThreeColLeftWidth     float32       `json:"threeColLeftWidth,omitempty"`     // its left column's width, as its divider left it; 0 for the default
 	BiliDrawerWidth       float32       `json:"biliDrawerWidth,omitempty"`       // MyBili video's side panel's, as its edge left it; 0 for the default (#349)
@@ -527,6 +528,7 @@ func (s settings) equal(other settings) bool {
 		s.CommentsBelow == other.CommentsBelow &&
 		s.CommentsHeight == other.CommentsHeight &&
 		s.CommentsWidth == other.CommentsWidth &&
+		s.CommentsFullWidth == other.CommentsFullWidth &&
 		s.ThreeCol == other.ThreeCol && s.ThreeColLeftWidth == other.ThreeColLeftWidth &&
 		s.BiliDrawerWidth == other.BiliDrawerWidth &&
 		s.DockLabels == other.DockLabels &&
@@ -1159,6 +1161,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.commentFindPrefs = s.CommentFind
 	a.keyHintsOff, a.keyHintTrigger = s.KeyHintsOff, parseKeyHintTrigger(s.KeyHintKey)
 	a.commentsBelow, a.commentsH, a.commentsW = s.CommentsBelow, max(0, s.CommentsHeight), max(0, s.CommentsWidth)
+	a.commentsFullW = max(0, onOff(s.CommentsFullWidth == 0, s.CommentsWidth, s.CommentsFullWidth))
 	a.threeCol, a.threeColLeftW = s.ThreeCol, max(0, s.ThreeColLeftWidth)
 	a.biliDrawerW = max(0, s.BiliDrawerWidth)
 	a.dockLabels = s.DockLabels
@@ -1498,6 +1501,7 @@ func (a *app) current() settings {
 		CommentsBelow:         a.commentsBelow,
 		CommentsHeight:        a.commentsH,
 		CommentsWidth:         a.commentsW,
+		CommentsFullWidth:     onOff(a.commentsFullW <= 0 && a.commentsW > 0, -1, a.commentsFullW),
 		ThreeCol:              a.threeCol,
 		ThreeColLeftWidth:     a.threeColLeftW,
 		BiliDrawerWidth:       a.biliDrawerW,

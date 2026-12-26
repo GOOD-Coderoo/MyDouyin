@@ -777,6 +777,7 @@ type app struct {
 	commentsBelow  bool    // 互动面板位置 下方: every mode's comments and live chat open under the video (#207, #325)
 	commentsH      float32 // their height there; 0 until first laid out
 	commentsW      float32 // 抖音's comments' width beside the video, as the divider left it; 0 for sideW's (#226)
+	commentsFullW  float32 // the same while the window fills the screen (#1608)
 	biliDrawerW    float32 // MyBili video's side panel's, as its edge left it; 0 for sideW's (#349)
 	commentsDrag   sideDrag
 	biliDrawerDrag sideDrag

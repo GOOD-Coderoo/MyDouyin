@@ -5731,19 +5731,29 @@ const commentsMinW, commentsMaxW = 300, 720
 // their edge was dragged, short of taking the video's theaterVideoW, else
 // sideW's, which follows the window.
 func (a *app) commentsSideW(winW, room float32) float32 {
-	if a.commentsW <= 0 {
+	w := *a.commentsKeptW()
+	if w <= 0 {
 		return sideW(winW)
 	}
-	return max(commentsMinW, min(a.commentsW, commentsMaxW, room-16-theaterVideoW))
+	return max(commentsMinW, min(w, commentsMaxW, room-16-theaterVideoW))
+}
+
+// commentsKeptW is the width the comments' edge was dragged to: full screen
+// keeps one of its own (#1608).
+func (a *app) commentsKeptW() *float32 {
+	if a.fullScreen() {
+		return &a.commentsFullW
+	}
+	return &a.commentsW
 }
 
 // commentsResizer is the strip along the left edge of 抖音's comments
 // beside the video, panelW wide, that the pointer drags to size them
-// (#226), their width kept in a.commentsW; a double click puts back
+// (#226), their width kept in commentsKeptW; a double click puts back
 // sideW's. It reports whether it is pressed, as the panel then follows the
 // pointer rather than slides.
 func (a *app) commentsResizer(c *ui.Context, panelW float32) bool {
-	return sideResizer(c, "comments-resizer", "评论区宽度分隔条", &a.commentsW, &a.commentsDrag, panelW, false)
+	return sideResizer(c, "comments-resizer", "评论区宽度分隔条", a.commentsKeptW(), &a.commentsDrag, panelW, false)
 }
 
 // sideDrag is a press on a sideResizer: the panel's width as it began and
