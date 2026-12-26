@@ -490,13 +490,29 @@ func formatCookiePairs(list []dy.Cookie) (string, bool) {
 	return strings.Join(parts, "; "), true
 }
 
+// huyaChatCookies are the cookies of a saved 虎牙 login that www.huya.com's own
+// page would send now. The web login saves every *.huya.com host's, some under
+// one name with other values, and Huya checks the whole string a chat message
+// carries (#1564). Pasted ones without a domain stay.
+func huyaChatCookies(list []dy.Cookie, now time.Time) []dy.Cookie {
+	return slices.DeleteFunc(slices.Clone(list), func(ck dy.Cookie) bool {
+		domain := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(ck.Domain), "."))
+		return domain != "" && domain != "huya.com" && domain != "www.huya.com" || ck.Expires > 0 && ck.Expires <= now.Unix()
+	})
+}
+
 func (l *liveApp) reloadDiskCookies(a *app) {
 	var hyStr, dyuStr string
 	var hyIn, dyuIn bool
 	var dyuAt time.Time
 	if p := a.liveCookiePath(livepkg.PlatformHuya); p != "" {
 		if b, err := os.ReadFile(p); err == nil {
-			hyStr, hyIn = parseCookieHeaderFromBytes(b)
+			var list []dy.Cookie
+			if json.Unmarshal(b, &list) == nil { // as liveSaveCookies writes it
+				hyStr, hyIn = formatCookiePairs(huyaChatCookies(list, time.Now()))
+			} else {
+				hyStr, hyIn = parseCookieHeaderFromBytes(b)
+			}
 		}
 	}
 	if p := a.liveCookiePath(livepkg.PlatformDouyu); p != "" {
@@ -707,7 +723,12 @@ func (a *app) liveEnsureActiveLoaded() {
 	wasSuspended := l.modeSuspended
 	l.modeSuspended = false
 	if !l.discoverOpen && !l.hot.open {
-		if a.landInstance(l); l.hot.open { // 我的订阅 is hidden
+		if l.initialLoaded {
+			a.landInstance(l)
+		} else {
+			a.startInstance(l)
+		}
+		if l.hot.open { // 启动页, or 我的订阅 is hidden
 			a.liveReloadHot(l)
 		}
 	}

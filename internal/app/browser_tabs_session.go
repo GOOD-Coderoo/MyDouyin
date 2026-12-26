@@ -562,9 +562,7 @@ func (a *app) browserEnsureSharedPlugin(id string) *pluginApp {
 func (a *app) browserNewBiliInstance() *biliApp {
 	shared := a.browserEnsureSharedBili()
 	b := newBiliApp(a.biliConfig())
-	if a.biliSidebar.hidden["home"] {
-		b.root = a.firstBiliRoot()
-	}
+	b.root = a.biliStartRoot()
 	if shared != nil {
 		b.svc = shared.svc
 		b.img = shared.img
@@ -583,7 +581,7 @@ func (a *app) browserNewBiliInstance() *biliApp {
 func (a *app) browserNewYTInstance() *ytApp {
 	shared := a.browserEnsureSharedYT()
 	y := newYTApp(a.ytConfig())
-	a.landInstance(y)
+	a.startInstance(y)
 	if shared != nil {
 		y.svc = shared.svc
 		y.img = shared.img
@@ -599,7 +597,7 @@ func (a *app) browserNewYTInstance() *ytApp {
 func (a *app) browserNewHGInstance() *hgApp {
 	shared := a.browserEnsureSharedHG()
 	h := newHGApp(a.hgConfig())
-	a.landInstance(h)
+	a.startInstance(h)
 	if shared != nil {
 		h.svc = shared.svc
 		h.hist = shared.hist
@@ -619,7 +617,7 @@ func (a *app) browserNewHGInstance() *hgApp {
 func (a *app) browserNewFQInstance() *fqApp {
 	shared := a.browserEnsureSharedFQ()
 	f := newFQApp(a.fqConfig())
-	a.landInstance(f)
+	a.startInstance(f)
 	if shared != nil {
 		f.svc = shared.svc
 		f.img = shared.img
@@ -635,7 +633,7 @@ func (a *app) browserNewFQInstance() *fqApp {
 func (a *app) browserNewRRInstance() *rrApp {
 	shared := a.browserEnsureSharedRR()
 	r := newRRApp(a.rrConfig())
-	a.landInstance(r)
+	a.startInstance(r)
 	if shared != nil {
 		r.svc = shared.svc
 		r.img = shared.img
@@ -652,7 +650,7 @@ func (a *app) browserNewTVInstance() *tvApp {
 		return newTVApp(a.tvConfig(), nil, nil)
 	}
 	tv := newTVApp(a.tvConfig(), shared.svc, shared.store)
-	a.landInstance(tv)
+	a.startInstance(tv)
 	tv.img = shared.img
 	tv.activeSub = shared.activeSub
 	tv.activeSubID = shared.activeSubID
@@ -692,7 +690,7 @@ func (a *app) browserNewXMInstance() *xmApp {
 		return newXMApp(a.xmConfig(), nil)
 	}
 	x := newXMApp(a.xmConfig(), shared.svc)
-	a.landInstance(x)
+	a.startInstance(x)
 	x.img = shared.img
 	x.signedIn = shared.signedIn
 	x.session = shared.session
@@ -710,7 +708,7 @@ func (a *app) browserNewPluginInstance(id string) *pluginApp {
 	p.authChecked = shared.authChecked
 	p.authInfo = shared.authInfo
 	p.webSession = shared.webSession
-	a.landInstance(p)
+	a.startInstance(p)
 	return p
 }
 
@@ -732,7 +730,7 @@ func (a *app) browserNewShortSession(m appMode) *shortTabSession {
 		}
 		return &shortTabSession{
 			mode:   modeTikTok,
-			pages:  []*page{a.ttDockPage(feed, feed, follow, live)},
+			pages:  []*page{a.ttStartPage(feed, follow, live)},
 			stacks: map[*page][]*page{},
 			feed:   feed,
 			follow: follow,
@@ -1749,6 +1747,7 @@ func (a *app) activateBrowserTab(id uint64) {
 
 	a.browserClearTransientUI()
 	a.browser.activeID = next.id
+	a.browserFollowBackground()
 
 	if next.kind == browserTabNew {
 		next.lastActiveAt = now
@@ -1780,7 +1779,7 @@ func (a *app) activateBrowserTab(id uint64) {
 	a.browserApplyTabVolume(next)
 
 	if a.win != nil {
-		a.win.SetTitle(tl(a.windowTitle()))
+		a.win.SetTitle(a.osWindowTitle(tl(a.windowTitle())))
 	}
 	a.syncSplitWindowTitle()
 	a.saveSettings()
@@ -2811,6 +2810,75 @@ func (a *app) moveBrowserTab(fromIdx, toIdx int) {
 
 // --- Non-Disruptive Background Execution ---
 
+// postTab posts fn, a player's callback, with its session s (a *ytApp or
+// another mode's) in place though another tab of the mode shows by then: a
+// video still loading as its tab goes to the background plays there (#1572).
+// Of a tab closed or asleep, the callback finds its session gone.
+func (a *app) postTab(s any, fn func()) {
+	a.post(func() {
+		t := a.browserBackgroundTabOf(s)
+		if t == nil {
+			fn()
+			return
+		}
+		played := a.browserTabPlaying(t)
+		a.browserWithTab(t, fn)
+		if !played && a.browserTabPlaying(t) {
+			a.browserApplyTabVolume(t) // fn knows the shown tab's only
+			a.browserFollowBackground()
+		}
+	})
+}
+
+func (a *app) browserBackgroundTabOf(s any) *browserTab {
+	if !a.browser.on {
+		return nil
+	}
+	for _, t := range a.browser.tabs {
+		if t == nil || t.id == a.browser.activeID || t.kind != browserTabMode || t.sleeping {
+			continue
+		}
+		switch s {
+		case t.bili, t.yt, t.hg, t.rr, t.tv, t.plugin:
+			return t
+		}
+	}
+	return nil
+}
+
+// browserWithTab runs fn, which moves background tab t's video on, with t's
+// session in place and the shown tab's picture out of its reach. Unlike
+// browserRunInTab, what fn opens plays on.
+func (a *app) browserWithTab(t *browserTab, fn func()) {
+	defer swapIn(&a.mainVideo, nativeSurface{})()
+	defer swapIn(&a.slide, a.slide)()
+	switch t.mode {
+	case modeBili:
+		defer swapIn(&a.bili, t.bili)()
+	case modeYouTube:
+		defer swapIn(&a.yt, t.yt)()
+	case modeHongguo:
+		defer swapIn(&a.hg, t.hg)()
+	case modeRenren:
+		defer swapIn(&a.rr, t.rr)()
+	case modeTVBox:
+		defer swapIn(&a.tv, t.tv)()
+	default:
+		if p, ok := a.plugins[t.pluginID]; ok {
+			a.plugins[t.pluginID] = t.plugin
+			defer func() { a.plugins[t.pluginID] = p }()
+		}
+	}
+	fn()
+}
+
+// swapIn sets *p to v until the func it returns runs.
+func swapIn[T any](p *T, v T) func() {
+	old := *p
+	*p = v
+	return func() { *p = old }
+}
+
 // browserRunInTab executes fn against tab t's isolated mode state. When t is a
 // background tab, foreground state and active playback are never disrupted:
 // only state pointers on app are temporarily swapped, any media decoder opened
@@ -3135,7 +3203,7 @@ func (a *app) browserHandleModeSwitch(next appMode, returning bool) bool {
 
 	a.browserApplyTabVolume(cur)
 	if a.win != nil {
-		a.win.SetTitle(tl(a.windowTitle()))
+		a.win.SetTitle(a.osWindowTitle(tl(a.windowTitle())))
 	}
 	a.syncSplitWindowTitle()
 	a.saveSettings()

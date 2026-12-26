@@ -295,14 +295,14 @@ func TestTimelineShellResponsiveTrendsAndPostComposer(t *testing.T) {
 	env.wait(t, "timeline loaded", func() bool {
 		return env.tt.HasText("Welcome to the real x.com timeline layout.")
 	})
-	for _, want := range []string{"主页", "探索", "视频", "为你推荐", "正在关注", "有什么新鲜事", "登录 X", "AI · 科技热门", "@OpenAI"} {
+	for _, want := range []string{"主页", "探索", "视频", "为你推荐", "正在关注", "有什么新鲜事", "科技", "@OpenAI"} {
 		if !env.tt.HasText(want) {
 			t.Fatalf("1280x860 wide shell missing %q: %q", want, env.tt.Texts())
 		}
 	}
 
 	// 2. Clicking a trend item in right sidebar switches to explore:AI.
-	if err := env.tt.Click("AI · 科技热门"); err != nil {
+	if err := env.tt.Click("AI"); err != nil {
 		t.Fatal(err)
 	}
 	env.wait(t, "explore AI loaded", func() bool {
@@ -319,7 +319,7 @@ func TestTimelineShellResponsiveTrendsAndPostComposer(t *testing.T) {
 		t.Fatalf("760x860 medium layout lost center timeline content: %q", env.tt.Texts())
 	}
 
-	// 4. Signed in on wide screen: sign-in card disappears, 书签 joins dock, Home composer posts!
+	// 4. Signed in on wide screen: 书签 joins dock, Home composer posts!
 	env.tt.SetSize(1280, 860)
 	fake.mu.Lock()
 	fake.signedIn = true
@@ -328,9 +328,6 @@ func TestTimelineShellResponsiveTrendsAndPostComposer(t *testing.T) {
 	env.wait(t, "signed in bookmarks channel", func() bool {
 		return p.authInfo.SignedIn && env.tt.HasText("书签")
 	})
-	if env.tt.HasText("登录 X") {
-		t.Fatalf("signed-in sidebar should hide sign-in card: %q", env.tt.Texts())
-	}
 	env.a.pluginWaterfallSelect(p, "home")
 	env.tt.Frame()
 	p.tl.composerDraft = "Shipping x.com desktop shell today!"
@@ -2108,7 +2105,7 @@ func TestTimelineRepliesReadAsPosts(t *testing.T) {
 		return w.Y - n.Y
 	}
 	tom, nasa, eve := gap("tom", "Look at this"), gap("nasa", "Thanks Tom"), gap("eve", "I agree with Tom")
-	if tom != nasa || eve < tom+12 {
+	if max(tom, nasa)-min(tom, nasa) > 0.01 || eve < tom+12 { // where a row stands rounds its floats
 		t.Errorf("words stand %v, %v and %v below the names; want only the third to say whom it answers", tom, nasa, eve)
 	}
 }

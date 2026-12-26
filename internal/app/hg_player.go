@@ -899,7 +899,7 @@ func (a *app) hgFetchPlayerSeasons(hp *hgPlayer) {
 		ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
 		seasons, err := svc.Seasons(ctx, id)
 		cancel()
-		a.post(func() {
+		a.postTab(h, func() {
 			if a.hg != h || h.player != hp || hp.series.ID != id {
 				return
 			}
@@ -931,7 +931,7 @@ func (a *app) hgFetchPlayerDetail(hp *hgPlayer) {
 		if err != nil {
 			return
 		}
-		a.post(func() {
+		a.postTab(h, func() {
 			if a.hg == h && h.player == hp && hp.series.ID == id {
 				hadNovel := hp.series.RelatedNovel != nil
 				hadGenre := hp.series.Category != "" || len(hp.series.Tags) > 0
@@ -988,7 +988,7 @@ func (a *app) hgFetchPlayerEpisodes(hp *hgPlayer) {
 		ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
 		eps, err := svc.ListEpisodes(ctx, id)
 		cancel()
-		a.post(func() {
+		a.postTab(h, func() {
 			if a.hg != h || h.player != hp || hp.listGen != gen {
 				return
 			}
@@ -1250,7 +1250,7 @@ func (a *app) hgPreviewSeason(hp *hgPlayer, sn hg.Season) {
 	go func() {
 		eps, err := svc.ListEpisodes(ctx, sn.SeriesID)
 		cancel()
-		a.post(func() {
+		a.postTab(h, func() {
 			if a.hg != h || h.player != hp || hp.preview != p {
 				return
 			}
@@ -1552,7 +1552,7 @@ func (a *app) hgLoadEpisodeStream(hp *hgPlayer, ep hg.Episode, cachedPB *hg.Play
 		if ahead == nil || o.err != nil {
 			o = open(ctx, ep, cachedPB, warm, warmURL, start)
 		}
-		a.post(func() {
+		a.postTab(h, func() {
 			a.hgNoteReader(o)
 			if a.hg != h || h.player != hp || hp.loadGen != gen || ctx.Err() != nil {
 				o.pl.close()
@@ -2130,7 +2130,7 @@ func (a *app) hgPrefetchEpisode(hp *hgPlayer, ep hg.Episode) {
 	prewarm := a.win != nil && a.openHGStream == nil && !a.hgSourceReader
 	go func() {
 		pb, err := hgResolvePrefetch(svc, epID, pending)
-		a.post(func() {
+		a.postTab(h, func() {
 			if a.hg != h || h.player != hp || hp.prefetchGen != gen {
 				return
 			}
@@ -2149,7 +2149,40 @@ func (a *app) hgPrefetchEpisode(hp *hgPlayer, ep hg.Episode) {
 // Media Engines share one D3D11 device, and Source Reader uses none, so it
 // opens ahead on any GPU.
 func (a *app) hgOpensAhead() bool {
-	return a.hgOpenAhead && (!a.hgOneEngine || a.hgSourceReader)
+	return a.hgOpenAhead && (!a.oneEngine() || a.hgSourceReader)
+}
+
+// oneEngine reports whether to keep to one Media Engine at a time: as 设置
+// says once the user chose there, else as the GPU's driver needs (#1561).
+func (a *app) oneEngine() bool {
+	if a.hgOneEngineSet != nil {
+		return *a.hgOneEngineSet
+	}
+	return a.hgOneEngine
+}
+
+// hgOldVegaIDs are the PCI device IDs of AMD's processors with Vega graphics,
+// whose drivers AMD keeps to a legacy branch. On a Ryzen 3 2200GE (15DD) with
+// 31.0.12027.9001 the next episode opening hung the whole machine, in the
+// call #1442 hung in (#1561). Only that one is known to; the later ones are
+// taken to be like it. The ID tells them, not the name: from Renoir on it is
+// "AMD Radeon(TM) Graphics", as RDNA 2 processors' is.
+var hgOldVegaIDs = []string{
+	"15DD", // Raven Ridge
+	"15D8", // Picasso, Raven 2
+	"1636", // Renoir
+	"164C", // Lucienne
+	"1638", // Cezanne
+	"15E7", // Barcelo
+}
+
+// hgOldVega reports whether ids, as gpuIDs lists them, has one of hgOldVegaIDs.
+func hgOldVega(ids []string) bool {
+	return slices.ContainsFunc(ids, func(id string) bool {
+		_, dev, ok := strings.Cut(strings.ToUpper(id), `PCI\VEN_1002&DEV_`)
+		dev, _, _ = strings.Cut(dev, "&")
+		return ok && slices.Contains(hgOldVegaIDs, dev)
+	})
 }
 
 // hgOldIntelDriver reports whether gpus, as gpuNames lists them, has an Intel
@@ -2232,7 +2265,7 @@ func (a *app) hgTickAt(hp *hgPlayer, at, dur time.Duration, now time.Time) {
 			pos = cur
 		}
 		pos = max(pos, hp.resumeTo)
-		a.post(func() {
+		a.postTab(h, func() {
 			if a.hg != h || h.player != hp || hp.loadGen != gen || hp.loading {
 				return
 			}
@@ -2329,7 +2362,7 @@ func (a *app) hgFinish(hp *hgPlayer, at, dur time.Duration) {
 	}
 	if hp.epIdx+1 < len(hp.episodes) {
 		nextIdx := hp.epIdx + 1
-		a.post(func() {
+		a.postTab(h, func() {
 			if a.hg == h && h.player == hp && hp.epIdx+1 == nextIdx {
 				a.hgPlayEpisodeSeamless(nextIdx)
 				if hp.seamlessSwitch {
@@ -2354,7 +2387,7 @@ func (a *app) hgFinish(hp *hgPlayer, at, dur time.Duration) {
 		if ok && !hp.feed && !next.IsUpcoming() && !a.hgNextSeasonOff {
 			label := hgSeasonBaseLabel(next, n)
 			id := hp.series.ID
-			a.post(func() {
+			a.postTab(h, func() {
 				if a.hg == h && h.player == hp && hp.series.ID == id {
 					a.hgPlayerSwitchSeason(next, true, nil, 0)
 					a.toast = "已自动连播下一季：" + label
@@ -2406,7 +2439,7 @@ func (a *app) hgLoadDanmaku(hp *hgPlayer, ep hg.Episode, startMs int64, cursor s
 			}
 			startMs, cursor = 0, page.Cursor
 		}
-		a.post(func() {
+		a.postTab(h, func() {
 			if a.hg != h || h.player != hp || hp.dmGen != gen {
 				return
 			}
@@ -2489,7 +2522,7 @@ func (a *app) hgSendDanmaku(hp *hgPlayer) {
 		ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
 		posted, err := api.SendDanmaku(ctx, seriesID, ep.ID, at, text)
 		cancel()
-		a.post(func() {
+		a.postTab(h, func() {
 			if a.hg != h || h.player != hp {
 				return
 			}

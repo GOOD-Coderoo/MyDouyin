@@ -654,7 +654,7 @@ func (bw *biliWindow) title() string {
 
 func (bw *biliWindow) syncTitle() {
 	if bw != nil && bw.win != nil {
-		bw.win.SetTitle(tl(bw.title()))
+		bw.win.SetTitle(bw.app.osWindowTitle(tl(bw.title())))
 		if bw.app.win != nil {
 			bw.app.win.Invalidate() // Update the browse window's list on part and episode changes.
 		}
@@ -946,7 +946,7 @@ func (bw *biliWindow) ensureOSWindow() {
 	bw.winBg = p.bgHex
 	r := a.biliWindowBounds(mygo.Screen.DisplayMatching(a.win.Bounds()).WorkArea)
 	opts := mygo.WindowOptions{
-		Title:           tl(bw.title()),
+		Title:           rawStr(a.osWindowTitle(tl(bw.title()))),
 		Position:        &mygo.Point{X: r.X, Y: r.Y},
 		Width:           r.Width,
 		Height:          r.Height,
@@ -1208,6 +1208,10 @@ func (bw *biliWindow) registerShortcuts(c *ui.Context, root ui.Element, blocked 
 	bind(actBiliTheater, bw.toggleTheater)
 	bind(actClear, func() { bw.setClear(!bw.clear) })
 	bind(actBiliDrawer, func() { bp.drawerOpen = !bp.drawerOpen })
+	bind(actRotateVideo, func() { bw.rot.change(func(o *orientation) { o.turn(1) }) })
+	bind(actResetRotation, func() { bw.rot.change((*orientation).reset) })
+	bind(actMirrorH, func() { bw.rot.change(func(o *orientation) { o.mirror(true) }) })
+	bind(actMirrorV, func() { bw.rot.change(func(o *orientation) { o.mirror(false) }) })
 	bind(actBiliDanmaku, func() {
 		a.toggleDanmaku(modeBili)
 		a.biliEnsureDanmaku(bp)

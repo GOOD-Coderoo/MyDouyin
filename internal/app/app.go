@@ -736,6 +736,7 @@ type app struct {
 	uiFontListFn  func() []string // optional installed-font provider for tests; nil uses cached ui.FontFamilies()
 	tray          trayHandle
 	trayVisTimer  *time.Timer
+	trayTipBase   string
 	newTray       func() (trayHandle, error) // nil uses mygo.NewTray when a.win != nil
 	setDockVisFn  func(visible bool)         // nil uses mygo.App.Dock.Show/Hide when a.win != nil
 	trayCheckWait time.Duration              // 0 uses 400ms for post-layout occlusion recheck (#1214)
@@ -802,7 +803,16 @@ type app struct {
 	softwareRender bool
 	// fullScreenMaximized has Windows full screen keep the window maximized,
 	// so that tools at the screen's top edge still show over it (#757).
-	fullScreenMaximized bool
+	fullScreenMaximized  bool
+	taskMgrName          string    // Windows Task Manager process display name (#1549)
+	taskMgrBranchName    string    // Windows Task Manager branch / OS window title (#1549)
+	taskMgrNameDraft     string    // draft text in Settings for taskMgrName
+	taskMgrBranchDraft   string    // draft text in Settings for taskMgrBranchName
+	taskMgrNameBox       ui.Handle // focus handle for taskMgrName input
+	taskMgrBranchBox     ui.Handle // focus handle for taskMgrBranchName input
+	taskMgrRunningName   string    // alias process name currently active in this process
+	settingsTaskMgrOpen  bool      // whether Task Manager display name disclosure is open
+	taskMgrSettingsForce bool      // tests may force showing the Windows-only settings section
 	// rightClick and middleClick are what a click of the right and the middle
 	// button does on a playing video's picture, in place of its menu (#963).
 	// rightClickFullScreen is the right button's former switch, kept in step
@@ -959,6 +969,9 @@ type app struct {
 	dockOff               bool                // 边缘浮窗 off: the left edge brings no dock out
 	localFavDockOff       bool                // 本地收藏 is left out of the sidebars modeDock draws
 	hiddenDocks           map[string][]string // what modeDock's sidebars hide, by appMode.String (#1540)
+	railFlipped           map[string]bool     // the railButtons not as they are at first (#1570)
+	settingsRailOpen      bool                // their rows, unfolded in 设置
+	startPages            map[string]string   // the dockSpec.id each mode but 抖音 opens on, by appMode.String (#1568)
 	sidebarMode           appMode             // whose sidebar 设置 lists, once sidebarModeSet
 	sidebarModeSet        bool
 	dragTrack             modeDragTrack // a mode dragged out of the menu or the dock, to go beside (split_drag.go)
@@ -1043,7 +1056,8 @@ type app struct {
 	hgNextSeasonOff      bool   // a season's last episode ends there, not on the next season's first (#189)
 	hgSourceReader       bool   // Media Engine here rejected 红果's HEVC: open episodes with Source Reader (#52)
 	hgOpenAhead          bool   // open the next episode before this one ends, on Windows, where opening takes long (#1381)
-	hgOneEngine          bool   // the GPU's driver hangs with a second Media Engine open beside the one playing (#1442)
+	hgOneEngine          bool   // the GPU's driver hangs with a second Media Engine open beside the one playing (#1442, #1561)
+	hgOneEngineSet       *bool  // 单解码引擎 as chosen in 设置, nil for as hgOneEngine (#1561)
 	hgDenseGrid          bool   // 红果's series grids show smaller cards, more to a screen (#199)
 	hgSignerURLBox       ui.Handle
 	hgSignerTokenBox     ui.Handle
@@ -2653,7 +2667,7 @@ func (a *app) closePips() {
 
 func (a *app) openPipWindow() pipWindow {
 	opts := mygo.WindowOptions{
-		Title:           tl("MyDouyin 小窗"),
+		Title:           rawStr(a.osWindowTitle(tl("MyDouyin 小窗"))),
 		Width:           480,
 		Height:          270,
 		MinWidth:        240,
@@ -6396,6 +6410,7 @@ func (a *app) followVideo() {
 	case a.ytPlaying():
 		if yp := a.yt.player; yp != nil && !yp.paused {
 			follow(yp.pl.vp)
+			a.ytTick(yp, yp.at(), yp.duration())
 		}
 	case a.rrPlaying():
 		if rp := a.rr.player; rp != nil && !rp.paused {
@@ -7196,7 +7211,7 @@ func (a *app) bindDouyin(c *dy.Client) {
 // dragged out to (#1347).
 func (a *app) windowOptions() mygo.WindowOptions {
 	return mygo.WindowOptions{
-		Title:     tl(a.windowTitle()),
+		Title:     rawStr(a.osWindowTitle(tl(a.windowTitle()))),
 		Width:     launchWinW,
 		Height:    launchWinH,
 		MinWidth:  minWinW,
@@ -7242,6 +7257,11 @@ func (a *app) watchWindow() {
 // Run opens the window and blocks until it closes.
 func Run() error {
 	initRuntimePaths()
+	if relaunched, err := maybeLaunchTaskMgrAlias(); err != nil {
+		log.Printf("douyin: taskmgr alias: %v", err)
+	} else if relaunched {
+		return nil
+	}
 	// One runs: two would share the login, and Douyin's scripts in each page
 	// renew the device's signing keys, which Douyin then holds the other's
 	// writes against, answering 用户未登录 and ending the session (2026-11-17,
@@ -7274,7 +7294,8 @@ func Run() error {
 	if err != nil {
 		return err
 	}
-	a := &app{hgOpenAhead: runtime.GOOS == "windows", hgOneEngine: runtime.GOOS == "windows" && hgOldIntelDriver(gpuNames()), c: c, previousExit: previous, dir: filepath.Join(cache, "Douyin", "videos"), cacheDir: filepath.Join(cache, "Douyin"),
+	a := &app{hgOpenAhead: runtime.GOOS == "windows", hgOneEngine: runtime.GOOS == "windows" && (hgOldIntelDriver(gpuNames()) || hgOldVega(gpuIDs())), c: c, previousExit: previous, dir: filepath.Join(cache, "Douyin", "videos"), cacheDir: filepath.Join(cache, "Douyin"),
+		taskMgrRunningName: activeTaskMgrRunningName,
 		feed: &page{title: "推荐", next: c.Feed}, tabPages: map[int]*page{}}
 	a.picks = picksPage(c, "精选", 0)
 	a.tabPages[0] = a.picks

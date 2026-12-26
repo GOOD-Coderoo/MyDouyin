@@ -328,9 +328,8 @@ func (f *fakeRedditPlugin) CallAction(context.Context, string, map[string]string
 	return plugin.ActionResult{Message: "已保存", Schema: &sc}, nil
 }
 
-// fakeRedditScriptLikePlugin also implements plugin.Translator (just like real
-// moejs *scriptInstance does unconditionally), verifying supportsTranslate()
-// stays false for Reddit in production.
+// fakeRedditScriptLikePlugin also implements plugin.Translator, as the real
+// moejs *scriptInstance does unconditionally, with nothing behind it.
 type fakeRedditScriptLikePlugin struct {
 	*fakeRedditPlugin
 }
@@ -777,7 +776,7 @@ func TestPluginRedditSplitPaneFeedDetailSubredditAndResponsive(t *testing.T) {
 	// Assert Reddit-native UI elements and absence of Twitter-only elements.
 	for _, want := range []string{
 		"首页", "热门", "社区", "视频",
-		"登录 Reddit", "热门社区", "r/programming", "r/LocalLLaMA",
+		"热门社区", "r/programming", "r/LocalLLaMA",
 		"Discussion", "OC", "+2", "插件设置", "120%",
 	} {
 		if !env.tt.HasText(want) {
@@ -785,7 +784,7 @@ func TestPluginRedditSplitPaneFeedDetailSubredditAndResponsive(t *testing.T) {
 		}
 	}
 	texts := env.tt.Texts()
-	for _, forbidden := range []string{"登录 X", "有什么新鲜事", "译", "自动翻译", "转发", "查看"} {
+	for _, forbidden := range []string{"有什么新鲜事", "译", "自动翻译", "转发", "查看"} {
 		if slices.Contains(texts, forbidden) {
 			t.Fatalf("reddit wide shell should NOT render X-only %q: %q", forbidden, texts)
 		}
@@ -1038,12 +1037,9 @@ func TestPluginRedditSearchTabsTokensURLsAndTranslateGuard(t *testing.T) {
 	p := env.a.activePlugin()
 	env.tt.Frame()
 
-	// 1. Even when inst implements plugin.Translator, Reddit supportsTranslate() MUST be false.
-	if p.supportsTranslate() {
-		t.Fatal("Reddit plugin must return supportsTranslate() == false even on scriptInstance-like Translator")
-	}
-	if env.tt.HasText("译") || env.tt.HasText("自动翻译") {
-		t.Fatalf("Reddit must not render translate toggle: %q", env.tt.Texts())
+	// 1. Reddit itself translates nothing, whatever inst implements: the app does (plugin_host_translate.go).
+	if _, ok := p.translator(); ok {
+		t.Fatal("Reddit must not be asked for translations it does not have")
 	}
 
 	// 2. Accent color helper returns #FF4500 for Reddit (from manifest AccentColor).
@@ -1669,9 +1665,6 @@ func TestPluginRedditBuiltinEndToEnd(t *testing.T) {
 	if probe.HasTranslate() {
 		t.Fatal("real builtin reddit plugin must report HasTranslate() == false")
 	}
-	if p.supportsTranslate() {
-		t.Fatal("p.supportsTranslate() must be false for builtin reddit plugin")
-	}
 
 	env.tt.SetSize(1440, 900)
 	env.a.switchMode(pluginMode("reddit"))
@@ -1680,13 +1673,17 @@ func TestPluginRedditBuiltinEndToEnd(t *testing.T) {
 		t.Fatalf("pluginTimelineAccent(reddit) = %+v, want #FF4500", got)
 	}
 
-	env.wait(t, "guest 403 block renders friendly sign-in prompt and right pane", func() bool {
-		return env.tt.HasText("登录 Reddit") &&
-			env.tt.HasText("热门社区") &&
-			env.tt.HasText("登录后继续浏览更多帖子")
+	env.wait(t, "guest 403 block renders friendly sign-in prompt", func() bool {
+		return env.tt.HasText("登录后浏览帖子")
 	})
+	if p.tl.readerW != 0 || env.tt.HasText("热门社区") {
+		t.Fatalf("communities a guest cannot open should not show: %q", env.tt.Texts())
+	}
+	if _, tiles := pluginTimelineExploreTiles(p); len(tiles) < 2 || tiles[1].meta != "r/technology 等 5 个社区" {
+		t.Fatalf("a topic of several communities should say so: %+v", tiles)
+	}
 	guestTexts := env.tt.Texts()
-	for _, forbidden := range []string{"译", "自动翻译", "登录 X", "有什么新鲜事", "Whoa there, pardner"} {
+	for _, forbidden := range []string{"译", "自动翻译", "有什么新鲜事", "Whoa there, pardner"} {
 		if slices.Contains(guestTexts, forbidden) {
 			t.Fatalf("guest view must NOT contain %q: %q", forbidden, guestTexts)
 		}

@@ -82,7 +82,7 @@ internal fun PlaySession.keepingWatchedFrom(previous: PlaySession?): PlaySession
 internal val PlaySession?.needsLegacyHevcWorkaround: Boolean
     get() = this != null && source == Mode.HONGGUO && legacyHevcDecoder &&
         when (videoCodec.trim().lowercase().replace("h.265", "h265").substringBefore('.')) {
-            "bytevc1", "hevc", "h265", "hvc1", "hev1" -> legacyAmlogic || legacyMstar
+            "bytevc1", "hevc", "h265", "hvc1", "hev1" -> legacyAmlogic
             else -> false
         }
 
@@ -630,8 +630,8 @@ class PlaybackController(
         if (player == null || s.isLive || s.source == Mode.XIMALAYA) return false
         // Software decoding was the way to keep the quality (#1030); failing too, the quality goes.
         if (builtSoftwareVideo && s.decodesInSoftware) return softwareDecodeFailed(s, reason, failed)
-        // A format past every decoder's declared profile or level fails the same way on a fresh
-        // player, as High@5.2 AVC on MTK tablets (#930): step down at once instead. Not one that has
+        // A format past every decoder's declared profile or level that none would start on fails the same
+        // way on a fresh player, as High@5.2 AVC on MTK tablets (#930): step down at once instead. Not one that has
         // played here: 红果 declares Level 5.1 at every quality, past what old TV decoders claim, so a
         // single failure between episodes took 1080P to 720P, and the next one to 540P (#1278).
         val beyondDecoders = beyondDevice && failed?.decodeKey !in playedFormats
@@ -786,6 +786,7 @@ class PlaybackController(
      * surface first, so a new player on the same view does not find it still connected (#930).
      */
     private fun releasePlayer(p: ExoPlayer) {
+        tvAudioFocus?.stopAsking()
         p.removeListener(listener)
         p.addListener(releaseWatch)
         p.clearVideoSurface()
@@ -856,7 +857,11 @@ class PlaybackController(
             val recovered = when {
                 !s.isLive -> onVodCodecOrFreezeError(
                     s, e.errorCodeName, video?.rendererFormat ?: player?.videoFormat,
-                    beyondDevice = video?.rendererFormatSupport == C.FORMAT_EXCEEDS_CAPABILITIES,
+                    // Only a decoder that would not start proves the declared limit. One that broke while decoding
+                    // had taken the stream: an MTK TV plays HEVC past the level it declares, and a single
+                    // failure there cost playable videos their quality (#1546).
+                    beyondDevice = e.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED &&
+                        video?.rendererFormatSupport == C.FORMAT_EXCEEDS_CAPABILITIES,
                 )
                 renderer == null || video != null -> onLiveDecodeFailure(s, e.errorCodeName)
                 else -> false
@@ -1123,6 +1128,7 @@ class PlaybackController(
         }
         player?.playWhenReady = playing
         if (!playing) {
+            tvAudioFocus?.stopAsking()
             isPlaying = false
             if (!switching && !endedFired) reportProgress(flush = true)
         }
@@ -1361,7 +1367,11 @@ class PlaybackController(
                 it.addListener(listener)
                 loudnessProcessor?.follow(it)
                 diagnostics.attach(it, managesFocus)
-                tvAudioFocus = if (managesFocus) TvAudioFocus(it, showsTv, clockMs, ::onFocusGivenUp).also(it::addListener) else null
+                tvAudioFocus = if (!managesFocus) null else TvAudioFocus(
+                    it, showsTv, clockMs, ::onFocusGivenUp,
+                    canAskAgain = { !switching && !pausedForSleep && !suspendedInBackground && !heldInBackground && error == null },
+                    onAskAgain = { diagnostics.record("audio_focus_asked_again") },
+                ).also(it::addListener)
                 it.addAnalyticsListener(DecoderSizeWatch(isTv, ::onDecoderSizeUnsupported))
                 it.videoScalingMode = videoScaling
                 player = it

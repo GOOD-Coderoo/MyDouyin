@@ -35,6 +35,12 @@ type pluginHoverPreview struct {
 	maxLoop time.Duration
 	img     *images
 	release func()
+
+	// The seek bar's (pluginSeekPeek): the stream it shows, "" for a cover's,
+	// the time it last went to, and when the pointer was last on the bar.
+	peek     string
+	peekAt   time.Duration
+	peekUsed time.Time
 }
 
 const dramaHoverDelay = 600 * time.Millisecond
@@ -64,7 +70,7 @@ func (a *app) stopHoverPreview() {
 // scrollbar is dragged or the list coasts under a stationary pointer.
 func (a *app) hoverCover(c *ui.Context, cover ui.Element, owner *pluginApp, id string, drama bool, delay time.Duration) *pluginHoverPreview {
 	pv := a.hoverPreview
-	if !cover.Hovered() || id == "" || a.hoverBlocked || a.hgOneEngine || a.awayMainMin || a.awayMainOff || a.inTray || a.quitting || drama && a.dramaPreviewOff {
+	if !cover.Hovered() || id == "" || a.hoverBlocked || a.oneEngine() || a.awayMainMin || a.awayMainOff || a.inTray || a.quitting || drama && a.dramaPreviewOff {
 		if pv != nil && pv.cover == cover.ID() {
 			a.stopHoverPreview()
 		}
@@ -201,6 +207,11 @@ func (a *app) loadHoverVideo(pv *pluginHoverPreview, open func(context.Context) 
 			pv.release = release
 			pv.player.cancel = nil
 			pv.player.pl = opened
+			if pv.peek != "" { // stands still where the pointer is
+				pv.player.paused = true
+				pv.player.applyVolume(0, true)
+				return
+			}
 			gain, muted := a.sound(pv.mode)
 			pv.player.applyVolume(gain, muted || !pv.sound)
 			pv.player.playMedia(gain, muted || !pv.sound)
