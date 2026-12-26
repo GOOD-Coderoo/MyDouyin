@@ -118,7 +118,7 @@ func (a *app) splitSwapIn(m appMode) {
 		a.suspendMode(old)
 		leftYT = old == modeYouTube
 	}
-	a.split.setSide(out) // as loud as it played in the main pane
+	a.moveMainToSide(m)
 	a.split.sideMuted, a.split.sideVolumeSet, a.split.picker.open = a.muted, false, false
 	if leftYT {
 		a.ytWeb.touch()

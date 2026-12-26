@@ -1596,10 +1596,20 @@ func TestMyLiveDragToZoneAutoPartitioning(t *testing.T) {
 	env.a.liveSetLayout(liveLayout1x1)
 	env.a.livePlayChannelInSlot(0, chHuya)
 	env.settle()
+	l.cells[0].rotation.turn(1)
 	env.a.liveApplyDrop(liveDropSplitLeft, dDouyu)
 	env.settle()
 	if l.layout != liveLayout1x2 || l.cells[0].roomID != "6135669" || l.cells[1].roomID != "441195" {
 		t.Fatalf("after left split drop: layout=%s c0=%s c1=%s", l.layout, l.cells[0].roomID, l.cells[1].roomID)
+	}
+	if got := l.cells[1].surface.orientationOf(l.cells[1].pl.vp); got != (orientation{turns: 1}) {
+		t.Fatalf("left split lost the original room's rotation: %+v", got)
+	}
+	if got := l.cells[0].surface.orientationOf(l.cells[0].pl.vp); got != (orientation{}) {
+		t.Fatalf("new room inherited the original room's rotation: %+v", got)
+	}
+	if l.cells[0].pl.vp.(*fakeLiveVideoPlayer).isMuted() || !l.cells[1].pl.vp.(*fakeLiveVideoPlayer).isMuted() {
+		t.Fatal("left split changed which side is audible")
 	}
 }
 

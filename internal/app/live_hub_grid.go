@@ -3358,6 +3358,7 @@ func (a *app) liveSidePlayback() (sidePlay, bool) {
 	slotIdx := idx
 	return sidePlay{
 		vp:        cell.pl.vp,
+		target:    rotationTarget{item: cell},
 		title:     cell.displayTitle(),
 		artist:    cell.anchor,
 		err:       errMsg,
@@ -3439,13 +3440,15 @@ func (a *app) liveApplyDrop(kind liveDropKind, d liveChanDrag) {
 		a.liveOpenVideoInSlot(3, d)
 
 	case liveDropSplitLeft:
-		// Shift active #1 stream to right pane (#2), switch to 1x2, and open dragged stream on left (#1).
+		// Move the room's direction but leave each slot's sound settings in place.
 		c0 := l.cells[0]
-		oldHas := c0.hasRoom()
-		old := liveChanDrag{Platform: c0.platform, RoomID: c0.roomID, VideoID: c0.videoID, Title: c0.title, Name: c0.anchor, Cover: c0.coverURL, ChanID: c0.channelID}
 		l.layout = liveLayout1x2
-		if oldHas && !c0.matchesBroadcast(d) {
+		if c0.hasRoom() && !c0.matchesBroadcast(d) {
+			old := liveChanDrag{Platform: c0.platform, RoomID: c0.roomID, VideoID: c0.videoID, Title: c0.title, Name: c0.anchor, Cover: c0.coverURL, ChanID: c0.channelID}
 			a.liveOpenVideoInSlot(1, old)
+			c1 := l.cells[1]
+			c1.rotation.show(rotationTarget{item: c1}, c1.pl.vp)
+			c1.rotation.orientation = c0.rotation.orientation
 		}
 		a.liveOpenVideoInSlot(0, d)
 

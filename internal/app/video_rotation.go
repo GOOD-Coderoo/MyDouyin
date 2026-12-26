@@ -110,6 +110,13 @@ func (r *videoRotation) of(p videoPlayer) orientation {
 	return orientation{}
 }
 
+func (p *biliPlayer) rotationTarget() rotationTarget {
+	if p.pgc != nil {
+		return rotationTarget{p, p.pgcEpIdx}
+	}
+	return rotationTarget{p, p.partIdx}
+}
+
 func (a *app) rotationVideo() (rotationTarget, videoPlayer) {
 	switch {
 	case a.hgPlaying() && a.hg.player != nil:
@@ -125,10 +132,7 @@ func (a *app) rotationVideo() (rotationTarget, videoPlayer) {
 		if a.pipOn { // 小窗 plays it: no button over 小窗播放中 (#297)
 			vp = nil
 		}
-		if p.pgc != nil {
-			return rotationTarget{p, p.pgcEpIdx}, vp
-		}
-		return rotationTarget{p, p.partIdx}, vp
+		return p.rotationTarget(), vp
 	case a.biliLivePlaying() && a.bili.live != nil:
 		p := a.bili.live
 		if a.pipOn {

@@ -269,7 +269,8 @@ func (a *app) openSplitWindow(m appMode) {
 		a.split.on = true
 		a.split.detached = true
 		a.split.zoomed = false
-		a.split.setSide(m)
+		back := a.fallbackMainMode(m)
+		a.moveMainToSide(back)
 		a.split.sideMuted, a.split.sideVolumeSet, a.split.picker.open = a.muted, false, false
 		if leftYT {
 			a.ytWeb.touch()
@@ -277,7 +278,6 @@ func (a *app) openSplitWindow(m appMode) {
 		if !wasSplit {
 			a.split.winPinned = false
 		}
-		back := a.fallbackMainMode(m)
 		a.switchMode(back)
 		a.ensureSplitWindow()
 		a.syncSplitWindowTitle()
