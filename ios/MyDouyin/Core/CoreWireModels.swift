@@ -459,6 +459,12 @@ struct CoreBackupImportResult: Codable, Sendable, Hashable {
     @Lenient var skipped: Int = 0
 }
 
+/// POST /api/v1/hongguo/check-updates: the 追剧 checked, and how many dramas have an update not seen yet.
+struct CoreHongguoUpdates: Codable, Sendable, Hashable {
+    @Lenient var checked: Int = 0
+    @Lenient var updated: Int = 0
+}
+
 /// The room followed; `added` is false when it already was.
 struct CoreLiveFollowResult: Codable, Sendable, Hashable {
     var card: CoreMediaCard

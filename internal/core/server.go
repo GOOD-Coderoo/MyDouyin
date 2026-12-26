@@ -150,6 +150,7 @@ func (c *Core) routes() http.Handler {
 	mode("POST /api/v1/fanqie/audio/stream", c.fqAudioStream)
 	mode("DELETE /api/v1/hongguo/reservations", c.hgDeleteReservation)
 	mode("POST /api/v1/hongguo/sync", c.hgSync)
+	mode("POST /api/v1/hongguo/check-updates", c.hgCheckUpdates)
 	mode("GET /api/v1/hongguo/backup", c.hgExportBackup)
 	mode("POST /api/v1/hongguo/backup", c.hgImportBackup)
 	mode("GET /api/v1/douyin/dms", c.dyDMInbox)

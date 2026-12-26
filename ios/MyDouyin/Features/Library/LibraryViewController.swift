@@ -1048,6 +1048,11 @@ extension LibraryViewController: UICollectionViewDataSource, UICollectionViewDel
         }
 
         switch sections[indexPath.section] {
+        case .posterCollection(let title, let items) where items.first?.source == .hongguo:
+            header.configure(title: title, actionTitle: "检查更新") { [weak self] in
+                guard let self else { return }
+                self.checkHongguoUpdates(store: self.store)
+            }
         case .posterCollection(let title, _),
              .landscapeCollection(let title, _),
              .books(let title, _),

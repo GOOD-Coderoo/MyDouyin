@@ -549,6 +549,9 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         } else {
             refreshVisibleHeroCollectionStates()
         }
+        if let key = currentFeedKey, Self.isHongguoTrack(key), feedStates[key]?.items.contains(where: { !$0.updateText.isEmpty }) == true {
+            loadFeed(key, reset: true) // a drama opened since has no update left to show (#1578)
+        }
         syncPresentationChrome(animated: animated)
         refreshBottomOverlayInset()
     }
@@ -3494,6 +3497,7 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
         switch section {
         case .posterGrid, .hongguoCompactRows:
             if store.activeMode == .hongguo {
+                let isTrack = activeChannel?.id == "track"
                 header.configure(
                     title: info.title,
                     subtitle: info.subtitle,
@@ -3501,6 +3505,11 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
                     accent: Theme.textSecondary,
                     onAction: { [weak self] in
                         self?.toggleHongguoLayout()
+                    },
+                    secondTitle: isTrack ? "检查更新" : nil,
+                    onSecond: { [weak self] in
+                        guard let self else { return }
+                        self.checkHongguoUpdates(store: self.store)
                     }
                 )
             } else {
@@ -5139,5 +5148,16 @@ private final class BrowseSourceRowCell: UICollectionViewCell {
         statusDot.backgroundColor = active ? Theme.positive : Theme.textTertiary
         statusLabel.text = active ? "在用" : "备用"
         statusLabel.textColor = active ? Theme.positive : Theme.textTertiary
+    }
+}
+
+extension UIViewController {
+    /// 检查更新 over 红果's 追剧, here and in 片库 (#1578).
+    func checkHongguoUpdates(store: AppStore) {
+        ToastPresenter.show("正在检查追剧更新…", in: self)
+        Task { [weak self] in
+            let message = await store.checkHongguoUpdates()
+            if let self { ToastPresenter.show(message, in: self) }
+        }
     }
 }

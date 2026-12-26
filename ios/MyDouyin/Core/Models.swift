@@ -111,6 +111,9 @@ struct MediaCard: Hashable, Sendable {
     var extra: [String: JSONValue] = [:]
     var authorAvatarURL: URL? = nil
 
+    /// What a followed 红果 drama has new since the user last opened it: "有新季", "更新至45集" (#1578).
+    var updateText: String { extra["update"]?.stringValue ?? "" }
+
     var progressFraction: CGFloat {
         guard durationSec > 0, progressSec > 0 else { return 0 }
         return min(max(CGFloat(progressSec) / CGFloat(durationSec), 0), 1)

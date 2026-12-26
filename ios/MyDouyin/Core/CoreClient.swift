@@ -561,6 +561,10 @@ final class CoreClient: Sendable {
         try await send("POST", ["hongguo", "sync"], body: [String: String]())
     }
 
+    func checkHongguoUpdates() async throws -> CoreHongguoUpdates {
+        try await send("POST", ["hongguo", "check-updates"], body: [String: String](), timeout: 60)
+    }
+
     // MARK: - Douyin share to friends
 
     func douyinShareFriends() async throws -> [CoreDouyinShareFriend] {

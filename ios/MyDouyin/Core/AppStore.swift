@@ -85,6 +85,7 @@ final class AppStore {
     private var eventsConnectedBefore = false
     private var hongguoSyncTask: Task<Void, Never>?
     private var lastHongguoSync: Date?
+    private var isCheckingHongguoUpdates = false
     private static let hongguoSyncInterval: TimeInterval = 45
     private let startRuntime: (@Sendable () async -> CoreRuntimeState)?
     private let coreClientConfiguration: URLSessionConfiguration?
@@ -1610,6 +1611,20 @@ final class AppStore {
     /// Notifies Hongguo 追剧 views (Browse & Library) to invalidate and refetch their track lists (#1267).
     func notifyHongguoTrackChanged() {
         NotificationCenter.default.post(name: .myDouyinHongguoDidSync, object: self)
+    }
+
+    /// 检查更新 for 红果's 追剧 (#1578), whose cards then say what is new. Returns what to tell the user.
+    func checkHongguoUpdates() async -> String {
+        guard !isCheckingHongguoUpdates else { return "正在检查追剧更新…" }
+        isCheckingHongguoUpdates = true
+        defer { isCheckingHongguoUpdates = false }
+        do {
+            let result = try await client().checkHongguoUpdates()
+            notifyHongguoTrackChanged()
+            return "已检查 \(result.checked) 部追剧，" + (result.updated > 0 ? "\(result.updated) 部有更新" : "暂无更新")
+        } catch {
+            return "检查更新失败：\(PlaybackEngine.message(for: error))"
+        }
     }
 
     /// Collects (追剧, 书架, 收藏) or un-collects the card in its platform account (POST /api/v1/play/interact).

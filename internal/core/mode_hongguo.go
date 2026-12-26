@@ -81,6 +81,7 @@ type hongguoMode struct {
 	cloudSyncedAt time.Time
 	cloudSyncDone chan struct{}
 	cloudFavs     map[string]hg.Series
+	updates       map[string]hgUpdate // by series, for those followed (#1578)
 }
 
 func newHongguoMode(e *env) (adapter, error) {
@@ -104,6 +105,7 @@ func newHongguoMode(e *env) (adapter, error) {
 		lastUpload:    map[string]time.Time{},
 		pendingUpload: map[string]hgPendingProgress{},
 		cloudFavs:     map[string]hg.Series{},
+		updates:       loadHGUpdates(e.profileDir),
 	}
 	h.takeSyncedHistory() // what the desktop synced before 红果 opened
 	return h, nil
@@ -955,6 +957,9 @@ func (h *hongguoMode) entryCard(e hg.WatchEntry) MediaCard {
 		at := e.UpdatedAt.UTC()
 		c.WatchedAt = &at
 	}
+	if badge := h.updateBadge(e.SeriesID); badge != "" {
+		c.Extra["update"] = badge
+	}
 	return c
 }
 
@@ -1156,6 +1161,7 @@ func (h *hongguoMode) Detail(ctx context.Context, q DetailQuery) (Detail, error)
 			seasons = local
 		}
 	}
+	h.seenUpdate(s.ID, hg.EpisodeTotal(eps))
 	hist, _ := h.hist.Get(s.ID)
 	d := Detail{
 		Card: h.card(s), Description: s.Abstract, Tags: s.Tags, Actors: s.Actors,
@@ -1540,6 +1546,7 @@ func (h *hongguoMode) Play(ctx context.Context, scope *PlayScope, req PlayReques
 		out.IsVertical = chosen.Height > chosen.Width
 	}
 	out.Qualities = hgPlayQualities(pb, chosen, isSmart)
+	h.seenUpdate(s.ID, hg.EpisodeTotal(eps))
 	ep.Duration = adaptFirstDur(pb.Duration, ep.Duration)
 	syncWG.Wait()
 	hist, _ := h.hist.Get(s.ID)

@@ -534,6 +534,7 @@ final class DramaPosterCardCell: UICollectionViewCell {
             : 0
         let topLeftTag: String? = {
             guard card.source == .hongguo else { return nil }
+            if !card.updateText.isEmpty { return card.updateText }
             if hongguoSeasonCount > 1 { return "共\(hongguoSeasonCount)季" }
             if card.badge.contains("共"), card.badge.contains("季") { return card.badge }
             if !hongguoWatchStatus.isEmpty { return hongguoWatchStatus }
@@ -541,6 +542,7 @@ final class DramaPosterCardCell: UICollectionViewCell {
         }()
         let topLeftAccent: UIColor? = {
             guard topLeftTag != nil else { return nil }
+            if !card.updateText.isEmpty { return Theme.danger }
             if hongguoSeasonCount > 1 || (card.badge.contains("共") && card.badge.contains("季")) {
                 return accent.withAlphaComponent(0.90)
             }
@@ -1636,7 +1638,9 @@ final class HongguoCompactRowCell: UICollectionViewCell {
 
         scoreLabel.text = card.score.isEmpty ? "" : "\(card.score) 分"
         scoreLabel.isHidden = card.score.isEmpty
-        episodeLabel.text = card.badge.isEmpty ? "全\(card.totalEpisodes)集" : card.badge
+        let hasUpdate = !card.updateText.isEmpty
+        episodeLabel.text = hasUpdate ? card.updateText : card.badge.isEmpty ? "全\(card.totalEpisodes)集" : card.badge
+        episodeLabel.textColor = hasUpdate ? Theme.danger : Theme.textSecondary
         subtitleLabel.text = card.subtitle.isEmpty ? (watchStatus.isEmpty ? card.likeCountText : watchStatus) : card.subtitle
     }
 }
