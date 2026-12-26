@@ -6418,7 +6418,7 @@ func (a *app) followVideo() {
 			follow(rp.pl.vp)
 			a.rrTick(rp, rp.at(), rp.duration())
 		}
-	case a.tvPlaying():
+	case a.tvPlaying() || a.tvLivePlaying():
 		if tp := a.tv.player; tp != nil && !tp.paused {
 			follow(tp.pl.vp)
 		}
