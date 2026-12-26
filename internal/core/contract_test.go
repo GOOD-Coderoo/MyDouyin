@@ -150,6 +150,7 @@ func contractFixtures() map[string]any {
 			IconURL:      "/api/v1/modes/notes/icon",
 			IsPlugin:     true,
 			Layout:       plugin.LayoutWaterfall,
+			Player:       plugin.PlayerSpec{Flow: plugin.PlayerFlowVertical, Fit: plugin.PlayerFitCover, Title: plugin.PlayerTitleHidden},
 		},
 		"mediaCard": card,
 		"channelsResponse": map[string]any{

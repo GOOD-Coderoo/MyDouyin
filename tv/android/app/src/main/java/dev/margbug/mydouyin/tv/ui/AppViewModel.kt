@@ -468,6 +468,7 @@ internal const val PREF_TOUCH_ORIENTATION = "touchOrientation"
 internal const val PREF_TV_PLAYER_CLOCK = "tvPlayerClock"
 private const val PREF_EMBEDDED_SUBTITLE = "embeddedSubtitle"
 internal const val PREF_TV_LONG_VIDEO_SCALE = "tvLongVideoScale"
+private const val PREF_PLUGIN_VIDEO_SCALE = "pluginVideoScale."
 internal const val PREF_TV_SHORT_PROGRESS_HIDDEN = "tvShortProgressHidden"
 internal const val PREF_INTERFACE_MODE = "interfaceMode"
 
@@ -1549,6 +1550,26 @@ class AppViewModel internal constructor(
     fun chooseTvLongVideoScale(mode: VideoScaleMode) {
         modePreferences.edit().putString(PREF_TV_LONG_VIDEO_SCALE, mode.id).apply()
         tvLongVideoScale = mode
+    }
+
+    /** 画面缩放 picked for the plugins that ask for one of their own (#1449), by plugin; the rest share the setting. */
+    private val pluginVideoScales = mutableStateMapOf<Mode, VideoScaleMode>()
+
+    fun shortVideoScale(source: Mode): VideoScaleMode {
+        val asked = modeInfo(source).player.scale ?: return settings.shortVideoScale
+        return pluginVideoScales[source]
+            ?: modePreferences.getString("$PREF_PLUGIN_VIDEO_SCALE${source.id}", null)?.let { id -> VideoScaleMode.entries.firstOrNull { it.id == id } }
+            ?: asked
+    }
+
+    /** The scale of what the swipe feed shows now. */
+    internal val playingVideoScale: VideoScaleMode
+        get() = shortVideoScale(playback.session?.source ?: playbackQueue?.current?.source ?: mode)
+
+    fun chooseShortVideoScale(source: Mode, scale: VideoScaleMode) {
+        if (modeInfo(source).player.scale == null) return updateSettings { it.copy(shortVideoScale = scale) }
+        modePreferences.edit().putString("$PREF_PLUGIN_VIDEO_SCALE${source.id}", scale.id).apply()
+        pluginVideoScales[source] = scale
     }
 
     /** The TV short feed's bottom progress line stays off while playing, as 清屏 leaves it (#1157). */

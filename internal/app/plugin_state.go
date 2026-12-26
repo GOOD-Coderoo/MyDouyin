@@ -606,6 +606,7 @@ type pluginApp struct {
 	id       string
 	manifest plugin.Manifest
 	inst     plugin.Instance
+	openErr  string // why inst is nil
 	hist     *plugin.HistoryStore
 	proxyURL string
 	img      *images
@@ -1144,8 +1145,9 @@ func (a *app) ensurePlugin(id string) *pluginApp {
 		return a.plugins[id]
 	}
 	inst, err := reg.Open(id)
+	openErr := ""
 	if err != nil {
-		inst = nil
+		inst, openErr = nil, err.Error()
 	}
 	var hist *plugin.HistoryStore
 	if inst != nil {
@@ -1158,7 +1160,7 @@ func (a *app) ensurePlugin(id string) *pluginApp {
 		a.plugins = map[string]*pluginApp{}
 	}
 	if existing := a.plugins[id]; existing != nil {
-		existing.manifest = m
+		existing.manifest, existing.openErr = m, openErr
 		if inst != nil && existing.inst != inst {
 			if existing.webSession != nil {
 				existing.closeWebLogin()
@@ -1172,6 +1174,7 @@ func (a *app) ensurePlugin(id string) *pluginApp {
 		return existing
 	}
 	p := newPluginApp(id, m, inst, hist, a.proxyURL)
+	p.openErr = openErr
 	a.startInstance(p)
 	p.initImages(a)
 	a.plugins[id] = p

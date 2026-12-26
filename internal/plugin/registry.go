@@ -718,6 +718,9 @@ func (r *Registry) Install(b Bundle) (Manifest, error) {
 	if bid := strings.TrimSpace(b.ID); bid != "" && bid != m.ID {
 		return Manifest{}, fmt.Errorf("plugin: bundle id %q does not match manifest id %q", bid, m.ID)
 	}
+	if err := m.CheckHost(); err != nil {
+		return Manifest{}, err
+	}
 
 	// Validate file paths and compile/link the TypeScript or JavaScript module graph
 	// in memory before touching PluginsDir/<id>/.

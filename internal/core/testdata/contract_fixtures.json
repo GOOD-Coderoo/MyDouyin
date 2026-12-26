@@ -1283,7 +1283,12 @@
     ],
     "iconUrl": "/api/v1/modes/notes/icon",
     "isPlugin": true,
-    "layout": "waterfall"
+    "layout": "waterfall",
+    "player": {
+      "flow": "vertical",
+      "fit": "cover",
+      "title": "hidden"
+    }
   },
   "pluginSettingActionRequest": {
     "actionId": "save_server",

@@ -7,6 +7,7 @@ import (
 	"douyin/internal/bili"
 	"douyin/internal/comic"
 	"douyin/internal/media"
+	"douyin/internal/plugin"
 )
 
 // Wire JSON types shared with tv/android (Models.kt), verified by
@@ -66,6 +67,8 @@ type ModeInfo struct {
 	IconURL      string   `json:"iconUrl,omitempty"`
 	IsPlugin     bool     `json:"isPlugin,omitempty"`
 	Layout       string   `json:"layout,omitempty"` // plugin.Manifest.Layout, e.g. "waterfall"
+	// Player is how the plugin asks for its works to be played.
+	Player plugin.PlayerSpec `json:"player,omitzero"`
 }
 
 // Aspect is a card's shape.

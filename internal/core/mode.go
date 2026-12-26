@@ -245,7 +245,14 @@ func pluginModeInfo(m plugin.Manifest) ModeInfo {
 		IconURL:      iconURL,
 		IsPlugin:     true,
 		Layout:       m.Layout,
+		Player:       m.Player,
 	}
+}
+
+// pluginPlaysVertically tells whether m's works open in the swipe feed, whatever
+// the shape of their covers.
+func pluginPlaysVertically(m plugin.Manifest) bool {
+	return m.IsVertical || m.Player.Flow == plugin.PlayerFlowVertical
 }
 
 // sessionFiles is where each built-in mode that signs in keeps its login, relative to

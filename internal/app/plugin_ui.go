@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"strconv"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -222,6 +223,7 @@ func (a *app) pluginView(c *ui.Context) {
 		a.topRight(c)
 		ui.Column(c.Key(prefix + "-shell")).Fill().Children(func() {
 			a.pluginTopBar(c, p)
+			a.pluginErrorBanner(c, prefix+":open", p.openErr, func() { a.ensurePlugin(p.id) })
 			body := ui.Column(c.Key(prefix + "-main-body")).Grow(1).MinHeight(0).PaddingStart(a.pageLeft())
 			if pluginIsTimeline(p) {
 				p.tl.wheel.feed, p.tl.wheel.reader = nil, ui.Rect{}
@@ -842,6 +844,7 @@ func (a *app) pluginCardGridWithAspect(c *ui.Context, p *pluginApp, keyPrefix st
 			for j, card := range rowCards {
 				pickedCard := card
 				a.pluginPosterCardWithAspect(c, p, fmt.Sprintf("%s:%d:%s", keyPrefix, i+j, card.ID), pickedCard, cardW, "", func(picked plugin.CatalogCard) {
+					p.stepThrough(cards)
 					a.pluginOpenCardFor(p, picked)
 				}, func(bg bool) {
 					if p != nil {
@@ -850,6 +853,13 @@ func (a *app) pluginCardGridWithAspect(c *ui.Context, p *pluginApp, keyPrefix st
 				}, scopeAspects...)
 			}
 		})
+	}
+}
+
+// stepThrough sets the list a vertical player goes on through.
+func (p *pluginApp) stepThrough(cards []plugin.CatalogCard) {
+	if p.playsVertically() {
+		p.wf.seq = &pluginCardList{items: slices.Clone(cards)}
 	}
 }
 
@@ -1443,6 +1453,11 @@ func (a *app) pluginShortDramaView(c *ui.Context, p *pluginApp) {
 					it := item
 					badge := pluginFirstNonEmpty(it.Card.Remarks, it.Entry.DisplayName)
 					a.pluginPosterCard(c, p, fmt.Sprintf("%s-short:%d:%s", prefix, i+j, it.Card.ID), it.Card, cardW, badge, func(_ plugin.CatalogCard) {
+						list := make([]plugin.CatalogCard, len(p.shortItems))
+						for k, s := range p.shortItems {
+							list[k] = s.Card
+						}
+						p.stepThrough(list)
 						a.pluginOpenShortDramaFor(p, it)
 					}, func(bg bool) {
 						if p != nil {

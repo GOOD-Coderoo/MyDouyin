@@ -755,7 +755,7 @@ func (p *pluginMode) Image(ctx context.Context, rawURL string) ([]byte, string, 
 }
 
 func (p *pluginMode) catalogCard(c plugin.CatalogCard) MediaCard {
-	isVert := c.ContentKind == "short_drama" || p.manifest().IsVertical
+	isVert := c.ContentKind == "short_drama" || pluginPlaysVertically(p.manifest())
 	aspect := p.cardAspect(c.ContentKind)
 	kind := strings.ToLower(strings.TrimSpace(c.ContentKind))
 	isFeed := p.isArticleFeedLayout()
@@ -1321,10 +1321,11 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 			CoverFormat: "auto",
 			Aspect:      relAspect,
 			Badge:       adaptFirst(v.Season, "同系列"),
-			IsVertical:  p.manifest().IsVertical,
+			IsVertical:  pluginPlaysVertically(p.manifest()),
 			Extra:       map[string]any{},
 		})
 	}
+	related = append(related, p.catalogCards(det.Related)...)
 
 	routes := p.buildRoutesForEpisodes(bundle.Episodes, eps)
 	resumeRoute := p.routeSpecs()[0].ID
@@ -2377,9 +2378,9 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 	title := adaptFirst(card.Title, res.DisplayName, variantID)
 	subtitle := adaptFirst(epTitle, res.DisplayName)
 	rawCoverURL := p.posterURL(card)
-	isVert := card.ContentKind == "short_drama" || p.manifest().IsVertical
+	isVert := card.ContentKind == "short_drama" || pluginPlaysVertically(p.manifest())
 	aspectRatio := 16.0 / 9.0
-	if isVert {
+	if card.ContentKind == "short_drama" || p.manifest().IsVertical {
 		aspectRatio = 9.0 / 16.0
 	}
 	author := strings.Join(card.Directors, " / ")

@@ -1758,7 +1758,7 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                     // Keep ShortVideoStage in one fixed Box slot for the whole feed session so portrait/landscape
                     // switches never tear down and recreate SurfaceView (#265), and ActionDock / PlaybackOptionsPanel
                     // always composite above the video with guaranteed width on every TV/projector resolution (#267).
-                    val scale = vm.settings.shortVideoScale
+                    val scale = vm.playingVideoScale
                     val layout = shortStageLayout(maxWidth, maxHeight, pb.videoAspect, scale)
                     val relatedCount = vm.relatedWorks?.valueOrNull?.size ?: 0
                     val sleepState = vm.sleepTimer.state
@@ -2029,7 +2029,7 @@ private fun ShortVideoStage(
                 // video renders its first frame; removing it forces a redraw even in clean-screen mode (#265).
                 Box(Modifier.fillMaxSize().testTag(SHORT_STAGE_COVER_TAG).background(Color.Black)) {
                     val coverModifier = if (layout == null) Modifier.fillMaxSize() else mediaModifier(layout)
-                    val coverScale = layout?.coverScale ?: vm.settings.shortVideoScale.coverContentScale()
+                    val coverScale = layout?.coverScale ?: vm.playingVideoScale.coverContentScale()
                     if (coverUrl.isNotEmpty()) Cover(coverUrl, coverModifier, contentScale = coverScale, alpha = 1f)
                     if (overlay == ShortStageOverlay.ERROR) {
                         Box(Modifier.fillMaxSize().background(Color(0x88000000)))
@@ -2996,11 +2996,11 @@ private fun PlaybackOptionsPanel(vm: AppViewModel, s: PlaySession, modifier: Mod
         Text("画面缩放", style = MaterialTheme.typography.titleMedium, color = TvColors.text)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             VideoScaleMode.entries.forEach { mode ->
-                val selected = vm.settings.shortVideoScale == mode
+                val selected = vm.shortVideoScale(s.source) == mode
                 PillButton(
                     mode.label,
                     {
-                        vm.updateSettings { it.copy(shortVideoScale = mode) }
+                        vm.chooseShortVideoScale(s.source, mode)
                         picked()
                     },
                     focusFirst(s.qualities.isEmpty() && s.audioQualities.isEmpty() && s.isLive && selected),

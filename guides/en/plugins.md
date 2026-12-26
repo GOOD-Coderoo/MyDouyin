@@ -17,6 +17,37 @@ Both paths run the Plugin Market's checks: a package that does not compile is re
 
 ---
 
+## Declare how works play, and the interface version
+
+A plugin states in `manifest.json` how it wants its works played. The host draws and runs the player, and a choice the user made in the settings wins.
+
+```json
+{
+  "apiVersion": 2,
+  "player": { "flow": "vertical", "fit": "cover", "title": "wrap" }
+}
+```
+
+| Field | Values | Effect |
+| --- | --- | --- |
+| `player.flow` | `vertical` | Plays on like a short-video feed. On desktop the wheel and `↑/↓` go to the previous or next work of the list, and a video that ends starts the next. On phones and TVs a card opens in the swipe feed. Covers keep their shape |
+| `player.fit` | `contain`, `cover` | Shows the whole picture, or fills the stage and crops it. The swipe feed on phones and TVs follows it; a landscape video on a phone still shows whole |
+| `player.title` | `wrap`, `hidden` | Wraps a long title on the desktop player page, or hides the title there and on phones |
+
+`detail()` may return `related`, cards in the same shape as a list's, shown on the player page as related works:
+
+```ts
+return { card, related: [{ id: "v2", title: "Next", poster_url }] }
+```
+
+Users can change the `↑/↓` keys, the wheel and the picture per plugin under **Settings → Shortcuts** or on the plugin's Plugin Market entry. A scale picked in a phone's player is kept for that plugin alone.
+
+**Interface version**: `apiVersion` is the interface the plugin was written for, 1 when left out. This host speaks up to 2, which added `player` and `related`. Newer hosts go on taking older plugins. A plugin that asks for a newer interface is refused with a message to update MyDouyin, and the version installed before stays. An unknown value in `player` is refused too, naming the field and the values it takes. Desktop 0.3.39, mobile 0.4.18 and earlier do not check `apiVersion`: they ignore these fields and play works the usual way.
+
+Swipe-feed channels (`"kind": "short_feed"`), card shapes (`cardAspect`), channel views (`view`) and site layouts (`layout`) need no `apiVersion: 2`. Custom UI code, gestures and player controls are not open to plugins.
+
+---
+
 ## Encrypted posters
 
 Set `poster_transform` or `posterTransform` on a catalog card or `detail().card`.
