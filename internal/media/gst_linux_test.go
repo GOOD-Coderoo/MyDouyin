@@ -100,3 +100,23 @@ func TestLiveSyncReappliesMuteAndVolumeOnReady(t *testing.T) {
 		t.Fatalf("vp.Volume() = %v, want 0.75", got)
 	}
 }
+
+func TestLiveCloseAsyncAndShutdown(t *testing.T) {
+	vp, err := ui.NewVideoPlayer(&oneFrameDecoder{})
+	if err != nil {
+		t.Fatalf("NewVideoPlayer: %v", err)
+	}
+	vp.SetMuted(true)
+	vp.Pause()
+
+	l := newLive(vp, nil, true, StreamOptions{})
+	if err := l.Close(); err != nil {
+		t.Fatalf("Live.Close: %v", err)
+	}
+	if vp.Muted() {
+		t.Fatal("expected Live.Close to clear Muted before async teardown")
+	}
+	if !ShutdownPlayback(2 * time.Second) {
+		t.Fatal("ShutdownPlayback timed out")
+	}
+}

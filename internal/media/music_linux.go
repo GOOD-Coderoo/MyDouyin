@@ -195,6 +195,11 @@ func (m *Music) Close() {
 		rel()
 	}
 	if vp != nil {
-		vp.Close()
+		vp.Pause()
+		vp.SetVolume(0)
+		if vp.Muted() {
+			vp.SetMuted(false)
+		}
+		closeLinuxPlayerAsync(vp)
 	}
 }
