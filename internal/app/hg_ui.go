@@ -112,11 +112,15 @@ func (a *app) hgDockState(h *hgApp) func(dockSpec) dockState {
 		}
 		root := hgRootKind(sp.root)
 		st := dockState{on: h.root == root, click: func() { a.hgSelectRoot(root) }}
-		if root == hgRootTrack && h.updates.unread > 0 {
-			st.dot = fmt.Sprintf("%d 部追剧有更新", h.updates.unread)
-		} else if root == hgRootTrack && h.res != nil {
-			if n := h.res.UnreadOnlineCount(); n > 0 {
-				st.dot = fmt.Sprintf("%d 部预约已上线", n)
+		if root == hgRootTrack {
+			online := 0
+			if h.res != nil {
+				online = h.res.UnreadOnlineCount()
+			}
+			if n := h.updates.unread; n > online { // unread counts the reserved ones out too (#1589)
+				st.dot = fmt.Sprintf("%d 部追剧有更新", n)
+			} else if online > 0 {
+				st.dot = fmt.Sprintf("%d 部预约已上线", online)
 			}
 		}
 		return st
@@ -690,6 +694,7 @@ func (a *app) hgNewView(c *ui.Context, h *hgApp) {
 
 type hgTrackVersion struct {
 	local, cloud   uint64
+	res, cloudRes  uint64
 	account        int
 	signedIn       bool
 	fqRev          uint64
@@ -815,6 +820,8 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 	watch := hgTrackVersion{
 		local:          h.trackRev,
 		cloud:          auth.trackRev,
+		res:            h.resRev,
+		cloudRes:       auth.resRev,
 		account:        auth.gen,
 		signedIn:       auth.signedIn,
 		fqRev:          fqRev,
@@ -847,7 +854,12 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 			watch.fqSourceFilter = hgFavSourceAll
 		}
 		hgEnrichRecentEntries(seen, allFavs, h.updates.byID, h.detailCache)
-		cache.favs, cache.favGroups = hgSplitTrack(hgFilterFavoritesBySource(allFavs, h.trackSourceFilter))
+		favs := hgFilterFavoritesBySource(allFavs, h.trackSourceFilter)
+		var released []hgTrackEntry
+		if h.trackSourceFilter != hgFavSourceFanqie {
+			released = h.markReleases(favs)
+		}
+		cache.favs, cache.favGroups = hgSplitTrack(favs, released...)
 		cache.favGroups[0] = hgOrderTrackUnwatchedFirst(cache.favGroups[0])
 		recent, recentGroups := hgSplitTrack(seen)
 		cache.watchedSummary = hgWatchedSummaryText(recent[2])
@@ -943,7 +955,7 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 		return
 	}
 
-	a.hgLoadReleases(c, h, cache.favs[0], recent)
+	a.hgLoadReleases(c, h, cache.favs[0], cache.favs[hgTrackUpdated], recent)
 
 	split := cache.favs[:]
 	groupSplit := cache.favGroups[:]
@@ -958,7 +970,7 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 	}
 	showSource := tab == 0 && cache.favHasFanqie
 	ui.Row(c.Key("hg-track-filter")).Height(36).Padding(2, 24+barGutter, 2, 24).Gap(8).AlignItems(ui.Center).Children(func() {
-		if len(split[0]) > 0 {
+		if len(split[0]) > 0 || tab == 0 && len(cache.favs[hgTrackUpdated]) > 0 {
 			if f := hgSplitPills(a, c, "hg-track-filter", hgWatchPills, split, h.trackFilter); f != h.trackFilter {
 				h.trackFilter = f
 				h.trackList = ui.ListState{}
@@ -1040,7 +1052,6 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 		s := e.series()
 		onlyHere := au.signedIn && e.InLocal && !e.InCloud
 		meta := func() {
-			hgUpdateBadge(c, e)
 			if tab == 0 {
 				if badge, tone := hgFavSourceBadge(e, showSource); badge != "" {
 					hgTag(c, badge, tone)
@@ -1061,7 +1072,11 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 			}
 			switch {
 			case tab == 0:
-				if e.FanqieOnly() {
+				if !e.followed() {
+					if ui.Button(c.Key("track-fav:"+s.ID), tl("追剧")).Clicked() {
+						a.hgSetFavorite(s, true)
+					}
+				} else if e.FanqieOnly() {
 					if ui.Button(c.Key("track-add-hg:"+s.ID), tl("加入红果追剧")).Clicked() {
 						a.hgSetFavorite(s, true)
 					}
@@ -1082,7 +1097,10 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 				}
 			}
 		}
-		beside := func() { hgReleaseTag(c, h.groupRelease(g)) }
+		beside := func() {
+			hgReleaseTag(c, h.groupRelease(g))
+			hgUpdateBadge(c, e)
+		}
 		a.hgListCard(c, h, "track", s, s.Title, beside, func() { a.hgOpenTrackCard(tab, e) }, meta, e.UpdatedAt, actions)
 	}).Grow(1).Padding(4, 0, 12, 0)
 }

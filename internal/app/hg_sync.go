@@ -604,6 +604,7 @@ type hgTrackEntry struct {
 	InLocal, InCloud bool
 	InFanqie         bool
 	update           string
+	season           string      // the reservation's season, when the title does not say it
 	drama            hgDramaSize // the update check's read of the whole drama (#1167)
 	// next is a later season of the same drama, watched but not followed,
 	// that the drama's 继续观看 plays (#937). The row stays its own season (#1078).
@@ -615,7 +616,7 @@ func (e hgTrackEntry) InHongguo() bool {
 }
 
 // followed is false for the season under way that 我的追剧 → 未看完 lists
-// without it being followed (#1528).
+// without it being followed (#1528), and one reserved that 有更新 does (#1589).
 func (e hgTrackEntry) followed() bool {
 	return e.InHongguo() || e.InFanqie
 }

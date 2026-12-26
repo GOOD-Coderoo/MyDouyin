@@ -1461,7 +1461,6 @@ func (a *app) hgOpenDetail(seed hg.Series) {
 	}
 	h := a.ensureHG()
 	a.hgCheckAuth()
-	a.hgSeenRelease(seed.ID)
 	h.seenTrackUpdate(seed.ID)
 	title := seed.Title
 	if title == "" {
