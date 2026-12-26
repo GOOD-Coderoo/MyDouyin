@@ -564,6 +564,7 @@ internal class ShortMoreActions(
     val onRefresh: (() -> Unit)?,
     val onDislike: (() -> Unit)?,
     val onBlockAuthor: (() -> Unit)?,
+    val onCast: () -> Unit,
     val onSleepTimer: () -> Unit,
     /** 定时 when off, else the running timer (定时 · 播完本集 / 定时 · 12:00). */
     val sleepLabel: String = "定时",
@@ -593,6 +594,7 @@ internal fun PhoneShortMoreSheet(
         val sheet = this
         val items = listOfNotNull(
             SheetActionItem(PhoneIcons.Share, "分享", actions.onShare),
+            if (session.photos.isEmpty()) SheetActionItem(PhoneIcons.Tv, "投屏", actions.onCast) else null,
             actions.onDownload?.let { SheetActionItem(PhoneIcons.Download, "离线下载", it) },
             actions.onDownloadCover?.let { SheetActionItem(PhoneIcons.Download, "下载封面", it) },
             SheetActionItem(PhoneIcons.EyeOff, if (clean) "退出清屏" else "清屏", actions.onToggleClean),

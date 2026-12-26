@@ -485,7 +485,6 @@ func (a *app) biliOpenLiveLine(lp *biliLivePlayer, first int, audioOnly bool) {
 				lp.pl.pause()
 				return
 			}
-			volumeNow.Store(a.loudness())
 			lp.pl.vp.Play()
 			lp.applyVolume(a.sound(modeBili))
 			if lp.pl.live != nil {
@@ -685,7 +684,6 @@ func (a *app) biliToggleLivePlay() {
 			lp.pl.live.Pause()
 		}
 	} else {
-		volumeNow.Store(a.loudness())
 		lp.pl.vp.Play()
 		lp.applyVolume(a.sound(modeBili))
 		if lp.pl.live != nil {

@@ -100,3 +100,34 @@ func TestLiveSyncReappliesMuteAndVolumeOnReady(t *testing.T) {
 		t.Fatalf("vp.Volume() = %v, want 0.75", got)
 	}
 }
+
+// slowCloseDecoder takes as long to close as a pipeline can.
+type slowCloseDecoder struct {
+	oneFrameDecoder
+	gate chan struct{}
+}
+
+func (d *slowCloseDecoder) Close() error {
+	<-d.gate
+	return nil
+}
+
+// Close returns while the player is still being taken down, and exit waits
+// for that.
+func TestLiveCloseDoesNotWaitButShutdownDoes(t *testing.T) {
+	d := &slowCloseDecoder{gate: make(chan struct{})}
+	vp, err := ui.NewVideoPlayer(d)
+	if err != nil {
+		t.Fatalf("NewVideoPlayer: %v", err)
+	}
+	if err := newLive(vp, nil, true, StreamOptions{}).Close(); err != nil {
+		t.Fatalf("Live.Close: %v", err)
+	}
+	if ShutdownPlayback(20 * time.Millisecond) {
+		t.Fatal("ShutdownPlayback returned before the player was closed")
+	}
+	close(d.gate)
+	if !ShutdownPlayback(2 * time.Second) {
+		t.Fatal("ShutdownPlayback timed out")
+	}
+}

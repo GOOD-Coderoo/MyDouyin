@@ -23,6 +23,7 @@ type taskMgrAliasMeta struct {
 	SourceSize  int64    `json:"sourceSize"`
 	SourceMtime int64    `json:"sourceMtime"`
 	ProcessName string   `json:"processName"`
+	IconID      string   `json:"iconID,omitempty"`
 	ExeName     string   `json:"exeName"`
 	PrevExes    []string `json:"prevExes,omitempty"`
 }
@@ -65,6 +66,7 @@ type taskMgrAliasPlanInput struct {
 	inTempDir      bool
 	hop            int
 	configuredName string
+	iconID         string // of the user's icon, "" without one
 	curExe         string
 	sourceExe      string
 	sourceExists   bool
@@ -80,6 +82,7 @@ type taskMgrAliasPlan struct {
 	exeName     string
 	processName string
 	runningName string
+	runningIcon string
 	relaunchExe string
 	staleExe    string
 }
@@ -126,21 +129,21 @@ func isInTempDir(p string) bool {
 
 func planTaskMgrAlias(in taskMgrAliasPlanInput) taskMgrAliasPlan {
 	configured := normalizeTaskMgrName(in.configuredName)
-	runningAliasName := ""
+	runningAliasName, runningIcon := "", ""
 	if in.meta != nil && in.meta.ExeName != "" && in.aliasDir != "" {
 		if sameAliasPath(in.curExe, filepath.Join(in.aliasDir, in.meta.ExeName)) {
-			runningAliasName = normalizeTaskMgrName(in.meta.ProcessName)
+			runningAliasName, runningIcon = normalizeTaskMgrName(in.meta.ProcessName), in.meta.IconID
 		}
 	}
 	if in.isDev || in.inTempDir || strings.TrimSpace(in.curExe) == "" || strings.TrimSpace(in.sourceExe) == "" {
 		return taskMgrAliasPlan{action: aliasActionRun}
 	}
 	if in.hop >= taskMgrAliasMaxHops {
-		return taskMgrAliasPlan{action: aliasActionRun, runningName: runningAliasName}
+		return taskMgrAliasPlan{action: aliasActionRun, runningName: runningAliasName, runningIcon: runningIcon}
 	}
 
 	isManagedAlias := !sameAliasPath(in.curExe, in.sourceExe)
-	if configured == "" {
+	if configured == "" && in.iconID == "" {
 		if isManagedAlias && in.sourceExists {
 			return taskMgrAliasPlan{
 				action:      aliasActionRelaunchOriginal,
@@ -157,12 +160,13 @@ func planTaskMgrAlias(in taskMgrAliasPlanInput) taskMgrAliasPlan {
 		return taskMgrAliasPlan{
 			action:      aliasActionRun,
 			runningName: runningAliasName,
+			runningIcon: runningIcon,
 			staleExe:    staleExe,
 		}
 	}
 
 	if strings.TrimSpace(in.aliasDir) == "" {
-		return taskMgrAliasPlan{action: aliasActionRun, runningName: runningAliasName}
+		return taskMgrAliasPlan{action: aliasActionRun, runningName: runningAliasName, runningIcon: runningIcon}
 	}
 
 	exeName := taskMgrDisguise{ProcessName: configured}.exeFilename(aliasPathBase(in.sourceExe))
@@ -181,6 +185,7 @@ func planTaskMgrAlias(in taskMgrAliasPlanInput) taskMgrAliasPlan {
 		in.meta.SourceSize == in.sourceSize &&
 		in.meta.SourceMtime == in.sourceMtime &&
 		in.meta.ProcessName == configured &&
+		in.meta.IconID == in.iconID &&
 		strings.EqualFold(in.meta.ExeName, exeName)
 
 	if sameAliasPath(in.curExe, targetExe) && metaMatches {
@@ -190,6 +195,7 @@ func planTaskMgrAlias(in taskMgrAliasPlanInput) taskMgrAliasPlan {
 			exeName:     exeName,
 			processName: configured,
 			runningName: configured,
+			runningIcon: in.iconID,
 			staleExe:    staleExe,
 		}
 	}
@@ -198,6 +204,7 @@ func planTaskMgrAlias(in taskMgrAliasPlanInput) taskMgrAliasPlan {
 		return taskMgrAliasPlan{
 			action:      aliasActionRun,
 			runningName: runningAliasName,
+			runningIcon: runningIcon,
 		}
 	}
 

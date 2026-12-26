@@ -160,6 +160,7 @@ type hgPlayer struct {
 	holdPl         players // outgoing episode kept paused during same-series seamless switch until next opens
 	seamlessSwitch bool    // suppress cover flash during same-series episode cut-over (#502)
 	hadEpisode     bool
+	poster         string // the series' cover, held from opening without a list to the first picture (stageCover)
 	loading        bool
 	loadingDelay   time.Duration // how long loading runs before its overlay shows; zero shows it at once
 	loadingSince   time.Time
@@ -245,6 +246,14 @@ func (hp *hgPlayer) coverOf(idx int) string {
 		return hp.episodes[idx].CoverURL
 	}
 	return hp.series.CoverURL
+}
+
+// stageCover stands in for the picture until it shows. A series opened without
+// its episodes keeps its own cover until its first picture: the list, coming
+// back meanwhile, has the episode's cover, which is still to load, and the
+// stage went black (#1556).
+func (hp *hgPlayer) stageCover() string {
+	return cmp.Or(hp.poster, hp.coverOf(hp.epIdx))
 }
 
 // epKey tells episode idx of the series apart from others, as a slide's end.
@@ -979,6 +988,7 @@ func (a *app) hgFetchPlayerEpisodes(hp *hgPlayer) {
 	if h == nil || h.svc == nil || hp == nil || hp.series.ID == "" {
 		return
 	}
+	hp.poster = hp.series.CoverURL
 	hp.listGen++
 	hp.listLoading = true
 	hp.listLoaded = false
@@ -1055,6 +1065,9 @@ func (a *app) hgPlayEpisode(idx int) {
 	var delayLoading time.Duration
 	if hp.hadEpisode {
 		delayLoading = hgLoadingOverlayDelay
+		if idx != hp.epIdx {
+			hp.poster = "" // gone on before the first picture
+		}
 	}
 	hp.hadEpisode = true
 
@@ -1784,7 +1797,6 @@ func (a *app) hgShowEpisode(h *hgApp, hp *hgPlayer, ep hg.Episode, o hgOpened, r
 		hp.lastAt = 0
 		hp.resume = 0
 	}
-	volumeNow.Store(a.loudness())
 	hp.paused = pauseOnOpen()
 	if hp.paused {
 		hp.pauseMedia()
@@ -1942,7 +1954,6 @@ func (a *app) hgTogglePlay() {
 		hp.pauseMedia()
 		a.hgCheckpoint(true)
 	} else {
-		volumeNow.Store(a.loudness())
 		hp.playMedia(a.sound(modeHongguo))
 	}
 	a.syncFollowAway()
@@ -1978,7 +1989,7 @@ func (a *app) hgStepEpisode(delta int) {
 	}
 	hp.lastNav = now
 	a.slides++ // as the feed's step slides
-	a.slide = &slide{n: a.slides, from: hp.coverOf(hp.epIdx), to: hp.epKey(next), dir: delta}
+	a.slide = &slide{n: a.slides, from: hp.stageCover(), to: hp.epKey(next), dir: delta}
 	a.hgPlayEpisode(next)
 }
 
@@ -2662,7 +2673,7 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 		picture.Children(func() {
 			displayVP := hp.displayVP()
 			if displayVP != nil && a.pipOn { // playing in 小窗 (#150): a player shows in one place at a time
-				a.inPip(c, h.img.get(hp.coverOf(hp.epIdx)))
+				a.inPip(c, h.img.get(hp.stageCover()))
 				return
 			}
 			if displayVP != nil {
@@ -2670,11 +2681,14 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 			}
 			if videoPictureReady(hp.pl.vp) {
 				hp.seamlessSwitch = false
+				if a.slide == nil { // the slide in ends on the cover it began with
+					hp.poster = ""
+				}
 			}
 			if !videoPictureReady(displayVP) && !hp.seamlessSwitch {
-				a.hgPlaybackCover(c, h, hp.coverOf(hp.epIdx))
+				a.hgPlaybackCover(c, h, hp.stageCover())
 			}
-			a.slideIn(c, epKey, hp.coverOf(hp.epIdx), h.img, bounds.H)
+			a.slideIn(c, epKey, hp.stageCover(), h.img, bounds.H)
 			if hp.paused && hp.pl.vp != nil && hp.errInfo.Kind == hg.ErrKindNone {
 				ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {
 					ui.Icon(c, iconPlay).Size(60, 60).TextColor(white).Opacity(0.85)

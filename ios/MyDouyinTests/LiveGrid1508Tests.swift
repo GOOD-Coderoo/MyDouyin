@@ -73,6 +73,25 @@ final class LiveGrid1508Tests: XCTestCase {
         XCTAssertEqual(plays().count, 5)
     }
 
+    /// #1580: 关注 lists who is on air first, and a tap there changes the room with nothing over the picture.
+    func testTheFollowsTabChangesTheRoomInPlace() async throws {
+        let harness = try DouyinHarness()
+        let vc = try await open(harness, liveList: ["a", "b"])
+        MockURLProtocol.route("/api/v1/modes/live/feed", 200, Data(#"{"items":[{"source":"live","id":"f","title":"直播 f","author":"主播f","isLive":true}]}"#.utf8))
+        let tab = try XCTUnwrap(vc.view.shown(UIButton.self).first { $0.currentAttributedTitle?.string == "关注" })
+        tab.sendActions(for: .touchUpInside)
+
+        let table = try XCTUnwrap(vc.children.compactMap { $0 as? LiveRoomPickerViewController }.first).tableView!
+        await waitFor("the follows on top", in: window) { table.numberOfSections == 2 }
+        XCTAssertEqual((0..<2).map { table.dataSource?.tableView?(table, titleForHeaderInSection: $0) }, ["开播中", "当前列表"])
+
+        table.delegate?.tableView?(table, didSelectRowAt: IndexPath(row: 0, section: 0))
+        await waitFor("f playing", in: window) { self.plays().map(\.id) == ["a", "f"] }
+        XCTAssertNil(vc.presentedViewController)
+        let row = table.dataSource?.tableView(table, cellForRowAt: IndexPath(row: 0, section: 0))
+        XCTAssertEqual(row?.accessibilityTraits.contains(.selected), true)
+    }
+
     private func free(in vc: UIViewController) -> [UIButton] {
         vc.view.shown(UIButton.self).filter { $0.accessibilityIdentifier == "longPlayer.liveAdd" }
     }

@@ -1,6 +1,8 @@
 package dev.margbug.mydouyin.tv.core
 
+import dev.margbug.mydouyin.tv.ui.webdavSyncStatus
 import java.io.File
+import java.util.TimeZone
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -66,6 +68,7 @@ class ContractJsonTest {
         val mode = fixture("modeInfo", ModeInfo.serializer())
         assertEquals(Mode.TVBOX, mode.id)
         assertEquals("#0EA5E9", mode.accentColor)
+        assertEquals(PluginPlayer("vertical", "cover", "hidden"), fixture("pluginModeInfo", ModeInfo.serializer()).player)
         val modes = fixture("modesResponse", ModesResponse.serializer()).modes
         assertEquals(listOf(Mode.TVBOX, Mode.LIVE), modes.map { it.id })
 
@@ -164,7 +167,7 @@ class ContractJsonTest {
         assertEquals(26000L, comments.total)
         assertFalse(comments.canPost)
         assertEquals(listOf("广东", "作者"), listOf(comment.location, comment.replyTo))
-        assertTrue(comment.liked && comment.pinned && comment.vip && comment.isAuthor)
+        assertTrue(comment.liked && comment.pinned && comment.vip && comment.isAuthor && comment.translatable)
         assertEquals(6, comment.level)
         assertEquals(CommentSegment("emote", "[doge]", "https://example.com/doge.png", size = 2), comment.segments[1])
         val reply: CommentReply = comment.replies.single()
@@ -181,6 +184,7 @@ class ContractJsonTest {
         val likeReq = fixture("commentLikeRequest", CommentLikeRequest.serializer())
         assertEquals(fixtures["commentLikeRequest"], CoreJson.parseToJsonElement(CoreJson.encodeToString(CommentLikeRequest.serializer(), likeReq)))
         assertTrue(fixture("commentLikeResult", CommentLikeResult.serializer()).liked)
+        assertEquals("讲得真透彻！", fixture("commentTranslation", CommentTranslationText.serializer()).text)
         val liveCommentReq = fixture("liveCommentRequest", LiveCommentRequest.serializer())
         assertEquals(LiveCommentRequest(Mode.LIVE, "douyin:123456", "主播好"), liveCommentReq)
         assertEquals(fixtures["liveCommentRequest"], CoreJson.parseToJsonElement(CoreJson.encodeToString(LiveCommentRequest.serializer(), liveCommentReq)))
@@ -332,6 +336,15 @@ class ContractJsonTest {
         assertTrue(activateRes.ok && activateRes.appliedSnapshot && !activateRes.online)
         assertEquals("MyDouyin NAS", activateRes.peerName)
         assertEquals(CompanionSyncResult(3, 42), fixture("companionSyncResult", CompanionSyncResult.serializer()))
+        assertEquals(listOf("mine（脚本有错）"), fixture("companionSyncSkipped", CompanionSyncResult.serializer()).skippedPlugins)
+        assertEquals(InstalledPlugin("mine", "我的插件", "1.0.0"), fixture("pluginInstallResult", PluginInstallResult.serializer()).plugin)
+    }
+
+    @Test
+    fun cast() {
+        val tv = CastDevice("uuid:tv", "客厅电视")
+        assertEquals(CastStatus(listOf(tv), CastSession(tv, "片名 · 第1集")), fixture("castStatus", CastStatus.serializer()))
+        assertEquals(CastRequest("sess-1", "uuid:tv", "片名 · 第1集"), fixture("castRequest", CastRequest.serializer()))
     }
 
     @Test
@@ -376,9 +389,15 @@ class ContractJsonTest {
     fun webdavLogins() {
         val view = fixture("webdavView", WebDavView.serializer())
         assertEquals("home", view.dir)
-        assertTrue(view.passwordSet && view.passphraseSet)
+        assertTrue(view.passwordSet && view.passphraseSet && view.autoSync)
+        assertEquals(listOf(3, 2), listOf(view.syncUp, view.syncDown))
+        assertEquals("同步失败：WebDAV 用户名或密码不对", webdavSyncStatus(view))
+        assertEquals("上次同步 12-26 16:00 · 上传 3 / 拉取 2", webdavSyncStatus(view.copy(syncError = ""), TimeZone.getTimeZone("UTC")))
+        assertTrue(fixture("webdavSync", WebDavSyncRequest.serializer()).resumed)
+        assertTrue(CoreEvent.parse("""{"type":"webdav.synced","payload":${fixtures["webdavView"]}}""") == CoreEvent.WebDavSynced(view))
         val patch = fixture("webdavPatch", WebDavPatch.serializer())
         assertEquals("correct horse", patch.passphrase)
+        assertEquals(true, patch.autoSync)
         assertNull(patch.password)
         // A field left null stays off the wire, so PUT leaves it as it is.
         val reencoded = CoreJson.parseToJsonElement(CoreJson.encodeToString(WebDavPatch.serializer(), patch)) as JsonObject

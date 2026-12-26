@@ -473,8 +473,9 @@ func (t *tvboxMode) play(ctx context.Context, site tvbox.Site, route tvbox.PlayR
 	relay.stop()
 	scan := relay.shown.Load()
 	// An answer this fast left nobody the time to scan, whatever code showed:
-	// the engine replays the one just missed.
-	if unscanned(err) && time.Since(asked) < tvboxCodeWait && fullTVBoxClient(ctx) {
+	// the engine replays the one just missed. The device's own engine shows none:
+	// a login card's dialog only crashes it (#1611).
+	if unscanned(err) && time.Since(asked) < tvboxCodeWait && fullTVBoxClient(ctx) && !t.localOnly() {
 		if r, e, ok := t.playAfterLogin(ctx, site, route, ei); ok {
 			res, err, scan = r, e, true
 		}

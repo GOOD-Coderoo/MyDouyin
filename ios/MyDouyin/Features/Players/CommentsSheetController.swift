@@ -57,6 +57,16 @@ final class CommentsSheetController: UIViewController {
     private var replyTarget: ReplyTarget?
     private var isPosting = false
     private var emotes: [EmotePackageItem] = []
+    private lazy var translations: CommentTranslations = {
+        let translations = CommentTranslations()
+        translations.onChange = { [weak self] id in
+            guard let self, let root = self.currentState.comments.first(where: { root in
+                root.id == id || root.replies.contains { $0.id == id }
+            }) else { return }
+            self.reloadCommentRow(root.id)
+        }
+        return translations
+    }()
     private var dismissKeyboardTap: UITapGestureRecognizer!
     /// Optional hook for presenting a local verification challenge (used by tests; defaults to `DouyinVerifyViewController`).
     var presentVerification: ((_ mode: ModeID, _ challenge: CoreVerifyChallenge, _ onPassed: @escaping @MainActor () -> Void) -> Void)?
@@ -822,7 +832,8 @@ final class CommentsSheetController: UIViewController {
                                 likeCount: base.likeCount,
                                 liked: base.liked,
                                 imageURLs: base.imageURLs,
-                                segments: base.segments
+                                segments: base.segments,
+                                translatable: base.translatable
                             )
                         } else {
                             reply = base
@@ -1163,6 +1174,7 @@ extension CommentsSheetController: UITableViewDataSource, UITableViewDelegate {
             canExpandMore: canExpandMore,
             canCollapse: canCollapse,
             verifyChallenge: verifyChallenge,
+            translations: translations.byId,
             onReply: { [weak self] in
                 guard let self, self.showsCompose else { return }
                 self.setReplyTarget(ReplyTarget(parent: item, replyToReplyId: nil, recipientName: item.author))
@@ -1173,6 +1185,10 @@ extension CommentsSheetController: UITableViewDataSource, UITableViewDelegate {
             },
             onToggleLike: { [weak self] in self?.toggleLike(commentId: item.id) },
             onToggleReplyLike: { [weak self] replyId in self?.toggleReplyLike(commentId: item.id, replyId: replyId) },
+            onTranslate: { [weak self] id, text in
+                guard let self else { return }
+                self.translations.toggle(id, text: text, source: self.card.source, repository: self.store.coreRepository)
+            },
             onExpandMore: { [weak self] in self?.expandReplies(for: item.id) },
             onCollapse: { [weak self] in self?.collapseReplies(for: item.id) },
             onVerify: verifyChallenge.map { challenge in
@@ -1259,6 +1275,7 @@ private final class DouyinCommentCell: UITableViewCell {
     private let metaLabel = UILabel()
     private let replyActionButton = UIButton(type: .custom)
     private let likeButton = UIButton(type: .custom)
+    private let translateButton = CommentTranslateButton()
 
     private let repliesContainerStack = UIStackView()
     private let repliesControlsRow = UIStackView()
@@ -1272,6 +1289,9 @@ private final class DouyinCommentCell: UITableViewCell {
     private var onReplyToReply: ((CommentReplyItem) -> Void)?
     private var onToggleLike: (() -> Void)?
     private var onToggleReplyLike: ((String) -> Void)?
+    private var onTranslate: ((_ id: String, _ text: String) -> Void)?
+    private var configuredText = ""
+    private var translations: [String: CommentTranslation] = [:]
     private var onExpandMore: (() -> Void)?
     private var onCollapse: (() -> Void)?
     private var onVerify: (() -> Void)?
@@ -1299,6 +1319,7 @@ private final class DouyinCommentCell: UITableViewCell {
         onReplyToReply = nil
         onToggleLike = nil
         onToggleReplyLike = nil
+        onTranslate = nil
         onExpandMore = nil
         onCollapse = nil
         onVerify = nil
@@ -1372,10 +1393,12 @@ private final class DouyinCommentCell: UITableViewCell {
         likeButton.contentEdgeInsets = UIEdgeInsets(top: 2, left: 6, bottom: 2, right: 0)
         likeButton.translatesAutoresizingMaskIntoConstraints = false
         likeButton.addTarget(self, action: #selector(handleLike), for: .touchUpInside)
+        translateButton.addTarget(self, action: #selector(handleTranslate), for: .touchUpInside)
 
         metaActionRow.translatesAutoresizingMaskIntoConstraints = false
         metaActionRow.addSubview(metaLabel)
         metaActionRow.addSubview(replyActionButton)
+        metaActionRow.addSubview(translateButton)
         metaActionRow.addSubview(likeButton)
 
         NSLayoutConstraint.activate([
@@ -1386,7 +1409,10 @@ private final class DouyinCommentCell: UITableViewCell {
 
             replyActionButton.leadingAnchor.constraint(equalTo: metaLabel.trailingAnchor, constant: 8),
             replyActionButton.centerYAnchor.constraint(equalTo: metaActionRow.centerYAnchor),
-            replyActionButton.trailingAnchor.constraint(lessThanOrEqualTo: likeButton.leadingAnchor, constant: -8),
+            replyActionButton.trailingAnchor.constraint(lessThanOrEqualTo: translateButton.leadingAnchor, constant: -8),
+
+            translateButton.trailingAnchor.constraint(equalTo: likeButton.leadingAnchor, constant: -4),
+            translateButton.centerYAnchor.constraint(equalTo: metaActionRow.centerYAnchor),
 
             likeButton.trailingAnchor.constraint(equalTo: metaActionRow.trailingAnchor),
             likeButton.centerYAnchor.constraint(equalTo: metaActionRow.centerYAnchor),
@@ -1466,19 +1492,24 @@ private final class DouyinCommentCell: UITableViewCell {
         canExpandMore: Bool,
         canCollapse: Bool,
         verifyChallenge: CoreVerifyChallenge?,
+        translations: [String: CommentTranslation],
         onReply: @escaping () -> Void,
         onReplyToReply: @escaping (CommentReplyItem) -> Void,
         onToggleLike: @escaping () -> Void,
         onToggleReplyLike: @escaping (String) -> Void,
+        onTranslate: @escaping (_ id: String, _ text: String) -> Void,
         onExpandMore: @escaping () -> Void,
         onCollapse: @escaping () -> Void,
         onVerify: (() -> Void)?
     ) {
         configuredItemId = item.id
+        configuredText = item.text
+        self.translations = translations
         self.onReply = onReply
         self.onReplyToReply = onReplyToReply
         self.onToggleLike = onToggleLike
         self.onToggleReplyLike = onToggleReplyLike
+        self.onTranslate = onTranslate
         self.onExpandMore = onExpandMore
         self.onCollapse = onCollapse
         self.onVerify = onVerify
@@ -1516,6 +1547,8 @@ private final class DouyinCommentCell: UITableViewCell {
         metaLabel.text = [timeStr, item.location].filter { !$0.isEmpty }.joined(separator: " · ")
         replyActionButton.isHidden = !canReply
 
+        translateButton.isHidden = !item.translatable
+        translateButton.show(translations[item.id])
         configureHeartButton(likeButton, liked: item.liked, count: item.likeCount, iconSize: 13)
 
         // Flat inline replies
@@ -1565,9 +1598,10 @@ private final class DouyinCommentCell: UITableViewCell {
         let textColor = Theme.textPrimary.resolvedColor(with: traitCollection)
         let linkColor = PlayerPalette.linkBlue.resolvedColor(with: traitCollection)
         let targetId = item.id
+        let translated = translations[item.id]?.shownText
         bodyLabel.attributedText = CommentRichText.make(
-            text: item.text,
-            segments: item.segments,
+            text: translated ?? item.text,
+            segments: translated == nil ? item.segments : [],
             font: .systemFont(ofSize: 15, weight: .regular),
             color: textColor,
             linkColor: linkColor,
@@ -1583,9 +1617,10 @@ private final class DouyinCommentCell: UITableViewCell {
     private func applyReplyBody(_ reply: CommentReplyItem, to label: CommentBodyLabel, parentId: String) {
         let textColor = Theme.textPrimary.resolvedColor(with: traitCollection)
         let linkColor = PlayerPalette.linkBlue.resolvedColor(with: traitCollection)
+        let translated = translations[reply.id]?.shownText
         label.attributedText = CommentRichText.make(
-            text: reply.text,
-            segments: reply.segments,
+            text: translated ?? reply.text,
+            segments: translated == nil ? reply.segments : [],
             font: .systemFont(ofSize: 14.5, weight: .regular),
             color: textColor,
             linkColor: linkColor,
@@ -1711,6 +1746,12 @@ private final class DouyinCommentCell: UITableViewCell {
         subMetaRow.addSubview(subReplyBtn)
         subMetaRow.addSubview(subLikeBtn)
 
+        let subTranslateBtn = CommentTranslateButton()
+        subTranslateBtn.isHidden = !reply.translatable
+        subTranslateBtn.show(translations[replyId])
+        subTranslateBtn.addAction(UIAction { [weak self] _ in self?.onTranslate?(replyId, reply.text) }, for: .touchUpInside)
+        subMetaRow.addSubview(subTranslateBtn)
+
         let replyBtnLeading: NSLayoutConstraint
         if subMetaLabel.text?.isEmpty != false {
             replyBtnLeading = subReplyBtn.leadingAnchor.constraint(equalTo: subMetaRow.leadingAnchor, constant: -6)
@@ -1724,7 +1765,9 @@ private final class DouyinCommentCell: UITableViewCell {
             subMetaLabel.centerYAnchor.constraint(equalTo: subMetaRow.centerYAnchor),
             replyBtnLeading,
             subReplyBtn.centerYAnchor.constraint(equalTo: subMetaRow.centerYAnchor),
-            subReplyBtn.trailingAnchor.constraint(lessThanOrEqualTo: subLikeBtn.leadingAnchor, constant: -8),
+            subReplyBtn.trailingAnchor.constraint(lessThanOrEqualTo: subTranslateBtn.leadingAnchor, constant: -8),
+            subTranslateBtn.trailingAnchor.constraint(equalTo: subLikeBtn.leadingAnchor, constant: -4),
+            subTranslateBtn.centerYAnchor.constraint(equalTo: subMetaRow.centerYAnchor),
             subLikeBtn.trailingAnchor.constraint(equalTo: subMetaRow.trailingAnchor),
             subLikeBtn.centerYAnchor.constraint(equalTo: subMetaRow.centerYAnchor),
         ])
@@ -1803,6 +1846,7 @@ private final class DouyinCommentCell: UITableViewCell {
 
     @objc private func handleReply() { onReply?() }
     @objc private func handleLike() { onToggleLike?() }
+    @objc private func handleTranslate() { onTranslate?(configuredItemId, configuredText) }
     @objc private func handleExpand() { onExpandMore?() }
     @objc private func handleCollapse() { onCollapse?() }
     @objc private func handleVerify() { onVerify?() }

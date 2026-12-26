@@ -5,9 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 )
 
 // LoginsFile carries the cookies of every Douyin account kept, beside
@@ -57,8 +60,31 @@ func (l SavedLogin) Same(o SavedLogin) bool {
 	return s != "" && s == SessionOf(o.Cookies)
 }
 
+// SidGuard reads a sid_guard cookie, <session>|<issued>|<seconds it lasts>|…:
+// when the login was made and when it ends, in Unix seconds, 0 unknown.
+func SidGuard(value string) (issued, end int64) {
+	value, _ = url.QueryUnescape(value)
+	p := strings.Split(value, "|")
+	if len(p) < 3 {
+		return 0, 0
+	}
+	issued, _ = strconv.ParseInt(p[1], 10, 64)
+	lasts, _ := strconv.ParseInt(p[2], 10, 64)
+	return issued, issued + lasts
+}
+
+func signedInAt(cs []Cookie) int64 {
+	for _, c := range cs {
+		if c.Name == "sid_guard" {
+			issued, _ := SidGuard(c.Value)
+			return issued
+		}
+	}
+	return 0
+}
+
 // MergeLogins is kept with incoming over it: an account in both takes
-// incoming's login, which is the newer, and keeps what kept knew of it
+// incoming's login, unless kept's is known to be the newer, and keeps what kept knew of it
 // that incoming lacks; accounts only in kept stay, after incoming's.
 func MergeLogins(kept, incoming []SavedLogin) []SavedLogin {
 	out := make([]SavedLogin, 0, len(kept)+len(incoming))
@@ -67,6 +93,9 @@ func MergeLogins(kept, incoming []SavedLogin) []SavedLogin {
 			continue
 		}
 		if i := slices.IndexFunc(kept, in.Same); i >= 0 {
+			if signedInAt(kept[i].Cookies) > signedInAt(in.Cookies) {
+				in.Cookies = kept[i].Cookies
+			}
 			in = mergeIdentity(in, kept[i])
 		}
 		out = upsertLogin(out, in)

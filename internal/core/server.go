@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -78,6 +79,7 @@ func (c *Core) routes() http.Handler {
 	mode("GET /api/v1/modes/{mode}/comments", c.comments)
 	mode("POST /api/v1/modes/{mode}/comments", c.postComment)
 	mode("POST /api/v1/modes/{mode}/comments/like", c.likeComment)
+	mode("POST /api/v1/modes/{mode}/comments/translate", c.translateComment)
 	mode("GET /api/v1/modes/{mode}/emotes", c.emotes)
 	mode("GET /api/v1/modes/{mode}/folders", c.collectFolders)
 	mode("POST /api/v1/modes/{mode}/folders", c.createCollectFolder)
@@ -97,6 +99,9 @@ func (c *Core) routes() http.Handler {
 	mode("POST /api/v1/live/follows", c.liveFollow)
 	mode("GET /api/v1/live/follows/backup", c.liveExportFollows)
 	mode("POST /api/v1/live/follows/backup", c.liveImportFollows)
+	h("GET /api/v1/cast/devices", c.castDevices)
+	h("POST /api/v1/cast", c.castPlay)
+	h("DELETE /api/v1/cast", c.castStop)
 	h("GET /api/v1/downloads", c.listDownloads)
 	h("POST /api/v1/downloads", c.addDownload)
 	h("POST /api/v1/downloads/{jobId}/cancel", c.cancelDownloadJob)
@@ -150,6 +155,7 @@ func (c *Core) routes() http.Handler {
 	mode("POST /api/v1/fanqie/audio/stream", c.fqAudioStream)
 	mode("DELETE /api/v1/hongguo/reservations", c.hgDeleteReservation)
 	mode("POST /api/v1/hongguo/sync", c.hgSync)
+	mode("POST /api/v1/hongguo/check-updates", c.hgCheckUpdates)
 	mode("GET /api/v1/hongguo/backup", c.hgExportBackup)
 	mode("POST /api/v1/hongguo/backup", c.hgImportBackup)
 	mode("GET /api/v1/douyin/dms", c.dyDMInbox)
@@ -187,6 +193,7 @@ func (c *Core) routes() http.Handler {
 	h("GET /api/v1/webdav", c.getWebDAV)
 	h("PUT /api/v1/webdav", c.putWebDAV)
 	h("POST /api/v1/webdav/test", c.webdavTest)
+	h("POST /api/v1/webdav/sync", c.webdavSyncNow)
 	h("POST /api/v1/webdav/upload", c.webdavUpload)
 	h("POST /api/v1/webdav/restore", c.webdavRestore)
 	mux.HandleFunc("GET /api/v1/events", c.ws(c.env.events.serve))
@@ -234,6 +241,7 @@ func (c *Core) handle(fn endpoint) http.HandlerFunc {
 			writeError(w, e)
 			return
 		}
+		c.sync.served(r)
 		writeJSON(w, http.StatusOK, v)
 	}
 }
@@ -568,6 +576,29 @@ func (c *Core) likeComment(r *http.Request) (any, error) {
 	return map[string]bool{"liked": req.Like}, nil
 }
 
+func (c *Core) translateComment(r *http.Request) (any, error) {
+	_, a, err := c.pathMode(r)
+	if err != nil {
+		return nil, err
+	}
+	tr, ok := a.(commentTranslator)
+	if !ok {
+		return nil, ErrUnsupported("当前模式不支持翻译评论")
+	}
+	var req CommentTranslation
+	if err := decodeBody(r, &req); err != nil {
+		return nil, err
+	}
+	text, err := tr.TranslateComment(r.Context(), req.Text)
+	if err != nil {
+		return nil, err
+	}
+	if text == "" {
+		return nil, ErrUpstream(errors.New("翻译服务暂不可用"))
+	}
+	return CommentTranslation{Text: text}, nil
+}
+
 func (c *Core) emotes(r *http.Request) (any, error) {
 	_, a, err := c.pathMode(r)
 	if err != nil {
@@ -783,9 +814,14 @@ func (c *Core) play(r *http.Request) (any, error) {
 		scope.release()
 		return nil, r.Context().Err()
 	}
-	// Over the cap, ask again for the finest quality within it, before a byte
-	// of the stream is read (#875). Should that fail, the first answer plays.
-	if q := cappedQuality(s.Qualities, req.MaxHeight); q != "" && req.Quality == "" && !s.IsLive {
+	// Over the cap, or not in the quality wanted, ask again for the one that
+	// is, before a byte of the stream is read (#875, #1577). Should that fail,
+	// the first answer plays.
+	q := wantedQuality(s.Qualities, req.WantQuality)
+	if q == "" && !s.IsLive {
+		q = cappedQuality(s.Qualities, req.MaxHeight)
+	}
+	if q != "" && req.Quality == "" {
 		capped := req
 		capped.Quality = q
 		next := newScope(c.env)
@@ -806,6 +842,7 @@ func (c *Core) play(r *http.Request) (any, error) {
 	if s.Headers == nil {
 		s.Headers = map[string]string{}
 	}
+	scope.playURL = s.StreamURL
 	c.addSession(scope, req.KeepLive)
 	return s, nil
 }
@@ -1066,6 +1103,7 @@ func truncate(s string, n int) string {
 // historyLimit is how many records GET /hub/history returns without a limit,
 // as the phone's 观看记录 lists them (#1116).
 const historyLimit = 500
+var historyProviderTimeout = 5 * time.Second
 
 // historyResponse is GET /hub/history: the newest records, of ?mode= alone
 // when asked, and Modes, every platform that has a record, past the limit
@@ -1087,7 +1125,14 @@ func (c *Core) history(r *http.Request) (any, error) {
 	if limit <= 0 {
 		limit = historyLimit
 	}
-	items, failed := c.mergedHistory(r.Context())
+	remote := r.URL.Query().Get("remote") != "false"
+	var items []hub.Item
+	var failed []historyFailure
+	if remote {
+		items, failed = c.mergedHistory(r.Context())
+	} else {
+		items = c.localHistory()
+	}
 	modes := []Mode{}
 	for _, it := range items {
 		if m := Mode(it.Source); !slices.Contains(modes, m) {
@@ -1109,6 +1154,21 @@ func (c *Core) history(r *http.Request) (any, error) {
 		cards = append(cards, c.itemCard(it))
 	}
 	return historyResponse{cards, modes, failed}, nil
+}
+
+// localHistory is the device's log without waiting for any site.
+func (c *Core) localHistory() []hub.Item {
+	all := c.allModes()
+	return c.filterHistory(c.hidden.filter(c.env.hub.Visible(c.env.hub.Recent(0))), all)
+}
+
+// filterHistory keeps the hub records the TV can reopen.
+func (c *Core) filterHistory(items []hub.Item, all []Mode) []hub.Item {
+	return slices.DeleteFunc(items, func(it hub.Item) bool {
+		m, ok := parseModeIn(string(it.Source), all)
+		// The desktop's custom book sources (src:<source>:<book>) have no TV reader.
+		return !ok || m == ModeFanqie && strings.HasPrefix(it.ID, "src:") || m == ModeLive && isDesktopLiveInput(it.ID)
+	})
 }
 
 // mergedHistory is the hub's log with the sites' histories of the modes
@@ -1135,11 +1195,7 @@ func (c *Core) mergedHistory(ctx context.Context) ([]hub.Item, []historyFailure)
 		}
 	}
 	items := c.hidden.filter(c.env.hub.Visible(hub.Merge(c.env.hub.Recent(0), server)))
-	return slices.DeleteFunc(items, func(it hub.Item) bool {
-		m, ok := parseModeIn(string(it.Source), all)
-		// The desktop's custom book sources (src:<source>:<book>) have no TV reader.
-		return !ok || m == ModeFanqie && strings.HasPrefix(it.ID, "src:") || m == ModeLive && isDesktopLiveInput(it.ID)
-	}), failed
+	return c.filterHistory(items, all), failed
 }
 
 type recentProvider struct {
@@ -1150,8 +1206,25 @@ type recentProvider struct {
 
 func (p *recentProvider) Source() hub.Source { return hubSource(p.m) }
 func (p *recentProvider) Recent(ctx context.Context) (items []hub.Item, err error) {
-	items, p.err = p.a.Recent(ctx)
-	return items, p.err
+	ctx, cancel := context.WithTimeout(ctx, historyProviderTimeout)
+	defer cancel()
+	type result struct {
+		items []hub.Item
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		items, err := p.a.Recent(ctx)
+		done <- result{items: items, err: err}
+	}()
+	select {
+	case got := <-done:
+		p.err = got.err
+		return got.items, p.err
+	case <-ctx.Done():
+		p.err = ctx.Err()
+		return nil, p.err
+	}
 }
 func (p *recentProvider) Search(context.Context, string) ([]hub.Item, error) {
 	return nil, nil
@@ -1170,7 +1243,8 @@ func (c *Core) itemCard(it hub.Item) MediaCard {
 		Source: m, ID: it.ID, Title: it.Title, Author: it.Author, AuthorID: it.UID,
 		Cover: cover, CoverFormat: "auto", Aspect: Aspect16x9,
 		DurationSec: int(it.Duration.Seconds()), ProgressSec: int(it.Progress.Seconds()),
-		Episode: it.Episode, TotalEpisodes: it.TotalEpisodes, Ref: it.Ref, IsLive: it.Live, IsVertical: meta.IsVertical,
+		Episode: it.Episode, TotalEpisodes: it.TotalEpisodes, Ref: it.Ref, IsLive: it.Live,
+		IsVertical: meta.IsVertical || meta.Player.Flow == plugin.PlayerFlowVertical,
 		Subtitle: meta.Label, Extra: map[string]any{},
 	}
 	if meta.IsVertical {

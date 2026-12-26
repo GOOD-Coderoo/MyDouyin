@@ -188,6 +188,7 @@ const (
 	actZoomIn
 	actZoomOut
 	actZoomReset
+	actOpenSettings
 	actCount
 	actNone keyActionID = -1
 )
@@ -415,6 +416,7 @@ var keyActions = [actCount]keyAction{
 	actZoomIn:         {"zoomIn", scopeWindow, "放大界面", []keyCombo{{ui.Cmd, ui.KeyEqual}, {ui.Cmd | ui.Shift, ui.KeyEqual}}, nil},
 	actZoomOut:        {"zoomOut", scopeWindow, "缩小界面", []keyCombo{{ui.Cmd, ui.KeyMinus}}, nil},
 	actZoomReset:      {"zoomReset", scopeWindow, "还原界面缩放", []keyCombo{{ui.Cmd, ui.Key0}}, nil},
+	actOpenSettings:   {"openSettings", scopeWindow, "打开设置", []keyCombo{{ui.Cmd, ui.KeyComma}}, nil}, // #1576
 }
 
 var modeGroupActionIDs = [...]keyActionID{
@@ -488,7 +490,7 @@ var keyGroups = []struct {
 	{"窗口", nil, []keyActionID{
 		actModeGroup1, actModeGroup2, actModeGroup3, actModeGroup4, actModeGroup5, actModeGroup6,
 		actWindowPin, actSeeThroughDown, actSeeThroughUp, actZoomIn, actZoomOut, actZoomReset,
-		actCycleMode, actFocusSearch, actSplit, actNavBack, actNavForward, actPanelTabNext, actPanelTabPrev, actAppMute, actBoss, actStealth, actPipThrough, actGlobalPlay, actGlobalMute,
+		actOpenSettings, actCycleMode, actFocusSearch, actSplit, actNavBack, actNavForward, actPanelTabNext, actPanelTabPrev, actAppMute, actBoss, actStealth, actPipThrough, actGlobalPlay, actGlobalMute,
 	}},
 	// ⌘1–9 are nine keys of one rule, and ⌘[ ⌘] are B 站's 返回 on macOS too:
 	// 页面后退 / 前进 take other keys for the same history.
@@ -712,7 +714,7 @@ func resolveKeys(overrides map[string]string) keyBindings {
 		actBrowserMode, actBrowserNewTab, actBrowserCloseTab, actBrowserReopenTab, actBrowserOmnibox,
 		actBrowserSwitcher, actBrowserSidebar, actBrowserNextTab, actBrowserPrevTab, actBrowserReload,
 		actModeGroup1, actModeGroup2, actModeGroup3, actModeGroup4, actModeGroup5, actModeGroup6,
-		actWindowPin, actSeeThroughDown, actSeeThroughUp, actZoomIn, actZoomOut, actZoomReset, actPipThrough,
+		actWindowPin, actSeeThroughDown, actSeeThroughUp, actZoomIn, actZoomOut, actZoomReset, actPipThrough, actOpenSettings,
 	} {
 		act := keyActions[id]
 		if _, configured := overrides[act.id]; !configured {
@@ -1482,6 +1484,25 @@ func (a *app) windowZoomKeys(c *ui.Context, redraw bool) {
 	register(actZoomIn, 1)
 	register(actZoomOut, -1)
 	register(actZoomReset, 0)
+}
+
+// openSettingsKeys opens 设置 as its button does (#1576). While it or another
+// dialog shows, the key does nothing. In a text field only a key held with
+// Ctrl, Alt or ⌘ works, so that one bound to a letter still types it.
+func (a *app) openSettingsKeys(c *ui.Context, modalOpen, textFocused bool) {
+	if modalOpen {
+		return
+	}
+	for _, k := range a.bound(actOpenSettings).combos {
+		if textFocused && k.mods&(ui.Ctrl|ui.Alt|ui.Super) == 0 {
+			continue
+		}
+		c.OnWindowShortcut(k.mods, k.key, func() {
+			if !c.ShortcutRepeated() {
+				a.settingsOpen = true
+			}
+		})
+	}
 }
 
 func (a *app) quickOpenMode(mode appMode) {

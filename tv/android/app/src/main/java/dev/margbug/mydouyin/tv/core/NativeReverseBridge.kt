@@ -26,6 +26,7 @@ import android.webkit.WebViewClient
 import androidx.annotation.RequiresApi
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 import java.security.MessageDigest
@@ -406,14 +407,14 @@ class NativeReverseBridge internal constructor(
     }
 
     /**
-     * Loads the Douyin page the core reads through afresh on its next call, in the same view. A read Douyin held
+     * Loads the page of [site] the core reads through afresh on its next call, in the same view. A read Douyin held
      * back for its verification leaves its captcha in that page, at the hidden view's size, and every read asked
      * there later answers held back again (internal/dy pageGet sees the captcha, or waits it out), however the
      * user passed the verification in the app's visible page (#761).
      */
-    internal fun reloadDouyinPage() {
+    internal fun reloadPage(site: WebLoginSite) {
         val current = pageUrl ?: return
-        if (current == VERIFIED_DOUYIN || WebLoginSite.DOUYIN.allowsNavigation(current)) pageUrl = null
+        if (site == WebLoginSite.DOUYIN && current == VERIFIED_DOUYIN || site.allowsNavigation(current)) pageUrl = null
     }
 
     internal fun discardDouyinLogin() {
@@ -683,17 +684,22 @@ internal class AgreedLogin(private val prefs: SharedPreferences) {
 
     fun clear() = prefs.edit().remove(KEY).apply()
 
-    /** [seeds] with the login the WebViews renewed in place of the one it replaced, or [seeds] as they are. */
+    /**
+     * [seeds] with the login the WebViews renewed in place of the one it replaced, or [seeds] as they are. While the
+     * user signs in, the WebViews' login is theirs: writing the one before over it signed them out again before the
+     * app had read the new one (#1590), so the call fails until they are through.
+     */
     fun current(manager: CookieManager, seeds: List<SeedCookie>, signingIn: Boolean): List<SeedCookie> {
         val saved = seeds.firstOrNull { it.name == "sessionid" }?.value ?: return seeds
-        if (signingIn) {
-            clear()
-            return seeds
-        }
         val held = manager.getCookie(WebLoginSite.DOUYIN.cookieUrl).orEmpty().split(';').associate { part ->
             part.substringBefore('=').trim() to part.substringAfter('=', "").trim()
         }
         val renewed = held["sessionid"].orEmpty()
+        if (signingIn) {
+            clear()
+            check(renewed == saved) { "正在登录抖音，登录完成后再试" }
+            return seeds
+        }
         if (renewed.isEmpty() || renewed == saved || prefs.getString(KEY, null) != digest(saved)) {
             agree(saved)
             return seeds
@@ -829,6 +835,24 @@ internal fun keepCodecsUnprobed(view: WebView, url: String?) {
     val system = runCatching { WebSettings.getDefaultUserAgent(view.context) }.getOrDefault("")
     val chrome = NativeReverseBridge.chromeMajor(system) ?: NativeReverseBridge.webViewPackageChromeMajor(view.context)
     if (chrome != null && chrome < CODEC_LIST_CHROME) view.evaluateJavascript(NO_DRM_QUERY, null)
+}
+
+/**
+ * Has a finger on Douyin's captcha move only its slider: the page is wider or taller than the phone and was panned
+ * along with it (#1507). The rule has to be inside the captcha's own frame, as touch-action on an iframe does not
+ * reach the touches in it; the rest of the page still scrolls, and two fingers still zoom.
+ */
+private const val HOLD_CAPTCHA =
+    "addEventListener('DOMContentLoaded',function(){var s=document.createElement('style');" +
+        "s.textContent=(location.pathname.indexOf('/verifycenter/captcha/')>=0?'html':" +
+        "'#vc_captcha_wrapper,.captcha_verify_container,.vc-captcha-verify-container,#secsdk-captcha-drag-wrapper')+" +
+        "'{touch-action:pinch-zoom!important}';document.documentElement.appendChild(s)})"
+
+/** Runs [HOLD_CAPTCHA] in every frame [view] loads from now on. */
+internal fun holdCaptchaStill(view: WebView) {
+    if (runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) }.getOrDefault(false)) {
+        WebViewCompat.addDocumentStartJavaScript(view, HOLD_CAPTCHA, setOf("*"))
+    }
 }
 
 /**

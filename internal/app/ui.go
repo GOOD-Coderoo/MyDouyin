@@ -696,6 +696,7 @@ func (a *app) view(c *ui.Context) {
 		a.windowSeeThroughKeys(c, true, false)
 	}
 	a.windowZoomKeys(c, false)
+	a.openSettingsKeys(c, modalOpen, textFocused)
 	root := ui.Box(c).Fill().Font(t.Font).HandleInput(a.windowWheel)
 	a.mainVideo.wheel = a.windowWheel
 	a.dragTrack.watch(root)
@@ -2909,6 +2910,9 @@ type slide struct {
 	from string // the cover of the video left
 	to   any    // what was stepped to, a *slot or a Hongguo episode's key: another showing, the slide is stale
 	dir  int
+	// byHand is a step of the wheel, a key or a gesture, not 连播's or a
+	// button's: the one 系统关闭动画时保留上下滑动 keeps (#1555).
+	byHand bool
 }
 
 const slideTime = 320 * time.Millisecond
@@ -2934,7 +2938,8 @@ func (a *app) slideInFit(c *ui.Context, to any, cover string, img *images, h flo
 		box.Jump("t", 0)
 		*started = true
 	}
-	t := box.AnimateTo("t", 1, ui.Animation{Duration: slideTime, Ease: func(x float32) float32 { return 1 - (1-x)*(1-x)*(1-x) }})
+	keep := a.slideAlways && sl.byHand && a.mode == modeDouyin
+	t := box.AnimateTo("t", 1, ui.Animation{Duration: slideTime, NonMotion: keep, Ease: func(x float32) float32 { return 1 - (1-x)*(1-x)*(1-x) }})
 	if t >= 0.999 {
 		a.slide = nil
 		return
@@ -3773,8 +3778,10 @@ func (a *app) pipView(c *ui.Context) {
 				a.pipVideo.video(c, vp, false, ui.Element{}, 0).Fill().Fit(ui.Contain)
 				a.fitPip(vp.Size())
 			}
-			if !videoPictureReady(vp) {
-				a.hgPlaybackCover(c, a.hg, hp.coverOf(hp.epIdx))
+			if videoPictureReady(hp.pl.vp) {
+				hp.poster = ""
+			} else if !videoPictureReady(vp) {
+				a.hgPlaybackCover(c, a.hg, hp.stageCover())
 				waiting = onOff(hp.errInfo.Message == "" && hp.listErr.Message == "", "正在加载…", "视频暂时无法播放")
 			}
 			paused, title = hp.paused, hp.series.Title
@@ -5724,19 +5731,29 @@ const commentsMinW, commentsMaxW = 300, 720
 // their edge was dragged, short of taking the video's theaterVideoW, else
 // sideW's, which follows the window.
 func (a *app) commentsSideW(winW, room float32) float32 {
-	if a.commentsW <= 0 {
+	w := *a.commentsKeptW()
+	if w <= 0 {
 		return sideW(winW)
 	}
-	return max(commentsMinW, min(a.commentsW, commentsMaxW, room-16-theaterVideoW))
+	return max(commentsMinW, min(w, commentsMaxW, room-16-theaterVideoW))
+}
+
+// commentsKeptW is the width the comments' edge was dragged to: full screen
+// keeps one of its own (#1608).
+func (a *app) commentsKeptW() *float32 {
+	if a.fullScreen() {
+		return &a.commentsFullW
+	}
+	return &a.commentsW
 }
 
 // commentsResizer is the strip along the left edge of 抖音's comments
 // beside the video, panelW wide, that the pointer drags to size them
-// (#226), their width kept in a.commentsW; a double click puts back
+// (#226), their width kept in commentsKeptW; a double click puts back
 // sideW's. It reports whether it is pressed, as the panel then follows the
 // pointer rather than slides.
 func (a *app) commentsResizer(c *ui.Context, panelW float32) bool {
-	return sideResizer(c, "comments-resizer", "评论区宽度分隔条", &a.commentsW, &a.commentsDrag, panelW, false)
+	return sideResizer(c, "comments-resizer", "评论区宽度分隔条", a.commentsKeptW(), &a.commentsDrag, panelW, false)
 }
 
 // sideDrag is a press on a sideResizer: the panel's width as it began and

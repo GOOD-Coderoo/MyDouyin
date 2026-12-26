@@ -17,6 +17,10 @@ const (
 	pluginInputStep    pluginInputMode = "step"
 	pluginInputVolume  pluginInputMode = "volume"
 	pluginInputScroll  pluginInputMode = "scroll" // the wheel alone: the page scrolls under a timeline's video (#1539)
+
+	// How the picture fits its stage, over what the plugin's manifest asks.
+	pluginFitContain pluginInputMode = plugin.PlayerFitContain
+	pluginFitCover   pluginInputMode = plugin.PlayerFitCover
 )
 
 const pluginTimelineWheelNote = "鼠标停在帖子的视频上时，滚轮默认滚动界面，也可以改为调节音量；按住 Alt 滚动临时改为另一种操作"
@@ -24,6 +28,15 @@ const pluginTimelineWheelNote = "鼠标停在帖子的视频上时，滚轮默�
 type pluginInputPrefs struct {
 	UpDown pluginInputMode `json:"upDown,omitempty"`
 	Wheel  pluginInputMode `json:"wheel,omitempty"`
+	Fit    pluginInputMode `json:"fit,omitempty"`
+}
+
+func (p pluginInputPrefs) normalized() pluginInputPrefs {
+	return pluginInputPrefs{
+		UpDown: normalizePluginInputMode(p.UpDown),
+		Wheel:  normalizePluginWheelMode(p.Wheel),
+		Fit:    onOff(p.Fit == pluginFitContain || p.Fit == pluginFitCover, p.Fit, pluginInputDefault),
+	}
 }
 
 func normalizePluginInputMode(raw pluginInputMode) pluginInputMode {
@@ -38,7 +51,7 @@ func normalizePluginInputPrefs(in map[string]pluginInputPrefs) map[string]plugin
 	var out map[string]pluginInputPrefs
 	for id, pref := range in {
 		id = strings.TrimSpace(id)
-		p := pluginInputPrefs{UpDown: normalizePluginInputMode(pref.UpDown), Wheel: normalizePluginWheelMode(pref.Wheel)}
+		p := pref.normalized()
 		if id == "" || p == (pluginInputPrefs{}) {
 			continue
 		}
@@ -58,6 +71,10 @@ func (m pluginInputMode) label() string {
 		return "调节音量"
 	case pluginInputScroll:
 		return "滚动界面"
+	case pluginFitContain:
+		return "完整显示"
+	case pluginFitCover:
+		return "铺满裁剪"
 	default:
 		return "跟随默认"
 	}
@@ -67,15 +84,14 @@ func (a *app) pluginInputPref(id string) pluginInputPrefs {
 	if a == nil {
 		return pluginInputPrefs{}
 	}
-	p := a.pluginInputPrefs[strings.TrimSpace(id)]
-	return pluginInputPrefs{UpDown: normalizePluginInputMode(p.UpDown), Wheel: normalizePluginWheelMode(p.Wheel)}
+	return a.pluginInputPrefs[strings.TrimSpace(id)].normalized()
 }
 
 func (a *app) setPluginInputPref(id string, pref pluginInputPrefs) {
 	if id = strings.TrimSpace(id); a == nil || id == "" {
 		return
 	}
-	p := pluginInputPrefs{UpDown: normalizePluginInputMode(pref.UpDown), Wheel: normalizePluginWheelMode(pref.Wheel)}
+	p := pref.normalized()
 	if p == (pluginInputPrefs{}) {
 		delete(a.pluginInputPrefs, id)
 		return
@@ -90,7 +106,26 @@ func (a *app) pluginUpDownOverrideFor(p *pluginApp) pluginInputMode {
 	if p == nil {
 		return pluginInputDefault
 	}
-	return a.pluginInputPref(p.id).UpDown
+	if m := a.pluginInputPref(p.id).UpDown; m != pluginInputDefault || !p.playsVertically() {
+		return m
+	}
+	return pluginInputStep
+}
+
+// playsVertically tells whether the plugin's works play on from one to the
+// next of their list, as a short-video feed does (#1449).
+func (p *pluginApp) playsVertically() bool {
+	return p.manifest.Player.Flow == plugin.PlayerFlowVertical
+}
+
+// pluginVideoFit is how p's picture fits its stage: as the user chose, else as
+// the plugin asks.
+func (a *app) pluginVideoFit(p *pluginApp) ui.Fit {
+	fit := a.pluginInputPref(p.id).Fit
+	if fit == pluginInputDefault {
+		fit = pluginInputMode(p.manifest.Player.Fit)
+	}
+	return onOff(fit == pluginFitCover, ui.Cover, ui.Contain)
 }
 
 // pluginEffectiveWheelMode is what the wheel does over the picture. In a
@@ -107,7 +142,7 @@ func (a *app) pluginEffectiveWheelMode(p *pluginApp) pluginInputMode {
 	if inPost {
 		return pluginInputScroll
 	}
-	return onOff(pluginIsWaterfall(p) && !a.theater, pluginInputStep, pluginInputVolume)
+	return onOff(p.playsVertically() || pluginIsWaterfall(p) && !a.theater, pluginInputStep, pluginInputVolume)
 }
 
 func (a *app) pluginNoteStageWheel(p *pluginApp, workID string, g *pluginGallery) func(ui.InputEvent) bool {
@@ -173,5 +208,6 @@ func (a *app) pluginInputControlRow(c *ui.Context, key, pluginID string) {
 	ui.Row(c.Key(key)).Wrap().Gap(10).AlignItems(ui.Center).Children(func() {
 		pick("↑/↓ 键", "-updown", "插件 ↑/↓ 键行为选择", &pref.UpDown, upDown)
 		pick("画面滚轮", "-wheel", "插件画面滚轮行为选择", &pref.Wheel, wheel)
+		pick("画面", "-fit", "插件画面适配选择", &pref.Fit, []pluginInputMode{pluginInputDefault, pluginFitContain, pluginFitCover})
 	})
 }

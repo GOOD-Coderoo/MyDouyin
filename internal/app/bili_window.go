@@ -956,7 +956,7 @@ func (bw *biliWindow) ensureOSWindow() {
 		Content:         ui.View(bw.view),
 	}
 	hidePlayerTitleBar(&opts, biliWindowBarH)
-	w := mygo.NewWindow(opts)
+	w := a.newWindow(opts)
 	bw.win = w
 	last := [2]int{r.Width, r.Height}
 	w.OnResize(func() {

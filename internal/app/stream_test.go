@@ -126,7 +126,7 @@ func TestStreamPlayerDrawsAndLoops(t *testing.T) {
 	if p.Playing() || tt.Image().RGBAAt(80, 45) != frozen {
 		t.Fatal("paused picture kept moving")
 	}
-	pl.play(false)
+	pl.play(1, false)
 	if !p.Playing() {
 		t.Fatal("player did not resume")
 	}
@@ -234,6 +234,43 @@ func TestStreamWatchFailsAStillVideoWithSoundThatReportsNoBuffering(t *testing.T
 		if got := p.Err() == errNoPicture; got != mustAdvance {
 			t.Errorf("mustAdvance=%v: still for 25 s gave %v", mustAdvance, p.Err())
 		}
+	}
+}
+
+// #1617: while no window draws a video, a stream that stops sending fails, for
+// the mode to open it again; one that moves, if only now and then, and one the
+// computer slept through do not.
+func TestStreamFailsStandingStillUnseen(t *testing.T) {
+	t.Parallel()
+	vp, err := ui.NewVideoPlayer(&streamFrames{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vp.Close()
+	p := &streamPlayer{engine: vp}
+	now, pos := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC), time.Duration(0)
+	for i := range 90 { // a video without sound, woken every 15 s
+		now = now.Add(time.Second)
+		if i%15 < 2 {
+			pos += time.Second
+		}
+		p.watchUnseen(now, pos, false)
+	}
+	now = now.Add(8 * time.Hour)
+	p.watchUnseen(now, pos, false)
+	if p.Err() != nil {
+		t.Fatalf("failed as it played: %v", p.Err())
+	}
+	for range 31 {
+		now = now.Add(time.Second)
+		p.watchUnseen(now, pos, false)
+	}
+	if !errors.Is(p.Err(), errNoPicture) {
+		t.Fatalf("still for 31 s gave %v", p.Err())
+	}
+	p.watchUnseen(now.Add(time.Second), pos+time.Second, false)
+	if p.Err() != nil {
+		t.Fatalf("playing on, it keeps %v", p.Err())
 	}
 }
 

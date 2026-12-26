@@ -26,6 +26,11 @@ var enTextWave12Tweaks = map[string]string{
 	"插件画面滚轮行为选择":   "Plugin stage wheel action selector",
 	"为已安装的插件单独设置播放时的 ↑/↓ 方向键与画面滚轮行为，默认跟随插件与全局设置": "Configure Up/Down key and stage wheel behavior individually per installed plugin; defaults to plugin and global settings",
 
+	// #1449 how a plugin's picture fits its stage
+	"完整显示":     "Show whole",
+	"铺满裁剪":     "Fill and crop",
+	"插件画面适配选择": "Plugin picture fit selector",
+
 	// #1539 the wheel over a timeline post's video
 	"滚动界面": "Scroll the page",
 	"鼠标停在帖子的视频上时，滚轮默认滚动界面，也可以改为调节音量；按住 Alt 滚动临时改为另一种操作": "Over a post's video the wheel scrolls the page by default, or changes the volume if you choose so; hold Alt while turning to do the other for the moment",

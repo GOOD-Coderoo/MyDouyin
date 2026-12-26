@@ -594,7 +594,6 @@ func (a *app) rrTogglePlay() {
 		a.rrCheckpoint(true)
 		rp.pauseMedia()
 	} else {
-		volumeNow.Store(a.loudness())
 		rp.playMedia(a.sound(modeRenren))
 	}
 }
@@ -1233,7 +1232,6 @@ func (a *app) rrFinishStreamLoad(
 		rp.lastAt = 0
 		rp.resume = 0
 	}
-	volumeNow.Store(a.loudness())
 	rp.paused = paused
 	if rp.paused {
 		rp.pauseMedia()

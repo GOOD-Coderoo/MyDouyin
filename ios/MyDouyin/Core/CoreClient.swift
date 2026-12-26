@@ -213,6 +213,13 @@ final class CoreClient: Sendable {
         ))
     }
 
+    func translateComment(mode: ModeID, text: String) async throws -> String {
+        let translated: CoreCommentTranslation = try await send(
+            "POST", ["modes", mode.rawValue, "comments", "translate"], body: CoreCommentTranslation(text: text)
+        )
+        return translated.text
+    }
+
     func emotePanel(mode: ModeID) async throws -> CoreEmotePanel {
         try await get(["modes", mode.rawValue, "emotes"], query: [:])
     }
@@ -249,6 +256,13 @@ final class CoreClient: Sendable {
         try await send("POST", ["plugins", "market", id, "install"], body: [String: String]())
     }
 
+    /// Installs the plugin package at `file`, a .zip or .mdp (#1215).
+    func installPlugin(at file: URL) async throws -> CoreInstalledPlugin {
+        var upload = request(try url(["plugins"]), method: "POST", body: try Data(contentsOf: file, options: .mappedIfSafe))
+        upload.setValue("application/zip", forHTTPHeaderField: "Content-Type")
+        return try (decode(try await execute(upload)) as CorePluginInstallResult).plugin
+    }
+
     func removePlugin(id: String) async throws {
         try await send("DELETE", ["plugins", id])
     }
@@ -277,6 +291,18 @@ final class CoreClient: Sendable {
 
     func closePlay(sessionId: String) async throws {
         try await send("DELETE", ["play", sessionId])
+    }
+
+    func castDevices() async throws -> CoreCastStatus {
+        try await get(["cast", "devices"])
+    }
+
+    func cast(_ request: CoreCastRequest) async throws -> CoreCastSession {
+        try await send("POST", ["cast"], body: request)
+    }
+
+    func stopCast() async throws {
+        try await send("DELETE", ["cast"])
     }
 
     func reportProgress(_ report: CoreProgressReport) async throws {
@@ -325,12 +351,28 @@ final class CoreClient: Sendable {
 
     // MARK: - History
 
-    func history(limit: Int = 60) async throws -> [CoreMediaCard] {
-        try await (get(["hub", "history"], query: ["limit": String(limit)]) as CoreHistoryResponse).items
+    /// The newest records with the sites' own; without `remote`, those of this device alone, which wait for no site.
+    func history(limit: Int = 60, remote: Bool = true) async throws -> [CoreMediaCard] {
+        var query = ["limit": String(limit)]
+        if !remote { query["remote"] = "false" }
+        return try await (get(["hub", "history"], query: query) as CoreHistoryResponse).items
     }
 
     func deleteHistory(source: ModeID, id: String) async throws {
         try await send("DELETE", ["hub", "history"], query: ["source": source.rawValue, "id": id])
+    }
+
+    /// 本地收藏, kept on this device.
+    func bookmarks() async throws -> [CoreMediaCard] {
+        try await get(["hub", "bookmarks"])
+    }
+
+    func setBookmark(_ card: CoreMediaCard, saved: Bool) async throws {
+        if saved {
+            try await send("PUT", ["hub", "bookmarks"], body: card)
+        } else {
+            try await send("DELETE", ["hub", "bookmarks"], query: ["source": card.source.rawValue, "id": card.id])
+        }
     }
 
     // MARK: - Offline downloads
@@ -547,6 +589,22 @@ final class CoreClient: Sendable {
         try decode(try await execute(request(try url(file.path), method: "POST", body: data)))
     }
 
+    func webdav() async throws -> CoreWebDAVView {
+        try await get(["webdav"])
+    }
+
+    func saveWebDAV(_ patch: CoreWebDAVPatch) async throws -> CoreWebDAVView {
+        try await send("PUT", ["webdav"], body: patch)
+    }
+
+    func testWebDAV() async throws {
+        try await send("POST", ["webdav", "test"], body: [String: String](), timeout: 60)
+    }
+
+    func syncWebDAV(resumed: Bool = false) async throws -> CoreWebDAVView {
+        try await send("POST", ["webdav", "sync"], body: CoreWebDAVSyncRequest(resumed: resumed), timeout: 60)
+    }
+
     func followLive(input: String) async throws -> CoreLiveFollowResult {
         try await send("POST", ["live", "follows"], body: CoreLiveFollowRequest(input: input))
     }
@@ -559,6 +617,10 @@ final class CoreClient: Sendable {
 
     func syncHongguo() async throws {
         try await send("POST", ["hongguo", "sync"], body: [String: String]())
+    }
+
+    func checkHongguoUpdates() async throws -> CoreHongguoUpdates {
+        try await send("POST", ["hongguo", "check-updates"], body: [String: String](), timeout: 60)
     }
 
     // MARK: - Douyin share to friends
@@ -602,8 +664,8 @@ final class CoreClient: Sendable {
         try await get(["auth", mode.rawValue, "qr", "poll"], query: ["sessionId": sessionId])
     }
 
-    /// Hands a web login's cookies to the mode.
-    func importAuth(mode: ModeID, payload: [CoreCookie]) async throws -> CoreAuthState {
+    /// Hands a web login's cookies, or its token, to the mode.
+    func importAuth(mode: ModeID, payload: some Encodable) async throws -> CoreAuthState {
         try await send("POST", ["auth", mode.rawValue, "import"], body: payload)
     }
 

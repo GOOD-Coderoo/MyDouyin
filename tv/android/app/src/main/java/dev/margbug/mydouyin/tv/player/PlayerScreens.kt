@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.SystemClock
 import android.widget.Toast
+import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -139,6 +140,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.SubtitleView
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.margbug.mydouyin.tv.core.Comment
@@ -448,6 +453,25 @@ fun SubtitleLayer(
     }
 }
 
+/** The subtitle inside the stream (#1610) as Media3 draws it, whether text or PGS's pictures. */
+@OptIn(UnstableApi::class)
+@Composable
+private fun EmbeddedSubtitleLayer(pb: PlaybackController, settings: TvSettings, modifier: Modifier) {
+    val cues = pb.embeddedCues
+    AndroidView(
+        factory = { context ->
+            SubtitleView(context).apply {
+                setStyle(CaptionStyleCompat(android.graphics.Color.WHITE, 0, 0, CaptionStyleCompat.EDGE_TYPE_OUTLINE, android.graphics.Color.BLACK, null))
+            }
+        },
+        modifier = modifier,
+        update = {
+            it.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * settings.subtitleFontScale)
+            it.setCues(cues)
+        },
+    )
+}
+
 internal fun shouldShowTvPlayerClock(
     mode: TvPlayerClockMode,
     chromeVisible: Boolean,
@@ -606,7 +630,12 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
         Row(Modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().testTag(TV_LIVE_VIDEO_PANE_TAG)) {
                 if (audio == null) {
-                    PlayerSurface(pb, Modifier.align(Alignment.Center).size(fittedVideoSize(maxWidth, maxHeight, pb.videoAspect)))
+                    val scale = if (state.live) VideoScaleMode.FIT_CENTER else vm.tvLongVideoScale
+                    val alignment = if (scale == VideoScaleMode.FIT_TOP) Alignment.TopCenter else Alignment.Center
+                    val video = tvVideoSurfaceSize(maxWidth, maxHeight, pb.videoAspect, scale)
+                    PlayerSurface(pb, Modifier.align(alignment).requiredSize(video))
+                    // size, not requiredSize: a cropped video's subtitles stay on screen.
+                    if (vm.settings.subtitlesEnabled) EmbeddedSubtitleLayer(pb, vm.settings, Modifier.align(alignment).size(video))
                 } else {
                     val station = vm.currentPlayerCard()?.takeIf { session?.source?.id == "radio" }
                     AudioPlayerStage(audio, vm.settings.oledPureBlack, Modifier.fillMaxSize()) {
@@ -1106,7 +1135,7 @@ private fun PlayerChrome(
 }
 
 internal enum class DrawerTab(val label: String) {
-    EPISODES("选集"), COLLECTION("合集"), ROUTES("线路"), CHAPTERS("章节"), QUALITY("画质"), AUDIO_QUALITY("音质"), AUDIO_TRACK("音轨"), SPEED("倍速"), SUBTITLES("字幕"), DANMAKU("弹幕"), SKIP("片头片尾"), INTRO("简介"), COMMENTS("评论"), INTERACT("互动"), SLEEP("定时");
+    EPISODES("选集"), COLLECTION("合集"), ROUTES("线路"), CHAPTERS("章节"), QUALITY("画质"), AUDIO_QUALITY("音质"), AUDIO_TRACK("音轨"), SPEED("倍速"), SCALE("画面比例"), SUBTITLES("字幕"), DANMAKU("弹幕"), SKIP("片头片尾"), INTRO("简介"), COMMENTS("评论"), INTERACT("互动"), SLEEP("定时");
 
     fun labelFor(source: Mode): String = when {
         source == Mode.XIMALAYA && this == ROUTES -> "选集区间"
@@ -1164,12 +1193,13 @@ internal fun drawerEpisodes(s: PlaySession, tab: DrawerTab): DrawerEpisodes {
     return DrawerEpisodes(route.episodes, current, route.id)
 }
 
-/** [touch] adds the phone-only tabs: 简介 is read and copied by hand, not with a remote. */
+/** [touch] adds the phone-only tabs, as 简介 is read and copied by hand, and leaves out the TV's 画面比例. */
 internal fun drawerTabs(
     s: PlaySession,
     touch: Boolean = false,
     embeddedAudioTracks: List<dev.margbug.mydouyin.tv.core.QualityOption> = emptyList(),
     canBookmark: Boolean = false,
+    embeddedSubtitles: Boolean = false,
 ) = buildList {
     if (hasBiliCollectionTab(s)) {
         if (drawerEpisodes(s, DrawerTab.EPISODES).episodes.size > 1) add(DrawerTab.EPISODES)
@@ -1183,7 +1213,8 @@ internal fun drawerTabs(
     if (s.audioQualities.isNotEmpty()) add(DrawerTab.AUDIO_QUALITY)
     if (s.audioTracks.size > 1 || embeddedAudioTracks.size > 1) add(DrawerTab.AUDIO_TRACK)
     if (!s.isLive) add(DrawerTab.SPEED)
-    if (s.subtitles.isNotEmpty()) add(DrawerTab.SUBTITLES)
+    if (!touch && !s.isLive && s.source != Mode.XIMALAYA && s.source.id != "radio") add(DrawerTab.SCALE)
+    if (s.subtitles.isNotEmpty() || embeddedSubtitles) add(DrawerTab.SUBTITLES)
     if (s.danmaku.supported) add(DrawerTab.DANMAKU)
     if (s.skipIntroSec > 0 || s.skipOutroSec > 0) add(DrawerTab.SKIP)
     if ((touch || s.isLive) && s.description.isNotBlank()) add(DrawerTab.INTRO)
@@ -1302,7 +1333,7 @@ private fun BottomDrawer(
     val canToggleByUpDown = isTv && !s.isLive && vm.tvUpDownKeyBehavior == TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR
     val effectiveAudioTracks = if (s.audioTracks.size > 1) s.audioTracks else pb.embeddedAudioTracks
     val bookmark = vm.currentPlayerCard()?.takeIf { isTv }
-    val tabs = drawerTabs(s, touch = !isTv, embeddedAudioTracks = pb.embeddedAudioTracks, canBookmark = bookmark != null)
+    val tabs = drawerTabs(s, touch = !isTv, embeddedAudioTracks = pb.embeddedAudioTracks, canBookmark = bookmark != null, embeddedSubtitles = pb.embeddedSubtitles.isNotEmpty())
     // A station's menu opens on 本地收藏: saving it is most of what the menu is for (#1403).
     val opensOnBookmark = bookmark != null && s.source.id == "radio"
     var tab by rememberSaveable {
@@ -1494,12 +1525,18 @@ private fun BottomDrawer(
                     DrawerTab.SPEED -> items(PlaybackController.SPEEDS) { sp ->
                         PillButton(speedText(sp), { pb.setPlaybackSpeed(sp); picked() }, selected = pb.speed == sp)
                     }
+                    DrawerTab.SCALE -> items(VideoScaleMode.entries) { mode ->
+                        PillButton(mode.label, { vm.chooseTvLongVideoScale(mode); picked() }, selected = vm.tvLongVideoScale == mode)
+                    }
                     DrawerTab.SUBTITLES -> {
-                        item { PillButton("关闭", { vm.updateSettings { it.copy(subtitlesEnabled = false) }; pb.selectSubtitle(null) }, selected = pb.subtitleId == null) }
+                        item { PillButton("关闭", { vm.chooseSubtitle(null) }, selected = pb.subtitleId == null) }
                         itemsIndexed(s.subtitles, key = { i, t -> "${t.id}:$i" }) { _, t ->
-                            PillButton(t.label, { vm.updateSettings { it.copy(subtitlesEnabled = true) }; pb.selectSubtitle(t) }, selected = pb.subtitleId == t.id)
+                            PillButton(t.label, { vm.chooseSubtitle(t) }, selected = pb.subtitleId == t.id)
                         }
-                        item { PillButton(if (vm.settings.subtitlesBilingual) "双语：开" else "双语：关", { vm.updateSettings { it.copy(subtitlesBilingual = !it.subtitlesBilingual) } }) }
+                        items(pb.embeddedSubtitles, key = { it.id }) { t ->
+                            PillButton(t.label, { vm.chooseSubtitle(t) }, selected = pb.subtitleId == t.id)
+                        }
+                        if (s.subtitles.isNotEmpty()) item { PillButton(if (vm.settings.subtitlesBilingual) "双语：开" else "双语：关", { vm.updateSettings { it.copy(subtitlesBilingual = !it.subtitlesBilingual) } }) }
                     }
                     DrawerTab.DANMAKU -> {
                         item { PillButton(if (vm.settings.danmakuEnabled) "弹幕：开" else "弹幕：关", { vm.updateSettings { it.copy(danmakuEnabled = !it.danmakuEnabled) } }, selected = vm.settings.danmakuEnabled) }
@@ -1721,7 +1758,7 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                     // Keep ShortVideoStage in one fixed Box slot for the whole feed session so portrait/landscape
                     // switches never tear down and recreate SurfaceView (#265), and ActionDock / PlaybackOptionsPanel
                     // always composite above the video with guaranteed width on every TV/projector resolution (#267).
-                    val scale = vm.settings.shortVideoScale
+                    val scale = vm.playingVideoScale
                     val layout = shortStageLayout(maxWidth, maxHeight, pb.videoAspect, scale)
                     val relatedCount = vm.relatedWorks?.valueOrNull?.size ?: 0
                     val sleepState = vm.sleepTimer.state
@@ -1992,7 +2029,7 @@ private fun ShortVideoStage(
                 // video renders its first frame; removing it forces a redraw even in clean-screen mode (#265).
                 Box(Modifier.fillMaxSize().testTag(SHORT_STAGE_COVER_TAG).background(Color.Black)) {
                     val coverModifier = if (layout == null) Modifier.fillMaxSize() else mediaModifier(layout)
-                    val coverScale = layout?.coverScale ?: vm.settings.shortVideoScale.coverContentScale()
+                    val coverScale = layout?.coverScale ?: vm.playingVideoScale.coverContentScale()
                     if (coverUrl.isNotEmpty()) Cover(coverUrl, coverModifier, contentScale = coverScale, alpha = 1f)
                     if (overlay == ShortStageOverlay.ERROR) {
                         Box(Modifier.fillMaxSize().background(Color(0x88000000)))
@@ -2959,11 +2996,11 @@ private fun PlaybackOptionsPanel(vm: AppViewModel, s: PlaySession, modifier: Mod
         Text("画面缩放", style = MaterialTheme.typography.titleMedium, color = TvColors.text)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             VideoScaleMode.entries.forEach { mode ->
-                val selected = vm.settings.shortVideoScale == mode
+                val selected = vm.shortVideoScale(s.source) == mode
                 PillButton(
                     mode.label,
                     {
-                        vm.updateSettings { it.copy(shortVideoScale = mode) }
+                        vm.chooseShortVideoScale(s.source, mode)
                         picked()
                     },
                     focusFirst(s.qualities.isEmpty() && s.audioQualities.isEmpty() && s.isLive && selected),

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"strconv"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -222,6 +223,7 @@ func (a *app) pluginView(c *ui.Context) {
 		a.topRight(c)
 		ui.Column(c.Key(prefix + "-shell")).Fill().Children(func() {
 			a.pluginTopBar(c, p)
+			a.pluginErrorBanner(c, prefix+":open", p.openErr, func() { a.ensurePlugin(p.id) })
 			body := ui.Column(c.Key(prefix + "-main-body")).Grow(1).MinHeight(0).PaddingStart(a.pageLeft())
 			if pluginIsTimeline(p) {
 				p.tl.wheel.feed, p.tl.wheel.reader = nil, ui.Rect{}
@@ -842,6 +844,7 @@ func (a *app) pluginCardGridWithAspect(c *ui.Context, p *pluginApp, keyPrefix st
 			for j, card := range rowCards {
 				pickedCard := card
 				a.pluginPosterCardWithAspect(c, p, fmt.Sprintf("%s:%d:%s", keyPrefix, i+j, card.ID), pickedCard, cardW, "", func(picked plugin.CatalogCard) {
+					p.stepThrough(cards)
 					a.pluginOpenCardFor(p, picked)
 				}, func(bg bool) {
 					if p != nil {
@@ -850,6 +853,13 @@ func (a *app) pluginCardGridWithAspect(c *ui.Context, p *pluginApp, keyPrefix st
 				}, scopeAspects...)
 			}
 		})
+	}
+}
+
+// stepThrough sets the list a vertical player goes on through.
+func (p *pluginApp) stepThrough(cards []plugin.CatalogCard) {
+	if p.playsVertically() {
+		p.wf.seq = &pluginCardList{items: slices.Clone(cards)}
 	}
 }
 
@@ -985,7 +995,7 @@ func (a *app) pluginPosterCardWithAspect(
 				})
 			}
 			release := ""
-			if p.dramaPosters() && !a.incognito {
+			if p.dramaPosters() && !a.incognitoFor(p.hubSource()) {
 				if e, ok := p.hist.Get(card.ID); ok && (e.PositionSec > 0 || e.EpisodeNum > 0 || len(e.Watched) > 0) {
 					release, badgeOverride = pluginWatchCaption(e)
 					card.PositionSec, card.DurationSec, card.ProgressPercent = e.PositionSec, e.DurationSec, 0
@@ -1090,10 +1100,10 @@ func (a *app) pluginHomeView(c *ui.Context, p *pluginApp) {
 
 		if reader {
 			// 无痕模式 hides it with the other records (#1151).
-			if sec := pluginReadingSection(p.hist.List(), p.homeSections, p.readSync.cards); len(sec.Cards) > 0 && !a.incognito {
+			if sec := pluginReadingSection(p.hist.List(), p.homeSections, p.readSync.cards); len(sec.Cards) > 0 && !a.incognitoFor(p.hubSource()) {
 				a.pluginTiles(c, p, prefix+"-home-reading", sec, innerW)
 			}
-		} else if entries, pages := p.hist.Page(p.historyPage, cols); pages > 0 && !a.incognito {
+		} else if entries, pages := p.hist.Page(p.historyPage, cols); pages > 0 && !a.incognitoFor(p.hubSource()) {
 			p.historyPage = min(p.historyPage, pages-1)
 			a.pluginContinueWatchingRail(c, p, entries, pages, cardW)
 		}
@@ -1213,7 +1223,7 @@ func (a *app) pluginHomeHead(c *ui.Context, p *pluginApp) {
 			ui.Text(c, tl(title)).FontSize(20).FontWeight(boldWeight(700)).TextColor(pal.strong)
 			ui.Text(c, tl(sub)).FontSize(12.5).TextColor(pal.muted)
 		})
-		if p.dramaPosters() && !a.incognito {
+		if p.dramaPosters() && !a.incognitoFor(p.hubSource()) {
 			works, episodes := p.hist.WatchedSummary()
 			ui.Text(c, tl(fmt.Sprintf("已看完：%d 部，合计：%d 集", works, episodes))).FontSize(13).FontWeight(boldWeight(600)).TextColor(pal.muted).SingleLine().Margin(0, 8, 0, 8)
 		}
@@ -1443,6 +1453,11 @@ func (a *app) pluginShortDramaView(c *ui.Context, p *pluginApp) {
 					it := item
 					badge := pluginFirstNonEmpty(it.Card.Remarks, it.Entry.DisplayName)
 					a.pluginPosterCard(c, p, fmt.Sprintf("%s-short:%d:%s", prefix, i+j, it.Card.ID), it.Card, cardW, badge, func(_ plugin.CatalogCard) {
+						list := make([]plugin.CatalogCard, len(p.shortItems))
+						for k, s := range p.shortItems {
+							list[k] = s.Card
+						}
+						p.stepThrough(list)
 						a.pluginOpenShortDramaFor(p, it)
 					}, func(bg bool) {
 						if p != nil {

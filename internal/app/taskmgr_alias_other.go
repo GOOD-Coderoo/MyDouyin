@@ -2,10 +2,10 @@
 
 package app
 
-var activeTaskMgrRunningName string
+var activeTaskMgrRunningName, activeTaskMgrRunningIcon string
 
 func maybeLaunchTaskMgrAlias() (bool, error) { return false, nil }
 
-func prepareTaskMgrAliasForRestart(string) error { return nil }
+func prepareTaskMgrAliasForRestart(string, []byte) error { return nil }
 
 func initTaskMgrResourcePath() {}

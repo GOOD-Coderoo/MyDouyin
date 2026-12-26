@@ -534,6 +534,7 @@ final class DramaPosterCardCell: UICollectionViewCell {
             : 0
         let topLeftTag: String? = {
             guard card.source == .hongguo else { return nil }
+            if !card.updateText.isEmpty { return card.updateText }
             if hongguoSeasonCount > 1 { return "共\(hongguoSeasonCount)季" }
             if card.badge.contains("共"), card.badge.contains("季") { return card.badge }
             if !hongguoWatchStatus.isEmpty { return hongguoWatchStatus }
@@ -541,6 +542,7 @@ final class DramaPosterCardCell: UICollectionViewCell {
         }()
         let topLeftAccent: UIColor? = {
             guard topLeftTag != nil else { return nil }
+            if !card.updateText.isEmpty { return Theme.danger }
             if hongguoSeasonCount > 1 || (card.badge.contains("共") && card.badge.contains("季")) {
                 return accent.withAlphaComponent(0.90)
             }
@@ -1008,40 +1010,13 @@ final class LiveRoomCardCell: UICollectionViewCell {
             coverURL: card.coverURL
         )
 
-        switch broadcastState {
-        case .live:
-            livePill.configure(
-                text: broadcastState.badgeText,
-                fill: Theme.danger,
-                ink: .white,
-                dotColor: .white
-            )
-            artworkView.alpha = 1.0
-            titleLabel.textColor = Theme.textPrimary
-            streamerLabel.textColor = Theme.textSecondary
-        case .replay:
-            livePill.configure(
-                text: broadcastState.badgeText,
-                fill: UIColor(white: 0.16, alpha: 0.78),
-                ink: UIColor(white: 1.0, alpha: 0.90),
-                dotColor: Theme.warning
-            )
-            artworkView.alpha = 1.0
-            titleLabel.textColor = Theme.textPrimary
-            streamerLabel.textColor = Theme.textSecondary
-        case .offline:
-            livePill.configure(
-                text: broadcastState.badgeText,
-                fill: UIColor(white: 0.08, alpha: 0.72),
-                ink: UIColor(white: 1.0, alpha: 0.74),
-                dotColor: nil
-            )
-            artworkView.alpha = 0.65
-            titleLabel.textColor = Theme.textSecondary
-            streamerLabel.textColor = Theme.textTertiary
-        }
+        livePill.configure(state: broadcastState)
+        let offline = broadcastState == .offline
+        artworkView.alpha = offline ? 0.65 : 1.0
+        titleLabel.textColor = offline ? Theme.textSecondary : Theme.textPrimary
+        streamerLabel.textColor = offline ? Theme.textTertiary : Theme.textSecondary
 
-        if broadcastState == .offline || card.viewerCountText.isEmpty {
+        if offline || card.viewerCountText.isEmpty {
             viewerPill.isHidden = true
         } else {
             viewerPill.isHidden = false
@@ -1055,6 +1030,115 @@ final class LiveRoomCardCell: UICollectionViewCell {
         avatarView.configure(name: card.author, mood: card.artworkMood, fontSize: 9, avatarURL: card.authorAvatarURL)
         streamerLabel.text = card.author
         qualityLabel.text = card.publishedText.isEmpty ? card.subtitle : card.publishedText
+    }
+}
+
+private extension MediaOverlayPill {
+    func configure(state: LiveBroadcastState) {
+        switch state {
+        case .live:
+            configure(text: state.badgeText, fill: Theme.danger, ink: .white, dotColor: .white)
+        case .replay:
+            configure(
+                text: state.badgeText, fill: UIColor(white: 0.16, alpha: 0.78),
+                ink: UIColor(white: 1.0, alpha: 0.90), dotColor: Theme.warning
+            )
+        case .offline:
+            configure(
+                text: state.badgeText, fill: UIColor(white: 0.08, alpha: 0.72),
+                ink: UIColor(white: 1.0, alpha: 0.74), dotColor: nil
+            )
+        }
+    }
+}
+
+/// A room of MyLive's list view (#1579): the streamer first, since that is what one looks for.
+@MainActor
+final class LiveRoomRowCell: UICollectionViewCell {
+    static let reuseId = "LiveRoomRowCell"
+
+    private let cardContainer = UIView()
+    private let artworkView = MediaArtworkView()
+    private let livePill = MediaOverlayPill()
+    private let streamerLabel = UILabel()
+    private let titleLabel = UILabel()
+    private let metaLabel = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+
+        cardContainer.backgroundColor = Theme.surface
+        cardContainer.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(cardContainer)
+
+        artworkView.applyContinuousCorners(8)
+        artworkView.translatesAutoresizingMaskIntoConstraints = false
+        cardContainer.addSubview(artworkView)
+
+        livePill.translatesAutoresizingMaskIntoConstraints = false
+        cardContainer.addSubview(livePill)
+
+        streamerLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        titleLabel.font = Theme.Font.caption()
+        metaLabel.font = Theme.Font.meta()
+        metaLabel.textColor = Theme.textTertiary
+
+        let textStack = UIStackView(arrangedSubviews: [streamerLabel, titleLabel, metaLabel])
+        textStack.axis = .vertical
+        textStack.spacing = 3
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        cardContainer.addSubview(textStack)
+
+        NSLayoutConstraint.activate([
+            cardContainer.topAnchor.constraint(equalTo: contentView.topAnchor),
+            cardContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            cardContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            cardContainer.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+
+            artworkView.topAnchor.constraint(equalTo: cardContainer.topAnchor, constant: 8),
+            artworkView.leadingAnchor.constraint(equalTo: cardContainer.leadingAnchor, constant: 8),
+            artworkView.bottomAnchor.constraint(equalTo: cardContainer.bottomAnchor, constant: -8),
+            artworkView.widthAnchor.constraint(equalToConstant: 104),
+            artworkView.heightAnchor.constraint(equalToConstant: 62),
+
+            livePill.topAnchor.constraint(equalTo: artworkView.topAnchor, constant: 4),
+            livePill.leadingAnchor.constraint(equalTo: artworkView.leadingAnchor, constant: 4),
+
+            textStack.leadingAnchor.constraint(equalTo: artworkView.trailingAnchor, constant: 12),
+            textStack.trailingAnchor.constraint(equalTo: cardContainer.trailingAnchor, constant: -12),
+            textStack.centerYAnchor.constraint(equalTo: cardContainer.centerYAnchor),
+        ])
+
+        observeUserInterfaceStyleChange { cell in
+            cell.cardContainer.applyCardChrome(cornerRadius: Theme.Radius.card)
+        }
+        cardContainer.applyCardChrome(cornerRadius: Theme.Radius.card)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            UIView.animate(withDuration: 0.14) {
+                self.cardContainer.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.985, y: 0.985) : .identity
+            }
+        }
+    }
+
+    func configure(with card: MediaCard) {
+        let state = card.liveBroadcastState
+        let offline = state == .offline
+        artworkView.configure(mood: card.artworkMood, monogram: card.artworkMonogram, coverURL: card.coverURL)
+        artworkView.alpha = offline ? 0.65 : 1.0
+        livePill.configure(state: state)
+        streamerLabel.text = card.author
+        streamerLabel.textColor = offline ? Theme.textSecondary : Theme.textPrimary
+        titleLabel.text = card.title
+        titleLabel.textColor = offline ? Theme.textTertiary : Theme.textSecondary
+        metaLabel.text = [card.livePlatformTag ?? "", card.subtitle, offline ? "" : card.viewerCountText]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -1554,7 +1638,9 @@ final class HongguoCompactRowCell: UICollectionViewCell {
 
         scoreLabel.text = card.score.isEmpty ? "" : "\(card.score) 分"
         scoreLabel.isHidden = card.score.isEmpty
-        episodeLabel.text = card.badge.isEmpty ? "全\(card.totalEpisodes)集" : card.badge
+        let hasUpdate = !card.updateText.isEmpty
+        episodeLabel.text = hasUpdate ? card.updateText : card.badge.isEmpty ? "全\(card.totalEpisodes)集" : card.badge
+        episodeLabel.textColor = hasUpdate ? Theme.danger : Theme.textSecondary
         subtitleLabel.text = card.subtitle.isEmpty ? (watchStatus.isEmpty ? card.likeCountText : watchStatus) : card.subtitle
     }
 }

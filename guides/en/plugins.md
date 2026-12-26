@@ -6,6 +6,48 @@ Starting in `v0.3.1`, MyDouyin ships a pure-Go TypeScript plugin runtime powered
 
 ---
 
+## Your own plugins on a phone or tablet
+
+A plugin is plain TypeScript or JavaScript with a `manifest.json`, run by each device's own core, so the package that works on your computer installs on Android and iOS unchanged.
+
+- **Companion sync**: install the plugin on the computer (`mydouyin plugin install <dir>`), pair the phone or TV with it and tap **立即同步**. A higher version already on the device stays. A plugin you uninstall on the computer leaves the device at the next sync, unless you installed it there yourself. Directories mounted with `--plugin-dev` are not installed, so they do not sync.
+- **Local file**: zip `manifest.json` and the scripts (`.zip` or `.mdp`, up to 24 MB) and pick it under **设置 → 插件市场**: **从本地文件安装** on Android, **从文件安装** at the top right on iPhone and iPad. Uninstall on the same page (swipe the plugin left on iOS).
+
+Both paths run the Plugin Market's checks: a package that does not compile is refused with the reason. Executables and native libraries in a package never run, and desktop layouts such as `layout` show as the phone's own screens.
+
+---
+
+## Declare how works play, and the interface version
+
+A plugin states in `manifest.json` how it wants its works played. The host draws and runs the player, and a choice the user made in the settings wins.
+
+```json
+{
+  "apiVersion": 2,
+  "player": { "flow": "vertical", "fit": "cover", "title": "wrap" }
+}
+```
+
+| Field | Values | Effect |
+| --- | --- | --- |
+| `player.flow` | `vertical` | Plays on like a short-video feed. On desktop the wheel and `↑/↓` go to the previous or next work of the list, and a video that ends starts the next. On phones and TVs a card opens in the swipe feed. Covers keep their shape |
+| `player.fit` | `contain`, `cover` | Shows the whole picture, or fills the stage and crops it. The swipe feed on phones and TVs follows it; a landscape video on a phone still shows whole |
+| `player.title` | `wrap`, `hidden` | Wraps a long title on the desktop player page, or hides the title there and on phones |
+
+`detail()` may return `related`, cards in the same shape as a list's, shown on the player page as related works:
+
+```ts
+return { card, related: [{ id: "v2", title: "Next", poster_url }] }
+```
+
+Users can change the `↑/↓` keys, the wheel and the picture per plugin under **Settings → Shortcuts** or on the plugin's Plugin Market entry. A scale picked in a phone's player is kept for that plugin alone.
+
+**Interface version**: `apiVersion` is the interface the plugin was written for, 1 when left out. This host speaks up to 2, which added `player` and `related`. Newer hosts go on taking older plugins. A plugin that asks for a newer interface is refused with a message to update MyDouyin, and the version installed before stays. An unknown value in `player` is refused too, naming the field and the values it takes. Desktop 0.3.39, mobile 0.4.18 and earlier do not check `apiVersion`: they ignore these fields and play works the usual way.
+
+Swipe-feed channels (`"kind": "short_feed"`), card shapes (`cardAspect`), channel views (`view`) and site layouts (`layout`) need no `apiVersion: 2`. Custom UI code, gestures and player controls are not open to plugins.
+
+---
+
 ## Encrypted posters
 
 Set `poster_transform` or `posterTransform` on a catalog card or `detail().card`.

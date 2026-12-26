@@ -45,10 +45,18 @@ func NewHistoryStore(path string) (*HistoryStore, error) {
 	if strings.TrimSpace(string(raw)) == "" {
 		return s, nil
 	}
-	var list []HistoryEntry
-	if err := json.Unmarshal(raw, &list); err != nil {
+	if err := s.takeLocked(raw); err != nil {
 		return nil, err
 	}
+	return s, nil
+}
+
+func (s *HistoryStore) takeLocked(raw []byte) error {
+	var list []HistoryEntry
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return err
+	}
+	s.entries = nil
 	for _, e := range list {
 		if strings.TrimSpace(e.VariantID) != "" {
 			e.fillCounts()
@@ -56,7 +64,25 @@ func NewHistoryStore(path string) (*HistoryStore, error) {
 		}
 	}
 	s.reindex()
-	return s, nil
+	return nil
+}
+
+// Rewrite has edit change the history as its file has it. Nil from edit
+// leaves it alone.
+func (s *HistoryStore) Rewrite(edit func([]byte) []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	raw, err := json.Marshal(s.entries)
+	if err != nil {
+		return err
+	}
+	if raw = edit(raw); raw == nil {
+		return nil
+	}
+	if err := s.takeLocked(raw); err != nil {
+		return err
+	}
+	return s.flushLocked()
 }
 
 func (s *HistoryStore) List() []HistoryEntry {

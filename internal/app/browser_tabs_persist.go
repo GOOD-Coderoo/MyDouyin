@@ -308,6 +308,9 @@ func (a *app) browserExportSavedTab(t *browserTab) browserSavedTab {
 	if s := browserTabVolumeScale(t); s < 0.999 {
 		saved.VolumeScale = s
 	}
+	if a.tabsOwnVolume() && t.volumeSet {
+		saved.Volume, saved.VolumeSet = t.volume, true
+	}
 	return saved
 }
 
@@ -625,6 +628,8 @@ func (a *app) browserRestoreSavedSession(tabs []browserSavedTab, groups []browse
 			pinned:      st.Pinned,
 			muted:       st.Muted,
 			volumeScale: volScale,
+			volume:      max(0, st.Volume),
+			volumeSet:   st.VolumeSet,
 			sleeping:    kind == browserTabMode,
 			groupID:     gid,
 			customTitle: st.CustomTitle,
@@ -651,6 +656,7 @@ func (a *app) browserRestoreSavedSession(tabs []browserSavedTab, groups []browse
 	a.browser.tabs = restored
 	a.browser.closed = nil
 	a.browser.activeID = activeTab.id
+	a.takeTabVolume(activeTab)
 
 	if activeTab.kind == browserTabNew {
 		a.applyModeStage(modeMemory{})

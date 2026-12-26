@@ -150,6 +150,7 @@ func contractFixtures() map[string]any {
 			IconURL:      "/api/v1/modes/notes/icon",
 			IsPlugin:     true,
 			Layout:       plugin.LayoutWaterfall,
+			Player:       plugin.PlayerSpec{Flow: plugin.PlayerFlowVertical, Fit: plugin.PlayerFitCover, Title: plugin.PlayerTitleHidden},
 		},
 		"mediaCard": card,
 		"channelsResponse": map[string]any{
@@ -353,7 +354,7 @@ func contractFixtures() map[string]any {
 			Items: []Comment{
 				{
 					ID: "c1", Author: "观众", Text: "不错", TimeText: "刚刚", Location: "广东", ReplyTo: "作者",
-					LikeCount: 3, Liked: true, ReplyCount: 1, Pinned: true, Level: 6, VIP: true, IsAuthor: true,
+					LikeCount: 3, Liked: true, ReplyCount: 1, Pinned: true, Level: 6, VIP: true, IsAuthor: true, Translatable: true,
 					Images: []string{"https://example.com/comment.jpg"},
 					Segments: []CommentSegment{
 						{Kind: "text", Text: "不错"},
@@ -374,6 +375,7 @@ func contractFixtures() map[string]any {
 		"commentPostRequest": CommentPostRequest{ID: "BV1xx411c7mD", Text: "回复一下", ReplyID: "c1", ReplyToReplyID: "r1"},
 		"commentLikeRequest": CommentLikeRequest{ID: "BV1xx411c7mD", CommentID: "c1", Like: true},
 		"commentLikeResult":  map[string]bool{"liked": true},
+		"commentTranslation": CommentTranslation{Text: "讲得真透彻！"},
 		"liveCommentRequest": LiveCommentRequest{Source: ModeLive, ID: "douyin:123456", Text: "主播好"},
 		"liveCommentResult":  LiveCommentResult{Item: DanmakuItem{Text: "主播好", User: "我", Mode: 1}},
 		"liveFollowRequest":  LiveFollowRequest{Input: "https://www.huya.com/660000"},
@@ -530,6 +532,13 @@ func contractFixtures() map[string]any {
 			},
 		},
 		"companionSyncResult": syncResult{Files: 3, History: 42},
+		"companionSyncSkipped": syncResult{Files: 3, SkippedPlugins: []string{"mine（脚本有错）"}},
+		"pluginInstallResult": map[string]any{"ok": true, "plugin": PluginInfo{ID: "mine", Name: "Mine", Label: "我的插件", Version: "1.0.0"}},
+		"castStatus": castStatus{
+			Devices: []CastDevice{{ID: "uuid:tv", Name: "客厅电视"}},
+			Casting: &CastSession{Device: CastDevice{ID: "uuid:tv", Name: "客厅电视"}, Title: "片名 · 第1集"},
+		},
+		"castRequest": castRequest{SessionID: "sess-1", DeviceID: "uuid:tv", Title: "片名 · 第1集"},
 		"diskListing": map[string]any{
 			"entries": []map[string]any{
 				{"id": "remote:d1:/a.mp4", "cover": "", "name": "a.mp4", "path": "/a.mp4", "isDir": false, "size": 1024, "isVideo": true, "url": ""},
@@ -729,11 +738,18 @@ func contractFixtures() map[string]any {
 			User:          "me@example.com",
 			PasswordSet:   true,
 			PassphraseSet: true,
+			AutoSync:      true,
+			SyncedAt:      1798300800000,
+			SyncUp:        3,
+			SyncDown:      2,
+			SyncError:     "WebDAV 用户名或密码不对",
 		},
 		"webdavPatch": WebDAVPatch{
 			URL:        new("https://dav.jianguoyun.com/dav/MyDouyin/"),
 			Passphrase: new("correct horse"),
+			AutoSync:   new(true),
 		},
+		"webdavSync": map[string]any{"resumed": true},
 		"webdavResult": WebDAVResult{Logins: 3, TVBoxSubscriptions: 2},
 		"diagnosticsSnapshot": DiagnosticsSnapshot{
 			Report:    "MyDouyin 0.3.12-tv (312)\n设备  Dangbei B3\nAndroid 9  SDK=28",

@@ -85,6 +85,7 @@ final class AppStore {
     private var eventsConnectedBefore = false
     private var hongguoSyncTask: Task<Void, Never>?
     private var lastHongguoSync: Date?
+    private var isCheckingHongguoUpdates = false
     private static let hongguoSyncInterval: TimeInterval = 45
     private let startRuntime: (@Sendable () async -> CoreRuntimeState)?
     private let coreClientConfiguration: URLSessionConfiguration?
@@ -113,6 +114,7 @@ final class AppStore {
     ]
     private(set) var selectedChannelByMode: [ModeID: String] = [:]
     private(set) var hongguoCompactList: Bool
+    private(set) var liveCompactList: Bool
     /// The mode the app opens on (#1112), kept on this device only.
     private(set) var launchMode: ModeID
     /// The tab each mode opens on until one is picked this session (#1112); a mode without one opens
@@ -121,10 +123,12 @@ final class AppStore {
     /// The live player's layout as last chosen; one room until then (#1111).
     private(set) var liveGridLayout: LiveGridLayout
     private let defaults: UserDefaults
+    let cast = CastStore()
 
     var settings = AppSettings() {
         didSet {
             guard settings != oldValue else { return }
+            if settings.defaultQuality != oldValue.defaultQuality { pickedQualities = [:] }
             persistLocalSettings()
             if !isApplyingCoreSettings, coreSettingsBase != nil {
                 scheduleCoreSettingsSave()
@@ -133,11 +137,50 @@ final class AppStore {
         }
     }
 
+    /// How the swipe feed shows `source`'s videos: 短视频画面缩放, or for a plugin that asks for a fit
+    /// of its own, that one until the user picks another for it (#1449).
+    func videoScale(for source: ModeID) -> VideoScaleOption {
+        guard let asked = source.player.scale else { return settings.shortVideoScale }
+        return defaults.string(forKey: LocalSettingsKey.pluginVideoScale + source.rawValue).flatMap(VideoScaleOption.init) ?? asked
+    }
+
+    func pickVideoScale(_ scale: VideoScaleOption, for source: ModeID) {
+        guard source.player.scale != nil else {
+            settings.shortVideoScale = scale
+            return
+        }
+        defaults.set(scale.rawValue, forKey: LocalSettingsKey.pluginVideoScale + source.rawValue)
+        NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self)
+    }
+
+    private struct QualityScope: Hashable {
+        let source: ModeID
+        let isLive: Bool
+    }
+
+    /// The label of the quality last picked in a player since the app started, for each platform's videos and live rooms.
+    private var pickedQualities: [QualityScope: String] = [:]
+
+    func pickQuality(_ label: String, for card: MediaCard) {
+        pickedQualities[QualityScope(source: card.source, isLive: card.isLive)] = label
+    }
+
+    /// The quality `card` starts in (#1577): the one last picked, else 短视频偏好清晰度 where it applies, which the core
+    /// reads itself, else 默认清晰度.
+    func wantedQuality(for card: MediaCard) -> String {
+        if let picked = pickedQualities[QualityScope(source: card.source, isLive: card.isLive)] { return picked }
+        let isShortVideo = !card.isLive && [.douyin, .tiktok].contains(card.source)
+        if isShortVideo, settings.preferredQuality != CoreMediaRepository.automaticQuality { return "" }
+        return settings.defaultQuality.rawValue
+    }
+
     private(set) var modeStatuses: [ModeID: ModeStatusInfo] = [:]
     /// Each mode's login state and the ways it can sign in, from GET /api/v1/auth/status.
     private(set) var authStates: [ModeID: CoreAuthState] = [:]
     private(set) var watchHistory: [MediaCard] = []
     private(set) var collections: [MediaCard] = []
+    /// 本地收藏: the works of the sites with no collect of their own (#1586).
+    private(set) var bookmarks: [MediaCard] = []
     private(set) var tvboxSources: [TvboxSourceItem] = []
     private(set) var companionStatus: CompanionStatusSnapshot?
     private(set) var recentSearches: [String] = []
@@ -168,6 +211,7 @@ final class AppStore {
         self.coreClientConfiguration = coreClientConfiguration
         self.feedCacheDirectory = feedCacheDirectory ?? (defaults == .standard ? Self.defaultFeedCacheDirectory() : nil)
         hongguoCompactList = defaults.bool(forKey: LocalSettingsKey.hongguoCompactList)
+        liveCompactList = defaults.bool(forKey: LocalSettingsKey.liveCompactList)
         launchMode = defaults.string(forKey: LocalSettingsKey.launchMode).map(ModeID.init(rawValue:)) ?? .douyin
         let savedChannels = defaults.dictionary(forKey: LocalSettingsKey.launchChannels) as? [String: String] ?? [:]
         launchChannels = Dictionary(uniqueKeysWithValues: savedChannels.map { (ModeID(rawValue: $0.key), $0.value) })
@@ -314,11 +358,14 @@ final class AppStore {
     /// unless background audio or background video listening is actively playing.
     func handleDidEnterBackground() {
         let keepAliveForAudio = activeAudio?.isPlaying == true || PlaybackEngine.hasActiveBackgroundPlayback
-        if pendingCoreSave != nil {
+        // With the core about to stop, what changed here goes to the WebDAV folder first.
+        let syncsFirst = webdav.autoSync && !keepAliveForAudio
+        if pendingCoreSave != nil || syncsFirst {
             let application = UIApplication.shared
             let work = Task {
                 try? await self.saveSettingsToCore()
-                if !keepAliveForAudio {
+                if syncsFirst { try? await self.syncWebDAV() }
+                if !keepAliveForAudio, application.applicationState == .background {
                     await CoreRuntime.shared.suspend()
                 }
             }
@@ -351,6 +398,7 @@ final class AppStore {
                 self.eventStream?.reconnectNow()
                 self.bridge?.reconnectNow()
             }
+            _ = try? await self.coreClient?.syncWebDAV(resumed: true)
         }
     }
 
@@ -530,6 +578,10 @@ final class AppStore {
             guard let data = try? CoreJSON.encoder().encode(event.payload),
                   let item = try? CoreJSON.decoder().decode(CoreDownloadItem.self, from: data) else { return }
             upsertDownload(item)
+        case CoreEvent.webdavSynced:
+            guard let data = try? CoreJSON.encoder().encode(event.payload),
+                  let view = try? CoreJSON.decoder().decode(CoreWebDAVView.self, from: data) else { return }
+            await webdavSynced(view)
         case CoreEvent.pluginSettingsUpdated:
             let mode = event.payload["mode"]?.stringValue.flatMap { $0.isEmpty ? nil : ModeID(rawValue: $0) }
             await handlePluginSettingsReload(mode: mode)
@@ -545,10 +597,53 @@ final class AppStore {
         async let settings: Void = refreshSettings()
         async let statuses: Void = refreshModeStatuses()
         async let history: Void = refreshHistory()
+        async let bookmarks: Void = refreshBookmarks()
         async let sources: Void = refreshTvboxSources()
         async let companion: Void = refreshCompanion()
         async let downloads: Void = refreshDownloads()
-        _ = await (settings, statuses, history, sources, companion, downloads)
+        async let webdav: Void = refreshWebDAV()
+        _ = await (settings, statuses, history, bookmarks, sources, companion, downloads, webdav)
+    }
+
+    // MARK: - WebDAV sync
+
+    private(set) var webdav = CoreWebDAVView() {
+        didSet {
+            if webdav != oldValue { NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self) }
+        }
+    }
+
+    func refreshWebDAV() async {
+        if let view = try? await coreClient?.webdav() { webdav = view }
+    }
+
+    func saveWebDAV(_ patch: CoreWebDAVPatch) async throws {
+        webdav = try await client().saveWebDAV(patch)
+    }
+
+    func testWebDAV() async throws {
+        try await client().testWebDAV()
+    }
+
+    func syncWebDAV() async throws {
+        do {
+            webdav = try await client().syncWebDAV()
+        } catch {
+            await refreshWebDAV()
+            throw error
+        }
+    }
+
+    /// What a sync brought from other devices shows at once; logins announce themselves (`auth.updated`).
+    private func webdavSynced(_ view: CoreWebDAVView) async {
+        webdav = view
+        guard view.syncDown > 0, view.syncError.isEmpty else { return }
+        async let settings: Void = refreshSettings()
+        async let history: Void = refreshHistory()
+        async let bookmarks: Void = refreshBookmarks()
+        async let sources: Void = refreshTvboxSources()
+        _ = await (settings, history, bookmarks, sources)
+        NotificationCenter.default.post(name: .myDouyinLiveFollowsDidChange, object: self)
     }
 
     func refreshModeStatuses() async {
@@ -587,8 +682,21 @@ final class AppStore {
     }
 
     func refreshHistory() async {
-        guard let coreRepository, let items = try? await coreRepository.history(limit: 60) else { return }
+        guard let coreRepository else { return }
+        async let merged = coreRepository.history(limit: 60)
+        // The sites can take seconds: until they answer, an empty list shows this device's records (#1599).
+        if watchHistory.isEmpty, let local = try? await coreRepository.localHistory(limit: 60) {
+            watchHistory = local
+            NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
+        }
+        guard let items = try? await merged else { return }
         watchHistory = items
+        NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
+    }
+
+    func refreshBookmarks() async {
+        guard let coreRepository, let items = try? await coreRepository.bookmarks() else { return }
+        bookmarks = items
         NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
     }
 
@@ -734,12 +842,16 @@ final class AppStore {
         static let readerPaperTheme = "MyDouyin.local.readerPaperTheme"
         static let readerFontSize = "MyDouyin.local.readerFontSize"
         static let readerAutoScrollWPM = "MyDouyin.local.readerAutoScrollWPM"
+        static let defaultQuality = "MyDouyin.local.defaultQuality"
+        static let douyinOrient = "MyDouyin.local.douyinOrient"
         static let xhsTextPercent = "MyDouyin.local.xhsTextPercent"
         static let xhsBrowsePercent = "MyDouyin.local.xhsBrowsePercent"
         static let hongguoCompactList = "MyDouyin.local.hongguoCompactList"
+        static let liveCompactList = "MyDouyin.local.liveCompactList"
         static let launchMode = "MyDouyin.local.launchMode"
         static let launchChannels = "MyDouyin.local.launchChannels"
         static let liveGridLayout = "MyDouyin.local.liveGridLayout"
+        static let pluginVideoScale = "MyDouyin.local.pluginVideoScale."
         static let hiddenLiveChannels = "MyDouyin.local.hiddenLiveChannels"
         static let cachedChannelsByMode = "MyDouyin.local.cachedChannelsByMode.v1"
     }
@@ -757,6 +869,12 @@ final class AppStore {
             settings.readerFontSize = CGFloat(defaults.double(forKey: LocalSettingsKey.readerFontSize))
         }
         settings.readerAutoScrollWPM = defaults.integer(forKey: LocalSettingsKey.readerAutoScrollWPM)
+        if let raw = defaults.string(forKey: LocalSettingsKey.defaultQuality), let value = DefaultQuality(rawValue: raw) {
+            settings.defaultQuality = value
+        }
+        if let raw = defaults.string(forKey: LocalSettingsKey.douyinOrient), let value = DouyinOrient(rawValue: raw) {
+            settings.douyinOrient = value
+        }
         if let percent = defaults.object(forKey: LocalSettingsKey.xhsTextPercent) as? Int, AppSettings.xhsTextPercents.contains(percent) {
             settings.xhsTextPercent = percent
         }
@@ -771,6 +889,8 @@ final class AppStore {
         defaults.set(settings.readerPaperTheme.rawValue, forKey: LocalSettingsKey.readerPaperTheme)
         defaults.set(Double(settings.readerFontSize), forKey: LocalSettingsKey.readerFontSize)
         defaults.set(settings.readerAutoScrollWPM, forKey: LocalSettingsKey.readerAutoScrollWPM)
+        defaults.set(settings.defaultQuality.rawValue, forKey: LocalSettingsKey.defaultQuality)
+        defaults.set(settings.douyinOrient.rawValue, forKey: LocalSettingsKey.douyinOrient)
         defaults.set(settings.xhsTextPercent, forKey: LocalSettingsKey.xhsTextPercent)
         defaults.set(settings.xhsBrowsePercent, forKey: LocalSettingsKey.xhsBrowsePercent)
     }
@@ -940,6 +1060,7 @@ final class AppStore {
                 ChannelTab(id: "discover", title: "推荐", kind: .grid),
                 ChannelTab(id: "live_action", title: "真人剧", kind: .grid),
                 ChannelTab(id: "comic", title: "漫剧", kind: .grid),
+                ChannelTab(id: "category", title: "分类", kind: .grid),
                 ChannelTab(id: "rank", title: "榜单", kind: .grid),
                 ChannelTab(id: "track", title: "追剧", kind: .grid),
             ]
@@ -1474,6 +1595,11 @@ final class AppStore {
         defaults.set(hongguoCompactList, forKey: LocalSettingsKey.hongguoCompactList)
     }
 
+    func toggleLiveLayout() {
+        liveCompactList.toggle()
+        defaults.set(liveCompactList, forKey: LocalSettingsKey.liveCompactList)
+    }
+
     func cycleAppearance() {
         let all = AppAppearanceMode.allCases
         settings.appearance = all[(all.firstIndex(of: settings.appearance)! + 1) % all.count]
@@ -1523,12 +1649,17 @@ final class AppStore {
         return state
     }
 
-    /// Forces the hidden reverse-bridge WebView to reload Douyin afresh and notifies Core that
+    /// `importCookies` for 人人视频, whose login is a token.
+    func importToken(_ token: String, for mode: ModeID) async throws -> CoreAuthState {
+        let state = try await client().importAuth(mode: mode, payload: ["token": token])
+        await refreshModeStatuses()
+        return state
+    }
+
+    /// Forces the hidden reverse-bridge WebView to reload the mode's site afresh and notifies Core that
     /// local verification passed (`POST /api/v1/auth/{mode}/verified`, #761 / #1325).
     func markVerified(_ mode: ModeID) async throws {
-        if mode == .douyin {
-            bridge?.reloadDouyinPage()
-        }
+        bridge?.reloadPage(of: mode)
         try await client().verified(mode: mode)
     }
 
@@ -1556,6 +1687,12 @@ final class AppStore {
     }
 
     func toggleCollection(_ card: MediaCard) -> Bool {
+        guard card.source.siteCollects else {
+            let saved = !isCollected(card)
+            markBookmarked(saved, card: card)
+            Task { try? await saveBookmark(saved, card: card) }
+            return saved
+        }
         if let idx = collections.firstIndex(where: { $0.id == card.id && $0.source == card.source }) {
             collections.remove(at: idx)
             NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
@@ -1566,9 +1703,27 @@ final class AppStore {
         return true
     }
 
-    /// Mirrors a collect the core confirmed, so `isCollected` agrees with it.
+    private func markBookmarked(_ saved: Bool, card: MediaCard) {
+        bookmarks.removeAll { $0.id == card.id && $0.source == card.source }
+        if saved { bookmarks.insert(card, at: 0) }
+        NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
+    }
+
+    /// Has the core keep what `markBookmarked` showed; what it holds shows again when it refuses.
+    private func saveBookmark(_ saved: Bool, card: MediaCard) async throws {
+        guard !usesMockData else { return }
+        do {
+            _ = try await client()
+            try await coreRepository?.setBookmark(card, saved: saved)
+        } catch {
+            await refreshBookmarks()
+            throw error
+        }
+    }
+
+    /// Mirrors a collect the site confirmed, so `isCollected` agrees with it.
     func setCollected(_ collected: Bool, card: MediaCard) {
-        guard collected != isCollected(card) else { return }
+        guard card.source.siteCollects, collected != isCollected(card) else { return }
         _ = toggleCollection(card)
     }
 
@@ -1577,11 +1732,30 @@ final class AppStore {
         NotificationCenter.default.post(name: .myDouyinHongguoDidSync, object: self)
     }
 
+    /// 检查更新 for 红果's 追剧 (#1578), whose cards then say what is new. Returns what to tell the user.
+    func checkHongguoUpdates() async -> String {
+        guard !isCheckingHongguoUpdates else { return "正在检查追剧更新…" }
+        isCheckingHongguoUpdates = true
+        defer { isCheckingHongguoUpdates = false }
+        do {
+            let result = try await client().checkHongguoUpdates()
+            notifyHongguoTrackChanged()
+            return "已检查 \(result.checked) 部追剧，" + (result.updated > 0 ? "\(result.updated) 部有更新" : "暂无更新")
+        } catch {
+            return "检查更新失败：\(PlaybackEngine.message(for: error))"
+        }
+    }
+
     /// Collects (追剧, 书架, 收藏) or un-collects the card in its platform account (POST /api/v1/play/interact).
     /// The local mark flips at once and flips back when the core refuses; demo data only flips it.
     /// Returns the collect count the core reports (0 when it has none).
     @discardableResult
     func setCollectedRemotely(_ collected: Bool, card: MediaCard) async throws -> Int64 {
+        guard card.source.siteCollects else {
+            markBookmarked(collected, card: card)
+            try await saveBookmark(collected, card: card)
+            return 0
+        }
         setCollected(collected, card: card)
         guard !usesMockData else {
             if card.source == .hongguo {
@@ -1633,7 +1807,7 @@ final class AppStore {
     }
 
     func isCollected(_ card: MediaCard) -> Bool {
-        collections.contains { $0.id == card.id && $0.source == card.source }
+        (card.source.siteCollects ? collections : bookmarks).contains { $0.id == card.id && $0.source == card.source }
     }
 
     // MARK: - Search history
@@ -1746,6 +1920,7 @@ final class AppStore {
     func activateCompanion(id: String) async throws {
         _ = try await client().activateCompanion(peerId: id)
         await refreshCompanion()
+        await reloadPlugins()
         await refreshHistory()
     }
 
@@ -1756,10 +1931,11 @@ final class AppStore {
         return result
     }
 
-    /// POST /api/v1/companion/sync, then the refreshed status and history.
+    /// POST /api/v1/companion/sync, then the refreshed status, plugins and history.
     func syncCompanion() async throws -> CoreCompanionSyncResult {
         let result = try await client().companionSync()
         await refreshCompanion()
+        await reloadPlugins()
         await refreshHistory()
         return result
     }
@@ -2053,7 +2229,7 @@ struct MockAsyncMediaRepository: AsyncMediaRepository {
         await MainActor.run { Array(AppStore.shared.watchHistory.prefix(limit)) }
     }
 
-    func play(_ card: MediaCard, routeId: String, episodeIndex: Int, episodeId: String, quality: String, audioQuality: String, audioTrack: String, keepLive: Bool) async throws -> PlaySessionData {
+    func play(_ card: MediaCard, routeId: String, episodeIndex: Int, episodeId: String, quality: String, wantQuality: String, audioQuality: String, audioTrack: String, keepLive: Bool) async throws -> PlaySessionData {
         throw Self.unsupported
     }
 

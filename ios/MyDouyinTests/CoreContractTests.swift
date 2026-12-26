@@ -21,9 +21,24 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(plugin.id.rawValue, "notes")
         XCTAssertTrue(plugin.isPlugin)
         XCTAssertEqual(plugin.layout, "waterfall")
+        XCTAssertEqual(plugin.player, CorePluginPlayer(flow: "vertical", fit: "cover", title: "hidden"))
+        XCTAssertEqual(modes[0].player, CorePluginPlayer(), "a built-in mode asks for nothing")
 
         let channels = try decode(CoreChannelsResponse.self, "channelsResponse").channels
         XCTAssertEqual(channels.map(\.kind), ["shelves", "live"])
+    }
+
+    func testWebDAVSyncDecodes() throws {
+        var view = try decode(CoreWebDAVView.self, "webdavView")
+        XCTAssertTrue(view.passwordSet && view.passphraseSet && view.autoSync)
+        XCTAssertEqual(view.status(), "同步失败：WebDAV 用户名或密码不对")
+        view.syncError = ""
+        XCTAssertEqual(view.status(in: try XCTUnwrap(TimeZone(identifier: "UTC"))), "上次同步 12-26 16:00 · 上传 3 / 拉取 2")
+        let patch = try decode(CoreWebDAVPatch.self, "webdavPatch")
+        XCTAssertEqual(patch.autoSync, true)
+        let sent = try JSONSerialization.jsonObject(with: CoreJSON.encoder().encode(patch)) as? [String: Any]
+        XCTAssertEqual(Set((sent ?? [:]).keys), ["url", "passphrase", "autoSync"], "a field left out stays as it is")
+        XCTAssertTrue(try decode(CoreWebDAVSyncRequest.self, "webdavSync").resumed)
     }
 
     func testFeedDecodesShelvesFiltersAndCursor() throws {
@@ -82,6 +97,8 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(page.items.first?.vip, true)
         XCTAssertEqual(page.items.first?.isAuthor, true)
         XCTAssertEqual(page.items.first?.liked, true)
+        XCTAssertEqual(page.items.first?.translatable, true)
+        XCTAssertEqual(try decode(CoreCommentTranslation.self, "commentTranslation").text, "讲得真透彻！")
         XCTAssertEqual(page.items.first?.segments.map(\.kind), ["text", "emote"])
         XCTAssertEqual(page.items.first?.replies.first?.segments.first?.text, "@观众")
         XCTAssertEqual(page.total, 26000)
@@ -1116,7 +1133,7 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     /// Answers requests to `path` with this reply instead of the default one; `path?cursor=x` answers
-    /// only those for that page, and `path?id=x` only those naming that id.
+    /// only those for that page, `path?id=x` and `path?item=x` only those naming that id, and `path?remote=false` only those for no site.
     static func route(_ path: String, _ status: Int, _ body: Data) {
         state.withLock { $0.routes[path] = (status, body) }
     }
@@ -1150,7 +1167,9 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
             ?? query.first { $0.name == "id" }?.value ?? "")
         let (status, data, delay) = Self.state.withLock { state -> (Int, Data, TimeInterval) in
             state.captured.append(Captured(request: request, body: body))
-            let route = [named, page].first { state.routes[$0] != nil } ?? path
+            let local = path + "?remote=" + (query.first { $0.name == "remote" }?.value ?? "")
+            let item = path + "?item=" + (query.first { $0.name == "item" }?.value ?? "")
+            let route = [named, page, local, item].first { state.routes[$0] != nil } ?? path
             let (status, data) = state.routes[route] ?? (state.status, state.body)
             return (status, data, state.delays[route] ?? 0)
         }

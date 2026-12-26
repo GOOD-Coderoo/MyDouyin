@@ -87,6 +87,12 @@ type commentLiker interface {
 	LikeComment(ctx context.Context, req CommentLikeRequest) error
 }
 
+// commentTranslator puts a comment's text into Chinese (POST
+// /modes/{mode}/comments/translate); its comments say which are Translatable.
+type commentTranslator interface {
+	TranslateComment(ctx context.Context, text string) (string, error)
+}
+
 // accountSwitcher keeps several logins of a mode (/auth/{mode}/accounts);
 // a QR login while signed in adds one. Switching or removing the active one
 // changes the mode's session, as AuthUpdated tells the clients.
@@ -239,7 +245,14 @@ func pluginModeInfo(m plugin.Manifest) ModeInfo {
 		IconURL:      iconURL,
 		IsPlugin:     true,
 		Layout:       m.Layout,
+		Player:       m.Player,
 	}
+}
+
+// pluginPlaysVertically tells whether m's works open in the swipe feed, whatever
+// the shape of their covers.
+func pluginPlaysVertically(m plugin.Manifest) bool {
+	return m.IsVertical || m.Player.Flow == plugin.PlayerFlowVertical
 }
 
 // sessionFiles is where each built-in mode that signs in keeps its login, relative to

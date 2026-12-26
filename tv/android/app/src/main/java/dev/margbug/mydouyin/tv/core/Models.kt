@@ -157,12 +157,27 @@ data class ModeInfo(
     val iconUrl: String = "",
     val isPlugin: Boolean = false,
     val layout: String = "",
+    val player: PluginPlayer = PluginPlayer(),
 ) {
     val isFeedLayout: Boolean get() = layout.equals(LAYOUT_FEED, ignoreCase = true)
 
     /** A community of posts (小红书, Instagram, 推特): each work is one post and its comments, not a film (#1484). */
     val isSocialLayout: Boolean
         get() = layout.equals(LAYOUT_WATERFALL, ignoreCase = true) || layout.equals(LAYOUT_TIMELINE, ignoreCase = true)
+}
+
+/** How a plugin asks for its works to be played (internal/plugin PlayerSpec, #1449); the user's own choice wins. */
+@Serializable
+data class PluginPlayer(val flow: String = "", val fit: String = "", val title: String = "") {
+    val hidesTitle: Boolean get() = title == "hidden"
+
+    /** The scale [fit] names, null when the plugin leaves it to the settings. */
+    val scale: VideoScaleMode?
+        get() = when (fit) {
+            "cover" -> VideoScaleMode.CROP_ZOOM
+            "contain" -> VideoScaleMode.FIT_CENTER
+            else -> null
+        }
 }
 
 @Serializable
@@ -207,8 +222,8 @@ data class MediaCard(
         (source == Mode.DOUYIN && id.startsWith("mix:")) ||
             (source == Mode.BILI && (id.startsWith("ugc_season:") || id.startsWith("fav_folder:")))
 
-    /** A directory of a MyTV site (易搜's results, an AList drive): it lists cards rather than playing (#1411). */
-    val isTvboxFolder: Boolean get() = source == Mode.TVBOX && (extra["folder"] as? JsonPrimitive)?.booleanOrNull == true
+    /** A directory of a MyTV site (易搜's results, an AList drive) or of a plugin (MyWebDAV): it lists cards rather than playing (#1411). */
+    val isFolder: Boolean get() = (extra["folder"] as? JsonPrimitive)?.booleanOrNull == true
 }
 
 @Serializable
@@ -673,6 +688,8 @@ data class Comment(
     val isAuthor: Boolean = false,
     /** [text] split into runs drawn differently; empty when the text is plain. */
     val segments: List<CommentSegment> = emptyList(),
+    /** Whether `POST /modes/{mode}/comments/translate` has anything to do for [text]. */
+    val translatable: Boolean = false,
 )
 
 /** A run of a comment's text: kind is "text", "emote" (drawn from [url]), "mention", "url" or "search". */
@@ -692,6 +709,7 @@ data class CommentReply(
     val likeCount: Long = 0,
     val liked: Boolean = false,
     val segments: List<CommentSegment> = emptyList(),
+    val translatable: Boolean = false,
 )
 
 @Serializable
@@ -719,6 +737,10 @@ data class CommentLikeRequest(val id: String, val commentId: String, val like: B
 
 @Serializable
 data class CommentLikeResult(val liked: Boolean = false)
+
+/** `POST /api/v1/modes/{mode}/comments/translate`: a comment's [text], answered with the Chinese one. */
+@Serializable
+data class CommentTranslationText(val text: String)
 
 /** `GET /api/v1/modes/{mode}/emotes`: the comment emote panel's tabs. */
 @Serializable
@@ -764,6 +786,28 @@ data class PluginMarketItem(
 
 @Serializable
 data class PluginMarketResponse(val plugins: List<PluginMarketItem> = emptyList())
+
+@Serializable
+data class InstalledPlugin(val id: String, val label: String = "", val version: String = "")
+
+/** `POST /api/v1/plugins`: the plugin a package held. */
+@Serializable
+data class PluginInstallResult(val plugin: InstalledPlugin)
+
+/** A television on the LAN the core can send a stream to (#1587). */
+@Serializable
+data class CastDevice(val id: String, val name: String)
+
+/** What a television was sent. */
+@Serializable
+data class CastSession(val device: CastDevice, val title: String = "")
+
+/** `GET /api/v1/cast/devices`: a fresh scan, some 3 s long, and the cast under way. */
+@Serializable
+data class CastStatus(val devices: List<CastDevice> = emptyList(), val casting: CastSession? = null)
+
+@Serializable
+data class CastRequest(val sessionId: String, val deviceId: String, val title: String)
 
 /** `POST /api/v1/downloads`: one episode of a card at a quality, and the card shown while it saves. */
 @Serializable
@@ -1482,7 +1526,12 @@ data class CompanionStatus(
 
 /** `POST /api/v1/companion/sync`: how many config files and history rows came over. */
 @Serializable
-data class CompanionSyncResult(val files: Int = 0, val history: Int = 0)
+data class CompanionSyncResult(
+    val files: Int = 0,
+    val history: Int = 0,
+    /** The computer's plugins this device did not take, each with why (#1215). */
+    val skippedPlugins: List<String> = emptyList(),
+)
 
 @Serializable
 data class ActivateCompanionRequest(val peerId: String)
@@ -1505,6 +1554,12 @@ data class WebDavView(
     val user: String = "",
     val passwordSet: Boolean = false,
     val passphraseSet: Boolean = false,
+    val autoSync: Boolean = false,
+    /** When the last sync went through, in Unix ms; 0 for never. It sent [syncUp] items and took in [syncDown]. */
+    val syncedAt: Long = 0,
+    val syncUp: Int = 0,
+    val syncDown: Int = 0,
+    val syncError: String = "",
 )
 
 /** `PUT /api/v1/webdav`: the fields to change; null leaves one as it is. */
@@ -1515,7 +1570,12 @@ data class WebDavPatch(
     val user: String? = null,
     val password: String? = null,
     val passphrase: String? = null,
+    val autoSync: Boolean? = null,
 )
+
+/** `POST /api/v1/webdav/sync`: a sync now, or with [resumed], as the app comes back, one if it is on and due. */
+@Serializable
+data class WebDavSyncRequest(val resumed: Boolean = false)
 
 /**
  * `POST /api/v1/webdav/upload` and `/restore`: the login files and MyTV subscriptions (#1143) the folder holds, or this

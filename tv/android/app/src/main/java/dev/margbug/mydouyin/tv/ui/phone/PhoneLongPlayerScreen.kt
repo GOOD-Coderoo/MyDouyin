@@ -1135,7 +1135,8 @@ private fun StageTopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         StageIconButton(PhoneIcons.ArrowLeft, if (fullscreen) "退出全屏" else "返回", onBack)
-        val title = vm.playback.switchingTo?.title ?: session?.title ?: card?.title.orEmpty()
+        val hidden = (session?.source ?: card?.source)?.let { vm.modeInfo(it).player.hidesTitle } == true
+        val title = if (hidden) "" else vm.playback.switchingTo?.title ?: session?.title ?: card?.title.orEmpty()
         PhoneText(
             title, Modifier.weight(1f).padding(horizontal = 4.dp),
             style = PhoneTypography.label.copy(fontWeight = FontWeight.SemiBold, fontSize = if (fullscreen) 15.sp else 13.sp),
@@ -1178,6 +1179,7 @@ private fun StageTopBar(
             }
         }
         if (showGridToggle) StageIconButton(PhoneIcons.Grid, "多屏直播：${grid.label}", onGrid)
+        if (session != null && grid == LiveGridMode.SINGLE) StageIconButton(PhoneIcons.Tv, "投屏", vm::openCastModal)
         if (showPip) PipButton(onPip)
         StageIconButton(PhoneIcons.More, "更多", onMore)
     }

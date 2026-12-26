@@ -246,11 +246,11 @@ func pluginSubtitleMatchesLang(tr plugin.SubtitleTrack, preferredLang string) bo
 	}
 }
 
-// pluginOwnsSubtitleDefault reports plugins (MyEmby, MyJellyfin) whose own
+// pluginOwnsSubtitleDefault reports plugins (MyEmby, MyJellyfin, MyWebDAV) whose own
 // 默认字幕语言 picks the subtitle: it marks that track Default, or none where
 // the user wants none (#1363). For any other plugin pluginPickInitialSubtitle picks.
 func pluginOwnsSubtitleDefault(p *pluginApp) bool {
-	return p != nil && (p.id == "emby" || p.id == "jellyfin")
+	return p != nil && (p.id == "emby" || p.id == "jellyfin" || p.id == "webdav")
 }
 
 // pluginSubtitleLang is a track's language as its tag has it, "" if unknown,
@@ -759,7 +759,6 @@ func (a *app) pluginSelectMKVAudioTrack(p *pluginApp, pl *pluginPlayer, trackNum
 			if swapPos > 0 {
 				pl.seekMedia(swapPos)
 			}
-			volumeNow.Store(a.loudness())
 			pl.paused = wasPaused
 			if pl.paused {
 				pl.pauseMedia()
@@ -887,7 +886,6 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 			if swapPos > 0 {
 				pl.seekMedia(swapPos)
 			}
-			volumeNow.Store(a.loudness())
 			pl.paused = wasPaused
 			if pl.paused {
 				pl.pauseMedia()
@@ -901,7 +899,7 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 // pluginEmitPlayProgress asynchronously reports a playback lifecycle or
 // position event to plugins implementing plugin.PlayProgressReporter.
 func (a *app) pluginEmitPlayProgress(p *pluginApp, pl *pluginPlayer, event string, pos, dur time.Duration, paused bool) {
-	if a == nil || p == nil || pl == nil || p.inst == nil || a.incognito {
+	if a == nil || p == nil || pl == nil || p.inst == nil || a.incognitoFor(p.hubSource()) {
 		return
 	}
 	if !p.hasCap(plugin.CapPlayProgress) {

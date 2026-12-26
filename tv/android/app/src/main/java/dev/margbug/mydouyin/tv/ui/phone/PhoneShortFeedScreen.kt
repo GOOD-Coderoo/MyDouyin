@@ -82,6 +82,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -279,14 +280,15 @@ internal fun EmbeddedPhoneShortFeed(vm: AppViewModel, mode: Mode, cards: List<Me
         if (refreshing) {
             TopPill(
                 "正在刷新…",
-                Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(top = EmbeddedHeaderHeight),
+                Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(top = embeddedHeaderHeight(vm)),
             )
         }
     }
 }
 
 /** The shell's floating header over the embedded feed, under the status bar. */
-private val EmbeddedHeaderHeight = 60.dp
+@Composable
+private fun embeddedHeaderHeight(vm: AppViewModel): Dp = if (vm.channelsOnOwnRow()) 60.dp + ChannelRowHeight else 60.dp
 
 /**
  * The embedded feed's stage: the cover until the first frame, then the shared player's surface, and
@@ -305,14 +307,14 @@ private fun embeddedStageSlots(vm: AppViewModel): ShortStageSlots = remember(vm)
                 DanmakuLayer(
                     pb, vm.settings, pb.session?.isLive == true,
                     Modifier.align(Alignment.TopCenter)
-                        .touchDanmakuArea(header = if (landscape && vm.cleanScreenChromeHidden) 0.dp else EmbeddedHeaderHeight),
+                        .touchDanmakuArea(header = if (landscape && vm.cleanScreenChromeHidden) 0.dp else embeddedHeaderHeight(vm)),
                 )
                 // The hold for 2× shows its badge here too, under the shell's header (#1070).
                 if (pb.boosted) {
                     SpeedBoostBadge(
                         Modifier.align(Alignment.TopCenter)
                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                            .padding(top = EmbeddedHeaderHeight + 12.dp),
+                            .padding(top = embeddedHeaderHeight(vm) + 12.dp),
                     )
                 }
             }
@@ -459,8 +461,8 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(this).toDp()
         }
         // The embedded feed sits under the shell's floating header.
-        val topChrome = topSafeInset + if (host.embedded) EmbeddedHeaderHeight else 52.dp
-        val layout = resolveTouchStageLayout(vm.settings.shortVideoScale.forVideo(pb.isLandscapeVideo), maxWidth, maxHeight, pb.videoAspect, topSafeInset)
+        val topChrome = topSafeInset + if (host.embedded) embeddedHeaderHeight(vm) else 52.dp
+        val layout = resolveTouchStageLayout(vm.playingVideoScale.forVideo(pb.isLandscapeVideo), maxWidth, maxHeight, pb.videoAspect, topSafeInset)
         if (!portrait && !layout.fillsParent && !vm.settings.oledPureBlack && coverUrl.isNotEmpty()) {
             Cover(coverUrl, Modifier.matchParentSize().blur(48.dp), alpha = 0.32f)
             Box(Modifier.matchParentSize().background(Color(0x66000000)))
@@ -479,7 +481,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                         .background(Color.Black),
                 ) {
                     if (neighbor is MediaCard) {
-                        val scale = vm.settings.shortVideoScale.forVideo(PlaybackController.expectedAspectFor(neighbor) > 1f)
+                        val scale = vm.shortVideoScale(neighbor.source).forVideo(PlaybackController.expectedAspectFor(neighbor) > 1f)
                         Cover(coverOf(neighbor), Modifier.fillMaxSize(), contentScale = scale.coverContentScale())
                     } else {
                         EpisodeSlideCard(coverUrl, at + 1, loading = false, modifier = Modifier.fillMaxSize())
@@ -751,7 +753,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 PhoneShortMoreSheet(
                     session = session!!,
                     speed = pb.speed,
-                    scale = vm.settings.shortVideoScale,
+                    scale = vm.playingVideoScale,
                     clean = clean,
                     actions = moreActions(
                         vm = vm,
@@ -1053,7 +1055,7 @@ private fun ShortBottomChrome(
                                 }
                             }
                         }
-                        ExpandableCaption(session.title.ifBlank { card?.title.orEmpty() })
+                        if (!vm.modeInfo(session.source).player.hidesTitle) ExpandableCaption(session.title.ifBlank { card?.title.orEmpty() })
                         if (session.description.isNotBlank()) {
                             ShortDescriptionExpandable(vm, session.sessionId, session.description)
                         }
@@ -1460,7 +1462,7 @@ private fun moreActions(
     onQuality = { vm.switchQuality(it.id) },
     onSpeed = { vm.playback.setPlaybackSpeed(it) },
     onScale = { mode ->
-        vm.updateSettings { it.copy(shortVideoScale = mode) }
+        vm.chooseShortVideoScale(session.source, mode)
         if (mode.forVideo(vm.playback.isLandscapeVideo) != mode) vm.showToast("铺满裁剪只用于竖屏视频，横屏视频仍完整显示")
     },
     onToggleClean = toggleClean,
@@ -1476,6 +1478,7 @@ private fun moreActions(
     onBlockAuthor = vm.authorIdOf(session).takeIf { vm.canBlockDouyinAuthor(session.source, it, vm.playbackQueue?.feedKey) }?.let { id ->
         { vm.blockDouyinAuthor(MediaCard(session.source, session.id, author = session.author.ifBlank { card?.author.orEmpty() }, authorId = id)) }
     },
+    onCast = vm::openCastModal,
     onSleepTimer = vm::openSleepTimerModal,
     sleepLabel = sleepTimerButtonLabel(vm.sleepTimer.state),
     danmaku = if (session.danmaku.supported) ({ DanmakuSection(vm) }) else null,
@@ -1540,5 +1543,5 @@ private fun WarmFrame(pool: PhoneFeedPlayerPool, vm: AppViewModel, modifier: Mod
     val index = vm.playbackQueue?.index ?: return
     val slot = pool.slotFor(index) ?: return
     if (pb.renderedFirstFrame || !slot.ready || pb.error != null) return
-    WarmSlotFrame(slot, vm.settings.shortVideoScale.forVideo(slot.aspect > 1f), modifier)
+    WarmSlotFrame(slot, vm.playingVideoScale.forVideo(slot.aspect > 1f), modifier)
 }

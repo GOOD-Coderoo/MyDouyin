@@ -110,6 +110,12 @@ internal class PhoneTestCore(private val compose: AndroidComposeTestRule<Activit
         val app = compose.activity.application
         if (app.applicationInfo.nativeLibraryDir == null) app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
         val vm = AppViewModel(app, startRuntime = { _, _ -> dev.margbug.mydouyin.tv.core.CoreStart.LibraryMissing("test") })
+        connect(vm, mode)
+        return vm
+    }
+
+    /** Wires [vm], whose own core did not start, to the mock one. */
+    fun connect(vm: AppViewModel, mode: Mode) {
         compose.awaitMain { vm.core != CoreUi.Starting }
         val c = CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString(), token = "t")).also { clients += it }
         AppViewModel::class.java.getDeclaredField("client").apply {
@@ -121,7 +127,6 @@ internal class PhoneTestCore(private val compose: AndroidComposeTestRule<Activit
             invoke(vm, CoreUi.Ready)
         }
         compose.runMain { vm.selectMode(mode) }
-        return vm
     }
 
     companion object {
@@ -187,6 +192,26 @@ class PhoneBrowseUiTest {
 
         val short = FeedPage(items = cards(Mode.RENREN, 8, Aspect.POSTER))
         assertTrue(phoneBrowseSections(Mode.RENREN, tab, listOf(tab), short, 8, false).none { it is PhoneBrowseSection.Top10 })
+    }
+
+    @Test
+    fun tvboxLivePickerJumpsToAnySource() {
+        core.route = { req, _ ->
+            when (req.requestUrl!!.encodedPath) {
+                "/api/v1/modes/tvbox/channels" -> PhoneTestCore.json("""{"channels":[{"id":"live","title":"直播","kind":"live"}]}""")
+                "/api/v1/tvbox/live/groups" -> PhoneTestCore.json(
+                    """{"groups":[{"name":"源一","channels":[{"id":"one","name":"一台"}]},{"name":"源二","channels":[{"id":"two","name":"二台"}]}]}""",
+                )
+                else -> null
+            }
+        }
+        val vm = core.readyVm(Mode.TVBOX)
+        compose.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
+        core.await { vm.liveGroups is Load.Ready && vm.currentChannel()?.id == "live" }
+
+        compose.onNodeWithText("直播源 · 源一 (1)").performClick()
+        compose.onNodeWithText("源二 · 1 个频道").assertIsDisplayed().performClick()
+        compose.onNodeWithText("二台").assertIsDisplayed()
     }
 
     @Test

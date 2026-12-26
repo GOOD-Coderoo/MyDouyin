@@ -1,24 +1,35 @@
 import UIKit
 
-/// 频道列表 of the live player (#1508): the list the room was opened from, then MyLive's rooms on air
-/// and every platform's popular ones. A tap hands the room to the player.
+/// The live player's rooms to change to: those of MyLive on air, the list the room was opened from and every
+/// platform's popular ones. It is the player's 关注 tab (#1580) and the 添加直播间 sheet of its grid (#1508).
+/// A tap hands the room to the player.
 @MainActor
 final class LiveRoomPickerViewController: UITableViewController {
     private static let reuseId = "room"
 
     private let store: AppStore
-    private let onScreen: Set<String>
+    private let liveList: [MediaCard]
+    private let followsFirst: Bool
     private let onPick: (MediaCard) -> Void
     private var groups: [(title: String, rooms: [MediaCard])] = []
-    private var isLoading = true
+    private var isLoading = false
     private var loadTask: Task<Void, Never>?
 
-    init(liveList: [MediaCard], onScreen: Set<String>, store: AppStore, onPick: @escaping (MediaCard) -> Void) {
+    /// The rooms playing now.
+    var onScreen: Set<String> {
+        didSet {
+            if onScreen != oldValue { tableView.reloadData() }
+        }
+    }
+
+    init(liveList: [MediaCard], followsFirst: Bool, onScreen: Set<String>, store: AppStore, onPick: @escaping (MediaCard) -> Void) {
         self.store = store
+        self.liveList = liveList
+        self.followsFirst = followsFirst
         self.onScreen = onScreen
         self.onPick = onPick
         super.init(style: .insetGrouped)
-        add(title: "当前列表", rooms: liveList)
+        groups = Self.grouped([("当前列表", liveList)])
     }
 
     required init?(coder: NSCoder) {
@@ -34,27 +45,40 @@ final class LiveRoomPickerViewController: UITableViewController {
         tableView.backgroundColor = Theme.canvas
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: Self.reuseId)
         refreshFooter()
-        loadTask = Task { [weak self, store] in
+    }
+
+    /// Asks again who is on air. The rooms listed stay until the first answer.
+    func reload() {
+        loadTask?.cancel()
+        isLoading = true
+        refreshFooter()
+        loadTask = Task { [weak self, store, liveList, followsFirst] in
+            var lists = [("当前列表", liveList)]
             if let repository = store.coreRepository,
                let channels = try? await repository.channels(for: .live) {
                 let wanted = channels.prefix(1) + channels.dropFirst().filter { $0.id.hasPrefix("rec_") }
-                for channel in wanted {
-                    guard !Task.isCancelled else { return }
+                for (index, channel) in wanted.enumerated() {
                     let page = try? await repository.feed(mode: .live, channelId: channel.id, cursor: "", filter: [:])
-                    self?.add(title: channel.title, rooms: page.map { $0.snapshot.gridItems + $0.snapshot.shelves.flatMap(\.items) } ?? [])
+                    guard !Task.isCancelled else { return }
+                    let rooms = page.map { $0.snapshot.gridItems + $0.snapshot.shelves.flatMap(\.items) } ?? []
+                    lists.insert((channel.title, rooms), at: index == 0 && followsFirst ? 0 : lists.count)
+                    self?.groups = Self.grouped(lists)
                     self?.tableView.reloadData()
                 }
             }
+            guard !Task.isCancelled else { return }
             self?.isLoading = false
             self?.refreshFooter()
         }
     }
 
-    /// Adds a group of the rooms not listed yet.
-    private func add(title: String, rooms: [MediaCard]) {
-        var seen = Set(groups.flatMap(\.rooms).map(\.id))
-        let fresh = rooms.filter { $0.isLiveRoomOnAir && seen.insert($0.id).inserted }
-        if !fresh.isEmpty { groups.append((title, fresh)) }
+    /// The rooms on air, each in the first list that has it.
+    private static func grouped(_ lists: [(String, [MediaCard])]) -> [(title: String, rooms: [MediaCard])] {
+        var seen = Set<String>()
+        return lists.compactMap { title, rooms in
+            let fresh = rooms.filter { $0.isLiveRoomOnAir && seen.insert($0.id).inserted }
+            return fresh.isEmpty ? nil : (title, fresh)
+        }
     }
 
     private func refreshFooter() {

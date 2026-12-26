@@ -1481,9 +1481,6 @@ func (a *app) biliLoadStreamMode(bp *biliPlayer, cid int64, resume time.Duration
 				bp.lastAt = 0
 				bp.resume = 0
 			}
-			if bp.owner == nil {
-				volumeNow.Store(a.loudness())
-			}
 			bp.paused = pauseOnOpen() || (switching && bp.paused)
 			if bp.paused {
 				bp.pauseMedia()
@@ -1606,9 +1603,6 @@ func (a *app) biliTogglePlayFor(bp *biliPlayer) {
 		a.biliReportProgress(bp, bp.currentPos(), true)
 		bp.pauseMedia()
 	} else {
-		if bp.owner == nil {
-			volumeNow.Store(a.loudness())
-		}
 		bp.playMedia(a.biliSoundFor(bp))
 	}
 }
@@ -2094,9 +2088,6 @@ func (a *app) biliTryFallbackDASH(bp *biliPlayer) {
 			bp.applySpeed(speed)
 			if resume > 0 {
 				bp.seekMedia(resume)
-			}
-			if bp.owner == nil {
-				volumeNow.Store(a.loudness())
 			}
 			bp.paused = pauseOnOpen()
 			if bp.paused {

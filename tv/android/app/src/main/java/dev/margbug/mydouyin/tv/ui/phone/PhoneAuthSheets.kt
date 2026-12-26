@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -60,6 +61,7 @@ import dev.margbug.mydouyin.tv.core.WebAuthCookie
 import dev.margbug.mydouyin.tv.core.WebLoginSite
 import dev.margbug.mydouyin.tv.core.collectCookiesForUrl
 import dev.margbug.mydouyin.tv.core.configureReverseWebView
+import dev.margbug.mydouyin.tv.core.holdCaptchaStill
 import dev.margbug.mydouyin.tv.core.keepCodecsUnprobed
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.DOUYIN_APP_UNAVAILABLE
@@ -547,6 +549,12 @@ internal fun PhoneWebLoginSheet(vm: AppViewModel) {
                         view?.apply {
                             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                             configureReverseWebView(this)
+                            if (site == WebLoginSite.DOUYIN) holdCaptchaStill(this)
+                            // A drag that starts on the page is the page's: the sheet took it once it went a little down (#1507).
+                            setOnTouchListener { v, e ->
+                                if (e.actionMasked == MotionEvent.ACTION_DOWN) v.parent.requestDisallowInterceptTouchEvent(true)
+                                false
+                            }
                             settings.userAgentString = site.desktopUserAgent(settings.userAgentString)
                             settings.setSupportZoom(true)
                             settings.builtInZoomControls = true

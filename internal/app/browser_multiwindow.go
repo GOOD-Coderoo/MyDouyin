@@ -91,12 +91,16 @@ func (a *app) windowFocused() {
 	for _, w := range a.allWindows() {
 		w.cameBack()
 	}
+	if r.davSync != nil {
+		r.davSync.auto.Resumed()
+	}
 }
 
 func (a *app) windowsBlurred() {
 	for _, w := range a.allWindows() {
 		w.windowBlurred()
 	}
+	a.syncChanged() // the user may be off to the phone, with a login made here
 }
 
 // --- Opening and closing ---
@@ -138,7 +142,7 @@ func (a *app) openWindow(r mygo.Rectangle) *app {
 	opts := w.windowOptions()
 	opts.Position = &mygo.Point{X: r.X, Y: r.Y}
 	opts.Width, opts.Height = r.Width, r.Height
-	w.win = mygo.NewWindow(opts)
+	w.win = w.newWindow(opts)
 	w.syncAlwaysOnTop()
 	w.win.OnClose(func(*mygo.CloseEvent) { w.letGo() })
 	w.win.OnClosed(w.letGo)
@@ -244,7 +248,7 @@ func (a *app) stashTabs() {
 		}
 		closed := &browserTab{
 			id: h.nextBrowserTabID(), kind: browserTabMode, mode: t.mode, pluginID: t.pluginID,
-			muted: t.muted, volumeScale: t.volumeScale, customTitle: t.customTitle, noAutoSleep: t.noAutoSleep, omnibox: t.omnibox,
+			muted: t.muted, volumeScale: t.volumeScale, volume: t.volume, volumeSet: t.volumeSet, customTitle: t.customTitle, noAutoSleep: t.noAutoSleep, omnibox: t.omnibox,
 		}
 		browserSetRestoredContext(h, closed, saved.Query, saved.TargetID)
 		h.browser.closed = append(h.browser.closed, closed)

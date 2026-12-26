@@ -754,7 +754,7 @@ func (a *app) fqConfig() fq.Config {
 	cfg := fq.DefaultConfig(a.fqDir())
 	cfg.CacheLimitMB = a.fqCacheLimitMBValue()
 	cfg.Secrets = a.fqNewSecretStore()
-	cfg.Paused = func() bool { return a.hub.Paused() }
+	cfg.Paused = func(sourceID string) bool { return a.hub.Pause().For(fqHubSource(sourceID)) }
 	cfg.Sidecar = fq.SidecarConfig{
 		BaseURL:     strings.TrimSpace(a.fqSidecarURL),
 		AllowRemote: a.fqSidecarAllowRemote,
@@ -954,7 +954,7 @@ func (a *app) changeMainMode(next appMode, returning bool) {
 
 	out := a.mode
 	if a.split.on && next == a.split.side { // 分屏: the side's mode comes here, this one goes beside it
-		a.split.setSide(onOff(sideable(out), out, modeNone))
+		a.moveMainToSide(next)
 		a.muted, a.split.sideMuted = a.split.sideMuted, a.muted // each pane's sound goes with what it plays
 		a.volume, a.split.sideVolume, a.split.sideVolumeSet = a.sideVolume(), a.volume, true
 	}

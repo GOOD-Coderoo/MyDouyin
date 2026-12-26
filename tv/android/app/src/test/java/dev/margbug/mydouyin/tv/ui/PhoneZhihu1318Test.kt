@@ -11,11 +11,11 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
@@ -510,21 +510,23 @@ class PhoneZhihu1318Test {
             recordedInteracts.first().contains("answer:2001") && recordedInteracts.first().contains("\"like\""),
         )
 
-        // 6. Switch to next answer under the same question
-        compose.onNodeWithTag(ZHIHU_DETAIL_BODY_TAG).performScrollToNode(hasText("下一回答 ›"))
-        compose.onNodeWithText("下一回答 ›").performClick()
-        compose.awaitMain {
-            compose.onAllNodes(hasText("第二条回答：从渲染管线角度补充一个关键数据。")).fetchSemanticsNodes().isNotEmpty()
-        }
-        compose.awaitMain {
-            compose.onAllNodesWithText("陈远舟").fetchSemanticsNodes().size >= 2
-        }
-        compose.onAllNodesWithText("陈远舟").onFirst().assertIsDisplayed()
-        compose.onNodeWithTag(ZHIHU_DETAIL_BODY_TAG).performScrollToNode(hasText("第 2 / 2 个回答"))
-        compose.onNodeWithText("第 2 / 2 个回答").assertIsDisplayed()
+        // 6. Scrolling down reads on into the next answer, whose author, counts and likes the bar takes over (#1585)
+        val body = compose.onNodeWithTag(ZHIHU_DETAIL_BODY_TAG)
+        val end = "没有更多了 · 已加载 2 / 288 个回答"
+        compose.awaitMain { runCatching { body.performScrollToNode(hasText(end)) }.isSuccess }
+        compose.onNodeWithText("第二条回答：从渲染管线角度补充一个关键数据。").assertIsDisplayed()
+        compose.awaitMain { compose.onAllNodesWithText("15").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("in its header and in the bar", 2, compose.onAllNodesWithText("陈远舟").fetchSemanticsNodes().size)
+        compose.saveUiCapture("1585-second-answer")
+        compose.onNodeWithContentDescription("赞同").performClick()
+        compose.awaitMain { recordedInteracts.size == 2 }
+        assertTrue("got ${recordedInteracts.last()}", recordedInteracts.last().contains("answer:2002"))
+        body.performScrollToIndex(0)
+        compose.awaitMain { compose.onAllNodesWithText("89").fetchSemanticsNodes().isNotEmpty() }
 
         // 7. Answer picker sheet lets users jump back to answer 1
-        compose.onNodeWithText("第 2 / 2 个回答").performClick()
+        body.performScrollToNode(hasText(end))
+        compose.onNodeWithText(end).performClick()
         compose.idleMain()
         compose.onNodeWithText("切换回答（共 2 条已加载）").assertIsDisplayed()
         compose.onNodeWithText("林知微 · 1.2万 赞同").performClick()
@@ -567,10 +569,10 @@ class PhoneZhihu1318Test {
         assertFalse("the first answer's comment count stayed", shown("89"))
 
         body.performTouchInput { swipeRight(startX = width * 0.3f) }
-        compose.awaitMain { shown(first) && !shown(second) && shown("89") }
+        compose.awaitMain { shown(first) && shown("89") }
 
         body.performTouchInput { swipeLeft() }
-        compose.awaitMain { shown(second) }
+        compose.awaitMain { shown(second) && !shown(first) }
         body.performTouchInput { swipeRight(startX = 2f) } // from the edge it leaves the page, as everywhere
         compose.awaitMain { vm.remote != RemoteState.DetailSheet }
     }

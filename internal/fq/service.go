@@ -1067,6 +1067,9 @@ func (s *Service) GetShelfItem(sourceID, bookID string) (ShelfItem, bool) {
 	return it, ok
 }
 
+// RewriteShelf has edit change the shelf file (Store.Rewrite).
+func (s *Service) RewriteShelf(edit func([]byte) []byte) error { return s.store.Rewrite(edit) }
+
 func (s *Service) ListShelf() []ShelfItem {
 	items := s.onDevice(s.store.ListShelf())
 	s.fillShelfScoresFromCache(items)
@@ -1384,7 +1387,7 @@ func (s *Service) UploadCloudProgress(ctx context.Context, req CloudProgressUplo
 // upload so Close() can wait briefly for it before tearing down HTTP pools.
 // In 无痕模式 it sends nothing.
 func (s *Service) UploadCloudProgressAsync(req CloudProgressUpload, timeout time.Duration, onDone func(error)) {
-	if s.store.incognito() {
+	if s.store.incognito(BuiltinSourceID) {
 		return
 	}
 	if timeout <= 0 {

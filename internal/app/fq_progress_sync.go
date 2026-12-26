@@ -558,7 +558,7 @@ func (a *app) fqProgressUploadCurrent(f *fqApp, rd *fqReaderState) {
 			st := &f.progressSync
 			st.idleDirty = false
 			at := fqUploadedProgress{itemID: rd.itemID, order: rd.order, paraIdx: rd.currentParagraphIndex(), ratio: rd.currentScrollRatio()}
-			if a.incognito {
+			if a.incognitoFor(fqHubSource(rd.sourceID)) {
 				// Kept from the site, now and when the mode goes off with
 				// the book still open here.
 				st.recordUploaded(rd.bookID, at)

@@ -142,8 +142,10 @@ type OpenMatcher struct {
 }
 
 type Manifest struct {
-	ID          string   `json:"id"`
-	Version     string   `json:"version,omitempty"`
+	ID      string `json:"id"`
+	Version string `json:"version,omitempty"`
+	// APIVersion is the plugin interface the plugin was written for, 0 for 1.
+	APIVersion  int      `json:"apiVersion,omitempty"`
 	Name        string   `json:"name"`
 	Label       string   `json:"label"`
 	Aliases     []string `json:"aliases,omitempty"`
@@ -156,6 +158,7 @@ type Manifest struct {
 	// xiaohongshu.com does. Layout "timeline" (LayoutTimeline): 3-column
 	// microblog stream, as x.com does.
 	Layout           string         `json:"layout,omitempty"`
+	Player           PlayerSpec     `json:"player,omitzero"`
 	CardAspect       string         `json:"cardAspect,omitempty"`
 	Entry            string         `json:"entry,omitempty"`
 	Icon             string         `json:"icon,omitempty"`
@@ -613,6 +616,8 @@ type WorkDetail struct {
 	EpisodeProgressText string           `json:"episode_progress_text,omitempty"`
 	Variants            []SeasonVariant  `json:"variants,omitempty"`
 	Tags                []TagLink        `json:"tags,omitempty"`
+	// Related are works to watch next, which the player page lists.
+	Related []CatalogCard `json:"related,omitempty"`
 	// Social is a social note's author, counts and the viewer's own likes,
 	// for a detail laid out as the site's note page (MyXHS).
 	Social *NoteSocial `json:"social,omitempty"`

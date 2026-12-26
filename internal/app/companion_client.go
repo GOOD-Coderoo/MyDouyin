@@ -1294,6 +1294,12 @@ func (a *app) importPCCompanionFilesWithCleanup(files []companion.File, ds pcCom
 					log.Printf("companion-client: reload douyin cookies: %v", err)
 				} else {
 					a.signedIn = a.c.SignedIn()
+					if cs := a.c.CurrentCookies(); dy.LoggedIn(cs) {
+						if err := dyPasteWriteWebCookiesFn(a, a.accounts.Current, dyToMygoCookies(cs)); err != nil {
+							log.Printf("companion-client: douyin login not in the page (%T)", err)
+						}
+						a.web.destroy() // the page open is the login's before
+					}
 				}
 			}
 			managed = append(managed, rel)

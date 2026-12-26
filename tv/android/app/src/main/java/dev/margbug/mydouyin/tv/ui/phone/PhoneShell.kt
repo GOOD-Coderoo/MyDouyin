@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -65,6 +66,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -85,6 +87,7 @@ import dev.margbug.mydouyin.tv.ui.Load
 import dev.margbug.mydouyin.tv.ui.LocalCoverUrl
 import dev.margbug.mydouyin.tv.ui.ModeIcon
 import dev.margbug.mydouyin.tv.ui.Page
+import dev.margbug.mydouyin.tv.ui.StatusBarBackingEffect
 import dev.margbug.mydouyin.tv.ui.designsystem.BlackHoleDarkTokens
 import dev.margbug.mydouyin.tv.ui.designsystem.GlassBackdrop
 import dev.margbug.mydouyin.tv.ui.designsystem.LiquidGlass
@@ -148,6 +151,8 @@ internal fun PhoneShell(
 ) {
     val tokens = MyDouyinColors.current
     val immersive = vm.immersiveBrowseChrome && vm.page == Page.FEED
+    // 私信 opens over the feed as a page of the theme's own.
+    if (immersive && vm.dm == null) StatusBarBackingEffect(dark = true)
     var audioMenuOpen by remember { mutableStateOf(false) }
     val glass = vm.liquidGlassDock
     // The swipe feed under 红果's bar is a video surface, which a recording could leave black.
@@ -260,6 +265,7 @@ private fun PhoneBrowseHeader(vm: AppViewModel, modifier: Modifier = Modifier) {
     val info = vm.modeInfo()
     val accent = LocalAccent.current
     val channels = vm.channels.valueOrNull.orEmpty()
+    val ownRow = vm.channelsOnOwnRow()
     val apiBaseUrl = vm.client?.endpoint?.apiBaseUrl
 
     Column(
@@ -290,49 +296,7 @@ private fun PhoneBrowseHeader(vm: AppViewModel, modifier: Modifier = Modifier) {
                     .fillMaxHeight(),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                if (channels.size > 1) {
-                    val listState = rememberLazyListState()
-                    LaunchedEffect(vm.mode, vm.channelId, channels) {
-                        val index = channels.indexOfFirst { it.id == vm.channelId }
-                        val layout = listState.layoutInfo
-                        val item = layout.visibleItemsInfo.firstOrNull { it.index == index }
-                        if (index >= 0 && (item == null || item.offset < 0 || item.offset + item.size > layout.viewportEndOffset)) {
-                            listState.scrollToItem(index)
-                        }
-                    }
-                    LazyRow(
-                        state = listState,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        itemsIndexed(channels, key = { i, tab -> "${tab.id}:$i" }) { _, tab ->
-                            val active = vm.channelId == tab.id
-                            Column(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .semantics { selected = active }
-                                    .clickable(role = Role.Tab) { vm.selectChannel(tab) }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                            ) {
-                                PhoneText(
-                                    text = tab.title,
-                                    style = PhoneTypography.label.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium),
-                                    color = if (active) tokens.textPrimary else tokens.textSecondary,
-                                    maxLines = 1,
-                                )
-                                Spacer(Modifier.height(3.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 18.dp, height = 2.5.dp)
-                                        .clip(CircleShape)
-                                        .background(if (active) accent else Color.Transparent),
-                                )
-                            }
-                        }
-                    }
-                }
+                if (channels.size > 1 && !ownRow) ChannelTabs(vm)
             }
 
             Row(
@@ -428,12 +392,74 @@ private fun PhoneBrowseHeader(vm: AppViewModel, modifier: Modifier = Modifier) {
                 HeaderSearchButton(vm)
             }
         }
+        // 4dp and a tab's own 8dp line the first title up with the pill.
+        if (ownRow) ChannelTabs(vm, Modifier.fillMaxWidth().height(ChannelRowHeight), PaddingValues(horizontal = 4.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
                 .background(tokens.hairline),
         )
+    }
+}
+
+/**
+ * 抖音's four actions leave its channel tabs no room beside the mode pill on an upright phone: there the tabs take a
+ * row of their own (#1606).
+ */
+@Composable
+internal fun AppViewModel.channelsOnOwnRow(): Boolean =
+    mode == Mode.DOUYIN && channels.valueOrNull.orEmpty().size > 1 && LocalConfiguration.current.screenWidthDp < 480
+
+internal val ChannelRowHeight = 40.dp
+
+@Composable
+private fun ChannelTabs(vm: AppViewModel, modifier: Modifier = Modifier, contentPadding: PaddingValues = PaddingValues()) {
+    val tokens = MyDouyinColors.current
+    val accent = LocalAccent.current
+    val channels = vm.channels.valueOrNull.orEmpty()
+    val listState = rememberLazyListState()
+    LaunchedEffect(vm.mode, vm.channelId, channels) {
+        val index = channels.indexOfFirst { it.id == vm.channelId }
+        val layout = listState.layoutInfo
+        val item = layout.visibleItemsInfo.firstOrNull { it.index == index }
+        if (index >= 0 && (item == null || item.offset < 0 || item.offset + item.size > layout.viewportEndOffset)) {
+            listState.scrollToItem(index)
+        }
+    }
+    LazyRow(
+        state = listState,
+        modifier = modifier,
+        contentPadding = contentPadding,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        itemsIndexed(channels, key = { i, tab -> "${tab.id}:$i" }) { _, tab ->
+            val active = vm.channelId == tab.id
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .semantics { selected = active }
+                    .clickable(role = Role.Tab) { vm.selectChannel(tab) }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                PhoneText(
+                    text = tab.title,
+                    style = PhoneTypography.label.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium),
+                    color = if (active) tokens.textPrimary else tokens.textSecondary,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.height(3.dp))
+                Box(
+                    modifier = Modifier
+                        .size(width = 18.dp, height = 2.5.dp)
+                        .clip(CircleShape)
+                        .background(if (active) accent else Color.Transparent),
+                )
+            }
+        }
     }
 }
 

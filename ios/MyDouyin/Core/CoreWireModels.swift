@@ -221,6 +221,25 @@ struct CoreOK: Codable, Sendable, Hashable {
 
 // MARK: - Modes & browsing
 
+/// How a plugin asks for its works to be played (internal/plugin PlayerSpec, #1449); the user's own choice wins.
+struct CorePluginPlayer: WireDefaultable, Sendable {
+    @Lenient var flow: String = ""
+    @Lenient var fit: String = ""
+    @Lenient var title: String = ""
+
+    var playsVertically: Bool { flow == "vertical" }
+    var hidesTitle: Bool { title == "hidden" }
+
+    /// The scale `fit` names; nil when the plugin leaves it to the settings.
+    var scale: VideoScaleOption? {
+        switch fit {
+        case "cover": return .cropZoom
+        case "contain": return .fitCenter
+        default: return nil
+        }
+    }
+}
+
 struct CoreModeInfo: Codable, Sendable, Hashable {
     var id: ModeID
     @Lenient var name: String = ""
@@ -237,6 +256,7 @@ struct CoreModeInfo: Codable, Sendable, Hashable {
     @Lenient var isPlugin: Bool = false
     /// A plugin's manifest layout, e.g. "waterfall" for a note community.
     @Lenient var layout: String = ""
+    @Lenient var player: CorePluginPlayer = CorePluginPlayer()
 }
 
 struct CoreModesResponse: Codable, Sendable, Hashable {
@@ -387,6 +407,7 @@ struct CoreCommentReply: Codable, Sendable, Hashable {
     @Lenient var liked: Bool = false
     @Lenient var images: [String] = []
     @Lenient var segments: [CoreCommentSegment] = []
+    @Lenient var translatable: Bool = false
 }
 
 /// A run of a comment's text (internal/core/model.go CommentSegment).
@@ -416,6 +437,8 @@ struct CoreComment: Codable, Sendable, Hashable {
     @Lenient var images: [String] = []
     @Lenient var replies: [CoreCommentReply] = []
     @Lenient var segments: [CoreCommentSegment] = []
+    /// Whether POST /api/v1/modes/{mode}/comments/translate has anything to do for `text`.
+    @Lenient var translatable: Bool = false
 }
 
 struct CoreCommentPage: Codable, Sendable, Hashable {
@@ -446,6 +469,11 @@ struct CoreCommentLikeResult: Codable, Sendable, Hashable {
     @Lenient var liked: Bool = false
 }
 
+/// POST /api/v1/modes/{mode}/comments/translate: a comment's text, answered with the Chinese one.
+struct CoreCommentTranslation: Codable, Sendable, Hashable {
+    var text: String
+}
+
 /// POST /api/v1/live/follows: a room link, share text or room number to follow (#1111).
 struct CoreLiveFollowRequest: Codable, Sendable, Hashable {
     var input: String
@@ -457,6 +485,12 @@ struct CoreBackupImportResult: Codable, Sendable, Hashable {
     @Lenient var added: Int = 0
     @Lenient var updated: Int = 0
     @Lenient var skipped: Int = 0
+}
+
+/// POST /api/v1/hongguo/check-updates: the 追剧 checked, and how many dramas have an update not seen yet.
+struct CoreHongguoUpdates: Codable, Sendable, Hashable {
+    @Lenient var checked: Int = 0
+    @Lenient var updated: Int = 0
 }
 
 /// The room followed; `added` is false when it already was.
@@ -517,6 +551,8 @@ struct CorePlayRequest: Codable, Sendable, Hashable {
     @Lenient var episodeIndex: Int = 0
     @Lenient var episodeId: String = ""
     @Lenient var quality: String = ""
+    /// The label of the quality to start in when `quality` names none (#1577); the core finds the nearest one.
+    @Lenient var wantQuality: String = ""
     @Lenient var audioQuality: String = ""
     @Lenient var audioTrack: String = ""
     @Lenient var extra: [String: JSONValue] = [:]
@@ -1174,6 +1210,50 @@ struct CoreProxyUpdate: Codable, Sendable, Hashable {
     var proxyUrl: String
 }
 
+// MARK: - WebDAV sync (internal/core/webdav.go, webdav_sync.go)
+
+/// `GET/PUT /api/v1/webdav`: the folder devices sync through, its secrets told only as set.
+struct CoreWebDAVView: Codable, Sendable, Hashable {
+    @Lenient var url: String = ""
+    @Lenient var dir: String = ""
+    @Lenient var user: String = ""
+    @Lenient var passwordSet: Bool = false
+    @Lenient var passphraseSet: Bool = false
+    @Lenient var autoSync: Bool = false
+    /// When the last sync went through, in Unix ms; 0 for never. It sent `syncUp` items and took in `syncDown`.
+    @Lenient var syncedAt: Int = 0
+    @Lenient var syncUp: Int = 0
+    @Lenient var syncDown: Int = 0
+    @Lenient var syncError: String = ""
+
+    /// 同步状态: the last sync and what it moved, or why it failed.
+    func status(in timeZone: TimeZone = .current) -> String {
+        if !syncError.isEmpty { return "同步失败：\(syncError)" }
+        guard syncedAt > 0 else { return "还没有同步过" }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "MM-dd HH:mm"
+        let at = formatter.string(from: Date(timeIntervalSince1970: Double(syncedAt) / 1000))
+        return "上次同步 \(at) · 上传 \(syncUp) / 拉取 \(syncDown)"
+    }
+}
+
+/// `PUT /api/v1/webdav`: the fields to change; nil leaves one as it is.
+struct CoreWebDAVPatch: Codable, Sendable, Hashable {
+    var url: String?
+    var dir: String?
+    var user: String?
+    var password: String?
+    var passphrase: String?
+    var autoSync: Bool?
+}
+
+/// `POST /api/v1/webdav/sync`: a sync now, or with `resumed`, as the app comes and goes, one if it is on and due.
+struct CoreWebDAVSyncRequest: Codable, Sendable, Hashable {
+    var resumed: Bool
+}
+
 // MARK: - Companion (internal/core/companion.go)
 
 struct CoreCompanionPeer: Codable, Sendable, Hashable {
@@ -1232,9 +1312,35 @@ struct CoreCompanionStatus: Codable, Sendable, Hashable {
     @Lenient var saved: [CoreSavedCompanion] = []
 }
 
+/// A television on the LAN the core can send a stream to (#1587).
+struct CoreCastDevice: Codable, Sendable, Hashable {
+    var id: String
+    var name: String
+}
+
+/// What a television was sent.
+struct CoreCastSession: Codable, Sendable, Hashable {
+    var device: CoreCastDevice
+    @Lenient var title: String = ""
+}
+
+/// GET /api/v1/cast/devices: a fresh scan, some 3 s long, and the cast under way.
+struct CoreCastStatus: Codable, Sendable, Hashable {
+    @Lenient var devices: [CoreCastDevice] = []
+    var casting: CoreCastSession? = nil
+}
+
+struct CoreCastRequest: Codable, Sendable, Hashable {
+    var sessionId: String
+    var deviceId: String
+    var title: String
+}
+
 struct CoreCompanionSyncResult: Codable, Sendable, Hashable {
     @Lenient var files: Int = 0
     @Lenient var history: Int = 0
+    /// The computer's plugins this device did not take, each with why (#1215).
+    @Lenient var skippedPlugins: [String] = []
 }
 
 struct CoreActivateCompanionRequest: Codable, Sendable, Hashable {
@@ -1350,6 +1456,7 @@ struct CoreEvent: Codable, Sendable, Hashable {
     static let downloadUpdated = "download.updated"
     static let pluginSettingsUpdated = "plugin.settings_updated"
     static let toast = "toast"
+    static let webdavSynced = "webdav.synced"
 }
 
 // MARK: - Plugin settings (internal/core/model.go PluginSettingsWire)

@@ -555,7 +555,7 @@ func (a *app) tvCheckpoint(force bool) {
 	route, _ := tp.route()
 	dur := tp.duration()
 	epIdx := tp.vodEpisodeIndex()
-	if t.store != nil && !a.incognito { // 无痕模式 leaves no record here either (#1151)
+	if t.store != nil && !a.incognitoFor(hub.TVBox) { // 无痕模式 leaves no record here either (#1151)
 		_ = t.store.SaveHistory(tvbox.HistoryEntry{
 			SiteKey:     tp.site.Key,
 			SiteName:    tp.site.Name,
@@ -613,7 +613,6 @@ func (a *app) tvTogglePlay() {
 		a.tvCheckpoint(true)
 		tp.pauseMedia()
 	} else {
-		volumeNow.Store(a.loudness())
 		tp.playMedia(a.sound(modeTVBox))
 	}
 }
@@ -1407,7 +1406,6 @@ func (a *app) tvFinishStream(tp *tvPlayer, gen int, ctx context.Context, cancel 
 	if !a.tvApplyStart(tp, tp.duration()) && resume > 0 && !tp.live {
 		tp.seekMedia(resume) // checked again once the duration is known
 	}
-	volumeNow.Store(a.loudness())
 	if c := tp.cast; c != nil {
 		tp.paused = true // the renderer plays it
 		if !c.pending && c.src != tp.streamURL() {

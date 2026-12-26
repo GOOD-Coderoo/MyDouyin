@@ -66,6 +66,7 @@ internal data class CommentThread(
     val loading: Boolean = false,
     val loadedOnce: Boolean = false,
     val error: String? = null,
+    val verify: VerifyChallenge? = null,
     val replyCursor: Map<String, String> = emptyMap(),
     val replyHasMore: Map<String, Boolean> = emptyMap(),
     val replyVerify: Map<String, VerifyChallenge> = emptyMap(),
@@ -139,6 +140,13 @@ internal fun collapseScrollTarget(rows: List<CommentRow>, parentId: String, firs
     if (index < 0) return null
     val scrolledPast = firstVisibleIndex > index || (firstVisibleIndex == index && firstVisibleOffset > 0)
     return if (scrolledPast) index else null
+}
+
+/** A comment's Chinese text (#1605): on its way, not to be had, or here and [Ready.shown] in the original's place. */
+internal sealed interface CommentTranslation {
+    data object Loading : CommentTranslation
+    data object Failed : CommentTranslation
+    data class Ready(val text: String, val shown: Boolean) : CommentTranslation
 }
 
 /** Types [text] at the caret, replacing any selection. */
@@ -221,6 +229,10 @@ internal class CommentsController(
     var emotes by mutableStateOf<List<EmotePackage>>(emptyList())
         private set
 
+    /** By [CommentRow.key]. */
+    var translations by mutableStateOf<Map<String, CommentTranslation>>(emptyMap())
+        private set
+
     private val jobs = mutableMapOf<CommentScope, Job>()
 
     val thread: CommentThread get() = threads.getValue(activeScope)
@@ -257,7 +269,7 @@ internal class CommentsController(
     fun load(scope: CommentScope, reset: Boolean) {
         val now = threads.getValue(scope)
         if (now.loading || (!reset && (!now.hasMore || now.nextCursor.isEmpty()))) return
-        update(scope) { it.copy(loading = true, error = null) }
+        update(scope) { it.copy(loading = true, error = null, verify = null) }
         val cursor = if (reset) "" else now.nextCursor
         jobs[scope] = this.scope.launch {
             val result = try {
@@ -293,7 +305,7 @@ internal class CommentsController(
                 if (reset) serverCanPost = page.canPost
             }.onFailure { e ->
                 val message = e.message?.takeIf { it.isNotBlank() } ?: "评论加载失败"
-                update(scope) { it.copy(loading = false, loadedOnce = it.loadedOnce, error = message) }
+                update(scope) { it.copy(loading = false, loadedOnce = it.loadedOnce, error = message, verify = (e as? CoreException)?.detail?.verify) }
                 if (!reset) onMessage("加载更多评论失败：$message")
             }
         }
@@ -366,6 +378,27 @@ internal class CommentsController(
     fun setReply(target: ReplyTarget?) {
         if (target != null && !showsCompose) return
         replyTarget = target
+    }
+
+    /** Translates the [text] of the row [key]; once that is here, switches between it and the original. */
+    fun toggleTranslation(key: String, text: String) {
+        val now = translations[key]
+        if (now == CommentTranslation.Loading) return
+        if (now is CommentTranslation.Ready) {
+            translations += key to now.copy(shown = !now.shown)
+            return
+        }
+        translations += key to CommentTranslation.Loading
+        scope.launch {
+            val done = try {
+                CommentTranslation.Ready(core.translateComment(target.mode, text), shown = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                CommentTranslation.Failed
+            }
+            translations += key to done
+        }
     }
 
     /** Likes or unlikes a root comment at once, then keeps what the site answers or rolls back. */
@@ -486,4 +519,5 @@ internal fun Comment.asReply() = CommentReply(
     likeCount = likeCount,
     liked = liked,
     segments = segments,
+    translatable = translatable,
 )

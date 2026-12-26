@@ -42,6 +42,7 @@ final class SettingsViewController: UIViewController {
 
     private enum PlaybackRow: Int, CaseIterable {
         case defaultSpeed
+        case defaultQuality
         case autoplayNext
         case skipIntroOutro
         case loudnessNorm
@@ -399,6 +400,23 @@ final class SettingsViewController: UIViewController {
         present(sheet, animated: true)
     }
 
+    private func presentDefaultQualityPicker(from indexPath: IndexPath) {
+        let sheet = UIAlertController(
+            title: "默认清晰度",
+            message: "应用于点播与直播，没有对应档位时取更低的一档。播放中手动切换的清晰度，在重开软件前一直沿用。抖音和 TikTok 视频另设了「短视频偏好清晰度」时，以那里为准",
+            preferredStyle: .actionSheet
+        )
+        for quality in DefaultQuality.allCases {
+            let isSelected = store.settings.defaultQuality == quality
+            sheet.addAction(UIAlertAction(title: isSelected ? "\(quality.title) ✓" : quality.title, style: .default) { [weak self] _ in
+                self?.store.settings.defaultQuality = quality
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        anchorPopover(sheet, to: indexPath)
+        present(sheet, animated: true)
+    }
+
     private func presentSleepTimerPicker(from indexPath: IndexPath) {
         let options: [(title: String, value: Int?)] = [
             ("关闭", nil),
@@ -534,7 +552,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         guard let sec = Section(rawValue: section) else { return 0 }
         switch sec {
-        case .companion: return 1 + BackupFile.allCases.count
+        case .companion: return 2 + BackupFile.allCases.count
         case .appearance: return AppearanceRow.allCases.count
         case .playback: return PlaybackRow.allCases.count
         case .platforms: return PlatformRow.allCases.count + configurablePluginModes.count
@@ -546,8 +564,23 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
         guard let section = Section(rawValue: indexPath.section) else { return UITableViewCell() }
 
         switch section {
-        case .companion where indexPath.row > 0:
-            let file = BackupFile.allCases[indexPath.row - 1]
+        case .companion where indexPath.row == 1:
+            let cell = tableView.dequeueReusableCell(
+                withIdentifier: SettingsValueCell.reuseId,
+                for: indexPath
+            ) as! SettingsValueCell
+            cell.configure(
+                symbol: "arrow.triangle.2.circlepath.circle",
+                badgeColor: SettingsPalette.cobalt,
+                title: "坚果云 / WebDAV 自动同步",
+                subtitle: store.webdav.autoSync ? store.webdav.status() : "登录账号、观看记录、收藏和设置，不在家也能同步",
+                value: store.webdav.autoSync ? "已开启" : "未开启",
+                showsDisclosure: true
+            )
+            return cell
+
+        case .companion where indexPath.row > 1:
+            let file = BackupFile.allCases[indexPath.row - 2]
             let cell = tableView.dequeueReusableCell(
                 withIdentifier: SettingsValueCell.reuseId,
                 for: indexPath
@@ -661,6 +694,20 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                     value: formattedSpeed(store.settings.defaultSpeed),
                     showsDisclosure: true,
                     tabularValue: true
+                )
+                return cell
+
+            case .defaultQuality:
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: SettingsValueCell.reuseId,
+                    for: indexPath
+                ) as! SettingsValueCell
+                cell.configure(
+                    symbol: "sparkles.tv",
+                    badgeColor: SettingsPalette.indigo,
+                    title: "默认清晰度",
+                    value: store.settings.defaultQuality.title,
+                    showsDisclosure: true
                 )
                 return cell
 
@@ -865,9 +912,12 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
         guard let section = Section(rawValue: indexPath.section) else { return }
 
         switch section {
-        case .companion where indexPath.row > 0:
+        case .companion where indexPath.row == 1:
+            navigationController?.pushViewController(WebDAVSyncViewController(store: store), animated: true)
+
+        case .companion where indexPath.row > 1:
             let anchor = tableView.cellForRow(at: indexPath) ?? view!
-            BackupTransfer.present(BackupFile.allCases[indexPath.row - 1], store: store, from: self, sourceView: anchor)
+            BackupTransfer.present(BackupFile.allCases[indexPath.row - 2], store: store, from: self, sourceView: anchor)
 
         case .companion:
             router.openCompanion(from: self)
@@ -892,6 +942,8 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
             switch row {
             case .defaultSpeed:
                 presentSpeedPicker(from: indexPath)
+            case .defaultQuality:
+                presentDefaultQualityPicker(from: indexPath)
             case .sleepTimer:
                 presentSleepTimerPicker(from: indexPath)
             case .danmakuAndSubtitles:

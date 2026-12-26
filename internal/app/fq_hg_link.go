@@ -18,8 +18,17 @@ import (
 // fqHGLinkState holds Hongguo short-drama adaptation lookup state inside fqApp.
 type fqHGLinkState struct{}
 
+// fqHubSource is the hub source of a reader source's books: MyFanqie's, or
+// the plugin's that serves them.
+func fqHubSource(sourceID string) hub.Source {
+	if id, ok := strings.CutPrefix(sourceID, fq.ExternalSourcePrefix); ok {
+		return hub.Source(id)
+	}
+	return hub.Fanqie
+}
+
 func (a *app) fqRecordHubProgress(entry fq.ShelfItem) {
-	if a.incognito {
+	if a.incognitoFor(fqHubSource(entry.SourceID)) {
 		return
 	}
 	if fq.IsExternalSource(entry.SourceID) {

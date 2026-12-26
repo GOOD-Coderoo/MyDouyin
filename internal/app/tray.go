@@ -11,7 +11,6 @@ import (
 	"log"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -22,10 +21,11 @@ import (
 //go:embed tray.png
 var trayPNG []byte
 
-var unreadTrayPNG = sync.OnceValue(func() []byte {
-	src, err := png.Decode(bytes.NewReader(trayPNG))
+// unreadTrayPNG is base, a 32 pixel tray icon, with the red dot of unread DMs.
+func unreadTrayPNG(base []byte) []byte {
+	src, err := png.Decode(bytes.NewReader(base))
 	if err != nil {
-		return trayPNG
+		return base
 	}
 	icon := image.NewRGBA(src.Bounds())
 	draw.Draw(icon, icon.Bounds(), src, image.Point{}, draw.Src)
@@ -43,10 +43,10 @@ var unreadTrayPNG = sync.OnceValue(func() []byte {
 	}
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, icon); err != nil {
-		return trayPNG
+		return base
 	}
 	return buf.Bytes()
-})
+}
 
 // keepInTray decides what closing the main window does: with 关闭窗口时缩到
 // 托盘 on it keeps the app (true), the video paused unless 缩到托盘时继续播放
@@ -850,6 +850,7 @@ func (a *app) destroyTray() {
 	a.tray = nil
 	a.trayDMCount = 0
 	a.trayTipBase = ""
+	a.trayIconID = ""
 	tray.Destroy()
 }
 
@@ -945,6 +946,12 @@ func (a *app) makeTray() bool {
 	tipBase := a.trayToolTipBase()
 	tray.SetToolTip(tipBase)
 	a.trayTipBase = tipBase
+	if own := a.taskMgrIconPNG(); own != nil {
+		if err := tray.SetIcon(a.trayIcon(false), false); err != nil {
+			log.Printf("douyin: tray icon: %v", err)
+		}
+		a.trayIconID = taskMgrIconID(own)
+	}
 	if !tray.Visible() {
 		tray.SetVisible(true)
 	}
@@ -1061,14 +1068,10 @@ func (a *app) refreshTrayMenu() {
 	if a.tray == nil || a.quitting {
 		return
 	}
-	n, english, tipBase := a.trayDMUnread(), uiEnglish.Load(), a.trayToolTipBase()
-	if n != a.trayDMCount || (n > 0 && english != a.trayDMEnglish) || tipBase != a.trayTipBase {
-		if (n > 0) != (a.trayDMCount > 0) {
-			icon := trayPNG
-			if n > 0 {
-				icon = unreadTrayPNG()
-			}
-			if err := a.tray.SetIcon(icon, false); err != nil {
+	n, english, tipBase, iconID := a.trayDMUnread(), uiEnglish.Load(), a.trayToolTipBase(), taskMgrIconID(a.taskMgrIconPNG())
+	if n != a.trayDMCount || (n > 0 && english != a.trayDMEnglish) || tipBase != a.trayTipBase || iconID != a.trayIconID {
+		if (n > 0) != (a.trayDMCount > 0) || iconID != a.trayIconID {
+			if err := a.tray.SetIcon(a.trayIcon(n > 0), false); err != nil {
 				log.Printf("douyin: tray icon: %v", err)
 			}
 		}
@@ -1077,7 +1080,7 @@ func (a *app) refreshTrayMenu() {
 			tip += " (" + fmt.Sprintf(tl("%d 条未读私信"), n) + ")"
 		}
 		a.tray.SetToolTip(tip)
-		a.trayDMCount, a.trayDMEnglish, a.trayTipBase = n, english, tipBase
+		a.trayDMCount, a.trayDMEnglish, a.trayTipBase, a.trayIconID = n, english, tipBase, iconID
 	}
 	if tr, ok := a.tray.(*indicatorTray); ok && !tr.hidden {
 		tr.refresh()

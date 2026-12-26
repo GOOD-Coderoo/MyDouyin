@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/hub"
 	"douyin/internal/tvbox"
 )
 
@@ -2038,7 +2039,7 @@ func (a *app) tvMineView(c *ui.Context, t *tvApp) {
 	if t.store != nil {
 		hist, favs = t.store.History(), t.store.Favorites()
 	}
-	if a.incognito {
+	if a.incognitoFor(hub.TVBox) {
 		hist = nil // hidden with 观看记录, not deleted (#1151)
 	}
 	a.registerBackToTopScroll(&t.mineScroll)
@@ -2080,7 +2081,7 @@ func (a *app) tvMineView(c *ui.Context, t *tvApp) {
 
 // tvNoHistoryHint is what 继续观看 says with nothing under it.
 func (a *app) tvNoHistoryHint() string {
-	return onOff(a.incognito, "不再记录观看进度，已有记录暂时隐藏，在设置 → 观看记录里关闭后恢复显示。", "看过的影片会出现在这里")
+	return onOff(a.incognitoFor(hub.TVBox), "不再记录观看进度，已有记录暂时隐藏，在设置 → 观看记录里关闭后恢复显示。", "看过的影片会出现在这里")
 }
 
 func (a *app) tvShelfHead(c *ui.Context, title string, n int, onClear func()) {

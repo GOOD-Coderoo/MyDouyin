@@ -1590,7 +1590,7 @@ func (a *app) fqTTSFloatingBar(c *ui.Context, f *fqApp, rd *fqReaderState, rp fq
 				}
 			}
 
-			vol, _ := a.sound(modeFanqie)
+			vol, _ := a.paneSound(modeFanqie)
 			vb := ui.ButtonBase(c.Key("fq-tts-volume-btn")).Size(28, 28).Radius(7).Center().FocusRing(false).
 				Label(tl("音量")).Tooltip(tl("音量"))
 			if f.tts.volumeOpen {
@@ -1703,7 +1703,7 @@ func (a *app) fqTTSVolumePopover(c *ui.Context, rp fqReaderPalette, leftX, barW,
 	popW := min(float32(240), max(200, winW-24))
 	popLeft := max(float32(12), leftX+barW-popW)
 	popBottom := onOff(stacked, float32(98), float32(66))
-	vol, muted := a.sound(modeFanqie)
+	vol, muted := a.paneSound(modeFanqie)
 	silent := muted || vol <= 0.001
 
 	ui.Row(c.Key("fq-tts-volume-popover")).Absolute().Bottom(popBottom).Left(popLeft).Width(popW).ZIndex(35).

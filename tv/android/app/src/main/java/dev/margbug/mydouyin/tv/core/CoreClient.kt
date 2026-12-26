@@ -264,6 +264,9 @@ class CoreClient(
     suspend fun likeComment(mode: Mode, id: String, commentId: String, like: Boolean): CommentLikeResult =
         post(v1("modes", mode.id, "comments", "like"), CommentLikeRequest(id, commentId, like))
 
+    suspend fun translateComment(mode: Mode, text: String): String =
+        post<CommentTranslationText, CommentTranslationText>(v1("modes", mode.id, "comments", "translate"), CommentTranslationText(text)).text
+
     suspend fun emotes(mode: Mode): EmotePanel = get(v1("modes", mode.id, "emotes"))
 
     /** One page of second-level replies under [replyId]; items carry replyTo when they answer a sub-reply. */
@@ -302,6 +305,9 @@ class CoreClient(
 
     /** Installs the market's plugin [id], or updates it when installed. */
     suspend fun installPlugin(id: String) { post<Map<String, String>, Unit>(v1("plugins", "market", id, "install"), emptyMap()) }
+    /** Installs the plugin package [file] holds, a .zip or .mdp (#1215). */
+    suspend fun installPluginFile(file: RequestBody): InstalledPlugin =
+        send<PluginInstallResult>("POST", v1("plugins"), file).plugin
     suspend fun uninstallPlugin(id: String) { send<Unit>("DELETE", v1("plugins", id)) }
 
     suspend fun pluginSettings(mode: Mode): PluginSettingsWire =
@@ -353,6 +359,9 @@ class CoreClient(
         if (sessionId.isBlank()) return
         send<Unit>("DELETE", v1("play", sessionId))
     }
+    suspend fun castDevices(): CastStatus = get(v1("cast", "devices"))
+    suspend fun cast(request: CastRequest): CastSession = post(v1("cast"), request)
+    suspend fun stopCast() { send<Unit>("DELETE", v1("cast")) }
     suspend fun reportProgress(report: ProgressReport) { post<ProgressReport, Unit>(v1("play", "progress"), report) }
     suspend fun interact(request: InteractRequest): PlayActions = post(v1("play", "interact"), request)
 
@@ -409,11 +418,14 @@ class CoreClient(
 
     // --- hub history ---
 
-    /** The newest [limit] records, as many as the core's own default (#1116), of [mode] alone when given (#1117). */
-    suspend fun history(limit: Int = 500, mode: Mode? = null): HistoryResponse =
+    /** The newest [limit] records, or a device-only snapshot when [remote] is false. */
+    suspend fun history(limit: Int = 500, mode: Mode? = null, remote: Boolean = true): HistoryResponse =
         get<HistoryResponse>(
             v1("hub", "history").addQueryParameter("limit", limit.toString())
-                .apply { if (mode != null) addQueryParameter("mode", mode.id) },
+                .apply {
+                    if (mode != null) addQueryParameter("mode", mode.id)
+                    if (!remote) addQueryParameter("remote", "false")
+                },
         )
 
     suspend fun deleteHistory(source: Mode, id: String) {
@@ -628,6 +640,7 @@ class CoreClient(
     suspend fun webdav(): WebDavView = get(v1("webdav"))
     suspend fun saveWebDav(patch: WebDavPatch): WebDavView = send("PUT", v1("webdav"), json(patch))
     suspend fun webdavTest() { post<Map<String, String>, Unit>(v1("webdav", "test"), emptyMap()) }
+    suspend fun webdavSync(resumed: Boolean = false): WebDavView = post(v1("webdav", "sync"), WebDavSyncRequest(resumed))
     suspend fun webdavUpload(): WebDavResult = post(v1("webdav", "upload"), emptyMap<String, String>())
     suspend fun webdavRestore(): WebDavResult = post(v1("webdav", "restore"), emptyMap<String, String>())
 

@@ -334,11 +334,9 @@ private fun CinemaHeader(vm: AppViewModel, s: PlaySession, detail: Detail?, info
             val cast = detail?.actors.orEmpty()
             if (cast.isNotEmpty()) PhoneText("主演：" + cast.take(4).joinToString(" / "), style = PhoneTypography.meta, color = tokens.textTertiary, maxLines = 2)
             Spacer(Modifier.height(4.dp))
-            if (s.actions.canCollect) {
-                val collected = s.actions.collected
-                val label = if (collected) "已追剧" else "+ 追剧"
-                if (collected) PhoneSecondaryButton(label, { vm.interact(InteractAction.COLLECT) }, height = 32.dp)
-                else PhonePrimaryButton(label, { vm.interact(InteractAction.COLLECT) }, height = 32.dp)
+            collectAction(vm, s, "追剧")?.let {
+                if (it.active) PhoneSecondaryButton(it.label, it.onClick, height = 32.dp)
+                else PhonePrimaryButton("+ ${it.label}", it.onClick, height = 32.dp)
             }
         }
     }
@@ -413,8 +411,21 @@ private fun youtubeActions(vm: AppViewModel, s: PlaySession, host: OverviewHost)
     add(OverviewAction("分享", PhoneIcons.Share, onClick = host.share))
 }
 
+/** [label] on the site, or 本地收藏 where the site has no collecting of its own (懂片帝, #1586). */
+private fun collectAction(vm: AppViewModel, s: PlaySession, label: String): OverviewAction? {
+    fun action(on: Boolean, text: String, toggle: () -> Unit) =
+        OverviewAction(text, if (on) PhoneIcons.StarFilled else PhoneIcons.Star, on, toggle)
+    if (s.actions.canCollect) {
+        val on = s.actions.collected
+        return action(on, if (on) "已$label" else label) { vm.interact(InteractAction.COLLECT) }
+    }
+    val card = vm.currentPlayerCard() ?: return null
+    val on = vm.bookmarked(card)
+    return action(on, if (on) "已收藏" else "本地收藏", vm::togglePlayerBookmark)
+}
+
 private fun cinemaActions(vm: AppViewModel, s: PlaySession, host: OverviewHost): List<OverviewAction> = buildList {
-    if (s.actions.canCollect) add(OverviewAction(if (s.actions.collected) "已追剧" else "追剧", if (s.actions.collected) PhoneIcons.StarFilled else PhoneIcons.Star, s.actions.collected) { vm.interact(InteractAction.COLLECT) })
+    collectAction(vm, s, "追剧")?.let(::add)
     add(OverviewAction(s.routes.firstOrNull { it.active }?.name ?: "线路", PhoneIcons.Globe) { host.openPicker(LongPickerTab.QUALITY) })
     add(OverviewAction("字幕", PhoneIcons.Subtitles, vm.settings.subtitlesEnabled && s.subtitles.isNotEmpty(), host.openSubtitles))
     add(OverviewAction("分享", PhoneIcons.Share, onClick = host.share))
@@ -422,7 +433,7 @@ private fun cinemaActions(vm: AppViewModel, s: PlaySession, host: OverviewHost):
 
 private fun genericActions(vm: AppViewModel, s: PlaySession, host: OverviewHost): List<OverviewAction> = buildList {
     if (s.actions.canLike) add(OverviewAction(actionCaption(s.actions.likeCount, "点赞"), if (s.actions.liked) PhoneIcons.HeartFilled else PhoneIcons.Heart, s.actions.liked) { vm.interact(InteractAction.LIKE) })
-    if (s.actions.canCollect) add(OverviewAction(if (s.actions.collected) "已收藏" else "收藏", if (s.actions.collected) PhoneIcons.StarFilled else PhoneIcons.Star, s.actions.collected) { vm.interact(InteractAction.COLLECT) })
+    collectAction(vm, s, "收藏")?.let(::add)
     if (s.qualities.isNotEmpty() || s.routes.size > 1) add(OverviewAction("画质", PhoneIcons.Sliders) { host.openPicker(LongPickerTab.QUALITY) })
     add(OverviewAction("分享", PhoneIcons.Share, onClick = host.share))
 }

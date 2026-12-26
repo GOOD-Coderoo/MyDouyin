@@ -2512,7 +2512,7 @@ final class MediaDetailViewController: UIViewController {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         let targetCard = activeSeasonCard
         let wanted = !store.isCollected(targetCard)
-        let actionWord = isBookshelfMode
+        let actionWord = !targetCard.source.siteCollects ? "本地收藏" : isBookshelfMode
             ? "书架"
             : ((targetCard.source == .hongguo || targetCard.source == .renren || !detail.seasons.isEmpty) ? "追剧列表" : "收藏")
         Task { [weak self] in
@@ -2607,7 +2607,7 @@ final class MediaDetailViewController: UIViewController {
         case .season(let idx, _):
             selectSeason(at: idx, scrollToTop: true)
         case .relatedCard(let relatedCard):
-            router.openCard(relatedCard, playlist: [], from: self)
+            router.openCard(relatedCard, playlist: detail.related, from: self)
         }
     }
 

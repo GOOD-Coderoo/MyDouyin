@@ -2,6 +2,9 @@ package dev.margbug.mydouyin.tv.core
 
 import android.app.Application
 import android.content.Context
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
 import com.github.catvod.spider.Init
 import com.github.catvod.spider.LocalFixture
 import java.io.ByteArrayOutputStream
@@ -12,12 +15,15 @@ import java.net.URL
 import java.net.URLClassLoader
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
@@ -41,6 +47,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -271,6 +278,40 @@ class LocalSpiderTest {
         assertEquals("java.lang.LinkageError", call(params("searchContent", wd = "throw")).field("error"))
         assertEquals("0", call(params()).field("code"))
         assertEquals(1, server.requestCount)
+    }
+
+    /** [call] off the main thread, whose messages run here as [surviveCrashes] runs them on a device. */
+    private fun callWithMain(args: JsonObject): JsonObject = runBlocking {
+        val reply = async(Dispatchers.IO) { call(args) }
+        while (!reply.isCompleted) {
+            try { shadowOf(Looper.getMainLooper()).idle() } catch (t: Throwable) { runtime.crashedOnMain(t) }
+            delay(5)
+        }
+        reply.await()
+    }
+
+    @Test fun pluginDialogsFailTheirCallAsUi() {
+        serve(jar())
+        assertEquals("ui", callWithMain(params("searchContent", wd = "window")).field("stage"))
+        assertEquals("ui", callWithMain(params("searchContent", wd = "dialog")).field("stage"))
+        assertEquals("0", callWithMain(params("searchContent", wd = "dialog, then a result")).field("code"))
+        assertEquals("0", callWithMain(params()).field("code"))
+        assertTrue(context.getDatabasePath("tv").parentFile!!.isDirectory)
+    }
+
+    @Test fun looperOutlivesACrashingMessage() {
+        val thread = HandlerThread("ui").apply { start() }
+        val handler = Handler(thread.looper)
+        val crashes = LinkedBlockingQueue<String>()
+        handler.post { surviveCrashes { crashes += it.message!! } }
+        repeat(2) { i ->
+            // An Error: Robolectric empties the queue of a looper that threw an Exception.
+            handler.post { throw LinkageError("dialog $i") }
+            assertEquals("dialog $i", crashes.poll(5, TimeUnit.SECONDS))
+        }
+        thread.quit()
+        thread.join(5_000)
+        assertFalse(thread.isAlive)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

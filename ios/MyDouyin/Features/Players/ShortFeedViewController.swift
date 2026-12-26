@@ -350,6 +350,8 @@ final class ShortFeedViewController: UIViewController {
         collectionView.insertItems(at: (start..<pages.count).map { IndexPath(item: $0, section: 0) })
         if isVisible, playingIndex == currentIndex {
             pool.warmNextIfNeeded(activeIndex: currentIndex, pages: poolEntries)
+            // A page the rules leave a video or two of is no lead over the viewer yet (#1583).
+            requestMoreIfNeeded()
         }
     }
 
@@ -1121,7 +1123,7 @@ final class ShortFeedViewController: UIViewController {
 
     private func fitCover(of cell: ShortFeedCell, at index: Int) {
         guard poolEntries.indices.contains(index) else { return }
-        let scale = store.settings.shortVideoScale
+        let scale = store.videoScale(for: poolEntries[index].request.card.source)
         cell.setCoverLetterboxed(scale.applied(toLandscape: pool.isLandscape(poolEntries[index], at: index)) != scale)
     }
 
@@ -1308,7 +1310,7 @@ final class ShortFeedViewController: UIViewController {
         dismiss(animated: true)
     }
 
-    private func presentQualityPicker(keepPosition: Bool, from anchor: UIView) {
+    private func presentQualityPicker(from anchor: UIView) {
         let qualities = pool.activeEngine?.state.session?.qualities ?? []
         guard qualities.count > 1 else {
             let currentLabel = qualities.first(where: \.active)?.label ?? qualities.first?.label ?? "自动"
@@ -1320,7 +1322,8 @@ final class ShortFeedViewController: UIViewController {
             let title = q.active ? "\(q.label)（当前）" : q.label
             sheet.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
                 guard let self, !q.active else { return }
-                self.pool.activeEngine?.reopen({ $0.quality = q.id }, keepPosition: keepPosition)
+                self.pool.activeEngine?.switchQuality(q)
+                self.pool.reopenNeighbors(pages: self.poolEntries)
                 self.activeCell?.setDramaQualityLabel(q.label)
                 ToastPresenter.show("已切换至 \(q.label)", in: self)
             })
@@ -1353,10 +1356,16 @@ final class ShortFeedViewController: UIViewController {
         present(sheet, animated: true)
     }
 
+    private func presentCast() {
+        CastSheetController.present(store: store, session: pool.activeEngine?.state.session, from: self) { [weak self] in
+            self?.setPausedFromRemote(true)
+        }
+    }
+
     private func presentScalePicker(from anchor: UIView) {
         let sheet = UIAlertController(title: "画面缩放", message: nil, preferredStyle: .actionSheet)
         for option in VideoScaleOption.allCases {
-            let isCurrent = option == store.settings.shortVideoScale
+            let isCurrent = option == currentVideoScale
             sheet.addAction(UIAlertAction(title: isCurrent ? "\(option.rawValue)（当前）" : option.rawValue, style: .default) { [weak self] _ in
                 self?.pickVideoScale(option)
             })
@@ -1367,10 +1376,15 @@ final class ShortFeedViewController: UIViewController {
         present(sheet, animated: true)
     }
 
+    private var currentVideoScale: VideoScaleOption {
+        poolEntries.indices.contains(currentIndex)
+            ? store.videoScale(for: poolEntries[currentIndex].request.card.source) : store.settings.shortVideoScale
+    }
+
     /// Saves the scale, and says why 铺满裁剪 changes nothing over a landscape video (#1461).
     func pickVideoScale(_ option: VideoScaleOption) {
-        store.settings.shortVideoScale = option
         guard poolEntries.indices.contains(currentIndex) else { return }
+        store.pickVideoScale(option, for: poolEntries[currentIndex].request.card.source)
         if option.applied(toLandscape: pool.isLandscape(poolEntries[currentIndex], at: currentIndex)) != option {
             ToastPresenter.show("铺满裁剪只用于竖屏视频，横屏视频仍完整显示", in: self)
         }
@@ -1903,7 +1917,7 @@ final class ShortFeedViewController: UIViewController {
         if let session = pool.activeEngine?.state.session, session.qualities.count > 1 {
             let activeLabel = session.qualities.first(where: \.active)?.label ?? session.qualities.first?.label ?? "默认"
             sheet.addAction(UIAlertAction(title: "清晰度（\(activeLabel)）", style: .default) { [weak self] _ in
-                self?.presentQualityPicker(keepPosition: !card.isLive, from: sourceView)
+                self?.presentQualityPicker(from: sourceView)
             })
         }
 
@@ -1915,8 +1929,14 @@ final class ShortFeedViewController: UIViewController {
         }
 
         if activeCell?.showsPhotos != true {
-            sheet.addAction(UIAlertAction(title: "画面缩放（\(store.settings.shortVideoScale.rawValue)）", style: .default) { [weak self] _ in
+            sheet.addAction(UIAlertAction(title: "画面缩放（\(currentVideoScale.rawValue)）", style: .default) { [weak self] _ in
                 self?.presentScalePicker(from: sourceView)
+            })
+        }
+
+        if activeCell?.showsPhotos != true {
+            sheet.addAction(UIAlertAction(title: "投屏", style: .default) { [weak self] _ in
+                self?.presentCast()
             })
         }
 
@@ -2097,7 +2117,7 @@ final class ShortFeedViewController: UIViewController {
                 title: activeLabel,
                 systemImage: "sparkles.tv"
             ) { [weak self] in
-                self?.presentQualityPicker(keepPosition: !card.isLive, from: sourceView)
+                self?.presentQualityPicker(from: sourceView)
             })
         }
 
@@ -2119,6 +2139,12 @@ final class ShortFeedViewController: UIViewController {
                 systemImage: "aspectratio"
             ) { [weak self] in
                 self?.presentScalePicker(from: sourceView)
+            })
+        }
+
+        if activeCell?.showsPhotos != true {
+            extraActions.append(DouyinShareUtilityAction(id: "cast", title: "投屏", systemImage: "tv") { [weak self] in
+                self?.presentCast()
             })
         }
 
@@ -2454,7 +2480,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             self?.presentDanmakuSettings()
         }
         cell.onTapDramaQuality = { [weak self] anchor in
-            self?.presentQualityPicker(keepPosition: true, from: anchor)
+            self?.presentQualityPicker(from: anchor)
         }
         cell.onTapDramaSpeed = { [weak self] anchor in
             self?.presentSpeedPicker(from: anchor)
@@ -2511,7 +2537,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             }
         }
         cell.onTapLiveQuality = { [weak self] anchor in
-            self?.presentQualityPicker(keepPosition: false, from: anchor)
+            self?.presentQualityPicker(from: anchor)
         }
         cell.onScrubStateChanged = { [weak self] scrubbing in
             guard let self else { return }
@@ -4156,7 +4182,8 @@ private final class ShortFeedCell: UICollectionViewCell {
         if card.source.isTimelineLayout {
             fullCaption = XTimelinePostModel(card: card).bodyText // its title is cut, its subtitle the video's length
         } else {
-            fullCaption = card.subtitle.isEmpty ? card.title : "\(card.title)  \(card.subtitle)"
+            let title = card.source.player.hidesTitle ? "" : card.title
+            fullCaption = [title, card.subtitle].filter { !$0.isEmpty }.joined(separator: "  ")
         }
         let para = NSMutableParagraphStyle()
         para.lineSpacing = 2.5

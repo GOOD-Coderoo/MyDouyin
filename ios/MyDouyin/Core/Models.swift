@@ -111,6 +111,9 @@ struct MediaCard: Hashable, Sendable {
     var extra: [String: JSONValue] = [:]
     var authorAvatarURL: URL? = nil
 
+    /// What a followed 红果 drama has new since the user last opened it: "有新季", "更新至45集" (#1578).
+    var updateText: String { extra["update"]?.stringValue ?? "" }
+
     var progressFraction: CGFloat {
         guard durationSec > 0, progressSec > 0 else { return 0 }
         return min(max(CGFloat(progressSec) / CGFloat(durationSec), 0), 1)
@@ -130,6 +133,7 @@ struct MediaCard: Hashable, Sendable {
     /// Where a tap on the card goes. Anything playable plays at once; the detail page is reached
     /// from its long-press menu, and episodes and seasons are picked inside the player.
     var destination: CardDestination {
+        if isFolder { return .folder }
         let kind = extra["kind"]?.stringValue
         if kind == "user" || id.hasPrefix("user:") { return .creator }
         if source.isTimelineLayout {
@@ -153,7 +157,7 @@ struct MediaCard: Hashable, Sendable {
         case .reader, .feed: return extra["contentKind"]?.stringValue == "video" ? .longPlayer : .reader
         case .audio: return .audio
         case .comic: return .comic
-        case .video: return .longPlayer
+        case .video: return source.player.playsVertically && !isLive ? .shortFeed : .longPlayer
         }
     }
 
@@ -176,6 +180,9 @@ struct MediaCard: Hashable, Sendable {
 
     /// A plugin's photo note (contentKind "gallery"), read through the detail's post body.
     var isGalleryNote: Bool { extra["contentKind"]?.stringValue == "gallery" }
+
+    /// A folder of a drive: it lists cards rather than playing.
+    var isFolder: Bool { extra["folder"]?.boolValue == true }
 
     /// A timeline post (推特) with a video, which its 刷视频 tab can play.
     var isTweetVideo: Bool { source.isTimelineLayout && extra["playable"]?.boolValue == true }
@@ -263,6 +270,7 @@ extension MediaCard {
 enum CardDestination: Equatable {
     case player(PlayerKind)
     case creator
+    case folder
     case post
     /// A drama announced but not out: nothing to play yet.
     case upcoming
@@ -458,6 +466,7 @@ struct CommentReplyItem: Hashable, Sendable {
     var liked: Bool = false
     var imageURLs: [URL] = []
     var segments: [CommentSegment] = []
+    var translatable: Bool = false
 }
 
 /// A run of a comment's text as the site marks it up; a comment without any keeps `segments` empty
@@ -509,6 +518,7 @@ struct CommentItem: Hashable, Sendable {
     var replyTo: String = ""
     var score: String = ""
     var segments: [CommentSegment] = []
+    var translatable: Bool = false
 }
 
 struct ReadChapterImage: Hashable, Sendable {
@@ -871,6 +881,44 @@ struct DouyinAdRules: Hashable, Sendable {
     }
 }
 
+/// 推荐画幅 (#1583): which shape of video 抖音's 推荐 and App 推荐 keep.
+enum DouyinOrient: String, CaseIterable, Sendable {
+    case all, portrait, landscape
+
+    var title: String {
+        switch self {
+        case .all: return "不限"
+        case .portrait: return "仅竖屏"
+        case .landscape: return "仅横屏"
+        }
+    }
+
+    /// A live room, a square video and one of no known size always stay.
+    func leavesOut(_ card: MediaCard, of channelId: String) -> Bool {
+        guard self != .all, card.source == .douyin, ["recommend", "app"].contains(channelId), !card.isLive,
+              let width = card.extra["videoWidth"]?.intValue, let height = card.extra["videoHeight"]?.intValue else { return false }
+        return self == .portrait ? width > height : height > width
+    }
+}
+
+/// 默认清晰度 (#1577): the quality videos and live rooms start in. The raw value is the label the core matches, "" for
+/// each platform's own pick.
+enum DefaultQuality: String, CaseIterable, Sendable {
+    case automatic = ""
+    case high = "1080P"
+    case medium = "720P"
+    case low = "480P"
+
+    var title: String {
+        switch self {
+        case .automatic: return "自动"
+        case .high: return "高（1080P）"
+        case .medium: return "中（720P）"
+        case .low: return "低（480P）"
+        }
+    }
+}
+
 struct AppSettings: Hashable, Sendable {
     var appearance: AppAppearanceMode = .system
     var oledAmbientGlow: Bool = true
@@ -880,6 +928,7 @@ struct AppSettings: Hashable, Sendable {
     var skipIntroOutro: Bool = true
     var loudnessNorm: Bool = true
     var defaultSpeed: Float = 1.0
+    var defaultQuality: DefaultQuality = .automatic
     var sleepTimerMinutes: Int? = nil
 
     var danmakuEnabled: Bool = true
@@ -902,6 +951,8 @@ struct AppSettings: Hashable, Sendable {
     /// Authors 推荐 and App 推荐 leave out (#1373).
     var douyinBlockedAuthors: [CoreBlockedAuthor] = []
     var douyinAds = DouyinAdRules()
+    /// Kept by the app, not the core.
+    var douyinOrient: DouyinOrient = .all
     var tiktokRegion: String = "US"
     var overseasProxyURL: String = "http://127.0.0.1:7890"
     var tvboxUseProxy: Bool = false

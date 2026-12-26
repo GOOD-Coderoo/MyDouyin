@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"douyin/internal/hub"
 	"douyin/internal/media"
@@ -630,7 +631,7 @@ func (m *ytMode) Comments(ctx context.Context, id, cursor string) (CommentPage, 
 		out.Items = append(out.Items, Comment{
 			ID: c.ID, Author: c.Author, Avatar: m.imageURL(c.Avatar), Text: c.Text,
 			TimeText: c.TimeText, LikeCount: parseCountText(c.Likes), ReplyCount: int64(c.ReplyCount),
-			Pinned: c.Pinned,
+			Pinned: c.Pinned, Translatable: needsTranslation(c.Text),
 		})
 	}
 	return out, nil
@@ -665,9 +666,27 @@ func (m *ytMode) CommentReplies(ctx context.Context, _, replyID, cursor string) 
 		out.Items = append(out.Items, Comment{
 			ID: c.ID, Author: c.Author, Avatar: m.imageURL(c.Avatar), Text: c.Text,
 			TimeText: c.TimeText, LikeCount: parseCountText(c.Likes), ReplyCount: int64(c.ReplyCount),
+			Translatable: needsTranslation(c.Text),
 		})
 	}
 	return out, nil
+}
+
+// needsTranslation is whether a comment has words that are not Chinese. A
+// lone 好 is too short for yt.IsChinese, but has none.
+func needsTranslation(text string) bool {
+	foreign := func(r rune) bool { return unicode.IsLetter(r) && !unicode.Is(unicode.Han, r) }
+	return strings.ContainsFunc(text, foreign) && !yt.IsChinese(text)
+}
+
+func (m *ytMode) TranslateComment(ctx context.Context, text string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, ytTimeout)
+	defer cancel()
+	out, err := m.svc.TranslateSubtitles(ctx, []yt.SubtitleCue{{Text: text}}, "zh-CN")
+	if err != nil {
+		return "", m.err(err)
+	}
+	return out[0].Translated, nil
 }
 
 // countText is the first number of a count's text: its digits, thousands set

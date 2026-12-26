@@ -403,23 +403,28 @@ private fun CommentsPanel(
             },
         ) {
             val thread = controller.thread
+            val verify = thread.verify?.let { challenge ->
+                onVerify?.let { start -> { start(controller.target.mode, challenge, controller::retry) } }
+            }
             when {
                 shownDanmaku != null -> DanmakuList(shownDanmaku)
-                lead == null && rows.isEmpty() -> NoCommentsYet(thread, controller::retry, Modifier.align(Alignment.Center))
+                lead == null && rows.isEmpty() -> NoCommentsYet(thread, verify, controller::retry, Modifier.align(Alignment.Center))
                 else -> LazyColumn(Modifier.fillMaxSize(), state = listState) {
                     lead?.rows?.forEach { (key, content) -> item(key = "lead:$key") { content() } }
                     if (lead != null) item(key = "comments-header") { InlineCommentsHeader(controller, lead.commentCount) }
                     if (rows.isEmpty()) item(key = "no-comments") {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) { NoCommentsYet(thread, controller::retry) }
+                        Box(Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) { NoCommentsYet(thread, verify, controller::retry) }
                     }
                     itemsIndexed(rows, key = { _, row -> row.key }) { _, row ->
                         when (row) {
                             is CommentRow.Root -> RootCommentRow(
                                 comment = row.comment,
+                                translation = controller.translations[row.key],
                                 canReply = controller.showsCompose,
                                 imageUrl = imageUrl,
                                 onReply = { controller.setReply(ReplyTarget(row.comment, null, row.comment.author)) },
                                 onLike = { controller.toggleLike(row.comment.id) },
+                                onTranslate = { controller.toggleTranslation(row.key, row.comment.text) },
                                 onImage = { images, i -> gallery = GalleryRequest(images.map(imageUrl), i) },
                                 onMenu = { at -> menu = MenuRequest(row.comment, null, at) },
                             )
@@ -427,10 +432,12 @@ private fun CommentsPanel(
                                 val parent = controller.thread.items.firstOrNull { it.id == row.parentId }
                                 ReplyCommentRow(
                                     reply = row.reply,
+                                    translation = controller.translations[row.key],
                                     canReply = controller.showsCompose,
                                     imageUrl = imageUrl,
                                     onReply = { parent?.let { controller.setReply(ReplyTarget(it, row.reply.id.ifEmpty { null }, row.reply.author)) } },
                                     onLike = { controller.toggleReplyLike(row.parentId, row.reply.id) },
+                                    onTranslate = { controller.toggleTranslation(row.key, row.reply.text) },
                                     onImage = { images, i -> gallery = GalleryRequest(images.map(imageUrl), i) },
                                     onMenu = { at -> parent?.let { menu = MenuRequest(it, row.reply, at) } },
                                 )
@@ -533,7 +540,7 @@ private fun CommentsPanel(
 
 /** Where the comments go while there are none: loading, failed or empty. */
 @Composable
-private fun NoCommentsYet(thread: CommentThread, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+private fun NoCommentsYet(thread: CommentThread, onVerify: (() -> Unit)?, onRetry: () -> Unit, modifier: Modifier = Modifier) {
     val tokens = MyDouyinColors.current
     if (thread.loadedOnce || thread.error == null) {
         PhoneText(if (thread.loadedOnce) "还没有评论" else "加载评论…", modifier, style = PhoneTypography.caption, color = tokens.textTertiary)
@@ -542,9 +549,9 @@ private fun NoCommentsYet(thread: CommentThread, onRetry: () -> Unit, modifier: 
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PhoneText(thread.error, style = PhoneTypography.caption, color = tokens.textSecondary)
         PhoneText(
-            "重试",
+            if (onVerify != null) "去验证" else "重试",
             Modifier.clip(CircleShape).border(1.dp, tokens.hairlineStrong, CircleShape)
-                .clickable(role = Role.Button, onClick = onRetry).padding(horizontal = 18.dp, vertical = 7.dp),
+                .clickable(role = Role.Button, onClick = onVerify ?: onRetry).padding(horizontal = 18.dp, vertical = 7.dp),
             style = PhoneTypography.label,
         )
     }
@@ -827,10 +834,12 @@ private fun Modifier.commentGestures(onTap: () -> Unit, onMenu: (Offset) -> Unit
 @Composable
 private fun RootCommentRow(
     comment: Comment,
+    translation: CommentTranslation?,
     canReply: Boolean,
     imageUrl: (String) -> String,
     onReply: () -> Unit,
     onLike: () -> Unit,
+    onTranslate: () -> Unit,
     onImage: (List<String>, Int) -> Unit,
     onMenu: (Offset) -> Unit,
 ) {
@@ -843,8 +852,9 @@ private fun RootCommentRow(
                 CommentBadge(comment)
             }
             if (comment.text.isNotEmpty() || comment.segments.isNotEmpty()) {
+                val translated = translation.shownText()
                 CommentRichText(
-                    comment.text, comment.segments,
+                    translated ?: comment.text, if (translated == null) comment.segments else emptyList(),
                     style = PhoneTypography.body.copy(fontSize = 15.sp, lineHeight = 22.sp),
                     color = tokens.textPrimary,
                     imageUrl = imageUrl,
@@ -853,6 +863,7 @@ private fun RootCommentRow(
             }
             if (comment.images.isNotEmpty()) CommentPictures(comment.images, imageUrl, Modifier.padding(top = 8.dp)) { onImage(comment.images, it) }
             MetaRow(listOf(douyinCommentTime(comment.timeText), comment.location), canReply, Modifier.padding(top = 6.dp)) {
+                if (comment.translatable) TranslateLabel(translation, onTranslate)
                 HeartCount(comment.liked, comment.likeCount, 14.dp, onLike)
             }
         }
@@ -862,10 +873,12 @@ private fun RootCommentRow(
 @Composable
 private fun ReplyCommentRow(
     reply: CommentReply,
+    translation: CommentTranslation?,
     canReply: Boolean,
     imageUrl: (String) -> String,
     onReply: () -> Unit,
     onLike: () -> Unit,
+    onTranslate: () -> Unit,
     onImage: (List<String>, Int) -> Unit,
     onMenu: (Offset) -> Unit,
 ) {
@@ -882,8 +895,9 @@ private fun ReplyCommentRow(
                 }
             }
             if (reply.text.isNotEmpty() || reply.segments.isNotEmpty()) {
+                val translated = translation.shownText()
                 CommentRichText(
-                    reply.text, reply.segments,
+                    translated ?: reply.text, if (translated == null) reply.segments else emptyList(),
                     style = PhoneTypography.body.copy(fontSize = 14.5.sp, lineHeight = 21.sp),
                     color = tokens.textPrimary,
                     imageUrl = imageUrl,
@@ -898,10 +912,30 @@ private fun ReplyCommentRow(
                 }
             }
             MetaRow(listOf(douyinCommentTime(reply.timeText), reply.location), canReply, Modifier.padding(top = 4.dp)) {
+                if (reply.translatable) TranslateLabel(translation, onTranslate)
                 HeartCount(reply.liked, reply.likeCount, 12.5.dp, onLike)
             }
         }
     }
+}
+
+private fun CommentTranslation?.shownText(): String? = (this as? CommentTranslation.Ready)?.takeIf { it.shown }?.text
+
+/** 翻译 / 查看原文, by the like button: next to 回复 its touch area would take the last line's long presses. */
+@Composable
+private fun TranslateLabel(translation: CommentTranslation?, onClick: () -> Unit) {
+    PhoneText(
+        when (translation) {
+            CommentTranslation.Loading -> "翻译中…"
+            CommentTranslation.Failed -> "翻译失败，重试"
+            is CommentTranslation.Ready if translation.shown -> "查看原文"
+            else -> "翻译"
+        },
+        Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 6.dp, vertical = 4.dp),
+        style = PhoneTypography.meta.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+        color = MyDouyinColors.current.textSecondary,
+        maxLines = 1,
+    )
 }
 
 @Composable
