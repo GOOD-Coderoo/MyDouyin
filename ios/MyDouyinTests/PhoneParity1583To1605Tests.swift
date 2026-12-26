@@ -115,6 +115,22 @@ final class PhoneParity1583To1605Tests: XCTestCase {
         XCTAssertEqual(filter?.removingPercentEncoding, "group=源27")
     }
 
+    /// #1599: this device's records show while the sites are still answering, and theirs join them.
+    func testHistoryShowsLocalRecordsBeforeTheSitesAnswer() async throws {
+        let harness = try DouyinHarness()
+        let path = "/api/v1/hub/history"
+        page("\(path)?remote=false", [#"{"source":"bili","id":"local","title":"本机看过"}"#])
+        page(path, [#"{"source":"bili","id":"site","title":"站点看过"}"#, #"{"source":"bili","id":"local","title":"本机看过"}"#])
+        MockURLProtocol.delay(path, 1)
+        let library = LibraryViewController(store: harness.store, router: harness.router)
+        window = harness.show(UINavigationController(rootViewController: library))
+        let refresh = Task { await harness.store.refreshHistory() }
+        await waitFor("the local record", in: window, timeout: 0.8) { library.view.shows("本机看过") }
+        XCTAssertFalse(library.view.shows("站点看过"))
+        await refresh.value
+        await waitFor("the site's", in: window) { library.view.shows("站点看过") && library.view.shows("本机看过") }
+    }
+
     private func page(_ path: String, _ cards: [String], next: String? = nil, filters: String = "[]") {
         let more = next.map { #","nextCursor":"\#($0)","hasMore":true"# } ?? ""
         MockURLProtocol.route(path, 200, Data(#"{"items":[\#(cards.joined(separator: ","))],"filters":\#(filters)\#(more)}"#.utf8))

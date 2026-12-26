@@ -351,8 +351,11 @@ final class CoreClient: Sendable {
 
     // MARK: - History
 
-    func history(limit: Int = 60) async throws -> [CoreMediaCard] {
-        try await (get(["hub", "history"], query: ["limit": String(limit)]) as CoreHistoryResponse).items
+    /// The newest records with the sites' own; without `remote`, those of this device alone, which wait for no site.
+    func history(limit: Int = 60, remote: Bool = true) async throws -> [CoreMediaCard] {
+        var query = ["limit": String(limit)]
+        if !remote { query["remote"] = "false" }
+        return try await (get(["hub", "history"], query: query) as CoreHistoryResponse).items
     }
 
     func deleteHistory(source: ModeID, id: String) async throws {

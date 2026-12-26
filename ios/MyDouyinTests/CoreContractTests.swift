@@ -1120,7 +1120,7 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     /// Answers requests to `path` with this reply instead of the default one; `path?cursor=x` answers
-    /// only those for that page, and `path?id=x` only those naming that id.
+    /// only those for that page, `path?id=x` only those naming that id, and `path?remote=false` only those for no site.
     static func route(_ path: String, _ status: Int, _ body: Data) {
         state.withLock { $0.routes[path] = (status, body) }
     }
@@ -1154,7 +1154,8 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
             ?? query.first { $0.name == "id" }?.value ?? "")
         let (status, data, delay) = Self.state.withLock { state -> (Int, Data, TimeInterval) in
             state.captured.append(Captured(request: request, body: body))
-            let route = [named, page].first { state.routes[$0] != nil } ?? path
+            let local = path + "?remote=" + (query.first { $0.name == "remote" }?.value ?? "")
+            let route = [named, page, local].first { state.routes[$0] != nil } ?? path
             let (status, data) = state.routes[route] ?? (state.status, state.body)
             return (status, data, state.delays[route] ?? 0)
         }

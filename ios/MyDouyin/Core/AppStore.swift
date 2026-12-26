@@ -632,7 +632,14 @@ final class AppStore {
     }
 
     func refreshHistory() async {
-        guard let coreRepository, let items = try? await coreRepository.history(limit: 60) else { return }
+        guard let coreRepository else { return }
+        async let merged = coreRepository.history(limit: 60)
+        // The sites can take seconds: until they answer, an empty list shows this device's records (#1599).
+        if watchHistory.isEmpty, let local = try? await coreRepository.localHistory(limit: 60) {
+            watchHistory = local
+            NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
+        }
+        guard let items = try? await merged else { return }
         watchHistory = items
         NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
     }

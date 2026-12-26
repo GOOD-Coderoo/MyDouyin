@@ -317,6 +317,10 @@ final class CoreMediaRepository: AsyncMediaRepository {
         try await client.history(limit: limit).map(card)
     }
 
+    func localHistory(limit: Int) async throws -> [MediaCard] {
+        try await client.history(limit: limit, remote: false).map(card)
+    }
+
     func bookmarks() async throws -> [MediaCard] {
         try await client.bookmarks().map(card)
     }
