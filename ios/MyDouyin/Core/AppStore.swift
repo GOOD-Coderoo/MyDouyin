@@ -1559,6 +1559,13 @@ final class AppStore {
         return state
     }
 
+    /// `importCookies` for 人人视频, whose login is a token.
+    func importToken(_ token: String, for mode: ModeID) async throws -> CoreAuthState {
+        let state = try await client().importAuth(mode: mode, payload: ["token": token])
+        await refreshModeStatuses()
+        return state
+    }
+
     /// Forces the hidden reverse-bridge WebView to reload Douyin afresh and notifies Core that
     /// local verification passed (`POST /api/v1/auth/{mode}/verified`, #761 / #1325).
     func markVerified(_ mode: ModeID) async throws {

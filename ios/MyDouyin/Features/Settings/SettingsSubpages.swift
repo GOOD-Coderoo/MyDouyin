@@ -1402,7 +1402,7 @@ private final class AccountStatusCell: UITableViewCell {
                 ink: SettingsPalette.cobalt
             )
         } else {
-            subtitleLabel.text = mode.needsProxy ? "支持伴侣同步 · 需海外代理" : "点击模拟登录或查看 Cookie 导入指引"
+            subtitleLabel.text = mode.needsProxy ? "点击登录 · 需海外代理" : "点击登录"
             statusBadge.configure(
                 text: "未登录",
                 fill: Theme.surfaceElevated,

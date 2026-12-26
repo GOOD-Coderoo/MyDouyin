@@ -606,8 +606,8 @@ final class CoreClient: Sendable {
         try await get(["auth", mode.rawValue, "qr", "poll"], query: ["sessionId": sessionId])
     }
 
-    /// Hands a web login's cookies to the mode.
-    func importAuth(mode: ModeID, payload: [CoreCookie]) async throws -> CoreAuthState {
+    /// Hands a web login's cookies, or its token, to the mode.
+    func importAuth(mode: ModeID, payload: some Encodable) async throws -> CoreAuthState {
         try await send("POST", ["auth", mode.rawValue, "import"], body: payload)
     }
 
