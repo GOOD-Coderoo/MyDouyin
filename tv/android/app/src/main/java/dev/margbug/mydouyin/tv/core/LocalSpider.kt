@@ -75,6 +75,20 @@ internal class LocalSpider(
     private val calls = ConcurrentHashMap<String, FutureTask<JsonObject>>()
     @Volatile private var session = Session()
     private var server: SpiderProxy? = null
+    @Volatile private var mainCrash: Throwable? = null
+
+    /** What a plugin posted to the main thread threw, for the call it left without a result ([blame]). */
+    fun crashedOnMain(t: Throwable) {
+        Log.w(TAG, "main thread", t)
+        mainCrash = t
+    }
+
+    /** [reply], or the main thread's crash since [before] when the call came to nothing. */
+    private fun blame(reply: JsonObject, before: Throwable?): JsonObject {
+        val crash = mainCrash.takeIf { it !== before } ?: return reply
+        val empty = reply.arg("data") == "{}" || reply.arg("stage") in setOf("call", "init", "timeout")
+        return if (empty) failure("call", crash) else reply
+    }
 
     private fun pool(name: String, size: Int, queue: BlockingQueue<Runnable>) =
         ThreadPoolExecutor(size, size, 30, TimeUnit.SECONDS, queue) { runnable ->
@@ -140,7 +154,8 @@ internal class LocalSpider(
                 val timeout = params.arg("timeoutMs").toLongOrNull() ?: LIMIT_MS
                 val state = session
                 val spec = Spec(params)
-                withTimeoutOrNull(timeout.coerceIn(1, LIMIT_MS)) {
+                val crash = mainCrash
+                val reply = withTimeoutOrNull(timeout.coerceIn(1, LIMIT_MS)) {
                     suspendCancellableCoroutine { cont ->
                         val task = object : FutureTask<JsonObject>({ invoke(state, spec, params) }) {
                             fun reject() = set(failure("busy"))
@@ -166,6 +181,7 @@ internal class LocalSpider(
                 } ?: failure(if (isLoading(state, spec)) "loading" else "timeout").also {
                     Log.w(TAG, "${spec.label} ${it.arg("stage")}")
                 }
+                blame(reply, crash)
             }
             else -> failure("unsupported")
         }
@@ -362,6 +378,8 @@ internal class LocalSpider(
     private fun start(state: Session, file: File): Plugin {
         checkCurrent(state)
         Init.init(context)
+        // Plugins open databases by path, and SQLite does not make the directory (#1611).
+        context.getDatabasePath("tv").parentFile?.mkdirs()
         synchronized(this) {
             checkCurrent(state)
             // Before the plugin's own code: it may ask for the port as it starts.
@@ -398,7 +416,11 @@ internal class LocalSpider(
     private fun failure(stage: String, cause: Throwable? = null) = buildJsonObject {
         val why = cause?.cause ?: cause
         put("code", 1)
-        put("stage", if (why is SpiderJarException && why.message == "quarantine") "quarantine" else stage)
+        put("stage", when {
+            why is SpiderJarException && why.message == "quarantine" -> "quarantine"
+            why != null && needsScreen(why) -> "ui"
+            else -> stage
+        })
         put("error", (why as? SpiderJarException)?.message ?: why?.javaClass?.name ?: stage)
     }
 
@@ -417,6 +439,10 @@ internal class LocalSpider(
         private val LOOPBACK_URL = Regex("""^http://(?:127\.0\.0\.1|localhost):(\d{1,5})/proxy\?""", RegexOption.IGNORE_CASE)
     }
 }
+
+/** Whether [t] came of a dialog, or of the Activity this process has none of. */
+private fun needsScreen(t: Throwable): Boolean = "android.app.Activity" in t.message.orEmpty() ||
+    t.stackTrace.any { it.className.startsWith("android.app.AlertDialog") || it.className.startsWith("android.app.Dialog") }
 
 private fun JsonObject.arg(key: String) = this[key]?.jsonPrimitive?.content.orEmpty()
 

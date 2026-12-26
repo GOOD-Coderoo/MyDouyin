@@ -7,7 +7,9 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Binder
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import android.system.Os
@@ -26,6 +28,16 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+
+/**
+ * Runs this thread's looper in the place of the one that called, and goes on after a message throws. Plugins
+ * post dialogs to the main thread, which fail for want of an Activity and would end the process (#1611).
+ */
+internal fun surviveCrashes(onCrash: (Throwable) -> Unit) {
+    while (true) {
+        try { return Looper.loop() } catch (t: Throwable) { onCrash(t) }
+    }
+}
 
 // Native plugins can abort ART. Only this private process loads their code.
 class SpiderService : Service() {
@@ -53,6 +65,7 @@ class SpiderService : Service() {
         super.onCreate()
         // A plugin's WebView would crash this process for sharing the app's data directory.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) runCatching { WebView.setDataDirectorySuffix("tvbox_dex") }
+        Handler(Looper.getMainLooper()).post { surviveCrashes(spider::crashedOnMain) }
     }
 
     override fun onBind(intent: Intent): IBinder = endpoint

@@ -350,9 +350,11 @@ func (t *tvboxMode) engineError(sites []tvbox.Site, skippedDex int, search bool)
 func localT3Err(why *tvbox.AndroidSpiderError) *Error {
 	msg := "本机解析 T3 失败，请稍后重试或更换兼容的 DEX 片源"
 	if why == nil {
-		return ErrUpstream(errors.New(msg))
+		return ErrUpstream(errors.New("本机解析 T3 没有得到结果，请稍后重试。需要弹窗或扫码登录的片源不能在本机解析，可改用桌面客厅伴侣或切换其他源"))
 	}
 	switch why.Stage {
+	case "ui":
+		msg = "这个片源需要弹窗或扫码登录，不能在本机静默解析。请改用桌面客厅伴侣，或切换其他源"
 	case "loading":
 		return ErrUpstream(errors.New("本机还在下载或加载这个片源的 JAR，请稍等片刻再重试"))
 	case "busy":
@@ -517,6 +519,9 @@ func (t *tvboxMode) siteErr(site tvbox.Site, err error) error {
 	// is on: the code lets the app offer it in one press (#1058).
 	if errors.Is(err, tvbox.ErrNeedsAndroidDexLoader) && t.isPaired() && !t.e.settings.Get().TVBoxLocalT3 {
 		return &Error{Status: http.StatusBadGateway, Code: codeNeedLocalT3, Message: err.Error(), Action: ActionCompanion}
+	}
+	if site.Type == tvbox.SiteSpider && unscanned(err) && t.localOnly() {
+		return localT3Err(&tvbox.AndroidSpiderError{Stage: "ui"})
 	}
 	if site.Type == tvbox.SiteSpider && (errors.Is(err, tvbox.ErrUnsupportedType3) || !t.svc.CompanionStatus().Running) {
 		return t.engineError([]tvbox.Site{site}, 0, false)
