@@ -735,14 +735,7 @@ func (l *Live) Close() error {
 		rel()
 	}
 	if vp != nil {
-		// Silence and pause synchronously on the UI thread, and clear Muted so
-		// mygo's next-frame sweepVideos()/unseen() returns without touching vp.
-		vp.Pause()
-		vp.SetVolume(0)
-		if vp.Muted() {
-			vp.SetMuted(false)
-		}
-		closeLinuxPlayerAsync(vp)
+		closePlayer(vp)
 	}
 	return nil
 }
