@@ -613,6 +613,7 @@ final class WebLoginViewController: UIViewController, WKNavigationDelegate, WKUI
             configuration.userContentController.addUserScript(safariStubScript)
             return nil
         }
+        if mode == .douyin { DouyinCaptcha.holdStill(in: configuration) }
         return NativeReverseBridge.desktopUserAgent
     }
 

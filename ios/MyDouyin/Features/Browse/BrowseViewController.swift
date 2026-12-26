@@ -2245,7 +2245,8 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         case .hongguo:
             appendHero(limit: 4)
             appendResume()
-            if channelId != "track" {
+            // 分类 is in the order picked in its filters, not by plays (#1582).
+            if channelId != "track", channelId != "category" {
                 appendTop10(title: channelId == "rank" ? "Top 10 飙升热榜" : "Top 10 热播榜")
             }
             appendShelves()

@@ -971,6 +971,7 @@ final class AppStore {
                 ChannelTab(id: "discover", title: "推荐", kind: .grid),
                 ChannelTab(id: "live_action", title: "真人剧", kind: .grid),
                 ChannelTab(id: "comic", title: "漫剧", kind: .grid),
+                ChannelTab(id: "category", title: "分类", kind: .grid),
                 ChannelTab(id: "rank", title: "榜单", kind: .grid),
                 ChannelTab(id: "track", title: "追剧", kind: .grid),
             ]

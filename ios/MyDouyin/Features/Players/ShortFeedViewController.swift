@@ -350,6 +350,8 @@ final class ShortFeedViewController: UIViewController {
         collectionView.insertItems(at: (start..<pages.count).map { IndexPath(item: $0, section: 0) })
         if isVisible, playingIndex == currentIndex {
             pool.warmNextIfNeeded(activeIndex: currentIndex, pages: poolEntries)
+            // A page the rules leave a video or two of is no lead over the viewer yet (#1583).
+            requestMoreIfNeeded()
         }
     }
 
