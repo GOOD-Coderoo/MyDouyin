@@ -356,7 +356,7 @@ data class CreatorUi(
     val playingId: String = "",
     /** [MediaCard.authorToken], for a plugin's author. */
     val authorToken: String = "",
-    /** The MyTV folder this page lists instead of an author's works (#1411). */
+    /** The folder this page lists instead of an author's works (#1411). */
     val folder: MediaCard? = null,
     /** 推特's page on a phone or tablet: a waterfall that opens on the author's videos (#1402). */
     val videoWaterfall: Boolean = false,
@@ -455,7 +455,7 @@ internal const val YOUTUBE_HISTORY = "FEhistory"
 
 /** The feeds ([AppViewModel.feedKey]) with a list of what was watched, which the core hides in 无痕模式 (#1151). */
 private val HISTORY_FEEDS = setOf(
-    "tvbox/discover", "bili/mine", "renren/mine", "ximalaya/mine", "youtube/library", "douyin/history", "fanqie/recent", "emby/home", "jellyfin/home", "radio/mine",
+    "tvbox/discover", "bili/mine", "renren/mine", "ximalaya/mine", "youtube/library", "douyin/history", "fanqie/recent", "emby/home", "jellyfin/home", "webdav/home", "radio/mine",
 )
 
 /** The modes [TvSettings.refreshOnEnter] loads anew each time one is switched to (#1154). */
@@ -769,7 +769,7 @@ internal fun MediaCard.isVideoContentKind(): Boolean =
     extra["contentKind"]?.jsonPrimitive?.contentOrNull.equals("video", ignoreCase = true)
 
 internal fun phoneCardRouteFor(card: MediaCard, modeInfo: ModeInfo? = null): PhoneCardRoute = when {
-    card.isTvboxFolder -> PhoneCardRoute.FOLDER
+    card.isFolder -> PhoneCardRoute.FOLDER
     card.isUserCard -> PhoneCardRoute.CREATOR
     card.isLive || card.source == Mode.LIVE -> PhoneCardRoute.LIVE_PLAYER
     isFeedLayoutMode(card.source, modeInfo) ->
@@ -3107,7 +3107,7 @@ class AppViewModel internal constructor(
      * the mark flips at once and flips back when the core refuses.
      */
     internal fun toggleCollectCard(card: MediaCard) {
-        if (card.isTvboxFolder) return showToast("文件夹不能收藏，打开后收藏里面的影片")
+        if (card.isFolder) return showToast("文件夹不能收藏，打开后收藏里面的影片")
         val c = client ?: return
         val key = collectKey(card)
         val wanted = collectedCards[key] != true
@@ -3341,7 +3341,7 @@ class AppViewModel internal constructor(
         // Dynamic posts and photo notes have no episodes to play: open the post sheet directly (#1100, #1134).
         // Feed-layout plugins (MyZhihu) render pins/answers/articles inside the Zhihu detail screen instead.
         if (card.isDynamicPostCard && !isFeedLayoutMode(card.source)) return openDynamicPost(card)
-        if (card.isTvboxFolder) return openFolder(card)
+        if (card.isFolder) return openFolder(card)
         if (touchRouting && opensAsVideoNote(card)) return openCardForPhone(card)
         when (phoneChainRoot(remote)) {
             RemoteState.CreatorSheet -> tvFolderDetailKey = lastFocusKey.takeIf { !touchRouting && creator?.folder != null }
@@ -3525,7 +3525,7 @@ class AppViewModel internal constructor(
     /** The card a detail sheet was opened from inside the TV's folder: Back returns to it. */
     private var tvFolderDetailKey: String? = null
 
-    /** Lists a MyTV folder over the page it was found on, so Back finds the search or 片库 as it was (#1411). */
+    /** Lists a folder over the page it was found on, so Back finds the search or 片库 as it was (#1411). */
     private fun openFolder(card: MediaCard) {
         val ui = CreatorUi(card.source, authorId = "", folder = card)
         val inFolder = phoneChainRoot(remote) == RemoteState.CreatorSheet && creator?.folder != null
@@ -3571,7 +3571,7 @@ class AppViewModel internal constructor(
         }
         restoreFocusKey = lastFocusKey
         when {
-            card.isTvboxFolder -> openFolder(card)
+            card.isFolder -> openFolder(card)
             card.isUserCard -> openCreator(card)
             isComicMode(card.source) -> openComicReader(card)
             isFeedLayoutMode(card.source) && !card.isVideoContentKind() -> openDetail(card)

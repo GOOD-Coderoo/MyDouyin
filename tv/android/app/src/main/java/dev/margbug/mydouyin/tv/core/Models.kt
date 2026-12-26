@@ -222,8 +222,8 @@ data class MediaCard(
         (source == Mode.DOUYIN && id.startsWith("mix:")) ||
             (source == Mode.BILI && (id.startsWith("ugc_season:") || id.startsWith("fav_folder:")))
 
-    /** A directory of a MyTV site (易搜's results, an AList drive): it lists cards rather than playing (#1411). */
-    val isTvboxFolder: Boolean get() = source == Mode.TVBOX && (extra["folder"] as? JsonPrimitive)?.booleanOrNull == true
+    /** A directory of a MyTV site (易搜's results, an AList drive) or of a plugin (MyWebDAV): it lists cards rather than playing (#1411). */
+    val isFolder: Boolean get() = (extra["folder"] as? JsonPrimitive)?.booleanOrNull == true
 }
 
 @Serializable

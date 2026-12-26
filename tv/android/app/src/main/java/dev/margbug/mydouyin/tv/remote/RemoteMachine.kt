@@ -441,7 +441,7 @@ object RemoteMachine {
 enum class OpenAction { DETAIL, LONG_PLAYER, LIVE_PLAYER, SHORT_FEED, CREATOR, DYNAMIC_POST, FOLDER }
 
 fun openActionFor(card: MediaCard): OpenAction = when {
-    card.isTvboxFolder -> OpenAction.FOLDER
+    card.isFolder -> OpenAction.FOLDER
     card.isDynamicPostCard -> OpenAction.DYNAMIC_POST
     card.isUserCard -> OpenAction.CREATOR
     card.isLive || card.source == Mode.LIVE -> OpenAction.LIVE_PLAYER

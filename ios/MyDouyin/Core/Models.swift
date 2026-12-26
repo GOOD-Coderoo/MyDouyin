@@ -133,6 +133,7 @@ struct MediaCard: Hashable, Sendable {
     /// Where a tap on the card goes. Anything playable plays at once; the detail page is reached
     /// from its long-press menu, and episodes and seasons are picked inside the player.
     var destination: CardDestination {
+        if isFolder { return .folder }
         let kind = extra["kind"]?.stringValue
         if kind == "user" || id.hasPrefix("user:") { return .creator }
         if source.isTimelineLayout {
@@ -179,6 +180,9 @@ struct MediaCard: Hashable, Sendable {
 
     /// A plugin's photo note (contentKind "gallery"), read through the detail's post body.
     var isGalleryNote: Bool { extra["contentKind"]?.stringValue == "gallery" }
+
+    /// A folder of a drive: it lists cards rather than playing.
+    var isFolder: Bool { extra["folder"]?.boolValue == true }
 
     /// A timeline post (推特) with a video, which its 刷视频 tab can play.
     var isTweetVideo: Bool { source.isTimelineLayout && extra["playable"]?.boolValue == true }
@@ -266,6 +270,7 @@ extension MediaCard {
 enum CardDestination: Equatable {
     case player(PlayerKind)
     case creator
+    case folder
     case post
     /// A drama announced but not out: nothing to play yet.
     case upcoming

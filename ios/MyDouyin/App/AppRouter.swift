@@ -93,6 +93,14 @@ final class AppRouter: AppRouting {
             play(card, episodeIndex: card.startEpisodeIndex, playlist: playlist, detail: nil, from: presenter)
         case .creator:
             openCreator(of: card, from: presenter)
+        case .folder:
+            let vc = FolderViewController(folder: card, store: store, router: self)
+            vc.hidesBottomBarWhenPushed = true
+            if let nav = presenter.navigationController {
+                nav.pushViewController(vc, animated: true)
+            } else {
+                presentModalNavigation(root: vc, from: presenter)
+            }
         case .post:
             openDetail(for: card, from: presenter)
         case .upcoming:
@@ -134,6 +142,7 @@ final class AppRouter: AppRouting {
     /// A timeline post opens the X-style tweet thread page, a feed article opens the Zhihu-style
     /// article page, a photo note its own note page, and everything else the media detail page.
     func openDetail(for card: MediaCard, from presenter: UIViewController) {
+        if card.isFolder { return openCard(card, from: presenter) }
         let vc: UIViewController
         if card.source.isTimelineLayout {
             vc = TweetDetailViewController(card: card, store: store, router: self)

@@ -74,6 +74,7 @@ final class FeatureContractTests: XCTestCase {
         XCTAssertEqual(note.authorToken, "tk")
         XCTAssertEqual(card(.dongpian, extra: ["contentKind": .string("video")]).destination, .player(.longPlayer))
         XCTAssertEqual(card(.hongguo, extra: ["reservationOnly": .bool(true)]).destination, .upcoming)
+        XCTAssertEqual(card(.dongpian, extra: ["folder": .bool(true)]).destination, .folder)
     }
 
     func testStartEpisodeLeavesASeriesToItsResumePoint() {
