@@ -103,11 +103,15 @@ func (s *Store) load() error {
 		s.recovered = moved
 		return nil
 	}
-	if st.AutoSyncCloudProgress != nil {
-		s.autoSyncCloudProgress = *st.AutoSyncCloudProgress
-	} else {
-		s.autoSyncCloudProgress = true
-	}
+	s.takeLocked(st)
+	return nil
+}
+
+func (s *Store) takeLocked(st shelfDiskState) {
+	s.autoSyncCloudProgress = st.AutoSyncCloudProgress == nil || *st.AutoSyncCloudProgress
+	clear(s.items)
+	clear(s.bookmarks)
+	clear(s.videoFavs)
 	for _, it := range st.Items {
 		it.BookID = strings.TrimSpace(it.BookID)
 		if it.BookID == "" {
@@ -137,22 +141,44 @@ func (s *Store) load() error {
 		}
 		s.videoFavs[vf.SeriesID] = vf
 	}
-	return nil
 }
 
-func (s *Store) saveLocked() error {
-	if s.path == "" {
+// Rewrite has edit change the shelf as its file has it. Nil from edit leaves
+// it alone.
+func (s *Store) Rewrite(edit func([]byte) []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	raw, err := json.Marshal(s.diskStateLocked())
+	if err != nil {
+		return err
+	}
+	if raw = edit(raw); raw == nil {
 		return nil
 	}
+	var st shelfDiskState
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return err
+	}
+	s.takeLocked(st)
+	return s.saveLocked()
+}
+
+func (s *Store) diskStateLocked() shelfDiskState {
 	autoSync := s.autoSyncCloudProgress
-	st := shelfDiskState{
+	return shelfDiskState{
 		Version:               shelfSchemaVersion,
 		AutoSyncCloudProgress: &autoSync,
 		Items:                 s.snapshotItemsLocked(),
 		Bookmarks:             s.snapshotBookmarksLocked(""),
 		VideoFavorites:        s.snapshotVideoFavoritesLocked(),
 	}
-	data, err := json.MarshalIndent(st, "", "  ")
+}
+
+func (s *Store) saveLocked() error {
+	if s.path == "" {
+		return nil
+	}
+	data, err := json.MarshalIndent(s.diskStateLocked(), "", "  ")
 	if err != nil {
 		return err
 	}

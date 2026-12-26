@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -130,6 +131,16 @@ func OpenLog(path string) (*Log, error) {
 		}
 		return l, nil
 	}
+	l.takeLocked(f)
+	return l, nil
+}
+
+func (l *Log) takeLocked(f logFile) {
+	clear(l.watched)
+	clear(l.bookmarks)
+	clear(l.cleared)
+	clear(l.hidden)
+	l.folders = nil
 	for _, it := range f.Watched {
 		if it.ID == "" {
 			continue
@@ -159,7 +170,43 @@ func OpenLog(path string) (*Log, error) {
 			l.hidden[k] = t
 		}
 	}
-	return l, nil
+}
+
+// Rewrite has edit change the log as its file has it, the paused sources'
+// records among them. Nil from edit leaves it alone.
+func (l *Log) Rewrite(edit func([]byte) []byte) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	raw, err := json.Marshal(l.fileLocked())
+	if err != nil {
+		return err
+	}
+	if raw = edit(raw); raw == nil {
+		return nil
+	}
+	var f logFile
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return err
+	}
+	l.takeLocked(f)
+	l.pruneLocked()
+	l.scheduleLocked()
+	return nil
+}
+
+func (l *Log) fileLocked() logFile {
+	items := make([]Item, 0, len(l.watched))
+	for _, it := range l.watched {
+		items = append(items, it)
+	}
+	sortNewest(items)
+	bookmarks := make([]Item, 0, len(l.bookmarks))
+	for _, it := range l.bookmarks {
+		bookmarks = append(bookmarks, it)
+	}
+	sortBookmarksNewest(bookmarks)
+	return logFile{Version: 1, Watched: items, Bookmarks: bookmarks, Folders: cloneFolders(l.folders),
+		Searches: slices.Clone(l.searches), Cleared: maps.Clone(l.cleared), Hidden: maps.Clone(l.hidden)}
 }
 
 // Record puts it on the timeline, timestamped now unless it carries its own.
@@ -594,26 +641,7 @@ func (l *Log) writeWithMode(scheduled bool) error {
 		l.mu.Unlock()
 		return nil
 	}
-	items := make([]Item, 0, len(l.watched))
-	for _, it := range l.watched {
-		items = append(items, it)
-	}
-	sortNewest(items)
-	bookmarks := make([]Item, 0, len(l.bookmarks))
-	for _, it := range l.bookmarks {
-		bookmarks = append(bookmarks, it)
-	}
-	sortBookmarksNewest(bookmarks)
-	folders := cloneFolders(l.folders)
-	searches := append([]Query(nil), l.searches...)
-	cleared := make(map[Source]time.Time, len(l.cleared))
-	for src, t := range l.cleared {
-		cleared[src] = t
-	}
-	hidden := make(map[string]time.Time, len(l.hidden))
-	for k, t := range l.hidden {
-		hidden[k] = t
-	}
+	f := l.fileLocked()
 	l.dirty = false
 	path, baseDir, writeFn := l.path, l.baseDir, l.writeFn
 	l.mu.Unlock()
@@ -624,7 +652,7 @@ func (l *Log) writeWithMode(scheduled bool) error {
 		}
 	}
 
-	data, err := json.Marshal(logFile{Version: 1, Watched: items, Bookmarks: bookmarks, Folders: folders, Searches: searches, Cleared: cleared, Hidden: hidden})
+	data, err := json.Marshal(f)
 	if err != nil {
 		return err
 	}

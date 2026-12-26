@@ -91,12 +91,16 @@ func (a *app) windowFocused() {
 	for _, w := range a.allWindows() {
 		w.cameBack()
 	}
+	if r.davSync != nil {
+		r.davSync.auto.Resumed()
+	}
 }
 
 func (a *app) windowsBlurred() {
 	for _, w := range a.allWindows() {
 		w.windowBlurred()
 	}
+	a.syncChanged() // the user may be off to the phone, with a login made here
 }
 
 // --- Opening and closing ---

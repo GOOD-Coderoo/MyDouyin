@@ -564,6 +564,10 @@ func (st *FollowStore) Load() error {
 	if err != nil {
 		return err
 	}
+	return st.takeLocked(data)
+}
+
+func (st *FollowStore) takeLocked(data []byte) error {
 	channels, groups, err := ParseBackup(data, time.Now().UnixMilli())
 	if err != nil {
 		return err
@@ -576,6 +580,24 @@ func (st *FollowStore) Load() error {
 	st.customGroups = groups
 	st.hiddenDefaultGroups = dedupGroups(raw.HiddenDefaultGroups)
 	return nil
+}
+
+// Rewrite has edit change the follows as their file has them. Nil from edit
+// leaves them alone.
+func (st *FollowStore) Rewrite(edit func([]byte) []byte) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	raw, err := json.Marshal(followStoreFile{Channels: st.channels, CustomGroups: st.customGroups, HiddenDefaultGroups: st.hiddenDefaultGroups})
+	if err != nil {
+		return err
+	}
+	if raw = edit(raw); raw == nil {
+		return nil
+	}
+	if err := st.takeLocked(raw); err != nil {
+		return err
+	}
+	return st.saveLocked()
 }
 
 func (st *FollowStore) Save() error {

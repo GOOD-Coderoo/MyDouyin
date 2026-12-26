@@ -1067,6 +1067,9 @@ func (s *Service) GetShelfItem(sourceID, bookID string) (ShelfItem, bool) {
 	return it, ok
 }
 
+// RewriteShelf has edit change the shelf file (Store.Rewrite).
+func (s *Service) RewriteShelf(edit func([]byte) []byte) error { return s.store.Rewrite(edit) }
+
 func (s *Service) ListShelf() []ShelfItem {
 	items := s.onDevice(s.store.ListShelf())
 	s.fillShelfScoresFromCache(items)

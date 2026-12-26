@@ -1763,6 +1763,7 @@ func (a *app) saveSettings() {
 			return
 		}
 	}
+	a.syncChanged()
 	s = s.clone()
 	a.saved = s
 	a.settingsRev++

@@ -179,6 +179,38 @@ func (m *Manager) saveProgressLocked() error {
 	return atomicfile.Write(filepath.Join(m.profileDir, "comic-progress.json"), b, 0o600)
 }
 
+// Rewrite has edit change the shelf or the reading progress, by its file's
+// name, as the file has it. Nil from edit leaves it alone.
+func (m *Manager) Rewrite(name string, edit func([]byte) []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var v any = m.shelf
+	if name == "comic-progress.json" {
+		v = m.progress
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if raw = edit(raw); raw == nil {
+		return nil
+	}
+	if name == "comic-progress.json" {
+		progress := map[string]ReadProgress{}
+		if err := json.Unmarshal(raw, &progress); err != nil {
+			return err
+		}
+		m.progress = progress
+		return m.saveProgressLocked()
+	}
+	var shelf []ShelfEntry
+	if err := json.Unmarshal(raw, &shelf); err != nil {
+		return err
+	}
+	m.shelf = shelf
+	return m.saveShelfLocked()
+}
+
 func resolveEffectiveProxy(globalProxy, networkMode, customProxy string) string {
 	switch strings.ToLower(strings.TrimSpace(networkMode)) {
 	case NetworkModeDirect:

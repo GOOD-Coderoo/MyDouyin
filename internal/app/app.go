@@ -936,6 +936,7 @@ type app struct {
 	saved                    settings    // latest settings queued for disk
 	settingsSave             settingsWriter
 	backup                   backupState // the settings' 备份 page (#189)
+	davSync                  *webdavSync // 坚果云 / WebDAV 自动同步, on the first window
 
 	isolatedSearch       map[hub.Source]bool
 	incognitoSources     map[hub.Source]bool // where 无痕模式 is set apart from incognito; replaced, never changed (#1603)
@@ -7093,6 +7094,9 @@ func (a *app) shutdown(source string) {
 	a.stopHoverPreview()
 	log.Print("douyin: exit begin source=", source)
 	a.stopDMWatch()
+	if a.davSync != nil {
+		a.davSync.auto.SetOn(false, 0)
+	}
 	a.web.closed, a.ttWeb.closed, a.ytWeb.closed, a.guestSigner.closed = true, true, true, true
 	a.browserPrepareShutdown()
 	// Persist the last normal frame before any slow player or WebView teardown.
@@ -7338,6 +7342,7 @@ func Run() error {
 	a.follow.next = a.follow.restart() // in the order the settings keep
 	a.openHubLog()
 	a.setCompanionMode(a.comp.effectiveMode(), false)
+	a.startWebDAVSync()
 	os.RemoveAll(a.dir) // leftovers of a crashed run
 	if os.Getenv("DY_LIVE_WRITE") != "" {
 		mygo.App.SetActivationPolicy(mygo.ActivationPolicyProhibited)

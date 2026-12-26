@@ -97,6 +97,7 @@ func (a *app) recordItem(it hub.Item) {
 	a.hubRev++
 	a.hubLast = it
 	a.companionClientHistoryChanged()
+	a.syncChanged()
 	if a.comp.srv != nil {
 		a.comp.srv.HistoryChanged()
 	}
