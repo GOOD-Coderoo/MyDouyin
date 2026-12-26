@@ -65,6 +65,7 @@
 		83D03ED6BE62E9ECE5DBB15A /* PluginSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7ED42741FEC2F3F6B5F7406 /* PluginSettingsViewController.swift */; };
 		85C49E3D9097B78E77BB7496 /* PhotoNoteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7FED96ADDE72A9E8E605BA8 /* PhotoNoteTests.swift */; };
 		86B3EC509D72279E4CE5A945 /* CompanionQRScannerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A679A947AFC0866BDA4D7372 /* CompanionQRScannerViewController.swift */; };
+		8B40AFDFB3F00EF7B88E17FB /* WebDAVSyncViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5536E81E8C304FD43EB61BA4 /* WebDAVSyncViewController.swift */; };
 		8B59FE278EA3E9D8A8C5BC73 /* CropPortraitOnly1461Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98B072A98DF42FF7D40ADED8 /* CropPortraitOnly1461Tests.swift */; };
 		8E3F3CCD908BB238E161B496 /* PluginMarket.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56B5EDB47BE8C3155C123DB3 /* PluginMarket.swift */; };
 		8E975B60602C9A2F98825BD2 /* CommentsSheetController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45DEA00360F71D8623450E5D /* CommentsSheetController.swift */; };
@@ -175,6 +176,7 @@
 		4FBD858C137A7E0000128573 /* AudioPlaybackManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPlaybackManager.swift; sourceTree = "<group>"; };
 		51889208F75BD4B17A613925 /* PlaybackEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackEngineTests.swift; sourceTree = "<group>"; };
 		54BF79E19CBE8D8AA4B6F6F7 /* ModeRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModeRegistry.swift; sourceTree = "<group>"; };
+		5536E81E8C304FD43EB61BA4 /* WebDAVSyncViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebDAVSyncViewController.swift; sourceTree = "<group>"; };
 		55B37C5153590502C776B1B5 /* AudioPlayerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPlayerViewController.swift; sourceTree = "<group>"; };
 		55FB6CF561827FE68CFFD01C /* TweetDetailViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TweetDetailViewController.swift; sourceTree = "<group>"; };
 		56B5EDB47BE8C3155C123DB3 /* PluginMarket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginMarket.swift; sourceTree = "<group>"; };
@@ -394,6 +396,7 @@
 				C7ED42741FEC2F3F6B5F7406 /* PluginSettingsViewController.swift */,
 				F0A13861A76AA35A5D92B84C /* SettingsSubpages.swift */,
 				8059599E119040E6B74B4048 /* SettingsViewController.swift */,
+				5536E81E8C304FD43EB61BA4 /* WebDAVSyncViewController.swift */,
 			);
 			path = Settings;
 			sourceTree = "<group>";
@@ -788,6 +791,7 @@
 				4B71B2EBF7A007491F69ACB6 /* SubtitleEngine.swift in Sources */,
 				A291933C9F661040361CB5FD /* Theme.swift in Sources */,
 				60EFF92D75C9C530B561ACEB /* TweetDetailViewController.swift in Sources */,
+				8B40AFDFB3F00EF7B88E17FB /* WebDAVSyncViewController.swift in Sources */,
 				DD03E1DDB02A221390169744 /* ZhihuAnswerView.swift in Sources */,
 				5ACEF490741310B6BA5B84B1 /* ZhihuArticleViewController.swift in Sources */,
 			);

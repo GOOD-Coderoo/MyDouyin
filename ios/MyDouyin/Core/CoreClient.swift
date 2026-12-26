@@ -589,6 +589,22 @@ final class CoreClient: Sendable {
         try decode(try await execute(request(try url(file.path), method: "POST", body: data)))
     }
 
+    func webdav() async throws -> CoreWebDAVView {
+        try await get(["webdav"])
+    }
+
+    func saveWebDAV(_ patch: CoreWebDAVPatch) async throws -> CoreWebDAVView {
+        try await send("PUT", ["webdav"], body: patch)
+    }
+
+    func testWebDAV() async throws {
+        try await send("POST", ["webdav", "test"], body: [String: String](), timeout: 60)
+    }
+
+    func syncWebDAV(resumed: Bool = false) async throws -> CoreWebDAVView {
+        try await send("POST", ["webdav", "sync"], body: CoreWebDAVSyncRequest(resumed: resumed), timeout: 60)
+    }
+
     func followLive(input: String) async throws -> CoreLiveFollowResult {
         try await send("POST", ["live", "follows"], body: CoreLiveFollowRequest(input: input))
     }

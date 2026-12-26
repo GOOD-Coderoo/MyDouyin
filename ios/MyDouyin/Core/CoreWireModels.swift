@@ -1210,6 +1210,50 @@ struct CoreProxyUpdate: Codable, Sendable, Hashable {
     var proxyUrl: String
 }
 
+// MARK: - WebDAV sync (internal/core/webdav.go, webdav_sync.go)
+
+/// `GET/PUT /api/v1/webdav`: the folder devices sync through, its secrets told only as set.
+struct CoreWebDAVView: Codable, Sendable, Hashable {
+    @Lenient var url: String = ""
+    @Lenient var dir: String = ""
+    @Lenient var user: String = ""
+    @Lenient var passwordSet: Bool = false
+    @Lenient var passphraseSet: Bool = false
+    @Lenient var autoSync: Bool = false
+    /// When the last sync went through, in Unix ms; 0 for never. It sent `syncUp` items and took in `syncDown`.
+    @Lenient var syncedAt: Int = 0
+    @Lenient var syncUp: Int = 0
+    @Lenient var syncDown: Int = 0
+    @Lenient var syncError: String = ""
+
+    /// 同步状态: the last sync and what it moved, or why it failed.
+    func status(in timeZone: TimeZone = .current) -> String {
+        if !syncError.isEmpty { return "同步失败：\(syncError)" }
+        guard syncedAt > 0 else { return "还没有同步过" }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "MM-dd HH:mm"
+        let at = formatter.string(from: Date(timeIntervalSince1970: Double(syncedAt) / 1000))
+        return "上次同步 \(at) · 上传 \(syncUp) / 拉取 \(syncDown)"
+    }
+}
+
+/// `PUT /api/v1/webdav`: the fields to change; nil leaves one as it is.
+struct CoreWebDAVPatch: Codable, Sendable, Hashable {
+    var url: String?
+    var dir: String?
+    var user: String?
+    var password: String?
+    var passphrase: String?
+    var autoSync: Bool?
+}
+
+/// `POST /api/v1/webdav/sync`: a sync now, or with `resumed`, as the app comes and goes, one if it is on and due.
+struct CoreWebDAVSyncRequest: Codable, Sendable, Hashable {
+    var resumed: Bool
+}
+
 // MARK: - Companion (internal/core/companion.go)
 
 struct CoreCompanionPeer: Codable, Sendable, Hashable {
@@ -1412,6 +1456,7 @@ struct CoreEvent: Codable, Sendable, Hashable {
     static let downloadUpdated = "download.updated"
     static let pluginSettingsUpdated = "plugin.settings_updated"
     static let toast = "toast"
+    static let webdavSynced = "webdav.synced"
 }
 
 // MARK: - Plugin settings (internal/core/model.go PluginSettingsWire)

@@ -28,6 +28,19 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(channels.map(\.kind), ["shelves", "live"])
     }
 
+    func testWebDAVSyncDecodes() throws {
+        var view = try decode(CoreWebDAVView.self, "webdavView")
+        XCTAssertTrue(view.passwordSet && view.passphraseSet && view.autoSync)
+        XCTAssertEqual(view.status(), "同步失败：WebDAV 用户名或密码不对")
+        view.syncError = ""
+        XCTAssertEqual(view.status(in: try XCTUnwrap(TimeZone(identifier: "UTC"))), "上次同步 12-26 16:00 · 上传 3 / 拉取 2")
+        let patch = try decode(CoreWebDAVPatch.self, "webdavPatch")
+        XCTAssertEqual(patch.autoSync, true)
+        let sent = try JSONSerialization.jsonObject(with: CoreJSON.encoder().encode(patch)) as? [String: Any]
+        XCTAssertEqual(Set((sent ?? [:]).keys), ["url", "passphrase", "autoSync"], "a field left out stays as it is")
+        XCTAssertTrue(try decode(CoreWebDAVSyncRequest.self, "webdavSync").resumed)
+    }
+
     func testFeedDecodesShelvesFiltersAndCursor() throws {
         let feed = try decode(CoreFeedPage.self, "feedPage")
         XCTAssertNil(feed.hero)

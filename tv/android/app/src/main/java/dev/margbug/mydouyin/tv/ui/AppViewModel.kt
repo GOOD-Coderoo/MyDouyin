@@ -2246,6 +2246,7 @@ class AppViewModel internal constructor(
                 viewModelScope.launch { refreshAuth() }
                 invalidateMode(event.mode)
             }
+            is CoreEvent.WebDavSynced -> onWebDavSynced(event.view)
             is CoreEvent.PluginSettingsUpdated -> {
                 if (pluginSettings.open && pluginSettings.mode == event.mode) {
                     reloadPluginSettings()
@@ -6683,6 +6684,19 @@ class AppViewModel internal constructor(
         viewModelScope.launch { runCatching { c.webdav() }.onSuccess { webdav = it } }
     }
 
+    /** What a sync brought from other devices shows at once; logins announce themselves (auth.updated). */
+    private fun onWebDavSynced(view: WebDavView) {
+        webdav = view
+        if (view.syncDown == 0 || view.syncError.isNotEmpty()) return
+        val c = client ?: return
+        viewModelScope.launch {
+            val prev = settings
+            runCatching { c.settings() }.onSuccess { applySavedSettings(prev, it) }
+        }
+        refreshHistory()
+        if (sources is Load.Ready) refreshSources()
+    }
+
     /** Saves [patch], then runs [action] on the WebDAV folder (#779). */
     fun runWebDav(action: String, patch: WebDavPatch) {
         val c = client ?: return
@@ -6693,6 +6707,9 @@ class AppViewModel internal constructor(
                 webdav = c.saveWebDav(patch)
                 when (action) {
                     "test" -> c.webdavTest().let { "WebDAV 连接正常" }
+                    "sync" -> c.webdavSync().let { "同步完成：上传 ${it.syncUp} / 拉取 ${it.syncDown}" }
+                    "autoOn" -> "已开启自动同步"
+                    "autoOff" -> "已关闭自动同步"
                     "upload" -> webdavUploadedMessage(c.webdavUpload())
                     "settingsUpload" -> {
                         c.uploadSettings(themeMode.id)
@@ -7945,6 +7962,7 @@ class AppViewModel internal constructor(
         started = true
         if (leftAtMs > 0L && SystemClock.elapsedRealtime() - leftAtMs >= RELOCK_AFTER_MS) relockPlatforms()
         leftAtMs = 0L
+        client?.let { c -> viewModelScope.launch { runCatching { c.webdavSync(resumed = true) } } }
         scheduleDailySleep()
         val reopen = playback.reopenRequestAfterSuspend()
         if (reopen != null) {

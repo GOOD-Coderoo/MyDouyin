@@ -91,6 +91,7 @@ type Core struct {
 	// remoteKey is the phone remote's secret, in the URL its QR code holds.
 	remoteKey string
 	comp      *companionState
+	sync      *webdavSync
 	hidden    *hiddenStore
 	update    tvUpdater
 	downloads *downloads
@@ -221,11 +222,13 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 	c.env.settings.updateAllModes(c.allModes())
 	registerEnvCore(c.env, c)
 	c.downloads = openDownloads(c)
+	c.sync = newWebDAVSync(c)
 	if err := c.listen(); err != nil {
 		c.Stop()
 		return nil, err
 	}
 	c.comp = newCompanionState(c)
+	c.sync.start()
 	return c, nil
 }
 
@@ -511,6 +514,7 @@ func (c *Core) Stop() {
 	if c.comp != nil {
 		c.comp.close()
 	}
+	c.sync.auto.SetOn(false, 0)
 	c.mu.Lock()
 	c.stopped = true
 	apiSrv := c.api

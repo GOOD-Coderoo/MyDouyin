@@ -193,6 +193,7 @@ func (c *Core) routes() http.Handler {
 	h("GET /api/v1/webdav", c.getWebDAV)
 	h("PUT /api/v1/webdav", c.putWebDAV)
 	h("POST /api/v1/webdav/test", c.webdavTest)
+	h("POST /api/v1/webdav/sync", c.webdavSyncNow)
 	h("POST /api/v1/webdav/upload", c.webdavUpload)
 	h("POST /api/v1/webdav/restore", c.webdavRestore)
 	mux.HandleFunc("GET /api/v1/events", c.ws(c.env.events.serve))
@@ -240,6 +241,7 @@ func (c *Core) handle(fn endpoint) http.HandlerFunc {
 			writeError(w, e)
 			return
 		}
+		c.sync.served(r)
 		writeJSON(w, http.StatusOK, v)
 	}
 }

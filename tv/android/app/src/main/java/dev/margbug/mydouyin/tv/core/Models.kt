@@ -1554,6 +1554,12 @@ data class WebDavView(
     val user: String = "",
     val passwordSet: Boolean = false,
     val passphraseSet: Boolean = false,
+    val autoSync: Boolean = false,
+    /** When the last sync went through, in Unix ms; 0 for never. It sent [syncUp] items and took in [syncDown]. */
+    val syncedAt: Long = 0,
+    val syncUp: Int = 0,
+    val syncDown: Int = 0,
+    val syncError: String = "",
 )
 
 /** `PUT /api/v1/webdav`: the fields to change; null leaves one as it is. */
@@ -1564,7 +1570,12 @@ data class WebDavPatch(
     val user: String? = null,
     val password: String? = null,
     val passphrase: String? = null,
+    val autoSync: Boolean? = null,
 )
+
+/** `POST /api/v1/webdav/sync`: a sync now, or with [resumed], as the app comes back, one if it is on and due. */
+@Serializable
+data class WebDavSyncRequest(val resumed: Boolean = false)
 
 /**
  * `POST /api/v1/webdav/upload` and `/restore`: the login files and MyTV subscriptions (#1143) the folder holds, or this

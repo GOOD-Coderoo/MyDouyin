@@ -738,11 +738,18 @@ func contractFixtures() map[string]any {
 			User:          "me@example.com",
 			PasswordSet:   true,
 			PassphraseSet: true,
+			AutoSync:      true,
+			SyncedAt:      1798300800000,
+			SyncUp:        3,
+			SyncDown:      2,
+			SyncError:     "WebDAV 用户名或密码不对",
 		},
 		"webdavPatch": WebDAVPatch{
 			URL:        new("https://dav.jianguoyun.com/dav/MyDouyin/"),
 			Passphrase: new("correct horse"),
+			AutoSync:   new(true),
 		},
+		"webdavSync": map[string]any{"resumed": true},
 		"webdavResult": WebDAVResult{Logins: 3, TVBoxSubscriptions: 2},
 		"diagnosticsSnapshot": DiagnosticsSnapshot{
 			Report:    "MyDouyin 0.3.12-tv (312)\n设备  Dangbei B3\nAndroid 9  SDK=28",

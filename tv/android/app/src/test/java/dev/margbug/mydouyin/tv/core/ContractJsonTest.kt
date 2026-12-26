@@ -1,6 +1,8 @@
 package dev.margbug.mydouyin.tv.core
 
+import dev.margbug.mydouyin.tv.ui.webdavSyncStatus
 import java.io.File
+import java.util.TimeZone
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -387,9 +389,15 @@ class ContractJsonTest {
     fun webdavLogins() {
         val view = fixture("webdavView", WebDavView.serializer())
         assertEquals("home", view.dir)
-        assertTrue(view.passwordSet && view.passphraseSet)
+        assertTrue(view.passwordSet && view.passphraseSet && view.autoSync)
+        assertEquals(listOf(3, 2), listOf(view.syncUp, view.syncDown))
+        assertEquals("同步失败：WebDAV 用户名或密码不对", webdavSyncStatus(view))
+        assertEquals("上次同步 12-26 16:00 · 上传 3 / 拉取 2", webdavSyncStatus(view.copy(syncError = ""), TimeZone.getTimeZone("UTC")))
+        assertTrue(fixture("webdavSync", WebDavSyncRequest.serializer()).resumed)
+        assertTrue(CoreEvent.parse("""{"type":"webdav.synced","payload":${fixtures["webdavView"]}}""") == CoreEvent.WebDavSynced(view))
         val patch = fixture("webdavPatch", WebDavPatch.serializer())
         assertEquals("correct horse", patch.passphrase)
+        assertEquals(true, patch.autoSync)
         assertNull(patch.password)
         // A field left null stays off the wire, so PUT leaves it as it is.
         val reencoded = CoreJson.parseToJsonElement(CoreJson.encodeToString(WebDavPatch.serializer(), patch)) as JsonObject

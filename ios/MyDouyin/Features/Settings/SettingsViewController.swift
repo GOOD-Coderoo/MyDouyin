@@ -552,7 +552,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         guard let sec = Section(rawValue: section) else { return 0 }
         switch sec {
-        case .companion: return 1 + BackupFile.allCases.count
+        case .companion: return 2 + BackupFile.allCases.count
         case .appearance: return AppearanceRow.allCases.count
         case .playback: return PlaybackRow.allCases.count
         case .platforms: return PlatformRow.allCases.count + configurablePluginModes.count
@@ -564,8 +564,23 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
         guard let section = Section(rawValue: indexPath.section) else { return UITableViewCell() }
 
         switch section {
-        case .companion where indexPath.row > 0:
-            let file = BackupFile.allCases[indexPath.row - 1]
+        case .companion where indexPath.row == 1:
+            let cell = tableView.dequeueReusableCell(
+                withIdentifier: SettingsValueCell.reuseId,
+                for: indexPath
+            ) as! SettingsValueCell
+            cell.configure(
+                symbol: "arrow.triangle.2.circlepath.circle",
+                badgeColor: SettingsPalette.cobalt,
+                title: "坚果云 / WebDAV 自动同步",
+                subtitle: store.webdav.autoSync ? store.webdav.status() : "登录账号、观看记录、收藏和设置，不在家也能同步",
+                value: store.webdav.autoSync ? "已开启" : "未开启",
+                showsDisclosure: true
+            )
+            return cell
+
+        case .companion where indexPath.row > 1:
+            let file = BackupFile.allCases[indexPath.row - 2]
             let cell = tableView.dequeueReusableCell(
                 withIdentifier: SettingsValueCell.reuseId,
                 for: indexPath
@@ -897,9 +912,12 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
         guard let section = Section(rawValue: indexPath.section) else { return }
 
         switch section {
-        case .companion where indexPath.row > 0:
+        case .companion where indexPath.row == 1:
+            navigationController?.pushViewController(WebDAVSyncViewController(store: store), animated: true)
+
+        case .companion where indexPath.row > 1:
             let anchor = tableView.cellForRow(at: indexPath) ?? view!
-            BackupTransfer.present(BackupFile.allCases[indexPath.row - 1], store: store, from: self, sourceView: anchor)
+            BackupTransfer.present(BackupFile.allCases[indexPath.row - 2], store: store, from: self, sourceView: anchor)
 
         case .companion:
             router.openCompanion(from: self)

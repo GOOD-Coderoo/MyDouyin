@@ -358,11 +358,14 @@ final class AppStore {
     /// unless background audio or background video listening is actively playing.
     func handleDidEnterBackground() {
         let keepAliveForAudio = activeAudio?.isPlaying == true || PlaybackEngine.hasActiveBackgroundPlayback
-        if pendingCoreSave != nil {
+        // With the core about to stop, what changed here goes to the WebDAV folder first.
+        let syncsFirst = webdav.autoSync && !keepAliveForAudio
+        if pendingCoreSave != nil || syncsFirst {
             let application = UIApplication.shared
             let work = Task {
                 try? await self.saveSettingsToCore()
-                if !keepAliveForAudio {
+                if syncsFirst { try? await self.syncWebDAV() }
+                if !keepAliveForAudio, application.applicationState == .background {
                     await CoreRuntime.shared.suspend()
                 }
             }
@@ -395,6 +398,7 @@ final class AppStore {
                 self.eventStream?.reconnectNow()
                 self.bridge?.reconnectNow()
             }
+            _ = try? await self.coreClient?.syncWebDAV(resumed: true)
         }
     }
 
@@ -574,6 +578,10 @@ final class AppStore {
             guard let data = try? CoreJSON.encoder().encode(event.payload),
                   let item = try? CoreJSON.decoder().decode(CoreDownloadItem.self, from: data) else { return }
             upsertDownload(item)
+        case CoreEvent.webdavSynced:
+            guard let data = try? CoreJSON.encoder().encode(event.payload),
+                  let view = try? CoreJSON.decoder().decode(CoreWebDAVView.self, from: data) else { return }
+            await webdavSynced(view)
         case CoreEvent.pluginSettingsUpdated:
             let mode = event.payload["mode"]?.stringValue.flatMap { $0.isEmpty ? nil : ModeID(rawValue: $0) }
             await handlePluginSettingsReload(mode: mode)
@@ -593,7 +601,49 @@ final class AppStore {
         async let sources: Void = refreshTvboxSources()
         async let companion: Void = refreshCompanion()
         async let downloads: Void = refreshDownloads()
-        _ = await (settings, statuses, history, bookmarks, sources, companion, downloads)
+        async let webdav: Void = refreshWebDAV()
+        _ = await (settings, statuses, history, bookmarks, sources, companion, downloads, webdav)
+    }
+
+    // MARK: - WebDAV sync
+
+    private(set) var webdav = CoreWebDAVView() {
+        didSet {
+            if webdav != oldValue { NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self) }
+        }
+    }
+
+    func refreshWebDAV() async {
+        if let view = try? await coreClient?.webdav() { webdav = view }
+    }
+
+    func saveWebDAV(_ patch: CoreWebDAVPatch) async throws {
+        webdav = try await client().saveWebDAV(patch)
+    }
+
+    func testWebDAV() async throws {
+        try await client().testWebDAV()
+    }
+
+    func syncWebDAV() async throws {
+        do {
+            webdav = try await client().syncWebDAV()
+        } catch {
+            await refreshWebDAV()
+            throw error
+        }
+    }
+
+    /// What a sync brought from other devices shows at once; logins announce themselves (`auth.updated`).
+    private func webdavSynced(_ view: CoreWebDAVView) async {
+        webdav = view
+        guard view.syncDown > 0, view.syncError.isEmpty else { return }
+        async let settings: Void = refreshSettings()
+        async let history: Void = refreshHistory()
+        async let bookmarks: Void = refreshBookmarks()
+        async let sources: Void = refreshTvboxSources()
+        _ = await (settings, history, bookmarks, sources)
+        NotificationCenter.default.post(name: .myDouyinLiveFollowsDidChange, object: self)
     }
 
     func refreshModeStatuses() async {

@@ -1715,17 +1715,26 @@
   },
   "webdavPatch": {
     "url": "https://dav.jianguoyun.com/dav/MyDouyin/",
-    "passphrase": "correct horse"
+    "passphrase": "correct horse",
+    "autoSync": true
   },
   "webdavResult": {
     "logins": 3,
     "tvboxSubscriptions": 2
+  },
+  "webdavSync": {
+    "resumed": true
   },
   "webdavView": {
     "url": "https://dav.jianguoyun.com/dav/MyDouyin/",
     "dir": "home",
     "user": "me@example.com",
     "passwordSet": true,
-    "passphraseSet": true
+    "passphraseSet": true,
+    "autoSync": true,
+    "syncedAt": 1798300800000,
+    "syncUp": 3,
+    "syncDown": 2,
+    "syncError": "WebDAV 用户名或密码不对"
   }
 }
