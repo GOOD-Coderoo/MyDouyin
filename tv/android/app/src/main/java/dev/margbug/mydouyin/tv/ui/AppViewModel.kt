@@ -6413,7 +6413,7 @@ class AppViewModel internal constructor(
         val c = client ?: return
         verification = v.copy(passing = true)
         // The hidden page still holds the captcha of the read it was refused: the retry reads through a fresh one.
-        if (v.mode == Mode.DOUYIN) bridge?.reloadDouyinPage()
+        WebLoginSite.forMode(v.mode)?.let { bridge?.reloadPage(it) }
         viewModelScope.launch {
             runCatching { c.verified(v.mode) }.onFailure {
                 if (it is CancellationException) throw it

@@ -264,7 +264,7 @@ class NativeReverseBridgeTest {
         assertSame(first, bridge.loadedPage(feed))
         assertEquals("a read runs again in the page already open", listOf(feed), CountingWebView.loads.toList())
 
-        bridge.reloadDouyinPage()
+        bridge.reloadPage(WebLoginSite.DOUYIN)
         assertSame(first, bridge.loadedPage(feed))
         assertEquals(listOf(feed, feed), CountingWebView.loads.toList())
         assertSame(first, bridge.loadedPage(feed))
@@ -307,9 +307,12 @@ class NativeReverseBridgeTest {
         val bridge = NativeReverseBridge(RuntimeEnvironment.getApplication(), CoreClient(CoreEndpoint("http://localhost/", "")), this)
         val tiktok = WebLoginSite.TIKTOK.loginUrl
         bridge.loadedPage(tiktok)
-        bridge.reloadDouyinPage()
+        bridge.reloadPage(WebLoginSite.DOUYIN)
         bridge.loadedPage(tiktok)
         assertEquals(listOf(tiktok), CountingWebView.loads.toList())
+        bridge.reloadPage(WebLoginSite.TIKTOK) // its own verification passed (#1616)
+        bridge.loadedPage(tiktok)
+        assertEquals(listOf(tiktok, tiktok), CountingWebView.loads.toList())
         bridge.stop()
         shadowOf(Looper.getMainLooper()).idle()
     }

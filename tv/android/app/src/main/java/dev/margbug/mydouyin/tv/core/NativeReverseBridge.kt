@@ -407,14 +407,14 @@ class NativeReverseBridge internal constructor(
     }
 
     /**
-     * Loads the Douyin page the core reads through afresh on its next call, in the same view. A read Douyin held
+     * Loads the page of [site] the core reads through afresh on its next call, in the same view. A read Douyin held
      * back for its verification leaves its captcha in that page, at the hidden view's size, and every read asked
      * there later answers held back again (internal/dy pageGet sees the captcha, or waits it out), however the
      * user passed the verification in the app's visible page (#761).
      */
-    internal fun reloadDouyinPage() {
+    internal fun reloadPage(site: WebLoginSite) {
         val current = pageUrl ?: return
-        if (current == VERIFIED_DOUYIN || WebLoginSite.DOUYIN.allowsNavigation(current)) pageUrl = null
+        if (site == WebLoginSite.DOUYIN && current == VERIFIED_DOUYIN || site.allowsNavigation(current)) pageUrl = null
     }
 
     internal fun discardDouyinLogin() {

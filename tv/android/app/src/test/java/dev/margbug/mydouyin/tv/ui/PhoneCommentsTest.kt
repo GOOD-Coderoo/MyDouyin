@@ -62,6 +62,7 @@ class PhoneCommentsTest {
     private val posts = CopyOnWriteArrayList<String>()
     @Volatile private var likeFails = false
     @Volatile private var translateFails = false
+    @Volatile private var heldBack = false
 
     @Before fun setUp() {
         server = MockWebServer()
@@ -98,6 +99,12 @@ class PhoneCommentsTest {
                         if (translateFails) MockResponse().addHeader("Connection", "close").setResponseCode(502).setBody("""{"error":{"code":"upstream","message":"翻译服务暂不可用"}}""")
                         else MockResponse().addHeader("Connection", "close").setBody("""{"text":"${if ("Agreed" in text) "同意" else "太棒了"}"}""")
                     }
+                    "/api/v1/modes/tiktok/comments" ->
+                        if (heldBack) MockResponse().addHeader("Connection", "close").setResponseCode(503).setBody(
+                            """{"error":{"code":"need_verify","message":"TikTok 要求先完成验证","action":"retry",""" +
+                                """"verify":{"pageUrl":"https://www.tiktok.com/explore","probeUrl":"https://www.tiktok.com/api/comment/list/?aweme_id=v1"}}}""",
+                        )
+                        else MockResponse().addHeader("Connection", "close").setBody(CoreJson.encodeToString(CommentPage(listOf(Comment("t", text = "hello")))))
                     else -> MockResponse().addHeader("Connection", "close").setBody("{}")
                 }
             }
@@ -215,6 +222,29 @@ class PhoneCommentsTest {
         compose.onNodeWithText("翻译").performClick()
         waitFor { shown("同意") == 1 }
         assertEquals(2, shown("查看原文"))
+    }
+
+    /** #1616: TikTok holding back the comments themselves is passed on the phone, which then loads them. */
+    @Test fun heldBackCommentsOfferVerificationAndLoadOncePassed() {
+        heldBack = true
+        val core = CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString(), token = "t"))
+        val asked = CopyOnWriteArrayList<Mode>()
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            val controller = androidx.compose.runtime.remember {
+                CommentsController(core, scope, commentTargetFor(PlaySession("s", Mode.TIKTOK, "v1", streamUrl = "")))
+            }
+            PhoneCommentsSheet(controller, core, onVerify = { mode, _, retry ->
+                asked += mode
+                heldBack = false
+                retry()
+            }) {}
+        }
+        fun shown(text: String) = compose.onAllNodes(hasText(text)).fetchSemanticsNodes().size
+        waitFor { shown("去验证") == 1 }
+        compose.onNodeWithText("去验证").performClick()
+        waitFor { shown("hello") == 1 }
+        assertEquals(listOf(Mode.TIKTOK), asked.toList())
     }
 
     @Test fun douyinCommentTimeFormatsLikeIos() {

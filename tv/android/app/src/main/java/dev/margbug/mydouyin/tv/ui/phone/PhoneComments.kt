@@ -403,14 +403,17 @@ private fun CommentsPanel(
             },
         ) {
             val thread = controller.thread
+            val verify = thread.verify?.let { challenge ->
+                onVerify?.let { start -> { start(controller.target.mode, challenge, controller::retry) } }
+            }
             when {
                 shownDanmaku != null -> DanmakuList(shownDanmaku)
-                lead == null && rows.isEmpty() -> NoCommentsYet(thread, controller::retry, Modifier.align(Alignment.Center))
+                lead == null && rows.isEmpty() -> NoCommentsYet(thread, verify, controller::retry, Modifier.align(Alignment.Center))
                 else -> LazyColumn(Modifier.fillMaxSize(), state = listState) {
                     lead?.rows?.forEach { (key, content) -> item(key = "lead:$key") { content() } }
                     if (lead != null) item(key = "comments-header") { InlineCommentsHeader(controller, lead.commentCount) }
                     if (rows.isEmpty()) item(key = "no-comments") {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) { NoCommentsYet(thread, controller::retry) }
+                        Box(Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) { NoCommentsYet(thread, verify, controller::retry) }
                     }
                     itemsIndexed(rows, key = { _, row -> row.key }) { _, row ->
                         when (row) {
@@ -537,7 +540,7 @@ private fun CommentsPanel(
 
 /** Where the comments go while there are none: loading, failed or empty. */
 @Composable
-private fun NoCommentsYet(thread: CommentThread, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+private fun NoCommentsYet(thread: CommentThread, onVerify: (() -> Unit)?, onRetry: () -> Unit, modifier: Modifier = Modifier) {
     val tokens = MyDouyinColors.current
     if (thread.loadedOnce || thread.error == null) {
         PhoneText(if (thread.loadedOnce) "还没有评论" else "加载评论…", modifier, style = PhoneTypography.caption, color = tokens.textTertiary)
@@ -546,9 +549,9 @@ private fun NoCommentsYet(thread: CommentThread, onRetry: () -> Unit, modifier: 
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PhoneText(thread.error, style = PhoneTypography.caption, color = tokens.textSecondary)
         PhoneText(
-            "重试",
+            if (onVerify != null) "去验证" else "重试",
             Modifier.clip(CircleShape).border(1.dp, tokens.hairlineStrong, CircleShape)
-                .clickable(role = Role.Button, onClick = onRetry).padding(horizontal = 18.dp, vertical = 7.dp),
+                .clickable(role = Role.Button, onClick = onVerify ?: onRetry).padding(horizontal = 18.dp, vertical = 7.dp),
             style = PhoneTypography.label,
         )
     }

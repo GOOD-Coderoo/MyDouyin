@@ -66,6 +66,7 @@ internal data class CommentThread(
     val loading: Boolean = false,
     val loadedOnce: Boolean = false,
     val error: String? = null,
+    val verify: VerifyChallenge? = null,
     val replyCursor: Map<String, String> = emptyMap(),
     val replyHasMore: Map<String, Boolean> = emptyMap(),
     val replyVerify: Map<String, VerifyChallenge> = emptyMap(),
@@ -268,7 +269,7 @@ internal class CommentsController(
     fun load(scope: CommentScope, reset: Boolean) {
         val now = threads.getValue(scope)
         if (now.loading || (!reset && (!now.hasMore || now.nextCursor.isEmpty()))) return
-        update(scope) { it.copy(loading = true, error = null) }
+        update(scope) { it.copy(loading = true, error = null, verify = null) }
         val cursor = if (reset) "" else now.nextCursor
         jobs[scope] = this.scope.launch {
             val result = try {
@@ -304,7 +305,7 @@ internal class CommentsController(
                 if (reset) serverCanPost = page.canPost
             }.onFailure { e ->
                 val message = e.message?.takeIf { it.isNotBlank() } ?: "评论加载失败"
-                update(scope) { it.copy(loading = false, loadedOnce = it.loadedOnce, error = message) }
+                update(scope) { it.copy(loading = false, loadedOnce = it.loadedOnce, error = message, verify = (e as? CoreException)?.detail?.verify) }
                 if (!reset) onMessage("加载更多评论失败：$message")
             }
         }

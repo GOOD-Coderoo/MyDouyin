@@ -189,12 +189,13 @@ final class NativeReverseBridge: NSObject {
         }
     }
 
-    /// Drops the cached Douyin page so the next bridge eval loads a fresh page, discarding any
+    /// Drops the cached Douyin or TikTok page of `mode` so the next bridge eval loads a fresh page, discarding any
     /// captcha modal left behind by a previously held-back read (#761, #1325).
-    func reloadDouyinPage() {
-        guard let current = pageKey else { return }
+    func reloadPage(of mode: ModeID) {
+        guard let site = mode == .douyin ? WebLoginSite.douyin : mode == .tiktok ? .tiktok : nil,
+              let current = pageKey else { return }
         let rawURL = current.hasPrefix("blank:") ? String(current.dropFirst("blank:".count)) : current
-        if WebLoginSite.matching(rawURL) == .douyin {
+        if WebLoginSite.matching(rawURL) == site {
             pageKey = nil
             pageLoaded = false
             pageError = nil
