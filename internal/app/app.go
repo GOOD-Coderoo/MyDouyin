@@ -7394,7 +7394,7 @@ func Run() error {
 		a.applyBossKey()
 		a.applyStealthKey()
 		a.syncTray()
-		if runtime.GOOS == "windows" {
+		if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
 			offLock := mygo.Power.OnLockScreen(func() {
 				for _, w := range a.allWindows() {
 					w.pauseOnScreenLock()
