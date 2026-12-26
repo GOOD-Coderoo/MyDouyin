@@ -2461,6 +2461,7 @@ func (a *app) setVolumeBoost(on bool, pct int) {
 // setVolume sets the sound of every video, muted or at v from 0 to maxVolume.
 func (a *app) setVolume(v float64, muted bool) {
 	a.volume, a.muted = max(0, min(a.maxVolume(), cleanVolume(v))), muted
+	a.keepTabVolume()
 	a.refreshTrayMenu()
 	a.videoMuteOn = a.shownVideoMuted()
 	a.videoMuteAppliedKey = a.temporaryMuteKey()

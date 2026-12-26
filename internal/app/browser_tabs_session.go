@@ -103,6 +103,8 @@ func (a *app) browserBootstrapInitialTab() {
 	a.browserCaptureCurrentIntoTab(tab)
 	a.browser.tabs = []*browserTab{tab}
 	a.browser.activeID = id
+	a.browser.mainVolume = a.volume
+	a.keepTabVolume()
 }
 
 func (a *app) browserTabHasSession(t *browserTab) bool {
@@ -1747,6 +1749,7 @@ func (a *app) activateBrowserTab(id uint64) {
 
 	a.browserClearTransientUI()
 	a.browser.activeID = next.id
+	a.takeTabVolume(next)
 	a.browserFollowBackground()
 
 	if next.kind == browserTabNew {
@@ -1848,6 +1851,7 @@ func (a *app) closeBrowserTab(id uint64) {
 		}
 		a.browser.tabs = []*browserTab{nt}
 		a.browser.activeID = nt.id
+		a.takeTabVolume(nt)
 		a.sheet = nil
 		a.applyModeStage(modeMemory{})
 		a.releaseIdleWebViews()
@@ -2852,6 +2856,11 @@ func (a *app) browserBackgroundTabOf(s any) *browserTab {
 func (a *app) browserWithTab(t *browserTab, fn func()) {
 	defer swapIn(&a.mainVideo, nativeSurface{})()
 	defer swapIn(&a.slide, a.slide)()
+	if a.tabsOwnVolume() {
+		defer swapIn(&a.volume, a.ownTabVolume(t))()
+		defer swapIn(&a.muted, t.muted)()
+		defer func(v float64) { volumeNow.Store(v) }(volumeNow.Load())
+	}
 	switch t.mode {
 	case modeBili:
 		defer swapIn(&a.bili, t.bili)()

@@ -696,22 +696,22 @@ func TestBrowserTabsVolumeTooltipAndNavButtons(t *testing.T) {
 	a.pages = append(a.pages, sub)
 
 	// Volume tooltip reflects active non-100% scale when unmuted.
-	if got := browserTabMuteTooltip(t1); got != "静音标签页" {
+	if got := a.browserTabMuteTooltip(t1); got != "静音标签页" {
 		t.Fatalf("default volume tooltip = %q, want 静音标签页", got)
 	}
 	a.setBrowserTabVolumeScale(t1.id, 0.5)
-	if got := browserTabMuteTooltip(t1); got != "静音标签页 (50%)" {
+	if got := a.browserTabMuteTooltip(t1); got != "静音标签页 (50%)" {
 		t.Fatalf("50%% volume tooltip = %q, want 静音标签页 (50%%)", got)
 	}
 	t1.muted = true
-	if got := browserTabMuteTooltip(t1); got != "取消静音标签页" {
+	if got := a.browserTabMuteTooltip(t1); got != "取消静音标签页" {
 		t.Fatalf("muted tooltip = %q, want 取消静音标签页", got)
 	}
 	a.setBrowserTabVolumeScale(t1.id, 0.75)
 	if t1.muted {
 		t.Fatal("setting volume scale should unmute tab")
 	}
-	if got := browserTabMuteTooltip(t1); got != "静音标签页 (75%)" {
+	if got := a.browserTabMuteTooltip(t1); got != "静音标签页 (75%)" {
 		t.Fatalf("75%% volume tooltip = %q, want 静音标签页 (75%%)", got)
 	}
 

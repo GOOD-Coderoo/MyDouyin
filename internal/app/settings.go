@@ -314,6 +314,7 @@ type settings struct {
 	BrowserSideCollapsed   bool                `json:"browserSideCollapsed,omitempty"`
 	BrowserRestoreSession  *bool               `json:"browserRestoreSession,omitempty"`
 	BrowserAutoPip         bool                `json:"browserAutoPip,omitempty"`
+	BrowserTabOwnVolume    bool                `json:"browserTabOwnVolume,omitempty"` // each tab its own volume; Volume is a new tab's (#1574)
 	BrowserSleepMinutes    int                 `json:"browserSleepMinutes,omitempty"`
 	BrowserDirectPreview   bool                `json:"browserDirectPreview,omitempty"`
 	LinksInBrowser         bool                `json:"linksInBrowser,omitempty"`   // links to other channels' content leave the app (#1443)
@@ -614,6 +615,7 @@ func (s settings) equal(other settings) bool {
 		s.BrowserSideCollapsed == other.BrowserSideCollapsed &&
 		eqBoolPtr(s.BrowserRestoreSession, other.BrowserRestoreSession, true) &&
 		s.BrowserAutoPip == other.BrowserAutoPip &&
+		s.BrowserTabOwnVolume == other.BrowserTabOwnVolume &&
 		normalizeBrowserSleepMinutes(s.BrowserSleepMinutes) == normalizeBrowserSleepMinutes(other.BrowserSleepMinutes) &&
 		s.BrowserDirectPreview == other.BrowserDirectPreview &&
 		s.LinksInBrowser == other.LinksInBrowser &&
@@ -923,6 +925,13 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.browser.sideCollapsed = s.BrowserSideCollapsed
 	a.browser.restoreSession = s.BrowserRestoreSession == nil || *s.BrowserRestoreSession
 	a.browser.autoPip = s.BrowserAutoPip
+	a.browser.ownVolume = s.BrowserTabOwnVolume
+	if load && a.settingsFile == "" { // first load only, not a backup restore
+		if a.startupVolPct > 0 {
+			s.Volume = float64(a.startupVolPct) / 100
+		}
+		a.volume, a.muted = s.Volume, s.Muted // which the first tab takes
+	}
 	a.browser.sleepMinutes = normalizeBrowserSleepMinutes(s.BrowserSleepMinutes)
 	a.browser.dyDirectPreview = s.BrowserDirectPreview
 	a.linksInBrowser = s.LinksInBrowser
@@ -1026,11 +1035,8 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.muteOnStartup = s.MuteOnStartup
 	if load && a.settingsFile == "" { // first load only, not a backup restore
 		a.globalMute = a.muteOnStartup
-		if a.startupVolPct > 0 {
-			s.Volume = float64(a.startupVolPct) / 100
-		}
 	}
-	a.setVolume(s.Volume, s.Muted)
+	a.loadVolume(s.Volume, s.Muted)
 	a.pluginSpeeds = nil
 	for i := range modeCount {
 		m := appMode(i)
@@ -1333,6 +1339,7 @@ func (a *app) current() settings {
 		browserSavedActive int
 		browserSavedWins   []browserSavedWindow
 	)
+	volume, muted := a.savedVolume()
 	if a.browser.on && a.browser.restoreSession {
 		browserSavedTabs, browserSavedGroups, browserSavedActive = a.browserExportSavedSession()
 		browserSavedWins = a.exportSavedWindows()
@@ -1367,7 +1374,7 @@ func (a *app) current() settings {
 		DanmakuBlock:        a.dmBlock,
 		Quality:             a.quality,
 		LiveQuality:         a.liveQuality,
-		Volume:              a.volume,
+		Volume:              volume,
 		StartupVolumePct:    a.startupVolPct,
 		LiveVolumes:         a.liveVolumes,
 		PlaybackSpeed:       playbackSpeed,
@@ -1393,7 +1400,7 @@ func (a *app) current() settings {
 		VolumeMax:             a.volumeMaxPct,
 		SpeedStep:             a.playSpeedStep(),
 		BoostRate:             onOff(boostRate == defaultBoostRate, 0, boostRate),
-		Muted:                 a.muted,
+		Muted:                 muted,
 		MuteOnStartup:         a.muteOnStartup,
 		AutoUpdate:            a.upd.auto,
 		AutoDownloadUpdate:    a.upd.autoDownload,
@@ -1591,6 +1598,7 @@ func (a *app) current() settings {
 		BrowserSideCollapsed:   a.browser.sideCollapsed,
 		BrowserRestoreSession:  onOff(a.browser.restoreSession, (*bool)(nil), new(false)),
 		BrowserAutoPip:         a.browser.autoPip,
+		BrowserTabOwnVolume:    a.browser.ownVolume,
 		BrowserSleepMinutes:    normalizeBrowserSleepMinutes(a.browser.sleepMinutes),
 		BrowserDirectPreview:   a.browser.dyDirectPreview,
 		LinksInBrowser:         a.linksInBrowser,
@@ -3903,6 +3911,12 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				a.browser.restoreSession = on
 				a.saveSettings()
 				a.redraw()
+			}
+		})
+		s.row("标签页独立音量", "在播放器里调音量或静音，只影响当前标签页，右键菜单的「标签页音量」也直接设置它。新标签页从固定启动音量开始，没有指定时用开启这一项时的音量。关闭时所有标签页的音量一起变", func() {
+			on := a.browser.ownVolume
+			if ui.Switch(c.Key("browserTabOwnVolume"), &on).Label(tl("标签页独立音量开关")).Changed() {
+				a.setTabsOwnVolume(on)
 			}
 		})
 		s.row("切走播放标签时自动弹出小窗", "切换到其他标签页时，自动将当前正在播放的视频弹出为悬浮小窗", func() {

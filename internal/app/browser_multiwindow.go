@@ -244,7 +244,7 @@ func (a *app) stashTabs() {
 		}
 		closed := &browserTab{
 			id: h.nextBrowserTabID(), kind: browserTabMode, mode: t.mode, pluginID: t.pluginID,
-			muted: t.muted, volumeScale: t.volumeScale, customTitle: t.customTitle, noAutoSleep: t.noAutoSleep, omnibox: t.omnibox,
+			muted: t.muted, volumeScale: t.volumeScale, volume: t.volume, volumeSet: t.volumeSet, customTitle: t.customTitle, noAutoSleep: t.noAutoSleep, omnibox: t.omnibox,
 		}
 		browserSetRestoredContext(h, closed, saved.Query, saved.TargetID)
 		h.browser.closed = append(h.browser.closed, closed)

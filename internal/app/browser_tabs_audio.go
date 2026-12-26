@@ -50,11 +50,19 @@ func (a *app) browserApplyTabVolume(t *browserTab) {
 		return
 	}
 	active := a.browser.activeID == t.id
-	muted := a.globalMute || a.muted || t.muted || (!active && a.trayHushed())
+	own := a.tabsOwnVolume()
+	if own && active { // 标签页音量 or a tab's mute may have set t's
+		a.volume, a.muted = a.ownTabVolume(t), t.muted
+		volumeNow.Store(a.loudness())
+	}
+	muted := a.globalMute || a.muted && !own || t.muted || (!active && a.trayHushed())
 	if active && a.shownVideoMuted() {
 		muted = true
 	}
 	gain := a.volume * browserTabVolumeScale(t)
+	if own {
+		gain = a.ownTabVolume(t)
+	}
 	if muted {
 		gain = 0
 	}
