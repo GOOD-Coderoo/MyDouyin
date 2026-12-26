@@ -1439,10 +1439,20 @@ class AppViewModel internal constructor(
         private set
 
     internal fun updateDouyinRecommendOrient(orient: DouyinRecommendOrient) {
+        val portraitChanged = (orient == DouyinRecommendOrient.PORTRAIT) != (douyinRecommendOrient == DouyinRecommendOrient.PORTRAIT)
         douyinRecommendOrient = orient
         modePreferences.edit().putString(PREF_DOUYIN_RECOMMEND_ORIENT, orient.key).apply()
+        val key = feedKey(Mode.DOUYIN, "recommend")
+        if (portraitChanged) feeds[key]?.let {
+            embeddedIndex.remove(key)
+            loadFeed(Mode.DOUYIN, "recommend", it.filter)
+        }
         refilterDouyinRecommend()
     }
+
+    /** 仅竖屏 has the core read 推荐 from a source of mostly portrait videos (internal/core dyPortraitFeed, #1583). */
+    private fun withRecommendOrient(filter: Map<String, String>): Map<String, String> =
+        if (douyinRecommendOrient == DouyinRecommendOrient.PORTRAIT) filter + ("orient" to douyinRecommendOrient.key) else filter - "orient"
 
     /**
      * What feed [key] shows of [cards]: Douyin 推荐 and App 推荐 without its live rooms while 推荐过滤直播 is on (#989),
@@ -2584,7 +2594,9 @@ class AppViewModel internal constructor(
     private fun loadFeed(m: Mode, channel: String, requested: Map<String, String>) {
         val c = client ?: return
         val key = feedKey(m, channel)
-        val filter = if (m == Mode.DOUYIN && channel == "picks" &&
+        val filter = if (m == Mode.DOUYIN && channel == "recommend") {
+            withRecommendOrient(requested)
+        } else if (m == Mode.DOUYIN && channel == "picks" &&
             (requested["tab"]?.toIntOrNull() ?: 0) in settings.hiddenDouyinPickTabs
         ) {
             val first = settings.douyinPickTabs.firstOrNull { it.pickId !in settings.hiddenDouyinPickTabs }
@@ -2684,7 +2696,13 @@ class AppViewModel internal constructor(
             }
             feeds[key] = st.copy(load = Load.Ready(merged), loadMoreError = fetched.exceptionOrNull()?.let { errorOf(it).message })
             val shown = shownCards(key, additions)
-            playbackQueue?.let { q -> if (q.feedKey == key && shown.isNotEmpty()) playbackQueue = q.append(shown) }
+            playbackQueue?.let { q ->
+                if (q.feedKey != key || shown.isEmpty()) return@let
+                val longer = q.append(shown)
+                playbackQueue = longer
+                // A page the filters leave a video or two of is no lead over the viewer yet (#1583).
+                if (longer.cards.size > q.cards.size) loadMoreNearEnd(longer)
+            }
             if (next != null) fetchPastFilteredPage(key, additions)
         }
     }
@@ -4441,6 +4459,8 @@ class AppViewModel internal constructor(
         if (q.feedKey != null && q.feedKey == embeddedFeedKey) embeddedIndex[q.feedKey] = q.index
         playback.prepareSwitch(q.current)
         resolve(request ?: queuedRequestFor(q.current), startAtSec)
+        // From the first video on: Douyin's first page can be two videos, and the first swipe ran out of them (#1583).
+        loadMoreNearEnd(q)
     }
 
     /** A swipe on the phone feed, modal or embedded: the embedded feed steps cards, a drama opened alone its episodes. */
@@ -4565,10 +4585,10 @@ class AppViewModel internal constructor(
             playbackQueue = q
             playQueuedCard()
         }
-        // Near the end, and at it too: a page that brought nothing playable (图文 are left out) or had not come
-        // yet left ↓ only saying 没有更多了, with the list stuck at a card or two (#267).
-        if (q != null || delta > 0) loadMoreNearEnd(q ?: now)
         if (q == null) {
+            // At the end too: a page that brought nothing playable (图文 are left out) or had not come yet
+            // left ↓ only saying 没有更多了, with the list stuck at a card or two (#267).
+            if (delta > 0) loadMoreNearEnd(now)
             val key = now.feedKey
             val more = delta > 0 && key != null && if (key.startsWith("search:")) {
                 hasMoreSearchForFeedKey(key)
@@ -4902,6 +4922,7 @@ class AppViewModel internal constructor(
                 playbackQueue = PlaybackQueue(cards, 0, key)
                 playOrigin = first
                 playback.prepareSwitch(first)
+                playbackQueue?.let(::loadMoreNearEnd)
                 if (showConfirmation) showToast("已刷新推荐")
             }
         }
@@ -4966,7 +4987,6 @@ class AppViewModel internal constructor(
         val next = queue.copy(cards = remaining, index = before.coerceAtMost(remaining.lastIndex))
         playbackQueue = next
         playQueuedCard()
-        loadMoreNearEnd(next)
     }
 
     /** 屏蔽作者 is offered where it takes effect: on what Douyin 推荐 and App 推荐 play or list (#1373). */

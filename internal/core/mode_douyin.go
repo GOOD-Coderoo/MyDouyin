@@ -360,6 +360,10 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	switch q.Channel {
 	case "", "recommend":
 		start = func() dy.Pager[dy.Video] { return m.api().Feed }
+		if q.Filter.Get("orient") == "portrait" {
+			pageKey = "recommend:portrait"
+			start = func() dy.Pager[dy.Video] { return dyPortraitFeed(m.api().AppRecommend(), m.api().Feed) }
+		}
 	case "app":
 		start = m.api().AppRecommend
 	case "picks":
@@ -452,6 +456,23 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		}
 	}
 	return FeedPage{Items: items, Filters: filters, NextCursor: next, HasMore: next != ""}, nil
+}
+
+// dyPortraitFeed is 推荐 for a client whose 推荐画幅 is 仅竖屏: the App's
+// recommendations, 36 of 47 of them portrait where the web's were 5 of 49
+// (measured 2026-12-26 as a visitor, 8 pages each), which left a client most
+// pages empty (#1583). Once the App's fail or end, the web's go on.
+func dyPortraitFeed(app, web dy.Pager[dy.Video]) dy.Pager[dy.Video] {
+	onWeb := false
+	return func() ([]dy.Video, error) {
+		if !onWeb {
+			if vs, err := app(); err == nil && len(vs) > 0 {
+				return vs, nil
+			}
+			onWeb = true
+		}
+		return web()
+	}
 }
 
 // dyRecommends reports whether channel is 推荐 or App 推荐, which follow the same rules.
