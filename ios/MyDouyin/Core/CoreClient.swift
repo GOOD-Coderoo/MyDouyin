@@ -249,6 +249,13 @@ final class CoreClient: Sendable {
         try await send("POST", ["plugins", "market", id, "install"], body: [String: String]())
     }
 
+    /// Installs the plugin package at `file`, a .zip or .mdp (#1215).
+    func installPlugin(at file: URL) async throws -> CoreInstalledPlugin {
+        var upload = request(try url(["plugins"]), method: "POST", body: try Data(contentsOf: file, options: .mappedIfSafe))
+        upload.setValue("application/zip", forHTTPHeaderField: "Content-Type")
+        return try (decode(try await execute(upload)) as CorePluginInstallResult).plugin
+    }
+
     func removePlugin(id: String) async throws {
         try await send("DELETE", ["plugins", id])
     }

@@ -8,10 +8,10 @@ Starting in `v0.3.1`, MyDouyin ships a pure-Go TypeScript plugin runtime powered
 
 ## Your own plugins on a phone or tablet
 
-A plugin is plain TypeScript or JavaScript with a `manifest.json`, run by each device's own core, so the package that works on your computer installs on Android unchanged.
+A plugin is plain TypeScript or JavaScript with a `manifest.json`, run by each device's own core, so the package that works on your computer installs on Android and iOS unchanged.
 
 - **Companion sync**: install the plugin on the computer (`mydouyin plugin install <dir>`), pair the phone or TV with it and tap **立即同步**. A higher version already on the device stays. A plugin you uninstall on the computer leaves the device at the next sync, unless you installed it there yourself. Directories mounted with `--plugin-dev` are not installed, so they do not sync.
-- **Local file**: zip `manifest.json` and the scripts (`.zip` or `.mdp`, up to 24 MB) and pick it under **设置 → 插件市场 → 从本地文件安装**. Uninstall on the same page.
+- **Local file**: zip `manifest.json` and the scripts (`.zip` or `.mdp`, up to 24 MB) and pick it under **设置 → 插件市场**: **从本地文件安装** on Android, **从文件安装** at the top right on iPhone and iPad. Uninstall on the same page (swipe the plugin left on iOS).
 
 Both paths run the Plugin Market's checks: a package that does not compile is refused with the reason. Executables and native libraries in a package never run, and desktop layouts such as `layout` show as the phone's own screens.
 

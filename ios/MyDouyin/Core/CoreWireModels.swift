@@ -1267,6 +1267,8 @@ struct CoreCastRequest: Codable, Sendable, Hashable {
 struct CoreCompanionSyncResult: Codable, Sendable, Hashable {
     @Lenient var files: Int = 0
     @Lenient var history: Int = 0
+    /// The computer's plugins this device did not take, each with why (#1215).
+    @Lenient var skippedPlugins: [String] = []
 }
 
 struct CoreActivateCompanionRequest: Codable, Sendable, Hashable {

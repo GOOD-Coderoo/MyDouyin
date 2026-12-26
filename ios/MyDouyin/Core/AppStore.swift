@@ -1805,6 +1805,7 @@ final class AppStore {
     func activateCompanion(id: String) async throws {
         _ = try await client().activateCompanion(peerId: id)
         await refreshCompanion()
+        await reloadPlugins()
         await refreshHistory()
     }
 
@@ -1815,10 +1816,11 @@ final class AppStore {
         return result
     }
 
-    /// POST /api/v1/companion/sync, then the refreshed status and history.
+    /// POST /api/v1/companion/sync, then the refreshed status, plugins and history.
     func syncCompanion() async throws -> CoreCompanionSyncResult {
         let result = try await client().companionSync()
         await refreshCompanion()
+        await reloadPlugins()
         await refreshHistory()
         return result
     }
