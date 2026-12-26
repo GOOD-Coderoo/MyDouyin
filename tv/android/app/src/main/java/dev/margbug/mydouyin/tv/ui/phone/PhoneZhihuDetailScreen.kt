@@ -33,10 +33,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -474,6 +477,31 @@ private fun seedSocialFrom(card: MediaCard, detail: Detail?): ZhihuSocialState {
 }
 
 /**
+ * One answer on the page, with its own text, author and counts: the answers run on below each other (#1585), so
+ * a like or a late reply belongs to the answer it was for. [root] is the work the page was opened with, which its
+ * card and detail stand in for until it has loaded; [index] is its place in the question's list.
+ */
+@Stable
+private class ZhihuAnswer(index: Int, val root: Boolean, social: ZhihuSocialState = ZhihuSocialState()) {
+    var index by mutableIntStateOf(index)
+    var chapter by mutableStateOf<ReadChapter?>(null)
+    var detail by mutableStateOf<Detail?>(null)
+    var loading by mutableStateOf(true)
+    var error by mutableStateOf<String?>(null)
+    var social by mutableStateOf(social)
+    var pendingLike by mutableStateOf(false)
+    var pendingCollect by mutableStateOf(false)
+    var pendingFollow by mutableStateOf(false)
+    var job: Job? = null
+}
+
+/** A row of answer [answer] in the page's list. */
+private data class AnswerRowKey(val answer: Int, val part: String) : java.io.Serializable
+
+/** The next answer is read once this many rows are left of the last one. */
+private const val NEXT_ANSWER_ROWS = 4
+
+/**
  * Dedicated Android phone/tablet Zhihu Q&A & Article detail screen (parity with iOS `ZhihuArticleViewController`).
  * Always renders as a clean vertical scrollable Q&A/article page — never the horizontal novel page-turner.
  */
@@ -499,25 +527,32 @@ internal fun PhoneZhihuDetailScreen(
     val mutedInk = zhihuMutedInk(dark)
     val chipFill = zhihuChipFill(dark)
 
-    var chapter by remember(card.source.id, card.id) { mutableStateOf<ReadChapter?>(null) }
-    var activeAnswerDetail by remember(card.source.id, card.id) { mutableStateOf<Detail?>(null) }
-    var activeEpisodeIndex by remember(card.source.id, card.id) { mutableIntStateOf(0) }
-    var isLoadingBody by remember(card.source.id, card.id) { mutableStateOf(true) }
-    // Another answer was asked for and is not here yet: nothing of the one before may stand in for it.
-    var switchingAnswer by remember(card.source.id, card.id) { mutableStateOf(false) }
-    var switchJob by remember(card.source.id, card.id) { mutableStateOf<Job?>(null) }
+    val rootAnswer = remember(card.source.id, card.id) { ZhihuAnswer(0, root = true, seedSocialFrom(card, rootDetail)) }
+    // The answer opened or switched to, and those read on to below it.
+    val answers = remember(card.source.id, card.id) { mutableStateListOf(rootAnswer) }
+    // The answer being read, which the bar below acts on: the one across the middle of the page, but the first
+    // at the top and the last at the end, where a short one never gets there.
+    val current by remember(answers) {
+        derivedStateOf {
+            val loaded = answers.filter { it.chapter != null }
+            val info = listState.layoutInfo
+            val middle = (info.viewportStartOffset + info.viewportEndOffset) / 2
+            when {
+                loaded.isEmpty() || !listState.canScrollBackward -> answers.first()
+                !listState.canScrollForward -> loaded.last()
+                else -> when (val row = info.visibleItemsInfo.lastOrNull { it.offset <= middle }?.key) {
+                    is AnswerRowKey -> loaded.lastOrNull { it.index <= row.answer } ?: answers.first()
+                    else -> answers.first()
+                }
+            }
+        }
+    }
     val swipeOffset = remember(card.source.id, card.id) { Animatable(0f) }
-    var loadError by remember(card.source.id, card.id) { mutableStateOf<String?>(null) }
     var reloadNonce by remember(card.source.id, card.id) { mutableIntStateOf(0) }
     var isQuestionDescExpanded by remember(card.source.id, card.id) { mutableStateOf(false) }
 
-    var social by remember(card.source.id, card.id) { mutableStateOf(seedSocialFrom(card, rootDetail)) }
-    var pendingLike by remember(card.source.id, card.id) { mutableStateOf(false) }
-    var pendingCollect by remember(card.source.id, card.id) { mutableStateOf(false) }
-    var pendingFollow by remember(card.source.id, card.id) { mutableStateOf(false) }
-
     var answerPickerOpen by remember(card.source.id, card.id) { mutableStateOf(false) }
-    var commentsOpen by remember(card.source.id, card.id) { mutableStateOf(false) }
+    var commentsFor by remember(card.source.id, card.id) { mutableStateOf<ZhihuAnswer?>(null) }
     var galleryState by remember(card.source.id, card.id) { mutableStateOf<Pair<List<String>, Int>?>(null) }
 
     fun resolveImage(raw: String): String {
@@ -530,20 +565,21 @@ internal fun PhoneZhihuDetailScreen(
         return vm.imageUrl(trimmed, card.source)
     }
 
-    fun mergeSocial(det: Detail) {
+    fun mergeSocial(answer: ZhihuAnswer, det: Detail) {
         val fresh = seedSocialFrom(det.card ?: card, det)
-        social = social.copy(
-            liked = if (pendingLike) social.liked else fresh.liked,
-            likeCount = if (pendingLike) social.likeCount else maxOf(fresh.likeCount, if (social.likeCount == 0L) 0L else fresh.likeCount),
-            collected = if (pendingCollect) social.collected else fresh.collected,
-            collectCount = if (pendingCollect) social.collectCount else fresh.collectCount,
-            followed = if (pendingFollow) social.followed else fresh.followed,
+        val social = answer.social
+        answer.social = social.copy(
+            liked = if (answer.pendingLike) social.liked else fresh.liked,
+            likeCount = if (answer.pendingLike) social.likeCount else fresh.likeCount,
+            collected = if (answer.pendingCollect) social.collected else fresh.collected,
+            collectCount = if (answer.pendingCollect) social.collectCount else fresh.collectCount,
+            followed = if (answer.pendingFollow) social.followed else fresh.followed,
             commentCount = maxOf(fresh.commentCount, social.commentCount),
         )
     }
 
     LaunchedEffect(rootDetail) {
-        if (rootDetail != null) mergeSocial(rootDetail)
+        if (rootDetail != null) mergeSocial(rootAnswer, rootDetail)
     }
 
     val siblingsQuestionId = remember(card, rootDetail) {
@@ -562,7 +598,7 @@ internal fun PhoneZhihuDetailScreen(
             .filter { it.id.startsWith("answer:") && it.answerId != card.id }
     }
 
-    suspend fun fetchAnswerDetail(chapterItemId: String) {
+    suspend fun fetchAnswerDetail(answer: ZhihuAnswer, chapterItemId: String) {
         val trimmed = chapterItemId.trim()
         if (core == null || trimmed.isEmpty() || trimmed.startsWith("guest:")) return
         val probe = MediaCard(
@@ -571,29 +607,28 @@ internal fun PhoneZhihuDetailScreen(
             title = rootDetail?.card?.title?.ifBlank { card.title } ?: card.title,
         )
         val ansDet = runCatching { core.detail(probe) }.getOrNull() ?: return
-        activeAnswerDetail = ansDet
-        mergeSocial(ansDet)
+        answer.detail = ansDet
+        mergeSocial(answer, ansDet)
     }
 
     // Load initial chapter (first answer / article body)
     LaunchedEffect(card.source.id, card.id, reloadNonce, core) {
         if (core == null) {
-            isLoadingBody = false
+            rootAnswer.loading = false
             return@LaunchedEffect
         }
-        isLoadingBody = true
-        loadError = null
+        rootAnswer.loading = true
+        rootAnswer.error = null
         val result = runCatching { core.readChapter(book = card.id, item = "", source = card.source) }
         result.onSuccess { ch ->
-            chapter = ch
-            activeEpisodeIndex = ch.index.coerceAtLeast(0)
-            isLoadingBody = false
-            loadError = null
-            if (ch.itemId != card.id) fetchAnswerDetail(ch.itemId)
+            rootAnswer.index = ch.index.coerceAtLeast(0)
+            rootAnswer.chapter = ch
+            rootAnswer.loading = false
+            if (ch.itemId != card.id) fetchAnswerDetail(rootAnswer, ch.itemId)
         }.onFailure { err ->
             if (err is CancellationException) throw err
-            isLoadingBody = false
-            loadError = if (rootDetail?.postBody != null || !rootDetail?.description.isNullOrBlank()) {
+            rootAnswer.loading = false
+            rootAnswer.error = if (rootDetail?.postBody != null || !rootDetail?.description.isNullOrBlank()) {
                 null
             } else {
                 (err as? CoreException)?.detail?.message?.ifBlank { err.message } ?: err.message ?: "正文加载失败"
@@ -601,138 +636,124 @@ internal fun PhoneZhihuDetailScreen(
         }
     }
 
-    fun selectEpisode(index: Int) {
-        val ep = episodes.getOrNull(index) ?: return
+    fun loadAnswer(answer: ZhihuAnswer) {
+        val ep = episodes.getOrNull(answer.index) ?: return
         if (core == null) return
-        val book = siblingsQuestionId?.takeIf { index >= rootEpisodes.size } ?: card.id
-        activeEpisodeIndex = index
-        activeAnswerDetail = null
-        chapter = null
-        switchingAnswer = true
-        social = ZhihuSocialState()
-        pendingLike = false
-        pendingCollect = false
-        pendingFollow = false
-        isLoadingBody = true
-        loadError = null
-        switchJob?.cancel()
-        switchJob = scope.launch {
-            listState.scrollToItem(0)
+        val book = siblingsQuestionId?.takeIf { answer.index >= rootEpisodes.size } ?: card.id
+        answer.loading = true
+        answer.error = null
+        answer.job = scope.launch {
             val result = runCatching { core.readChapter(book = book, item = ep.id, source = card.source) }
             result.onSuccess { ch ->
-                chapter = ch
-                switchingAnswer = false
-                isLoadingBody = false
-                loadError = null
-                fetchAnswerDetail(ch.itemId)
+                answer.chapter = ch
+                answer.loading = false
+                fetchAnswerDetail(answer, ch.itemId)
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                isLoadingBody = false
-                loadError = (err as? CoreException)?.detail?.message?.ifBlank { err.message } ?: err.message ?: "回答加载失败"
+                answer.loading = false
+                answer.error = (err as? CoreException)?.detail?.message?.ifBlank { err.message } ?: err.message ?: "回答加载失败"
             }
         }
+    }
+
+    /** Starts the page over from answer [index]. */
+    fun selectEpisode(index: Int) {
+        if (index !in episodes.indices || core == null) return
+        answers.forEach { it.job?.cancel() }
+        val answer = ZhihuAnswer(index, root = false)
+        answers.clear()
+        answers += answer
+        scope.launch { listState.scrollToItem(0) }
+        loadAnswer(answer)
+    }
+
+    /** Puts the question's next answer below the last one here, once that one has loaded (#1585). */
+    fun readOn() {
+        val last = answers.last()
+        if (last.chapter == null || last.index + 1 !in episodes.indices) return
+        val next = ZhihuAnswer(last.index + 1, root = false)
+        answers += next
+        loadAnswer(next)
     }
 
     /** Slides on by [step] answers from where the finger left the page. */
     suspend fun slideToAnswer(step: Int, width: Float) {
+        val to = current.index + step
         haptics.tap()
         swipeOffset.animateTo(-step * width, tween(160))
-        selectEpisode(activeEpisodeIndex + step)
+        selectEpisode(to)
         swipeOffset.snapTo(step * width)
         swipeOffset.animateTo(0f, tween(220))
     }
 
-    val activeTargetCard = remember(activeAnswerDetail, chapter, rootDetail, card, activeEpisodeIndex, episodes, switchingAnswer) {
-        val ansCard = activeAnswerDetail?.card
-        if (ansCard != null) {
-            ansCard
-        } else {
-            val itemId = (chapter?.itemId ?: episodes.getOrNull(activeEpisodeIndex)?.answerId?.takeIf { switchingAnswer }).orEmpty().trim()
-            val base = rootDetail?.card ?: card
-            if (itemId.isNotEmpty() && !itemId.startsWith("guest:") && itemId != card.id) {
-                base.copy(
-                    id = itemId,
-                    episode = activeEpisodeIndex + 1,
-                    totalEpisodes = maxOf(episodes.size, base.totalEpisodes),
-                )
-            } else {
-                base
-            }
-        }
+    /** The work a like, save or comment on [answer] goes to. */
+    fun targetOf(answer: ZhihuAnswer): MediaCard {
+        answer.detail?.card?.let { return it }
+        val itemId = (answer.chapter?.itemId ?: episodes.getOrNull(answer.index)?.answerId?.takeUnless { answer.root }).orEmpty().trim()
+        val base = rootDetail?.card ?: card
+        if (itemId.isEmpty() || itemId.startsWith("guest:") || itemId == card.id) return base
+        return base.copy(id = itemId, episode = answer.index + 1, totalEpisodes = maxOf(episodes.size, base.totalEpisodes))
     }
 
-    // Till its detail is here, all that is known of another answer's author is the name in the list.
-    val displayAuthorCard = activeAnswerDetail?.card
-        ?: siblings.getOrNull(activeEpisodeIndex - rootEpisodes.size)?.let {
+    /** Till its detail is here, all that is known of another answer's author is the name in the list. */
+    fun authorCardOf(answer: ZhihuAnswer): MediaCard = answer.detail?.card
+        ?: episodes.getOrNull(answer.index)?.takeUnless { answer.root }?.let {
             MediaCard(source = card.source, id = it.answerId, title = card.title, author = it.title.substringBefore(" · "))
         }
         ?: rootDetail?.card
         ?: card
-    val activeContentKind = remember(activeTargetCard, rootDetail, card) {
-        val k = activeTargetCard.extraText("contentKind")
-            .ifEmpty { rootDetail?.card?.extraText("contentKind").orEmpty() }
-            .ifEmpty { card.extraText("contentKind") }
-        when {
-            k.isNotEmpty() -> k
-            activeTargetCard.id.startsWith("article:") -> "article"
-            activeTargetCard.id.startsWith("pin:") -> "pin"
-            else -> "answer"
-        }
+
+    fun authorNameOf(answer: ZhihuAnswer): String = authorCardOf(answer).author.trim().ifEmpty {
+        answer.chapter?.title.orEmpty().substringBefore(" · ", "").trim()
     }
 
+    fun authorAvatarOf(answer: ZhihuAnswer): String =
+        authorCardOf(answer).authorAvatarUrl.takeIf { it.isNotBlank() }?.let(::resolveImage).orEmpty()
+
+    fun canOpenAuthor(author: MediaCard): Boolean = author.creatorAuthorId.isNotBlank() || author.extraText("authorToken").isNotBlank()
+
+    fun subMetaOf(answer: ZhihuAnswer): String {
+        val target = targetOf(answer)
+        val kind = target.extraText("contentKind")
+            .ifEmpty { rootDetail?.card?.extraText("contentKind").orEmpty() }
+            .ifEmpty { card.extraText("contentKind") }
+            .ifEmpty { target.id.substringBefore(':') }
+        return ZhihuArticleFormatter.subMetaText(answer.social.likeCount, kind, authorCardOf(answer).extraText("pubTime"))
+    }
+
+    // The question's own facts come with any of its answers.
+    val answerDetail = answers.first().detail
     val displayTitle = rootDetail?.card?.title?.takeIf { it.isNotBlank() } ?: card.title
     val brandLabel = vm.modeInfo(card.source).label
-    val questionMeta = remember(card, rootDetail, episodes, activeAnswerDetail, brandLabel) {
-        ZhihuArticleFormatter.questionMetaText(card, rootDetail, episodes, activeAnswerDetail, brandLabel)
+    val questionMeta = remember(card, rootDetail, episodes, answerDetail, brandLabel) {
+        ZhihuArticleFormatter.questionMetaText(card, rootDetail, episodes, answerDetail, brandLabel)
     }
-    val parentQid = remember(card, rootDetail, activeAnswerDetail) {
-        ZhihuArticleFormatter.parentQuestionId(card, rootDetail, activeAnswerDetail)
+    val parentQid = remember(card, rootDetail, answerDetail) {
+        ZhihuArticleFormatter.parentQuestionId(card, rootDetail, answerDetail)
     }
-    val questionDesc = remember(card, rootDetail, activeAnswerDetail) {
-        ZhihuArticleFormatter.questionDescription(card, rootDetail, activeAnswerDetail)
+    val questionDesc = remember(card, rootDetail, answerDetail) {
+        ZhihuArticleFormatter.questionDescription(card, rootDetail, answerDetail)
     }
-    val questionImages = remember(card, rootDetail, activeAnswerDetail, core) {
-        ZhihuArticleFormatter.questionImageUrls(card, rootDetail, activeAnswerDetail, ::resolveImage)
+    val questionImages = remember(card, rootDetail, answerDetail, core) {
+        ZhihuArticleFormatter.questionImageUrls(card, rootDetail, answerDetail, ::resolveImage)
     }
     val canCollapseDesc = remember(questionDesc, questionImages) {
         ZhihuArticleFormatter.shouldCollapseQuestionDescription(questionDesc, questionImages)
     }
 
-    val authorName = remember(displayAuthorCard, chapter) {
-        displayAuthorCard.author.trim().ifEmpty {
-            val chTitle = chapter?.title.orEmpty()
-            val sep = chTitle.indexOf(" · ")
-            if (sep > 0) chTitle.substring(0, sep).trim() else ""
+    val shown = answers.map { answer ->
+        answer to key(answer) {
+            remember(answer.chapter, answer.detail, rootDetail, card, core) {
+                // Nothing of the page's own work may stand in for another answer.
+                ZhihuArticleFormatter.buildBlocks(
+                    chapter = answer.chapter,
+                    detail = answer.detail ?: rootDetail?.takeIf { answer.root },
+                    fallbackExcerpt = if (answer.root) card.extraText("excerpt") else "",
+                    resolveImageUrl = ::resolveImage,
+                )
+            }
         }
     }
-    val authorHeadline = remember(displayAuthorCard, authorName) {
-        displayAuthorCard.extraText("authorHeadline").trim().takeIf { it != authorName }.orEmpty()
-    }
-    val authorAvatar = remember(displayAuthorCard.authorAvatarUrl, card.source, core) {
-        displayAuthorCard.authorAvatarUrl.takeIf { it.isNotBlank() }?.let(::resolveImage).orEmpty()
-    }
-    val canOpenAuthor = displayAuthorCard.creatorAuthorId.isNotBlank() ||
-        displayAuthorCard.extraText("authorToken").isNotBlank()
-
-    val subMeta = remember(social.likeCount, activeContentKind, displayAuthorCard) {
-        ZhihuArticleFormatter.subMetaText(
-            upvoteCount = social.likeCount,
-            contentKind = activeContentKind,
-            pubTime = displayAuthorCard.extraText("pubTime"),
-        )
-    }
-
-    val (blocks, galleryUrls) = remember(chapter, activeAnswerDetail, rootDetail, card, core, switchingAnswer) {
-        if (switchingAnswer) emptyList<ZhihuArticleBlock>() to emptyList<String>() else ZhihuArticleFormatter.buildBlocks(
-            chapter = chapter,
-            detail = activeAnswerDetail ?: rootDetail,
-            fallbackExcerpt = card.extraText("excerpt"),
-            resolveImageUrl = ::resolveImage,
-        )
-    }
-    val totalAnswers = maxOf(episodes.size, chapter?.total ?: 0)
-    val noticeText = chapter?.notice?.trim().orEmpty()
-    val showNotice = noticeText.isNotEmpty() || chapter?.locked == true
 
     val scrolled by remember {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 24 }
@@ -777,15 +798,14 @@ internal fun PhoneZhihuDetailScreen(
         vm.showToast(msg, ToastLevel.ERROR)
     }
 
-    fun toggleUpvote() {
-        if (pendingLike || core == null) return
-        val target = activeTargetCard
-        val at = activeEpisodeIndex
-        val prev = social
+    fun toggleUpvote(answer: ZhihuAnswer) {
+        if (answer.pendingLike || core == null) return
+        val target = targetOf(answer)
+        val prev = answer.social
         val wanted = !prev.liked
-        pendingLike = true
+        answer.pendingLike = true
         haptics.tap()
-        social = prev.copy(
+        answer.social = prev.copy(
             liked = wanted,
             downvoted = if (wanted) false else prev.downvoted,
             likeCount = (prev.likeCount + if (wanted) 1L else -1L).coerceAtLeast(0L),
@@ -794,40 +814,37 @@ internal fun PhoneZhihuDetailScreen(
             runCatching {
                 core.interact(InteractRequest(target.source, target.id, InteractAction.LIKE, wanted, target.creatorAuthorId))
             }.onSuccess { res ->
-                if (activeEpisodeIndex != at) return@launch // another answer shows now
-                social = social.copy(
+                answer.social = answer.social.copy(
                     liked = res.liked,
-                    likeCount = if (res.likeCount > 0L) res.likeCount else social.likeCount,
+                    likeCount = if (res.likeCount > 0L) res.likeCount else answer.social.likeCount,
                 )
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                if (activeEpisodeIndex != at) return@launch
-                social = prev
+                answer.social = answer.social.copy(liked = prev.liked, downvoted = prev.downvoted, likeCount = prev.likeCount)
                 showInteractError(err)
             }
-            pendingLike = false
+            answer.pendingLike = false
         }
     }
 
-    fun toggleDownvote() {
+    fun toggleDownvote(answer: ZhihuAnswer) {
         haptics.tap()
-        if (social.liked) {
-            social = social.copy(downvoted = true)
-            toggleUpvote()
+        if (answer.social.liked) {
+            answer.social = answer.social.copy(downvoted = true)
+            toggleUpvote(answer)
         } else {
-            social = social.copy(downvoted = !social.downvoted)
+            answer.social = answer.social.copy(downvoted = !answer.social.downvoted)
         }
     }
 
-    fun toggleCollect() {
-        if (pendingCollect || core == null) return
-        val target = activeTargetCard
-        val at = activeEpisodeIndex
-        val prev = social
+    fun toggleCollect(answer: ZhihuAnswer) {
+        if (answer.pendingCollect || core == null) return
+        val target = targetOf(answer)
+        val prev = answer.social
         val wanted = !prev.collected
-        pendingCollect = true
+        answer.pendingCollect = true
         haptics.tap()
-        social = prev.copy(
+        answer.social = prev.copy(
             collected = wanted,
             collectCount = (prev.collectCount + if (wanted) 1L else -1L).coerceAtLeast(0L),
         )
@@ -835,53 +852,48 @@ internal fun PhoneZhihuDetailScreen(
             runCatching {
                 core.interact(InteractRequest(target.source, target.id, InteractAction.COLLECT, wanted, target.creatorAuthorId))
             }.onSuccess { res ->
-                if (activeEpisodeIndex != at) return@launch // another answer shows now
-                social = social.copy(
+                answer.social = answer.social.copy(
                     collected = res.collected,
-                    collectCount = if (res.favoriteCount > 0L) res.favoriteCount else social.collectCount,
+                    collectCount = if (res.favoriteCount > 0L) res.favoriteCount else answer.social.collectCount,
                 )
                 vm.showToast(if (res.collected) "已收藏" else "已取消收藏")
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                if (activeEpisodeIndex != at) return@launch
-                social = prev
+                answer.social = answer.social.copy(collected = prev.collected, collectCount = prev.collectCount)
                 showInteractError(err)
             }
-            pendingCollect = false
+            answer.pendingCollect = false
         }
     }
 
-    fun toggleFollow() {
-        if (pendingFollow || core == null) return
-        val authorId = displayAuthorCard.creatorAuthorId.ifBlank { displayAuthorCard.extraText("authorToken") }
+    fun toggleFollow(answer: ZhihuAnswer) {
+        if (answer.pendingFollow || core == null) return
+        val author = authorCardOf(answer)
+        val authorId = author.creatorAuthorId.ifBlank { author.extraText("authorToken") }
         if (authorId.isBlank()) return
-        val at = activeEpisodeIndex
-        val prev = social
-        val wanted = !prev.followed
-        pendingFollow = true
+        val wanted = !answer.social.followed
+        answer.pendingFollow = true
         haptics.tap()
-        social = prev.copy(followed = wanted)
+        answer.social = answer.social.copy(followed = wanted)
         scope.launch {
             runCatching {
-                core.interact(InteractRequest(displayAuthorCard.source, displayAuthorCard.id, InteractAction.FOLLOW, wanted, authorId))
+                core.interact(InteractRequest(author.source, author.id, InteractAction.FOLLOW, wanted, authorId))
             }.onSuccess { res ->
-                if (activeEpisodeIndex != at) return@launch // another answer shows now
-                social = social.copy(followed = res.followed)
-                vm.showToast(if (res.followed) "已关注 $authorName" else "已取消关注")
+                answer.social = answer.social.copy(followed = res.followed)
+                vm.showToast(if (res.followed) "已关注 ${authorNameOf(answer)}" else "已取消关注")
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                if (activeEpisodeIndex != at) return@launch
-                social = prev
+                answer.social = answer.social.copy(followed = !wanted)
                 showInteractError(err)
             }
-            pendingFollow = false
+            answer.pendingFollow = false
         }
     }
 
     BackHandler(enabled = !blocked) {
         when {
             galleryState != null -> galleryState = null
-            commentsOpen -> commentsOpen = false
+            commentsFor != null -> commentsFor = null
             answerPickerOpen -> answerPickerOpen = false
             else -> goBack()
         }
@@ -936,7 +948,7 @@ internal fun PhoneZhihuDetailScreen(
                         icon = PhoneIcons.Share,
                         contentDescription = "分享",
                         onClick = {
-                            val url = ZhihuArticleFormatter.shareUrl(activeTargetCard)
+                            val url = ZhihuArticleFormatter.shareUrl(targetOf(current))
                                 ?: ZhihuArticleFormatter.shareUrl(card)
                             val payload = if (url != null) "$displayTitle\n$url" else displayTitle
                             sharePlainText(context, payload)
@@ -956,7 +968,7 @@ internal fun PhoneZhihuDetailScreen(
                     .answerSwipe(
                         offset = swipeOffset,
                         // Not while the first one is still on its way: it would land on the next.
-                        hasAnswer = { step -> (chapter != null || switchingAnswer) && activeEpisodeIndex + step in episodes.indices },
+                        hasAnswer = { step -> (current.chapter != null || !current.root) && current.index + step in episodes.indices },
                         onSlide = { step, width -> slideToAnswer(step, width) },
                     ),
                 contentAlignment = Alignment.TopCenter,
@@ -1100,247 +1112,243 @@ internal fun PhoneZhihuDetailScreen(
                         PhoneHairlineDivider()
                     }
 
-                    // Author Header
-                    if (authorName.isNotEmpty()) {
-                        item(key = "zhihu-author") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
+                    val last = shown.last().first
+                    shown.forEachIndexed { at, (answer, body) ->
+                        val (blocks, galleryUrls) = body
+                        val social = answer.social
+                        val author = authorCardOf(answer)
+                        val authorName = authorNameOf(answer)
+                        val authorHeadline = author.extraText("authorHeadline").trim().takeIf { it != authorName }.orEmpty()
+                        val canOpen = canOpenAuthor(author)
+                        val subMeta = subMetaOf(answer)
+                        val noticeText = answer.chapter?.notice?.trim().orEmpty()
+                        val showNotice = noticeText.isNotEmpty() || answer.chapter?.locked == true
+
+                        if (at > 0) item(key = AnswerRowKey(answer.index, "gap")) {
+                            Spacer(Modifier.padding(top = 16.dp).fillMaxWidth().height(8.dp).background(chipFill))
+                        }
+
+                        // Author Header
+                        if (authorName.isNotEmpty()) {
+                            item(key = AnswerRowKey(answer.index, "author")) {
                                 Row(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .then(
-                                            if (canOpenAuthor) {
-                                                Modifier.clickable(role = Role.Button) { vm.openCreator(displayAuthorCard) }
-                                            } else {
-                                                Modifier
-                                            },
-                                        ),
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    AvatarBadgeView(name = authorName, url = authorAvatar, size = 38.dp)
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        PhoneText(
-                                            text = authorName,
-                                            style = PhoneTypography.label.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
-                                            color = tokens.textPrimary,
-                                            maxLines = 1,
-                                        )
-                                        if (authorHeadline.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .then(
+                                                if (canOpen) {
+                                                    Modifier.clickable(role = Role.Button) { vm.openCreator(author) }
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        AvatarBadgeView(name = authorName, url = authorAvatarOf(answer), size = 38.dp)
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             PhoneText(
-                                                text = authorHeadline,
-                                                style = PhoneTypography.meta.copy(fontSize = 12.5.sp),
-                                                color = mutedInk,
+                                                text = authorName,
+                                                style = PhoneTypography.label.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                                                color = tokens.textPrimary,
+                                                maxLines = 1,
+                                            )
+                                            if (authorHeadline.isNotEmpty()) {
+                                                PhoneText(
+                                                    text = authorHeadline,
+                                                    style = PhoneTypography.meta.copy(fontSize = 12.5.sp),
+                                                    color = mutedInk,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (canOpen || social.followed) {
+                                        val followBg = if (social.followed) tokens.surfaceElevated else zhihuFollowFill(dark)
+                                        val followFg = if (social.followed) tokens.textSecondary else ZhihuBlue
+                                        Box(
+                                            modifier = Modifier
+                                                .height(30.dp)
+                                                .clip(CircleShape)
+                                                .background(followBg)
+                                                .clickable(role = Role.Button, onClick = { toggleFollow(answer) })
+                                                .padding(horizontal = 14.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            PhoneText(
+                                                text = if (social.followed) "已关注" else "+ 关注",
+                                                style = PhoneTypography.caption.copy(
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                ),
+                                                color = followFg,
                                                 maxLines = 1,
                                             )
                                         }
                                     }
                                 }
-                                if (canOpenAuthor || social.followed) {
-                                    val followBg = if (social.followed) tokens.surfaceElevated else zhihuFollowFill(dark)
-                                    val followFg = if (social.followed) tokens.textSecondary else ZhihuBlue
+                            }
+                        }
+
+                        // Sub-meta ("288 人赞同了该回答")
+                        if (subMeta.isNotEmpty()) {
+                            item(key = AnswerRowKey(answer.index, "submeta")) {
+                                PhoneText(
+                                    text = subMeta,
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
+                                    style = PhoneTypography.caption.copy(fontSize = 13.sp),
+                                    color = mutedInk,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+
+                        // Guest / Login Notice Banner
+                        if (showNotice) {
+                            item(key = AnswerRowKey(answer.index, "notice")) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(chipFill)
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    PhoneText(
+                                        text = noticeText.ifEmpty { "需要登录后查看完整内容" },
+                                        modifier = Modifier.weight(1f),
+                                        style = PhoneTypography.caption.copy(fontSize = 13.5.sp),
+                                        color = tokens.textSecondary,
+                                    )
                                     Box(
                                         modifier = Modifier
-                                            .height(30.dp)
                                             .clip(CircleShape)
-                                            .background(followBg)
-                                            .clickable(role = Role.Button, onClick = ::toggleFollow)
-                                            .padding(horizontal = 14.dp),
+                                            .background(ZhihuBlue)
+                                            .clickable(role = Role.Button) { vm.startLogin(card.source) }
+                                            .padding(horizontal = 14.dp, vertical = 6.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         PhoneText(
-                                            text = if (social.followed) "已关注" else "+ 关注",
-                                            style = PhoneTypography.caption.copy(
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            ),
-                                            color = followFg,
+                                            text = "去登录",
+                                            style = PhoneTypography.caption.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                                            color = Color.White,
                                             maxLines = 1,
                                         )
                                     }
                                 }
                             }
                         }
-                    }
 
-                    // Sub-meta ("288 人赞同了该回答")
-                    if (subMeta.isNotEmpty()) {
-                        item(key = "zhihu-submeta") {
-                            PhoneText(
-                                text = subMeta,
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
-                                style = PhoneTypography.caption.copy(fontSize = 13.sp),
-                                color = mutedInk,
-                                maxLines = 1,
-                            )
+                        // Rich Body Blocks (Paragraphs + Inline Images)
+                        itemsIndexed(
+                            blocks,
+                            key = { i, blk ->
+                                when (blk) {
+                                    is ZhihuArticleBlock.Paragraph -> AnswerRowKey(answer.index, "p:$i:${blk.text.hashCode()}")
+                                    is ZhihuArticleBlock.Image -> AnswerRowKey(answer.index, "img:$i:${blk.url}")
+                                }
+                            },
+                        ) { i, block ->
+                            if (answer === last && i >= blocks.size - NEXT_ANSWER_ROWS) {
+                                LaunchedEffect(answer.chapter, episodes.size) { readOn() }
+                            }
+                            when (block) {
+                                is ZhihuArticleBlock.Paragraph -> {
+                                    SelectionContainer {
+                                        PhoneText(
+                                            text = block.text,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 7.dp),
+                                            style = if (block.isTimestamp) {
+                                                PhoneTypography.caption.copy(fontSize = 13.sp, lineHeight = 19.sp)
+                                            } else {
+                                                PhoneTypography.body.copy(fontSize = 16.5.sp, lineHeight = 28.sp)
+                                            },
+                                            color = if (block.isTimestamp) mutedInk else tokens.textPrimary,
+                                        )
+                                    }
+                                }
+                                is ZhihuArticleBlock.Image -> {
+                                    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                        ZhihuInlineImage(
+                                            url = block.url,
+                                            heightToWidthRatio = block.heightToWidthRatio,
+                                            contentDescription = "正文图片 ${block.galleryIndex + 1}/${galleryUrls.size}",
+                                            onClick = {
+                                                if (galleryUrls.isNotEmpty()) {
+                                                    galleryState = galleryUrls to block.galleryIndex
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    }
 
-                    // Guest / Login Notice Banner
-                    if (showNotice) {
-                        item(key = "zhihu-notice") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(chipFill)
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
+                        // Loading or Error Retry
+                        if (answer.loading) {
+                            item(key = AnswerRowKey(answer.index, "loading")) {
                                 PhoneText(
-                                    text = noticeText.ifEmpty { "需要登录后查看完整内容" },
-                                    modifier = Modifier.weight(1f),
-                                    style = PhoneTypography.caption.copy(fontSize = 13.5.sp),
-                                    color = tokens.textSecondary,
-                                )
-                                Box(
+                                    text = "正在加载正文…",
                                     modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(ZhihuBlue)
-                                        .clickable(role = Role.Button) { vm.startLogin(card.source) }
-                                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    PhoneText(
-                                        text = "去登录",
-                                        style = PhoneTypography.caption.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                                        color = Color.White,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Rich Body Blocks (Paragraphs + Inline Images)
-                    itemsIndexed(
-                        blocks,
-                        key = { i, blk ->
-                            when (blk) {
-                                is ZhihuArticleBlock.Paragraph -> "p:$i:${blk.text.hashCode()}"
-                                is ZhihuArticleBlock.Image -> "img:$i:${blk.url}"
-                            }
-                        },
-                    ) { _, block ->
-                        when (block) {
-                            is ZhihuArticleBlock.Paragraph -> {
-                                SelectionContainer {
-                                    PhoneText(
-                                        text = block.text,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 7.dp),
-                                        style = if (block.isTimestamp) {
-                                            PhoneTypography.caption.copy(fontSize = 13.sp, lineHeight = 19.sp)
-                                        } else {
-                                            PhoneTypography.body.copy(fontSize = 16.5.sp, lineHeight = 28.sp)
-                                        },
-                                        color = if (block.isTimestamp) mutedInk else tokens.textPrimary,
-                                    )
-                                }
-                            }
-                            is ZhihuArticleBlock.Image -> {
-                                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                                    ZhihuInlineImage(
-                                        url = block.url,
-                                        heightToWidthRatio = block.heightToWidthRatio,
-                                        contentDescription = "正文图片 ${block.galleryIndex + 1}/${galleryUrls.size}",
-                                        onClick = {
-                                            if (galleryUrls.isNotEmpty()) {
-                                                galleryState = galleryUrls to block.galleryIndex
-                                            }
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Loading or Error Retry
-                    if (isLoadingBody) {
-                        item(key = "zhihu-loading") {
-                            PhoneText(
-                                text = "正在加载正文…",
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 20.dp),
-                                style = PhoneTypography.caption,
-                                color = mutedInk,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    } else if (loadError != null && blocks.isEmpty()) {
-                        item(key = "zhihu-error") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 20.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                PhoneText(
-                                    text = "正文加载失败（$loadError），点击重试",
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable(role = Role.Button) {
-                                            if (switchingAnswer) selectEpisode(activeEpisodeIndex) else reloadNonce++
-                                        }
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    style = PhoneTypography.label,
-                                    color = ZhihuBlue,
+                                        .fillMaxWidth()
+                                        .padding(vertical = 20.dp),
+                                    style = PhoneTypography.caption,
+                                    color = mutedInk,
                                     textAlign = TextAlign.Center,
                                 )
                             }
+                        } else if (answer.error != null && blocks.isEmpty()) {
+                            item(key = AnswerRowKey(answer.index, "error")) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 20.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    PhoneText(
+                                        text = "正文加载失败（${answer.error}），点击重试",
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable(role = Role.Button) {
+                                                if (answer.root) reloadNonce++ else loadAnswer(answer)
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        style = PhoneTypography.label,
+                                        color = ZhihuBlue,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                            }
                         }
                     }
 
-                    // Multi-answer Bottom Pager
-                    if (totalAnswers > 1 && episodes.size > 1) {
-                        item(key = "zhihu-answer-pager") {
-                            Row(
+                    // The end of the answers there are to read on to
+                    if (episodes.size > 1 && last.chapter != null && last.index == episodes.lastIndex) {
+                        item(key = "zhihu-answers-end") {
+                            val total = ZhihuArticleFormatter.answerCount(card, rootDetail, episodes, answerDetail)
+                            PhoneText(
+                                text = "没有更多了 · 已加载 ${episodes.size} / $total 个回答",
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                ZhihuPagerPill(
-                                    label = "‹ 上一回答",
-                                    enabled = activeEpisodeIndex > 0,
-                                    fill = chipFill,
-                                    onClick = {
+                                    .clickable(role = Role.Button) {
                                         haptics.tap()
-                                        selectEpisode(activeEpisodeIndex - 1)
-                                    },
-                                )
-                                PhoneText(
-                                    text = "第 ${activeEpisodeIndex + 1} / $totalAnswers 个回答",
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable(role = Role.Button) {
-                                            haptics.tap()
-                                            answerPickerOpen = true
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                                    style = PhoneTypography.tabularMeta(size = 13.sp, weight = FontWeight.Medium),
-                                    color = mutedInk,
-                                )
-                                ZhihuPagerPill(
-                                    label = "下一回答 ›",
-                                    enabled = activeEpisodeIndex + 1 < episodes.size,
-                                    fill = chipFill,
-                                    onClick = {
-                                        haptics.tap()
-                                        selectEpisode(activeEpisodeIndex + 1)
-                                    },
-                                )
-                            }
+                                        answerPickerOpen = true
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 20.dp),
+                                style = PhoneTypography.tabularMeta(size = 13.sp, weight = FontWeight.Medium),
+                                color = mutedInk,
+                                textAlign = TextAlign.Center,
+                            )
                         }
                     }
                 }
@@ -1348,6 +1356,9 @@ internal fun PhoneZhihuDetailScreen(
 
             // 3. Fixed Bottom Action Bar
             PhoneHairlineDivider()
+            val social = current.social
+            val author = authorCardOf(current)
+            val authorName = authorNameOf(current)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1369,8 +1380,8 @@ internal fun PhoneZhihuDetailScreen(
                     ) {
                         Row(
                             modifier = Modifier.then(
-                                if (canOpenAuthor) {
-                                    Modifier.clickable(role = Role.Button) { vm.openCreator(displayAuthorCard) }
+                                if (canOpenAuthor(author)) {
+                                    Modifier.clickable(role = Role.Button) { vm.openCreator(author) }
                                 } else {
                                     Modifier
                                 },
@@ -1378,7 +1389,7 @@ internal fun PhoneZhihuDetailScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            AvatarBadgeView(name = authorName, url = authorAvatar, size = 24.dp)
+                            AvatarBadgeView(name = authorName, url = authorAvatarOf(current), size = 24.dp)
                             PhoneText(
                                 text = authorName,
                                 modifier = Modifier.widthIn(max = 64.dp),
@@ -1387,11 +1398,11 @@ internal fun PhoneZhihuDetailScreen(
                                 maxLines = 1,
                             )
                         }
-                        if (canOpenAuthor || social.followed) {
+                        if (canOpenAuthor(author) || social.followed) {
                             PhoneText(
                                 text = if (social.followed) "已关注" else "+关注",
                                 modifier = Modifier
-                                    .clickable(role = Role.Button, onClick = ::toggleFollow)
+                                    .clickable(role = Role.Button, onClick = { toggleFollow(current) })
                                     .padding(horizontal = 6.dp, vertical = 4.dp),
                                 style = PhoneTypography.meta.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
                                 color = if (social.followed) tokens.textTertiary else ZhihuBlue,
@@ -1412,21 +1423,21 @@ internal fun PhoneZhihuDetailScreen(
                         tint = if (social.liked) ZhihuBlue else tokens.textPrimary,
                         countText = ZhihuFeedCardModel.formatCount(social.likeCount),
                         description = if (social.liked) "取消赞同" else "赞同",
-                        onClick = ::toggleUpvote,
+                        onClick = { toggleUpvote(current) },
                     )
                     ZhihuBottomAction(
                         icon = if (social.downvoted) PhoneIcons.ArrowDownTriangleFilled else PhoneIcons.ArrowDownTriangle,
                         tint = if (social.downvoted) ZhihuBlue else tokens.textPrimary,
                         countText = "",
                         description = if (social.downvoted) "取消反对" else "反对",
-                        onClick = ::toggleDownvote,
+                        onClick = { toggleDownvote(current) },
                     )
                     ZhihuBottomAction(
                         icon = if (social.collected) PhoneIcons.StarFilled else PhoneIcons.Star,
                         tint = if (social.collected) CollectAmber else tokens.textPrimary,
                         countText = ZhihuFeedCardModel.formatCount(social.collectCount),
                         description = if (social.collected) "取消收藏" else "收藏",
-                        onClick = ::toggleCollect,
+                        onClick = { toggleCollect(current) },
                     )
                     ZhihuBottomAction(
                         icon = PhoneIcons.Comment,
@@ -1435,7 +1446,7 @@ internal fun PhoneZhihuDetailScreen(
                         description = "评论",
                         onClick = {
                             haptics.tap()
-                            commentsOpen = true
+                            commentsFor = current
                         },
                     )
                 }
@@ -1465,7 +1476,7 @@ internal fun PhoneZhihuDetailScreen(
                             .heightIn(max = 420.dp),
                     ) {
                         itemsIndexed(episodes, key = { i, ep -> "${ep.id}:$i" }) { idx, ep ->
-                            val selected = idx == activeEpisodeIndex
+                            val selected = idx == current.index
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1512,19 +1523,16 @@ internal fun PhoneZhihuDetailScreen(
         }
 
         // Comments Drawer Sheet
-        if (commentsOpen) {
+        commentsFor?.let { answer ->
             if (core == null) {
                 LaunchedEffect(Unit) {
                     vm.showToast("评论暂不可用", ToastLevel.WARN)
-                    commentsOpen = false
+                    commentsFor = null
                 }
             } else {
-                val target = remember(activeTargetCard.source, activeTargetCard.id, social.commentCount) {
-                    CommentTarget(
-                        mode = activeTargetCard.source,
-                        itemId = activeTargetCard.id,
-                        seedCount = social.commentCount,
-                    )
+                val work = targetOf(answer)
+                val target = remember(work.source, work.id, answer.social.commentCount) {
+                    CommentTarget(mode = work.source, itemId = work.id, seedCount = answer.social.commentCount)
                 }
                 val controller = remember(target, core) {
                     CommentsController(
@@ -1539,7 +1547,7 @@ internal fun PhoneZhihuDetailScreen(
                     controller = controller,
                     core = core,
                     onVerify = vm::startVerification,
-                    onDismiss = { commentsOpen = false },
+                    onDismiss = { commentsFor = null },
                 )
             }
         }
@@ -1589,32 +1597,6 @@ private fun ZhihuInlineImage(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-    }
-}
-
-@Composable
-private fun ZhihuPagerPill(
-    label: String,
-    enabled: Boolean,
-    fill: Color,
-    onClick: () -> Unit,
-) {
-    val tokens = MyDouyinColors.current
-    Box(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(fill)
-            .alpha(if (enabled) 1f else 0.4f)
-            .then(if (enabled) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        PhoneText(
-            text = label,
-            style = PhoneTypography.caption.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-            color = tokens.textPrimary,
-            maxLines = 1,
-        )
     }
 }
 
