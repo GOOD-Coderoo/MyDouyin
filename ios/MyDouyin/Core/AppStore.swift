@@ -113,6 +113,7 @@ final class AppStore {
     ]
     private(set) var selectedChannelByMode: [ModeID: String] = [:]
     private(set) var hongguoCompactList: Bool
+    private(set) var liveCompactList: Bool
     /// The mode the app opens on (#1112), kept on this device only.
     private(set) var launchMode: ModeID
     /// The tab each mode opens on until one is picked this session (#1112); a mode without one opens
@@ -168,6 +169,7 @@ final class AppStore {
         self.coreClientConfiguration = coreClientConfiguration
         self.feedCacheDirectory = feedCacheDirectory ?? (defaults == .standard ? Self.defaultFeedCacheDirectory() : nil)
         hongguoCompactList = defaults.bool(forKey: LocalSettingsKey.hongguoCompactList)
+        liveCompactList = defaults.bool(forKey: LocalSettingsKey.liveCompactList)
         launchMode = defaults.string(forKey: LocalSettingsKey.launchMode).map(ModeID.init(rawValue:)) ?? .douyin
         let savedChannels = defaults.dictionary(forKey: LocalSettingsKey.launchChannels) as? [String: String] ?? [:]
         launchChannels = Dictionary(uniqueKeysWithValues: savedChannels.map { (ModeID(rawValue: $0.key), $0.value) })
@@ -737,6 +739,7 @@ final class AppStore {
         static let xhsTextPercent = "MyDouyin.local.xhsTextPercent"
         static let xhsBrowsePercent = "MyDouyin.local.xhsBrowsePercent"
         static let hongguoCompactList = "MyDouyin.local.hongguoCompactList"
+        static let liveCompactList = "MyDouyin.local.liveCompactList"
         static let launchMode = "MyDouyin.local.launchMode"
         static let launchChannels = "MyDouyin.local.launchChannels"
         static let liveGridLayout = "MyDouyin.local.liveGridLayout"
@@ -1472,6 +1475,11 @@ final class AppStore {
     func toggleHongguoLayout() {
         hongguoCompactList.toggle()
         defaults.set(hongguoCompactList, forKey: LocalSettingsKey.hongguoCompactList)
+    }
+
+    func toggleLiveLayout() {
+        liveCompactList.toggle()
+        defaults.set(liveCompactList, forKey: LocalSettingsKey.liveCompactList)
     }
 
     func cycleAppearance() {

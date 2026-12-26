@@ -704,6 +704,26 @@ final class FeatureContractTests: XCTestCase {
         XCTAssertFalse(badgesPerCard[1].contains("LIVE"))
         XCTAssertTrue(badgesPerCard[2].contains("未开播"), "third grid card is offline: \(badgesPerCard[2])")
         XCTAssertFalse(badgesPerCard[2].contains("LIVE"))
+
+        // #1579: the header changes to the list and back, and the choice is kept.
+        try XCTUnwrap(cv.button(titled: "列表视图")).sendActions(for: .touchUpInside)
+        await waitUntil {
+            cv.layoutIfNeeded()
+            return cv.visibleCells.compactMap { $0 as? LiveRoomRowCell }.count == 3
+        }
+        XCTAssertTrue(cv.visibleCells.allSatisfy { !($0 is LiveRoomCardCell) })
+        XCTAssertTrue(AppStore(repository: MockMediaRepository.shared, defaults: defaults).liveCompactList)
+        try XCTUnwrap(cv.button(titled: "海报视图")).sendActions(for: .touchUpInside)
+        await waitUntil {
+            cv.layoutIfNeeded()
+            return cv.visibleCells.compactMap { $0 as? LiveRoomCardCell }.count == 3
+        }
+    }
+
+    /// #1579: an iPad's cards take two thirds of the width they had, or less; a phone's stay.
+    @MainActor
+    func testMyLiveCardsShrinkOnIPadOnly() {
+        XCTAssertEqual([390, 594, 834, 954, 1194].map { BrowseViewController.liveGridColumns(width: $0) }, [2, 3, 4, 4, 5])
     }
 
     // MARK: - Helpers
