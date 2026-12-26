@@ -781,7 +781,7 @@ final class LongPlayerControls1304Tests: XCTestCase {
         XCTAssertEqual(padVC.currentStageLayoutMode, .landscapeSplit)
         XCTAssertFalse(padVC.isFullscreen)
         XCTAssertFalse(padPanel.isHidden)
-        XCTAssertGreaterThanOrEqual(padPanel.frame.width, 320)
+        XCTAssertEqual(padPanel.frame.width, 260, accuracy: 1, "a live room's panel is a third narrower than a video's 400 (#1580)")
         XCTAssertEqual(padStage.frame.maxX, padPanel.frame.minX, accuracy: 1.0)
 
         padVC.handleStageDoubleTap()

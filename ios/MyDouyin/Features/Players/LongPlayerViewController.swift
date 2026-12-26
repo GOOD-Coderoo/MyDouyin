@@ -94,7 +94,7 @@ final class LongPlayerViewController: UIViewController {
     private var liveRooms: [MediaCard] = []
     /// The live rooms of the list this one was opened from.
     private let liveList: [MediaCard]
-    /// How many rooms the layout shows; the free places take a room from 频道列表.
+    /// How many rooms the layout shows; the free places take a room from 添加直播间.
     private var liveTileCount: Int {
         switch liveLayout {
         case .single: return 1
@@ -104,8 +104,12 @@ final class LongPlayerViewController: UIViewController {
     }
     private var activeLiveTileIndex: Int = 0
 
-    // Portrait lower tab state: 0 = 简介, 1 = 评论
-    private var activeTabIndex: Int = 0
+    // Portrait lower tab state: 0 = 简介, 1 = 评论 or 弹幕, 2 = 关注 (live only)
+    private var activeTabIndex: Int = 0 {
+        didSet {
+            if activeTabIndex == 2, oldValue != 2 { liveRoomsPage?.reload() }
+        }
+    }
     private var comments: [CommentItem] = []
 
     // MARK: - Stage Views
@@ -262,6 +266,7 @@ final class LongPlayerViewController: UIViewController {
     private let tabUnderline = UIView()
     private var tabUnderlineCenterX: NSLayoutConstraint!
     private var tabUnderlineWidth: NSLayoutConstraint!
+    private var tabButtonsBeforePill: NSLayoutConstraint!
     private let danmakuPillControl = UIControl()
     private let danmakuPillLabel = UILabel()
     private let danmakuPillIcon = UIImageView()
@@ -271,6 +276,8 @@ final class LongPlayerViewController: UIViewController {
     private let introContentStack = UIStackView()
     private let commentsScrollView = UIScrollView()
     private let commentsContentStack = UIStackView()
+    /// 关注 of the live player: a tap changes the room without covering the picture (#1580).
+    private var liveRoomsPage: LiveRoomPickerViewController?
     private var lastTabsPagingWidth: CGFloat = 0
     private var isProgrammaticTabScroll = false
     private var isSyncingTabPagingOffset = false
@@ -607,7 +614,8 @@ final class LongPlayerViewController: UIViewController {
     }
 
     private func splitPanelWidth(for totalWidth: CGFloat) -> CGFloat {
-        min(400, max(320, round(totalWidth * 0.34)))
+        let width = min(400, max(320, round(totalWidth * 0.34)))
+        return isLiveMode ? round(width * 0.65) : width
     }
 
     /// A phone turned sideways plays full screen; an iPad or Mac window in landscape shows a split layout unless fullscreen is toggled.
@@ -1277,11 +1285,11 @@ final class LongPlayerViewController: UIViewController {
         tabButtonsStack.axis = .horizontal
         tabButtonsStack.alignment = .center
         tabButtonsStack.distribution = .fill
-        tabButtonsStack.spacing = 24
+        tabButtonsStack.spacing = isLiveMode ? 16 : 24
         tabButtonsStack.translatesAutoresizingMaskIntoConstraints = false
         tabBarContainer.addSubview(tabButtonsStack)
 
-        for idx in 0..<2 {
+        for idx in 0..<(isLiveMode ? 3 : 2) {
             let btn = UIButton(type: .custom)
             btn.tag = idx
             btn.contentEdgeInsets = UIEdgeInsets(top: 10, left: 2, bottom: 10, right: 2)
@@ -1386,6 +1394,30 @@ final class LongPlayerViewController: UIViewController {
 
         setupInlineCommentFooter()
 
+        let lastPage: UIView
+        if isLiveMode {
+            let page = makeLiveRoomPicker { [weak self] room in
+                guard let self else { return }
+                self.pickLiveRoom(room, for: self.activeLiveTileIndex)
+            }
+            addChild(page)
+            page.view.backgroundColor = PlayerPalette.panelBg
+            page.view.translatesAutoresizingMaskIntoConstraints = false
+            tabsPagingScrollView.addSubview(page.view)
+            page.didMove(toParent: self)
+            NSLayoutConstraint.activate([
+                page.view.topAnchor.constraint(equalTo: tabsPagingScrollView.contentLayoutGuide.topAnchor),
+                page.view.leadingAnchor.constraint(equalTo: commentsScrollView.trailingAnchor),
+                page.view.widthAnchor.constraint(equalTo: tabsPagingScrollView.frameLayoutGuide.widthAnchor),
+                page.view.heightAnchor.constraint(equalTo: tabsPagingScrollView.frameLayoutGuide.heightAnchor),
+            ])
+            liveRoomsPage = page
+            lastPage = page.view
+        } else {
+            lastPage = commentsScrollView
+        }
+        tabButtonsBeforePill = tabButtonsStack.trailingAnchor.constraint(lessThanOrEqualTo: danmakuPillControl.leadingAnchor, constant: -10)
+
         stageSplitTrailing = stageContainer.trailingAnchor.constraint(equalTo: portraitDetailContainer.leadingAnchor)
         detailPortraitTop = portraitDetailContainer.topAnchor.constraint(equalTo: stageContainer.bottomAnchor)
         detailPortraitLeading = portraitDetailContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor)
@@ -1413,7 +1445,7 @@ final class LongPlayerViewController: UIViewController {
 
             tabButtonsStack.leadingAnchor.constraint(equalTo: tabBarContainer.leadingAnchor, constant: Theme.Space.lg),
             tabButtonsStack.centerYAnchor.constraint(equalTo: tabBarContainer.centerYAnchor),
-            tabButtonsStack.trailingAnchor.constraint(lessThanOrEqualTo: danmakuPillControl.leadingAnchor, constant: -10),
+            tabButtonsBeforePill,
 
             danmakuPillControl.trailingAnchor.constraint(equalTo: tabBarContainer.trailingAnchor, constant: -Theme.Space.lg),
             danmakuPillControl.centerYAnchor.constraint(equalTo: tabBarContainer.centerYAnchor),
@@ -1453,7 +1485,7 @@ final class LongPlayerViewController: UIViewController {
             commentsScrollView.topAnchor.constraint(equalTo: tabsPagingScrollView.contentLayoutGuide.topAnchor),
             commentsScrollView.bottomAnchor.constraint(equalTo: tabsPagingScrollView.contentLayoutGuide.bottomAnchor),
             commentsScrollView.leadingAnchor.constraint(equalTo: introScrollView.trailingAnchor),
-            commentsScrollView.trailingAnchor.constraint(equalTo: tabsPagingScrollView.contentLayoutGuide.trailingAnchor),
+            lastPage.trailingAnchor.constraint(equalTo: tabsPagingScrollView.contentLayoutGuide.trailingAnchor),
             commentsScrollView.widthAnchor.constraint(equalTo: tabsPagingScrollView.frameLayoutGuide.widthAnchor),
             commentsScrollView.heightAnchor.constraint(equalTo: tabsPagingScrollView.frameLayoutGuide.heightAnchor),
 
@@ -1480,9 +1512,9 @@ final class LongPlayerViewController: UIViewController {
             shouldBegin: { [weak self] gesture in
                 guard let self, !self.isFullscreen, !self.isScreenLocked else { return false }
                 let startInView = self.panStartLocation(of: gesture, in: self.view)
-                // On 评论 tab (tab 1), swiping left-to-right in the paging area returns to 简介 tab first.
+                // Past 简介, swiping left-to-right in the paging area returns to the tab before first.
                 let startInPager = self.view.convert(startInView, to: self.tabsPagingScrollView)
-                if self.activeTabIndex == 1 && self.tabsPagingScrollView.bounds.contains(startInPager) {
+                if self.activeTabIndex > 0 && self.tabsPagingScrollView.bounds.contains(startInPager) {
                     return false
                 }
                 // Never steal horizontal scrub gestures from the visible video scrubber thumb near x = 0.
@@ -2149,6 +2181,7 @@ final class LongPlayerViewController: UIViewController {
             stageEpisodePill.configure(text: liveText, fill: Theme.positive, ink: .white)
             stageEpisodePill.isHidden = false
             liveGridButton.isHidden = false
+            liveRoomsPage?.onScreen = liveRoomsOnScreen
             scrubber.isHidden = true
             liveScrubSpacer.isHidden = false
             scrubRow.isHidden = true
@@ -2369,7 +2402,9 @@ final class LongPlayerViewController: UIViewController {
 
         let showDanmakuPill = session?.danmaku.supported
             ?? ([.bili, .renren, .live].contains(card.source) || card.source.capabilities.contains(.danmaku))
-        danmakuPillControl.isHidden = !showDanmakuPill
+        // A live room's side panel is too narrow for it; the player's own bar has the switch.
+        danmakuPillControl.isHidden = !showDanmakuPill || (isLiveMode && currentStageLayoutMode == .landscapeSplit)
+        tabButtonsBeforePill.isActive = !danmakuPillControl.isHidden
         danmakuPillLabel.text = store.settings.danmakuEnabled ? "弹幕已开" : "弹幕已关"
         danmakuPillLabel.textColor = store.settings.danmakuEnabled ? Theme.textSecondary : Theme.textTertiary
         danmakuPillIcon.image = makeDanmakuBadgeIcon(enabled: store.settings.danmakuEnabled, accent: accentColor)
@@ -2625,13 +2660,22 @@ final class LongPlayerViewController: UIViewController {
             ))
         }
         tabButtons[1].setAttributedTitle(commentsTitle, for: .normal)
+        if let page = liveRoomsPage {
+            let selected = activeTabIndex == 2
+            tabButtons[2].setAttributedTitle(NSAttributedString(
+                string: page.title ?? "",
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: 15, weight: selected ? .semibold : .regular),
+                    .foregroundColor: selected ? activeInk : idleInk,
+                ]
+            ), for: .normal)
+        }
         tabUnderline.backgroundColor = activeInk
     }
 
     private func updateTabUnderline(animated: Bool) {
         guard tabButtons.indices.contains(activeTabIndex), !tabButtons[activeTabIndex].isHidden else { return }
-        let progress: CGFloat = activeTabIndex == 0 ? 0 : 1
-        updateTabUnderline(progress: progress)
+        updateTabUnderline(progress: CGFloat(activeTabIndex))
         if animated {
             UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
                 self.tabBarContainer.layoutIfNeeded()
@@ -2641,11 +2685,12 @@ final class LongPlayerViewController: UIViewController {
 
     private func updateTabUnderline(progress: CGFloat) {
         guard tabButtons.count >= 2 else { return }
-        let btn0 = tabButtons[0]
+        let from = min(Int(progress), tabButtons.count - 2)
+        let btn0 = tabButtons[from]
         guard btn0.bounds.width > 0 else { return }
         let rect0 = btn0.convert(btn0.bounds, to: tabBarContainer)
-        let w0: CGFloat = 22
-        let btn1 = tabButtons[1]
+        let w0: CGFloat = from == 0 ? 22 : min(max(rect0.width * 0.56, 26), 44)
+        let btn1 = tabButtons[from + 1]
         if btn1.isHidden || btn1.bounds.width <= 0 {
             tabUnderlineWidth.constant = w0
             tabUnderlineCenterX.constant = rect0.midX
@@ -2653,7 +2698,7 @@ final class LongPlayerViewController: UIViewController {
         }
         let rect1 = btn1.convert(btn1.bounds, to: tabBarContainer)
         let w1: CGFloat = min(max(rect1.width * 0.56, 26), 44)
-        let t = max(0, min(1, progress))
+        let t = max(0, min(1, progress - CGFloat(from)))
         tabUnderlineCenterX.constant = rect0.midX + (rect1.midX - rect0.midX) * t
         tabUnderlineWidth.constant = w0 + (w1 - w0) * t
     }
@@ -3043,19 +3088,6 @@ final class LongPlayerViewController: UIViewController {
             }
 
             introContentStack.addArrangedSubview(track)
-
-            let list = UIButton(configuration: .gray())
-            list.configuration?.title = "频道列表"
-            list.configuration?.image = UIImage(systemName: "list.bullet")
-            list.configuration?.imagePadding = 6
-            list.configuration?.buttonSize = .small
-            list.configuration?.baseForegroundColor = Theme.textPrimary
-            list.accessibilityIdentifier = "longPlayer.liveChannels"
-            list.addAction(UIAction { [weak self] _ in
-                guard let self else { return }
-                self.presentLiveRoomPicker(for: self.activeLiveTileIndex)
-            }, for: .touchUpInside)
-            introContentStack.addArrangedSubview(list)
         }
 
         // 8. Season Strip (multi-season series: Renren, Dongpian, TVBox)
@@ -4584,6 +4616,7 @@ final class LongPlayerViewController: UIViewController {
         if session.danmaku.isLive {
             danmakuEngine.onReceiveLiveItem = { [weak self] item in
                 guard let self else { return }
+                self.danmakuEngine.overlay.scheduler.pushLive(item, nowSec: CACurrentMediaTime())
                 self.liveChatItems.append(item)
                 if self.liveChatItems.count > 60 {
                     self.liveChatItems.removeFirst(self.liveChatItems.count - 60)
@@ -4797,17 +4830,29 @@ final class LongPlayerViewController: UIViewController {
         }
     }
 
-    /// 频道列表 for place `index` of the grid: the room that is heard, or a free one (#1508).
-    private func presentLiveRoomPicker(for index: Int) {
+    private var liveRoomsOnScreen: Set<String> {
+        Set(useGrid ? liveRooms.prefix(liveTileCount).map(\.id) : [card.id])
+    }
+
+    /// MyLive's player lists who one follows first; another site's live channels, the list they came from.
+    private func makeLiveRoomPicker(onPick: @escaping (MediaCard) -> Void) -> LiveRoomPickerViewController {
+        let followsFirst = card.source == .live
         let picker = LiveRoomPickerViewController(
-            liveList: liveList, onScreen: Set(useGrid ? liveRooms.prefix(liveTileCount).map(\.id) : [card.id]), store: store
-        ) { [weak self] room in
+            liveList: liveList, followsFirst: followsFirst, onScreen: liveRoomsOnScreen, store: store, onPick: onPick
+        )
+        picker.title = followsFirst ? "关注" : "频道"
+        return picker
+    }
+
+    /// 添加直播间 for the free place `index` of the grid (#1508).
+    private func presentLiveRoomPicker(for index: Int) {
+        let picker = makeLiveRoomPicker { [weak self] room in
             self?.dismiss(animated: true)
             self?.pickLiveRoom(room, for: index)
             self?.scheduleAutoHideHUD()
         }
-        picker.title = index < liveRooms.count ? "频道列表" : "添加直播间"
-        if useGrid && index < liveRooms.count { picker.navigationItem.prompt = "选中的频道会换到正在出声的窗格" }
+        picker.title = "添加直播间"
+        picker.reload()
         picker.navigationItem.rightBarButtonItem = UIBarButtonItem(
             title: "完成", style: .done, target: self, action: #selector(didDismissPresentedSheet)
         )
@@ -5456,6 +5501,7 @@ final class LongPlayerViewController: UIViewController {
     private func showLiveTile(_ index: Int) {
         activeLiveTileIndex = index
         card = liveRooms[index]
+        stopDanmaku() // the room before's would fly over this one until it has a session
         resetPortraitCollapseProgress()
         detail = store.coreRepository == nil ? store.repository.detail(for: card) : Self.emptyDetail(for: card)
         comments = detail.comments
@@ -5741,10 +5787,10 @@ final class LongPlayerViewController: UIViewController {
     }
 
     @objc private func didTapPortraitTab(_ sender: UIButton) {
-        let idx = max(0, min(1, sender.tag))
+        let idx = sender.tag
         if idx == 1 && !isLiveMode && commentsUnsupported { return }
         if idx == activeTabIndex {
-            let targetScroll = idx == 0 ? introScrollView : commentsScrollView
+            guard let targetScroll = [introScrollView, commentsScrollView, liveRoomsPage?.tableView][idx] else { return }
             targetScroll.setContentOffset(CGPoint(x: 0, y: -targetScroll.adjustedContentInset.top), animated: true)
             return
         }
@@ -6108,7 +6154,7 @@ extension LongPlayerViewController: UIScrollViewDelegate {
             guard !isSyncingTabPagingOffset else { return }
             let width = scrollView.bounds.width
             guard width > 0 else { return }
-            let progress = max(0, min(1, scrollView.contentOffset.x / width))
+            let progress = max(0, min(CGFloat(tabButtons.count - 1), scrollView.contentOffset.x / width))
             updateTabUnderline(progress: progress)
             updateCommentFooterForTabSwipe(progress: progress)
             if progress > 0.12 {
@@ -6122,7 +6168,7 @@ extension LongPlayerViewController: UIScrollViewDelegate {
                 }
             }
             if !isProgrammaticTabScroll {
-                let targetTab = progress > 0.5 ? 1 : 0
+                let targetTab = Int(progress.rounded())
                 if targetTab != activeTabIndex {
                     activeTabIndex = targetTab
                     refreshPortraitTabAppearance()
@@ -6196,7 +6242,7 @@ extension LongPlayerViewController: UIScrollViewDelegate {
         let width = tabsPagingScrollView.bounds.width
         if width > 0 {
             let page = Int(round(tabsPagingScrollView.contentOffset.x / width))
-            activeTabIndex = max(0, min(1, page))
+            activeTabIndex = max(0, min(tabButtons.count - 1, page))
         }
         hasBuiltLiveChatForCurrentSwipe = false
         if activeTabIndex == 1 {
