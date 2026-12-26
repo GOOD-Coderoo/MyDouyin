@@ -36,6 +36,7 @@ import androidx.tv.material3.Text
 import dev.margbug.mydouyin.tv.core.CoreJson
 import dev.margbug.mydouyin.tv.core.WebLoginSite
 import dev.margbug.mydouyin.tv.core.configureReverseWebView
+import dev.margbug.mydouyin.tv.core.holdCaptchaStill
 import dev.margbug.mydouyin.tv.core.keepCodecsUnprobed
 import dev.margbug.mydouyin.tv.core.verifyProbePassed
 import dev.margbug.mydouyin.tv.core.verifyProbeUnsigned
@@ -88,6 +89,7 @@ fun VerifyDialog(vm: AppViewModel) {
                         view?.apply {
                             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                             configureReverseWebView(this)
+                            holdCaptchaStill(this)
                             settings.userAgentString = WebLoginSite.DOUYIN.desktopUserAgent(settings.userAgentString)
                             settings.allowFileAccess = false
                             settings.allowContentAccess = false

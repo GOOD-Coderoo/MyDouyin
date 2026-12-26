@@ -26,6 +26,7 @@ import android.webkit.WebViewClient
 import androidx.annotation.RequiresApi
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 import java.security.MessageDigest
@@ -829,6 +830,24 @@ internal fun keepCodecsUnprobed(view: WebView, url: String?) {
     val system = runCatching { WebSettings.getDefaultUserAgent(view.context) }.getOrDefault("")
     val chrome = NativeReverseBridge.chromeMajor(system) ?: NativeReverseBridge.webViewPackageChromeMajor(view.context)
     if (chrome != null && chrome < CODEC_LIST_CHROME) view.evaluateJavascript(NO_DRM_QUERY, null)
+}
+
+/**
+ * Has a finger on Douyin's captcha move only its slider: the page is wider or taller than the phone and was panned
+ * along with it (#1507). The rule has to be inside the captcha's own frame, as touch-action on an iframe does not
+ * reach the touches in it; the rest of the page still scrolls, and two fingers still zoom.
+ */
+private const val HOLD_CAPTCHA =
+    "addEventListener('DOMContentLoaded',function(){var s=document.createElement('style');" +
+        "s.textContent=(location.pathname.indexOf('/verifycenter/captcha/')>=0?'html':" +
+        "'#vc_captcha_wrapper,.captcha_verify_container,.vc-captcha-verify-container,#secsdk-captcha-drag-wrapper')+" +
+        "'{touch-action:pinch-zoom!important}';document.documentElement.appendChild(s)})"
+
+/** Runs [HOLD_CAPTCHA] in every frame [view] loads from now on. */
+internal fun holdCaptchaStill(view: WebView) {
+    if (runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) }.getOrDefault(false)) {
+        WebViewCompat.addDocumentStartJavaScript(view, HOLD_CAPTCHA, setOf("*"))
+    }
 }
 
 /**
