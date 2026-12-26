@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.SystemClock
 import android.widget.Toast
+import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -139,6 +140,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.SubtitleView
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.margbug.mydouyin.tv.core.Comment
@@ -448,6 +453,25 @@ fun SubtitleLayer(
     }
 }
 
+/** The subtitle inside the stream (#1610) as Media3 draws it, whether text or PGS's pictures. */
+@OptIn(UnstableApi::class)
+@Composable
+private fun EmbeddedSubtitleLayer(pb: PlaybackController, settings: TvSettings, modifier: Modifier) {
+    val cues = pb.embeddedCues
+    AndroidView(
+        factory = { context ->
+            SubtitleView(context).apply {
+                setStyle(CaptionStyleCompat(android.graphics.Color.WHITE, 0, 0, CaptionStyleCompat.EDGE_TYPE_OUTLINE, android.graphics.Color.BLACK, null))
+            }
+        },
+        modifier = modifier,
+        update = {
+            it.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * settings.subtitleFontScale)
+            it.setCues(cues)
+        },
+    )
+}
+
 internal fun shouldShowTvPlayerClock(
     mode: TvPlayerClockMode,
     chromeVisible: Boolean,
@@ -607,11 +631,11 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().testTag(TV_LIVE_VIDEO_PANE_TAG)) {
                 if (audio == null) {
                     val scale = if (state.live) VideoScaleMode.FIT_CENTER else vm.tvLongVideoScale
-                    PlayerSurface(
-                        pb,
-                        Modifier.align(if (scale == VideoScaleMode.FIT_TOP) Alignment.TopCenter else Alignment.Center)
-                            .requiredSize(tvVideoSurfaceSize(maxWidth, maxHeight, pb.videoAspect, scale)),
-                    )
+                    val alignment = if (scale == VideoScaleMode.FIT_TOP) Alignment.TopCenter else Alignment.Center
+                    val video = tvVideoSurfaceSize(maxWidth, maxHeight, pb.videoAspect, scale)
+                    PlayerSurface(pb, Modifier.align(alignment).requiredSize(video))
+                    // size, not requiredSize: a cropped video's subtitles stay on screen.
+                    if (vm.settings.subtitlesEnabled) EmbeddedSubtitleLayer(pb, vm.settings, Modifier.align(alignment).size(video))
                 } else {
                     val station = vm.currentPlayerCard()?.takeIf { session?.source?.id == "radio" }
                     AudioPlayerStage(audio, vm.settings.oledPureBlack, Modifier.fillMaxSize()) {
@@ -1175,6 +1199,7 @@ internal fun drawerTabs(
     touch: Boolean = false,
     embeddedAudioTracks: List<dev.margbug.mydouyin.tv.core.QualityOption> = emptyList(),
     canBookmark: Boolean = false,
+    embeddedSubtitles: Boolean = false,
 ) = buildList {
     if (hasBiliCollectionTab(s)) {
         if (drawerEpisodes(s, DrawerTab.EPISODES).episodes.size > 1) add(DrawerTab.EPISODES)
@@ -1189,7 +1214,7 @@ internal fun drawerTabs(
     if (s.audioTracks.size > 1 || embeddedAudioTracks.size > 1) add(DrawerTab.AUDIO_TRACK)
     if (!s.isLive) add(DrawerTab.SPEED)
     if (!touch && !s.isLive && s.source != Mode.XIMALAYA && s.source.id != "radio") add(DrawerTab.SCALE)
-    if (s.subtitles.isNotEmpty()) add(DrawerTab.SUBTITLES)
+    if (s.subtitles.isNotEmpty() || embeddedSubtitles) add(DrawerTab.SUBTITLES)
     if (s.danmaku.supported) add(DrawerTab.DANMAKU)
     if (s.skipIntroSec > 0 || s.skipOutroSec > 0) add(DrawerTab.SKIP)
     if ((touch || s.isLive) && s.description.isNotBlank()) add(DrawerTab.INTRO)
@@ -1308,7 +1333,7 @@ private fun BottomDrawer(
     val canToggleByUpDown = isTv && !s.isLive && vm.tvUpDownKeyBehavior == TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR
     val effectiveAudioTracks = if (s.audioTracks.size > 1) s.audioTracks else pb.embeddedAudioTracks
     val bookmark = vm.currentPlayerCard()?.takeIf { isTv }
-    val tabs = drawerTabs(s, touch = !isTv, embeddedAudioTracks = pb.embeddedAudioTracks, canBookmark = bookmark != null)
+    val tabs = drawerTabs(s, touch = !isTv, embeddedAudioTracks = pb.embeddedAudioTracks, canBookmark = bookmark != null, embeddedSubtitles = pb.embeddedSubtitles.isNotEmpty())
     // A station's menu opens on 本地收藏: saving it is most of what the menu is for (#1403).
     val opensOnBookmark = bookmark != null && s.source.id == "radio"
     var tab by rememberSaveable {
@@ -1504,11 +1529,14 @@ private fun BottomDrawer(
                         PillButton(mode.label, { vm.chooseTvLongVideoScale(mode); picked() }, selected = vm.tvLongVideoScale == mode)
                     }
                     DrawerTab.SUBTITLES -> {
-                        item { PillButton("关闭", { vm.updateSettings { it.copy(subtitlesEnabled = false) }; pb.selectSubtitle(null) }, selected = pb.subtitleId == null) }
+                        item { PillButton("关闭", { vm.chooseSubtitle(null) }, selected = pb.subtitleId == null) }
                         itemsIndexed(s.subtitles, key = { i, t -> "${t.id}:$i" }) { _, t ->
-                            PillButton(t.label, { vm.updateSettings { it.copy(subtitlesEnabled = true) }; pb.selectSubtitle(t) }, selected = pb.subtitleId == t.id)
+                            PillButton(t.label, { vm.chooseSubtitle(t) }, selected = pb.subtitleId == t.id)
                         }
-                        item { PillButton(if (vm.settings.subtitlesBilingual) "双语：开" else "双语：关", { vm.updateSettings { it.copy(subtitlesBilingual = !it.subtitlesBilingual) } }) }
+                        items(pb.embeddedSubtitles, key = { it.id }) { t ->
+                            PillButton(t.label, { vm.chooseSubtitle(t) }, selected = pb.subtitleId == t.id)
+                        }
+                        if (s.subtitles.isNotEmpty()) item { PillButton(if (vm.settings.subtitlesBilingual) "双语：开" else "双语：关", { vm.updateSettings { it.copy(subtitlesBilingual = !it.subtitlesBilingual) } }) }
                     }
                     DrawerTab.DANMAKU -> {
                         item { PillButton(if (vm.settings.danmakuEnabled) "弹幕：开" else "弹幕：关", { vm.updateSettings { it.copy(danmakuEnabled = !it.danmakuEnabled) } }, selected = vm.settings.danmakuEnabled) }

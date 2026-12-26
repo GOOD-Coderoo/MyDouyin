@@ -92,6 +92,7 @@ import dev.margbug.mydouyin.tv.core.SearchSection
 import dev.margbug.mydouyin.tv.core.Shelf
 import dev.margbug.mydouyin.tv.core.SuggestResponse
 import dev.margbug.mydouyin.tv.core.ToastLevel
+import dev.margbug.mydouyin.tv.core.SubtitleTrack
 import dev.margbug.mydouyin.tv.core.TvSettings
 import dev.margbug.mydouyin.tv.core.VideoScaleMode
 import dev.margbug.mydouyin.tv.core.TvSkipRule
@@ -122,6 +123,7 @@ import dev.margbug.mydouyin.tv.player.AudioPlaybackService
 import dev.margbug.mydouyin.tv.player.AudioTrack
 import dev.margbug.mydouyin.tv.player.PhoneAudioManager
 import dev.margbug.mydouyin.tv.player.EMBEDDED_AUDIO_TRACK_PREFIX
+import dev.margbug.mydouyin.tv.player.EmbeddedSubtitle
 import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.player.READER_AUDIO_DEFAULT_TONE_ID
 import dev.margbug.mydouyin.tv.player.READER_AUDIO_SPEEDS
@@ -463,6 +465,7 @@ internal const val YOUTUBE_SUBS = "subs"
 internal const val PREF_THEME_MODE = "themeMode"
 internal const val PREF_TOUCH_ORIENTATION = "touchOrientation"
 internal const val PREF_TV_PLAYER_CLOCK = "tvPlayerClock"
+private const val PREF_EMBEDDED_SUBTITLE = "embeddedSubtitle"
 internal const val PREF_TV_LONG_VIDEO_SCALE = "tvLongVideoScale"
 internal const val PREF_TV_SHORT_PROGRESS_HIDDEN = "tvShortProgressHidden"
 internal const val PREF_INTERFACE_MODE = "interfaceMode"
@@ -1640,6 +1643,7 @@ class AppViewModel internal constructor(
         onVodStreamError = ::onVodStreamError,
         onUndecodable = ::skipUndecodable,
         youtubeSponsorBlock = { youtubeSponsorBlock },
+        embeddedSubtitlePick = { modePreferences.getString(PREF_EMBEDDED_SUBTITLE, null).orEmpty() },
         isTv = isTv,
         showsTv = { showsTv },
     )
@@ -4137,6 +4141,20 @@ class AppViewModel internal constructor(
         val r = playback.request ?: return
         val resumeSec = if (playback.session?.isLive == true) null else (playback.positionMs() / 1000).toInt()
         resolve(r.copy(audioQuality = id), resumeSec)
+    }
+
+    /** 字幕 in the player: a file beside the stream, or null for none. */
+    fun chooseSubtitle(track: SubtitleTrack?) {
+        updateSettings { it.copy(subtitlesEnabled = track != null) }
+        if (track != null) modePreferences.edit().remove(PREF_EMBEDDED_SUBTITLE).apply()
+        playback.selectSubtitle(track)
+    }
+
+    /** 字幕 in the player: a track inside the stream, remembered by its label for the next episode (#1610). */
+    fun chooseSubtitle(track: EmbeddedSubtitle) {
+        updateSettings { it.copy(subtitlesEnabled = true) }
+        modePreferences.edit().putString(PREF_EMBEDDED_SUBTITLE, track.label).apply()
+        playback.selectEmbeddedSubtitle(track)
     }
 
     /** Plays a dubbed video's other language from where it is (#758), or switches an embedded ExoPlayer audio track. */
