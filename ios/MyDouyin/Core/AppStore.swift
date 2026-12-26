@@ -126,12 +126,34 @@ final class AppStore {
     var settings = AppSettings() {
         didSet {
             guard settings != oldValue else { return }
+            if settings.defaultQuality != oldValue.defaultQuality { pickedQualities = [:] }
             persistLocalSettings()
             if !isApplyingCoreSettings, coreSettingsBase != nil {
                 scheduleCoreSettingsSave()
             }
             NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self)
         }
+    }
+
+    private struct QualityScope: Hashable {
+        let source: ModeID
+        let isLive: Bool
+    }
+
+    /// The label of the quality last picked in a player since the app started, for each platform's videos and live rooms.
+    private var pickedQualities: [QualityScope: String] = [:]
+
+    func pickQuality(_ label: String, for card: MediaCard) {
+        pickedQualities[QualityScope(source: card.source, isLive: card.isLive)] = label
+    }
+
+    /// The quality `card` starts in (#1577): the one last picked, else 短视频偏好清晰度 where it applies, which the core
+    /// reads itself, else 默认清晰度.
+    func wantedQuality(for card: MediaCard) -> String {
+        if let picked = pickedQualities[QualityScope(source: card.source, isLive: card.isLive)] { return picked }
+        let isShortVideo = !card.isLive && [.douyin, .tiktok].contains(card.source)
+        if isShortVideo, settings.preferredQuality != CoreMediaRepository.automaticQuality { return "" }
+        return settings.defaultQuality.rawValue
     }
 
     private(set) var modeStatuses: [ModeID: ModeStatusInfo] = [:]
@@ -736,6 +758,7 @@ final class AppStore {
         static let readerPaperTheme = "MyDouyin.local.readerPaperTheme"
         static let readerFontSize = "MyDouyin.local.readerFontSize"
         static let readerAutoScrollWPM = "MyDouyin.local.readerAutoScrollWPM"
+        static let defaultQuality = "MyDouyin.local.defaultQuality"
         static let xhsTextPercent = "MyDouyin.local.xhsTextPercent"
         static let xhsBrowsePercent = "MyDouyin.local.xhsBrowsePercent"
         static let hongguoCompactList = "MyDouyin.local.hongguoCompactList"
@@ -760,6 +783,9 @@ final class AppStore {
             settings.readerFontSize = CGFloat(defaults.double(forKey: LocalSettingsKey.readerFontSize))
         }
         settings.readerAutoScrollWPM = defaults.integer(forKey: LocalSettingsKey.readerAutoScrollWPM)
+        if let raw = defaults.string(forKey: LocalSettingsKey.defaultQuality), let value = DefaultQuality(rawValue: raw) {
+            settings.defaultQuality = value
+        }
         if let percent = defaults.object(forKey: LocalSettingsKey.xhsTextPercent) as? Int, AppSettings.xhsTextPercents.contains(percent) {
             settings.xhsTextPercent = percent
         }
@@ -774,6 +800,7 @@ final class AppStore {
         defaults.set(settings.readerPaperTheme.rawValue, forKey: LocalSettingsKey.readerPaperTheme)
         defaults.set(Double(settings.readerFontSize), forKey: LocalSettingsKey.readerFontSize)
         defaults.set(settings.readerAutoScrollWPM, forKey: LocalSettingsKey.readerAutoScrollWPM)
+        defaults.set(settings.defaultQuality.rawValue, forKey: LocalSettingsKey.defaultQuality)
         defaults.set(settings.xhsTextPercent, forKey: LocalSettingsKey.xhsTextPercent)
         defaults.set(settings.xhsBrowsePercent, forKey: LocalSettingsKey.xhsBrowsePercent)
     }
@@ -2061,7 +2088,7 @@ struct MockAsyncMediaRepository: AsyncMediaRepository {
         await MainActor.run { Array(AppStore.shared.watchHistory.prefix(limit)) }
     }
 
-    func play(_ card: MediaCard, routeId: String, episodeIndex: Int, episodeId: String, quality: String, audioQuality: String, audioTrack: String, keepLive: Bool) async throws -> PlaySessionData {
+    func play(_ card: MediaCard, routeId: String, episodeIndex: Int, episodeId: String, quality: String, wantQuality: String, audioQuality: String, audioTrack: String, keepLive: Bool) async throws -> PlaySessionData {
         throw Self.unsupported
     }
 

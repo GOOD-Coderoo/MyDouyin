@@ -5697,7 +5697,7 @@ final class LongPlayerViewController: UIViewController {
             onSelectQuality: { [weak self] index in
                 guard let self, qualities.indices.contains(index), !qualities[index].active else { return }
                 let quality = qualities[index]
-                self.engine.reopen({ $0.quality = quality.id }, keepPosition: true)
+                self.engine.switchQuality(quality)
                 ToastPresenter.show("画质切换为 \(quality.label)", in: self)
             },
             onSelectAudioQuality: { [weak self] index in
@@ -5903,7 +5903,7 @@ final class LongPlayerViewController: UIViewController {
             onSelectQuality: { [weak self] index in
                 guard let self, let qualities = self.session?.qualities, qualities.indices.contains(index), !qualities[index].active else { return }
                 let quality = qualities[index]
-                self.engine.reopen({ $0.quality = quality.id }, keepPosition: true)
+                self.engine.switchQuality(quality)
                 ToastPresenter.show("画质切换为 \(quality.label)", in: self)
             },
             onSelectAudioQuality: { [weak self] index in

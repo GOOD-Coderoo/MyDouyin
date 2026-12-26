@@ -296,6 +296,10 @@ type PlayRequest struct {
 	// MaxHeight caps a video's quality at this many lines when Quality names
 	// none (a phone on mobile data, #875); 0 leaves the mode's pick.
 	MaxHeight int `json:"maxHeight,omitempty"`
+	// WantQuality is the label of the quality to start in when Quality names
+	// none, live rooms too: the one so labelled, else the finest no finer
+	// than it (#1577).
+	WantQuality string `json:"wantQuality,omitempty"`
 }
 
 type Quality struct {

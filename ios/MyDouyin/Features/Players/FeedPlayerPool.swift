@@ -222,6 +222,15 @@ final class FeedPlayerPool {
         onWarmSlotAssigned?(nextIndex, warmSlot.engine)
     }
 
+    /// Opens the pages beside the active one again, for the quality just picked (#1577).
+    func reopenNeighbors(pages: [FeedPoolEntry]) {
+        guard let activePageIndex else { return }
+        for slot in slots where slot !== activeSlot {
+            releaseSlot(slot)
+        }
+        warmNextIfNeeded(activeIndex: activePageIndex, pages: pages)
+    }
+
     func pauseAll() {
         for slot in slots {
             slot.engine.setTemporaryBoostRate(nil)

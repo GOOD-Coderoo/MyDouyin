@@ -42,6 +42,7 @@ final class SettingsViewController: UIViewController {
 
     private enum PlaybackRow: Int, CaseIterable {
         case defaultSpeed
+        case defaultQuality
         case autoplayNext
         case skipIntroOutro
         case loudnessNorm
@@ -399,6 +400,23 @@ final class SettingsViewController: UIViewController {
         present(sheet, animated: true)
     }
 
+    private func presentDefaultQualityPicker(from indexPath: IndexPath) {
+        let sheet = UIAlertController(
+            title: "默认清晰度",
+            message: "应用于点播与直播，没有对应档位时取更低的一档。播放中手动切换的清晰度，在重开软件前一直沿用。抖音和 TikTok 视频另设了「短视频偏好清晰度」时，以那里为准",
+            preferredStyle: .actionSheet
+        )
+        for quality in DefaultQuality.allCases {
+            let isSelected = store.settings.defaultQuality == quality
+            sheet.addAction(UIAlertAction(title: isSelected ? "\(quality.title) ✓" : quality.title, style: .default) { [weak self] _ in
+                self?.store.settings.defaultQuality = quality
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        anchorPopover(sheet, to: indexPath)
+        present(sheet, animated: true)
+    }
+
     private func presentSleepTimerPicker(from indexPath: IndexPath) {
         let options: [(title: String, value: Int?)] = [
             ("关闭", nil),
@@ -664,6 +682,20 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 )
                 return cell
 
+            case .defaultQuality:
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: SettingsValueCell.reuseId,
+                    for: indexPath
+                ) as! SettingsValueCell
+                cell.configure(
+                    symbol: "sparkles.tv",
+                    badgeColor: SettingsPalette.indigo,
+                    title: "默认清晰度",
+                    value: store.settings.defaultQuality.title,
+                    showsDisclosure: true
+                )
+                return cell
+
             case .autoplayNext:
                 let cell = tableView.dequeueReusableCell(
                     withIdentifier: SettingsSwitchCell.reuseId,
@@ -892,6 +924,8 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
             switch row {
             case .defaultSpeed:
                 presentSpeedPicker(from: indexPath)
+            case .defaultQuality:
+                presentDefaultQualityPicker(from: indexPath)
             case .sleepTimer:
                 presentSleepTimerPicker(from: indexPath)
             case .danmakuAndSubtitles:

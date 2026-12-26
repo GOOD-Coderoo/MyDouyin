@@ -517,6 +517,8 @@ struct CorePlayRequest: Codable, Sendable, Hashable {
     @Lenient var episodeIndex: Int = 0
     @Lenient var episodeId: String = ""
     @Lenient var quality: String = ""
+    /// The label of the quality to start in when `quality` names none (#1577); the core finds the nearest one.
+    @Lenient var wantQuality: String = ""
     @Lenient var audioQuality: String = ""
     @Lenient var audioTrack: String = ""
     @Lenient var extra: [String: JSONValue] = [:]

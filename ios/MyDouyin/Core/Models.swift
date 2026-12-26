@@ -871,6 +871,24 @@ struct DouyinAdRules: Hashable, Sendable {
     }
 }
 
+/// 默认清晰度 (#1577): the quality videos and live rooms start in. The raw value is the label the core matches, "" for
+/// each platform's own pick.
+enum DefaultQuality: String, CaseIterable, Sendable {
+    case automatic = ""
+    case high = "1080P"
+    case medium = "720P"
+    case low = "480P"
+
+    var title: String {
+        switch self {
+        case .automatic: return "自动"
+        case .high: return "高（1080P）"
+        case .medium: return "中（720P）"
+        case .low: return "低（480P）"
+        }
+    }
+}
+
 struct AppSettings: Hashable, Sendable {
     var appearance: AppAppearanceMode = .system
     var oledAmbientGlow: Bool = true
@@ -880,6 +898,7 @@ struct AppSettings: Hashable, Sendable {
     var skipIntroOutro: Bool = true
     var loudnessNorm: Bool = true
     var defaultSpeed: Float = 1.0
+    var defaultQuality: DefaultQuality = .automatic
     var sleepTimerMinutes: Int? = nil
 
     var danmakuEnabled: Bool = true
