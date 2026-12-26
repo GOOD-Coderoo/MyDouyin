@@ -305,6 +305,9 @@ class CoreClient(
 
     /** Installs the market's plugin [id], or updates it when installed. */
     suspend fun installPlugin(id: String) { post<Map<String, String>, Unit>(v1("plugins", "market", id, "install"), emptyMap()) }
+    /** Installs the plugin package [file] holds, a .zip or .mdp (#1215). */
+    suspend fun installPluginFile(file: RequestBody): InstalledPlugin =
+        send<PluginInstallResult>("POST", v1("plugins"), file).plugin
     suspend fun uninstallPlugin(id: String) { send<Unit>("DELETE", v1("plugins", id)) }
 
     suspend fun pluginSettings(mode: Mode): PluginSettingsWire =

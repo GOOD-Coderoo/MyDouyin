@@ -582,28 +582,9 @@ func (s *Server) exportCompanionFiles(_ context.Context, parts []string) (compan
 			if s.plugins == nil {
 				continue
 			}
-			if bundles, err := s.plugins.ExportExternal(); err == nil {
-				for _, b := range bundles {
-					id := strings.TrimSpace(b.ID)
-					if id == "" || len(b.ManifestJSON) == 0 {
-						continue
-					}
-					mrel := "Douyin/plugins/" + id + "/manifest.json"
-					if _, dup := seen[mrel]; !dup {
-						seen[mrel] = struct{}{}
-						out.Files = append(out.Files, companion.File{Path: mrel, Data: b.ManifestJSON})
-					}
-					for name, content := range b.Files {
-						clean := filepath.ToSlash(filepath.Clean(name))
-						if strings.HasPrefix(clean, "..") || strings.HasPrefix(clean, "/") || len(content) == 0 {
-							continue
-						}
-						frel := "Douyin/plugins/" + id + "/" + clean
-						if _, dup := seen[frel]; !dup {
-							seen[frel] = struct{}{}
-							out.Files = append(out.Files, companion.File{Path: frel, Data: content})
-						}
-					}
+			if packages, err := s.plugins.SyncFiles(); err == nil {
+				for rel, raw := range packages {
+					out.Files = append(out.Files, companion.File{Path: rel, Data: raw})
 				}
 			}
 		}

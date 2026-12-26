@@ -426,6 +426,13 @@
     "files": 3,
     "history": 42
   },
+  "companionSyncSkipped": {
+    "files": 3,
+    "history": 0,
+    "skippedPlugins": [
+      "mine（脚本有错）"
+    ]
+  },
   "danmakuPage": {
     "items": [
       {
@@ -1210,6 +1217,19 @@
         "height": 1440
       }
     ]
+  },
+  "pluginInstallResult": {
+    "ok": true,
+    "plugin": {
+      "id": "mine",
+      "name": "Mine",
+      "label": "我的插件",
+      "version": "1.0.0",
+      "group": "",
+      "accentColor": "",
+      "builtin": false,
+      "capabilities": null
+    }
   },
   "pluginMarketResponse": {
     "plugins": [

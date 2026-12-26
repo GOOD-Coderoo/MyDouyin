@@ -28,16 +28,17 @@ func companionPushFiles(ctx context.Context, pluginIDs []string, reg *plugin.Reg
 	if reg == nil {
 		return files, nil
 	}
-	bundles, err := reg.ExportExternal()
+	return appendPluginPackages(files, reg)
+}
+
+// appendPluginPackages adds the plugins installed on this computer to files.
+func appendPluginPackages(files []companion.File, reg *plugin.Registry) ([]companion.File, error) {
+	packages, err := reg.SyncFiles()
 	if err != nil {
 		return nil, err
 	}
-	for _, b := range bundles {
-		dir := "Douyin/plugins/" + b.ID + "/"
-		files = append(files, companion.File{Path: dir + "manifest.json", Data: b.ManifestJSON})
-		for name, data := range b.Files {
-			files = append(files, companion.File{Path: dir + name, Data: data})
-		}
+	for rel, data := range packages {
+		files = append(files, companion.File{Path: rel, Data: data})
 	}
 	return files, nil
 }

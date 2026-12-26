@@ -6604,7 +6604,8 @@ class AppViewModel internal constructor(
         val c = client ?: return
         viewModelScope.launch {
             runCatching { c.companionSync() }.onSuccess {
-                showToast("已同步桌面配置、登录与观看记录")
+                if (it.skippedPlugins.isEmpty()) showToast("已同步桌面配置、登录、插件与观看记录")
+                else showToast("已同步，没装上的插件：${it.skippedPlugins.joinToString("；")}", ToastLevel.ERROR)
                 refreshCompanion()
                 refreshAuth()
                 loadModes()

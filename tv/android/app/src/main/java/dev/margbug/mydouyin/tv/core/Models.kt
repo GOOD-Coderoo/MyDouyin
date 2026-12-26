@@ -772,6 +772,13 @@ data class PluginMarketItem(
 @Serializable
 data class PluginMarketResponse(val plugins: List<PluginMarketItem> = emptyList())
 
+@Serializable
+data class InstalledPlugin(val id: String, val label: String = "", val version: String = "")
+
+/** `POST /api/v1/plugins`: the plugin a package held. */
+@Serializable
+data class PluginInstallResult(val plugin: InstalledPlugin)
+
 /** A television on the LAN the core can send a stream to (#1587). */
 @Serializable
 data class CastDevice(val id: String, val name: String)
@@ -1504,7 +1511,12 @@ data class CompanionStatus(
 
 /** `POST /api/v1/companion/sync`: how many config files and history rows came over. */
 @Serializable
-data class CompanionSyncResult(val files: Int = 0, val history: Int = 0)
+data class CompanionSyncResult(
+    val files: Int = 0,
+    val history: Int = 0,
+    /** The computer's plugins this device did not take, each with why (#1215). */
+    val skippedPlugins: List<String> = emptyList(),
+)
 
 @Serializable
 data class ActivateCompanionRequest(val peerId: String)

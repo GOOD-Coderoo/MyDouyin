@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -285,7 +286,12 @@ func companionExport(ctx context.Context, parts []string) (companion.Export, err
 }
 
 func (a *app) companionExport(ctx context.Context, parts []string) (companion.Export, error) {
-	return companionExportWithPlugins(ctx, parts, a.pluginIDs())
+	exp, err := companionExportWithPlugins(ctx, parts, a.pluginIDs())
+	if err != nil || !slices.Contains(parts, companion.PartConfig) {
+		return exp, err
+	}
+	exp.Files, err = appendPluginPackages(exp.Files, a.pluginReg)
+	return exp, err
 }
 
 func companionExportWithPlugins(_ context.Context, parts []string, extraPluginIDs []string) (companion.Export, error) {

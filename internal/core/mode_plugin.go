@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/base64"
@@ -3419,14 +3420,18 @@ func (c *Core) listPlugins(*http.Request) (any, error) {
 	return map[string]any{"plugins": list}, nil
 }
 
-// installPlugin serves POST /api/v1/plugins.
+// installPlugin serves POST /api/v1/plugins: a .zip / .mdp package, or its
+// JSON form.
 func (c *Core) installPlugin(r *http.Request) (any, error) {
 	if c.plugins == nil {
 		return nil, ErrUnsupported("插件注册表未启用")
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, maxBody))
+	raw, err := io.ReadAll(io.LimitReader(r.Body, plugin.MaxArchiveBytes+1))
 	if err != nil {
 		return nil, errBadRequest("请求没有传完：" + err.Error())
+	}
+	if len(raw) > plugin.MaxArchiveBytes {
+		return nil, errBadRequest(fmt.Sprintf("插件包超过 %d MB", plugin.MaxArchiveBytes>>20))
 	}
 	bundle, err := decodePluginBundle(raw)
 	if err != nil {
@@ -3466,20 +3471,28 @@ func (c *Core) removePlugin(r *http.Request) (any, error) {
 	if id == "" {
 		return nil, errBadRequest("缺少插件 id")
 	}
-	c.profileMu.Lock()
-	defer c.profileMu.Unlock()
 	if _, ok := c.plugins.Manifest(id); !ok {
 		return nil, errNotFound("未知插件：" + id)
 	}
+	if err := c.dropPlugin(id, c.plugins.Uninstall); err != nil {
+		return nil, errBadRequest(err.Error())
+	}
+	return map[string]bool{"ok": true}, nil
+}
+
+// dropPlugin closes plugin id's mode and removes it with remove.
+func (c *Core) dropPlugin(id string, remove func(string) error) error {
+	c.profileMu.Lock()
+	defer c.profileMu.Unlock()
 	if l := c.lazyModeOf(Mode(id)); l != nil {
 		l.reset()
 	}
-	if err := c.plugins.Uninstall(id); err != nil {
-		return nil, errBadRequest(err.Error())
+	if err := remove(id); err != nil {
+		return err
 	}
 	c.syncPluginModes()
 	c.env.settings.updateAllModes(c.allModes())
-	return map[string]bool{"ok": true}, nil
+	return nil
 }
 
 // verifyPlugin serves POST /api/v1/plugins/{id}/verify.
@@ -3515,6 +3528,9 @@ func bytesTrimSpace(b []byte) []byte {
 }
 
 func decodePluginBundle(raw []byte) (plugin.Bundle, error) {
+	if bytes.HasPrefix(raw, []byte("PK\x03\x04")) {
+		return plugin.BundleFromZipBytes(raw)
+	}
 	var b plugin.Bundle
 	if err := json.Unmarshal(raw, &b); err == nil && len(bytesTrimSpace(b.ManifestJSON)) > 0 && json.Valid(b.ManifestJSON) {
 		return b, nil
@@ -3526,14 +3542,14 @@ func decodePluginBundle(raw []byte) (plugin.Bundle, error) {
 		Files        map[string]json.RawMessage `json:"files"`
 	}
 	if err := json.Unmarshal(raw, &flex); err != nil {
-		return plugin.Bundle{}, fmt.Errorf("插件包 JSON 格式无效：%w", err)
+		return plugin.Bundle{}, fmt.Errorf("这不是插件包，请选择 .zip 或 .mdp 文件：%w", err)
 	}
 	mraw := bytesTrimSpace(flex.ManifestJSON)
 	if len(mraw) == 0 {
 		mraw = bytesTrimSpace(flex.Manifest)
 	}
 	if len(mraw) == 0 {
-		return plugin.Bundle{}, errors.New("缺少 manifestJson")
+		return plugin.Bundle{}, errors.New("这个文件里没有插件脚本，请把 manifest.json 和脚本一起打成 .zip 再导入")
 	}
 	var manifestBytes []byte
 	if mraw[0] == '{' {
