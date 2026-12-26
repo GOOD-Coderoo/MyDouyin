@@ -45,6 +45,7 @@ struct ModeID: RawRepresentable, Hashable, Sendable, Codable, WireDefaultable, E
     var group: ModeGroup { info.group }
     var content: ModeContent { info.content }
     var layout: ModeLayout { info.layout }
+    var player: CorePluginPlayer { info.player }
     var capabilities: Set<PluginCapability> { info.capabilities }
     var isPlugin: Bool { info.isPlugin }
     var needsProxy: Bool { info.needsProxy }
@@ -148,6 +149,7 @@ struct ModeDescriptor: Hashable, Sendable {
     var group: ModeGroup
     var content: ModeContent
     var layout: ModeLayout = .standard
+    var player = CorePluginPlayer()
     var capabilities: Set<PluginCapability> = []
     var isPlugin: Bool = false
     var needsProxy: Bool = false
@@ -184,6 +186,7 @@ struct ModeDescriptor: Hashable, Sendable {
         self.group = ModeGroup(rawValue: info.group) ?? Self.fallbackGroup(content: content, layout: layout)
         self.content = content
         self.layout = layout
+        self.player = info.player
         self.capabilities = caps
         self.isPlugin = true
         self.needsProxy = info.needsProxy

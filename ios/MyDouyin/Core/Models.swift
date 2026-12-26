@@ -156,7 +156,7 @@ struct MediaCard: Hashable, Sendable {
         case .reader, .feed: return extra["contentKind"]?.stringValue == "video" ? .longPlayer : .reader
         case .audio: return .audio
         case .comic: return .comic
-        case .video: return .longPlayer
+        case .video: return source.player.playsVertically && !isLive ? .shortFeed : .longPlayer
         }
     }
 

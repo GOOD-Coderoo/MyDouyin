@@ -221,6 +221,25 @@ struct CoreOK: Codable, Sendable, Hashable {
 
 // MARK: - Modes & browsing
 
+/// How a plugin asks for its works to be played (internal/plugin PlayerSpec, #1449); the user's own choice wins.
+struct CorePluginPlayer: WireDefaultable, Sendable {
+    @Lenient var flow: String = ""
+    @Lenient var fit: String = ""
+    @Lenient var title: String = ""
+
+    var playsVertically: Bool { flow == "vertical" }
+    var hidesTitle: Bool { title == "hidden" }
+
+    /// The scale `fit` names; nil when the plugin leaves it to the settings.
+    var scale: VideoScaleOption? {
+        switch fit {
+        case "cover": return .cropZoom
+        case "contain": return .fitCenter
+        default: return nil
+        }
+    }
+}
+
 struct CoreModeInfo: Codable, Sendable, Hashable {
     var id: ModeID
     @Lenient var name: String = ""
@@ -237,6 +256,7 @@ struct CoreModeInfo: Codable, Sendable, Hashable {
     @Lenient var isPlugin: Bool = false
     /// A plugin's manifest layout, e.g. "waterfall" for a note community.
     @Lenient var layout: String = ""
+    @Lenient var player: CorePluginPlayer = CorePluginPlayer()
 }
 
 struct CoreModesResponse: Codable, Sendable, Hashable {

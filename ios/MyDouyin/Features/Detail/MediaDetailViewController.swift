@@ -2607,7 +2607,7 @@ final class MediaDetailViewController: UIViewController {
         case .season(let idx, _):
             selectSeason(at: idx, scrollToTop: true)
         case .relatedCard(let relatedCard):
-            router.openCard(relatedCard, playlist: [], from: self)
+            router.openCard(relatedCard, playlist: detail.related, from: self)
         }
     }
 

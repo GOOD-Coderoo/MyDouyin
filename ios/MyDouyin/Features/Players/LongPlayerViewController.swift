@@ -2176,7 +2176,7 @@ final class LongPlayerViewController: UIViewController {
     // MARK: - Stage Content Refresh
 
     private func refreshStageContent() {
-        stageTitleLabel.text = card.title
+        stageTitleLabel.text = card.source.player.hidesTitle ? "" : card.title
         applyScrubberStyle()
         airPlayButton.activeTintColor = accentColor
         airPlayButton.isHidden = useGrid

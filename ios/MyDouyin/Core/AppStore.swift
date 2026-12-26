@@ -137,6 +137,22 @@ final class AppStore {
         }
     }
 
+    /// How the swipe feed shows `source`'s videos: 短视频画面缩放, or for a plugin that asks for a fit
+    /// of its own, that one until the user picks another for it (#1449).
+    func videoScale(for source: ModeID) -> VideoScaleOption {
+        guard let asked = source.player.scale else { return settings.shortVideoScale }
+        return defaults.string(forKey: LocalSettingsKey.pluginVideoScale + source.rawValue).flatMap(VideoScaleOption.init) ?? asked
+    }
+
+    func pickVideoScale(_ scale: VideoScaleOption, for source: ModeID) {
+        guard source.player.scale != nil else {
+            settings.shortVideoScale = scale
+            return
+        }
+        defaults.set(scale.rawValue, forKey: LocalSettingsKey.pluginVideoScale + source.rawValue)
+        NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self)
+    }
+
     private struct QualityScope: Hashable {
         let source: ModeID
         let isLive: Bool
@@ -768,6 +784,7 @@ final class AppStore {
         static let launchMode = "MyDouyin.local.launchMode"
         static let launchChannels = "MyDouyin.local.launchChannels"
         static let liveGridLayout = "MyDouyin.local.liveGridLayout"
+        static let pluginVideoScale = "MyDouyin.local.pluginVideoScale."
         static let hiddenLiveChannels = "MyDouyin.local.hiddenLiveChannels"
         static let cachedChannelsByMode = "MyDouyin.local.cachedChannelsByMode.v1"
     }

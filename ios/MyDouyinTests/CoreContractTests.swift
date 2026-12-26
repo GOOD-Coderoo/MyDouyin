@@ -21,6 +21,8 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(plugin.id.rawValue, "notes")
         XCTAssertTrue(plugin.isPlugin)
         XCTAssertEqual(plugin.layout, "waterfall")
+        XCTAssertEqual(plugin.player, CorePluginPlayer(flow: "vertical", fit: "cover", title: "hidden"))
+        XCTAssertEqual(modes[0].player, CorePluginPlayer(), "a built-in mode asks for nothing")
 
         let channels = try decode(CoreChannelsResponse.self, "channelsResponse").channels
         XCTAssertEqual(channels.map(\.kind), ["shelves", "live"])
