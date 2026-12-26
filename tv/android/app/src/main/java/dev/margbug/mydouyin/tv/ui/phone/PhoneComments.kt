@@ -416,10 +416,12 @@ private fun CommentsPanel(
                         when (row) {
                             is CommentRow.Root -> RootCommentRow(
                                 comment = row.comment,
+                                translation = controller.translations[row.key],
                                 canReply = controller.showsCompose,
                                 imageUrl = imageUrl,
                                 onReply = { controller.setReply(ReplyTarget(row.comment, null, row.comment.author)) },
                                 onLike = { controller.toggleLike(row.comment.id) },
+                                onTranslate = { controller.toggleTranslation(row.key, row.comment.text) },
                                 onImage = { images, i -> gallery = GalleryRequest(images.map(imageUrl), i) },
                                 onMenu = { at -> menu = MenuRequest(row.comment, null, at) },
                             )
@@ -427,10 +429,12 @@ private fun CommentsPanel(
                                 val parent = controller.thread.items.firstOrNull { it.id == row.parentId }
                                 ReplyCommentRow(
                                     reply = row.reply,
+                                    translation = controller.translations[row.key],
                                     canReply = controller.showsCompose,
                                     imageUrl = imageUrl,
                                     onReply = { parent?.let { controller.setReply(ReplyTarget(it, row.reply.id.ifEmpty { null }, row.reply.author)) } },
                                     onLike = { controller.toggleReplyLike(row.parentId, row.reply.id) },
+                                    onTranslate = { controller.toggleTranslation(row.key, row.reply.text) },
                                     onImage = { images, i -> gallery = GalleryRequest(images.map(imageUrl), i) },
                                     onMenu = { at -> parent?.let { menu = MenuRequest(it, row.reply, at) } },
                                 )
@@ -827,10 +831,12 @@ private fun Modifier.commentGestures(onTap: () -> Unit, onMenu: (Offset) -> Unit
 @Composable
 private fun RootCommentRow(
     comment: Comment,
+    translation: CommentTranslation?,
     canReply: Boolean,
     imageUrl: (String) -> String,
     onReply: () -> Unit,
     onLike: () -> Unit,
+    onTranslate: () -> Unit,
     onImage: (List<String>, Int) -> Unit,
     onMenu: (Offset) -> Unit,
 ) {
@@ -843,8 +849,9 @@ private fun RootCommentRow(
                 CommentBadge(comment)
             }
             if (comment.text.isNotEmpty() || comment.segments.isNotEmpty()) {
+                val translated = translation.shownText()
                 CommentRichText(
-                    comment.text, comment.segments,
+                    translated ?: comment.text, if (translated == null) comment.segments else emptyList(),
                     style = PhoneTypography.body.copy(fontSize = 15.sp, lineHeight = 22.sp),
                     color = tokens.textPrimary,
                     imageUrl = imageUrl,
@@ -853,6 +860,7 @@ private fun RootCommentRow(
             }
             if (comment.images.isNotEmpty()) CommentPictures(comment.images, imageUrl, Modifier.padding(top = 8.dp)) { onImage(comment.images, it) }
             MetaRow(listOf(douyinCommentTime(comment.timeText), comment.location), canReply, Modifier.padding(top = 6.dp)) {
+                if (comment.translatable) TranslateLabel(translation, onTranslate)
                 HeartCount(comment.liked, comment.likeCount, 14.dp, onLike)
             }
         }
@@ -862,10 +870,12 @@ private fun RootCommentRow(
 @Composable
 private fun ReplyCommentRow(
     reply: CommentReply,
+    translation: CommentTranslation?,
     canReply: Boolean,
     imageUrl: (String) -> String,
     onReply: () -> Unit,
     onLike: () -> Unit,
+    onTranslate: () -> Unit,
     onImage: (List<String>, Int) -> Unit,
     onMenu: (Offset) -> Unit,
 ) {
@@ -882,8 +892,9 @@ private fun ReplyCommentRow(
                 }
             }
             if (reply.text.isNotEmpty() || reply.segments.isNotEmpty()) {
+                val translated = translation.shownText()
                 CommentRichText(
-                    reply.text, reply.segments,
+                    translated ?: reply.text, if (translated == null) reply.segments else emptyList(),
                     style = PhoneTypography.body.copy(fontSize = 14.5.sp, lineHeight = 21.sp),
                     color = tokens.textPrimary,
                     imageUrl = imageUrl,
@@ -898,10 +909,30 @@ private fun ReplyCommentRow(
                 }
             }
             MetaRow(listOf(douyinCommentTime(reply.timeText), reply.location), canReply, Modifier.padding(top = 4.dp)) {
+                if (reply.translatable) TranslateLabel(translation, onTranslate)
                 HeartCount(reply.liked, reply.likeCount, 12.5.dp, onLike)
             }
         }
     }
+}
+
+private fun CommentTranslation?.shownText(): String? = (this as? CommentTranslation.Ready)?.takeIf { it.shown }?.text
+
+/** 翻译 / 查看原文, by the like button: next to 回复 its touch area would take the last line's long presses. */
+@Composable
+private fun TranslateLabel(translation: CommentTranslation?, onClick: () -> Unit) {
+    PhoneText(
+        when (translation) {
+            CommentTranslation.Loading -> "翻译中…"
+            CommentTranslation.Failed -> "翻译失败，重试"
+            is CommentTranslation.Ready if translation.shown -> "查看原文"
+            else -> "翻译"
+        },
+        Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 6.dp, vertical = 4.dp),
+        style = PhoneTypography.meta.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+        color = MyDouyinColors.current.textSecondary,
+        maxLines = 1,
+    )
 }
 
 @Composable

@@ -2781,6 +2781,7 @@ func shortComment(e *env, mode Mode, c dy.Comment) Comment {
 	return Comment{
 		ID: c.ID, Author: c.Author, Avatar: e.ImageURL(mode, c.Avatar), Text: c.Text, Images: images,
 		TimeText: when, Location: c.Place, ReplyTo: c.ReplyTo, LikeCount: int64(c.Likes), Liked: c.Liked, ReplyCount: int64(c.Replies),
+		Translatable: mode == ModeTikTok && needsTranslation(c.Text),
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -78,6 +79,7 @@ func (c *Core) routes() http.Handler {
 	mode("GET /api/v1/modes/{mode}/comments", c.comments)
 	mode("POST /api/v1/modes/{mode}/comments", c.postComment)
 	mode("POST /api/v1/modes/{mode}/comments/like", c.likeComment)
+	mode("POST /api/v1/modes/{mode}/comments/translate", c.translateComment)
 	mode("GET /api/v1/modes/{mode}/emotes", c.emotes)
 	mode("GET /api/v1/modes/{mode}/folders", c.collectFolders)
 	mode("POST /api/v1/modes/{mode}/folders", c.createCollectFolder)
@@ -567,6 +569,29 @@ func (c *Core) likeComment(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return map[string]bool{"liked": req.Like}, nil
+}
+
+func (c *Core) translateComment(r *http.Request) (any, error) {
+	_, a, err := c.pathMode(r)
+	if err != nil {
+		return nil, err
+	}
+	tr, ok := a.(commentTranslator)
+	if !ok {
+		return nil, ErrUnsupported("当前模式不支持翻译评论")
+	}
+	var req CommentTranslation
+	if err := decodeBody(r, &req); err != nil {
+		return nil, err
+	}
+	text, err := tr.TranslateComment(r.Context(), req.Text)
+	if err != nil {
+		return nil, err
+	}
+	if text == "" {
+		return nil, ErrUpstream(errors.New("翻译服务暂不可用"))
+	}
+	return CommentTranslation{Text: text}, nil
 }
 
 func (c *Core) emotes(r *http.Request) (any, error) {

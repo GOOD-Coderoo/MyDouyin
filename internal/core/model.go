@@ -210,6 +210,9 @@ type Comment struct {
 	// Segments is Text split into runs a client draws differently (emotes,
 	// mentions, links); empty when Text is plain.
 	Segments []CommentSegment `json:"segments,omitempty"`
+	// Translatable is whether POST /modes/{mode}/comments/translate has
+	// anything to do for Text: it is not Chinese already.
+	Translatable bool `json:"translatable,omitempty"`
 }
 
 // CommentSegment is a run of a comment's text. Kind is "text", "emote"
@@ -243,6 +246,12 @@ type CommentLikeRequest struct {
 	ID        string `json:"id"`
 	CommentID string `json:"commentId"`
 	Like      bool   `json:"like"`
+}
+
+// CommentTranslation is the body of POST /modes/{mode}/comments/translate, a
+// comment's text, and its answer, the text in Chinese.
+type CommentTranslation struct {
+	Text string `json:"text"`
 }
 
 type CommentReply struct {

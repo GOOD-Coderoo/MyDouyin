@@ -673,6 +673,8 @@ data class Comment(
     val isAuthor: Boolean = false,
     /** [text] split into runs drawn differently; empty when the text is plain. */
     val segments: List<CommentSegment> = emptyList(),
+    /** Whether `POST /modes/{mode}/comments/translate` has anything to do for [text]. */
+    val translatable: Boolean = false,
 )
 
 /** A run of a comment's text: kind is "text", "emote" (drawn from [url]), "mention", "url" or "search". */
@@ -692,6 +694,7 @@ data class CommentReply(
     val likeCount: Long = 0,
     val liked: Boolean = false,
     val segments: List<CommentSegment> = emptyList(),
+    val translatable: Boolean = false,
 )
 
 @Serializable
@@ -719,6 +722,10 @@ data class CommentLikeRequest(val id: String, val commentId: String, val like: B
 
 @Serializable
 data class CommentLikeResult(val liked: Boolean = false)
+
+/** `POST /api/v1/modes/{mode}/comments/translate`: a comment's [text], answered with the Chinese one. */
+@Serializable
+data class CommentTranslationText(val text: String)
 
 /** `GET /api/v1/modes/{mode}/emotes`: the comment emote panel's tabs. */
 @Serializable

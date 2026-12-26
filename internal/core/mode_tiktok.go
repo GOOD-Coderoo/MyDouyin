@@ -271,6 +271,29 @@ func (m *ttMode) Comments(ctx context.Context, id, cursor string) (CommentPage, 
 	return out, nil
 }
 
+func (m *ttMode) CommentReplies(ctx context.Context, id, replyID, cursor string) (CommentPage, error) {
+	cs, next, err := m.notes.page(ctx, "replies:"+id+":"+replyID, cursor, func() dy.Pager[dy.Comment] { return m.c.Replies(id, replyID) })
+	if err != nil {
+		return CommentPage{}, m.err(err)
+	}
+	return shortComments(m.e, ModeTikTok, cs, next), nil
+}
+
+func (m *ttMode) TranslateComment(_ context.Context, text string) (string, error) {
+	out, err := m.c.TranslateText(text, m.translateTarget())
+	return out, m.err(err)
+}
+
+// translateTarget is the Chinese the region reads.
+func (m *ttMode) translateTarget() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.region == "TW" || m.region == "HK" {
+		return "zh-TW"
+	}
+	return "zh-CN"
+}
+
 func (m *ttMode) PostComment(_ context.Context, req CommentPostRequest) (Comment, error) {
 	if !m.c.HasSession() {
 		return Comment{}, ErrNeedLogin("登录 TikTok 后才能发表评论")
@@ -340,12 +363,7 @@ func (m *ttMode) subtitles(scope *PlayScope, v dy.Video) []Subtitle {
 	if len(v.Subtitles) == 0 {
 		return out
 	}
-	target := "zh-CN"
-	m.mu.Lock()
-	if m.region == "TW" || m.region == "HK" {
-		target = "zh-TW"
-	}
-	m.mu.Unlock()
+	target := m.translateTarget()
 	fetch := func(tr dy.SubtitleTrack) ([]tiktok.SubtitleCue, error) { return m.c.FetchSubtitle(tr.URL) }
 	best := tiktok.PickSubtitleTrack(v.Subtitles, "zh-Hans")
 	if tr := v.Subtitles[best]; !isChineseLang(tr.Lang) {

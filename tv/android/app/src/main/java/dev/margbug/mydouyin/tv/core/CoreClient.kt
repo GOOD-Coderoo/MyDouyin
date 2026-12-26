@@ -264,6 +264,9 @@ class CoreClient(
     suspend fun likeComment(mode: Mode, id: String, commentId: String, like: Boolean): CommentLikeResult =
         post(v1("modes", mode.id, "comments", "like"), CommentLikeRequest(id, commentId, like))
 
+    suspend fun translateComment(mode: Mode, text: String): String =
+        post<CommentTranslationText, CommentTranslationText>(v1("modes", mode.id, "comments", "translate"), CommentTranslationText(text)).text
+
     suspend fun emotes(mode: Mode): EmotePanel = get(v1("modes", mode.id, "emotes"))
 
     /** One page of second-level replies under [replyId]; items carry replyTo when they answer a sub-reply. */

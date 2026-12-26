@@ -141,6 +141,13 @@ internal fun collapseScrollTarget(rows: List<CommentRow>, parentId: String, firs
     return if (scrolledPast) index else null
 }
 
+/** A comment's Chinese text (#1605): on its way, not to be had, or here and [Ready.shown] in the original's place. */
+internal sealed interface CommentTranslation {
+    data object Loading : CommentTranslation
+    data object Failed : CommentTranslation
+    data class Ready(val text: String, val shown: Boolean) : CommentTranslation
+}
+
 /** Types [text] at the caret, replacing any selection. */
 internal fun insertEmote(value: TextFieldValue, text: String): TextFieldValue {
     val start = minOf(value.selection.start, value.selection.end)
@@ -219,6 +226,10 @@ internal class CommentsController(
     var posting by mutableStateOf(false)
         private set
     var emotes by mutableStateOf<List<EmotePackage>>(emptyList())
+        private set
+
+    /** By [CommentRow.key]. */
+    var translations by mutableStateOf<Map<String, CommentTranslation>>(emptyMap())
         private set
 
     private val jobs = mutableMapOf<CommentScope, Job>()
@@ -368,6 +379,27 @@ internal class CommentsController(
         replyTarget = target
     }
 
+    /** Translates the [text] of the row [key]; once that is here, switches between it and the original. */
+    fun toggleTranslation(key: String, text: String) {
+        val now = translations[key]
+        if (now == CommentTranslation.Loading) return
+        if (now is CommentTranslation.Ready) {
+            translations += key to now.copy(shown = !now.shown)
+            return
+        }
+        translations += key to CommentTranslation.Loading
+        scope.launch {
+            val done = try {
+                CommentTranslation.Ready(core.translateComment(target.mode, text), shown = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                CommentTranslation.Failed
+            }
+            translations += key to done
+        }
+    }
+
     /** Likes or unlikes a root comment at once, then keeps what the site answers or rolls back. */
     fun toggleLike(commentId: String) = likeOptimistically(commentId, replyId = null)
 
@@ -486,4 +518,5 @@ internal fun Comment.asReply() = CommentReply(
     likeCount = likeCount,
     liked = liked,
     segments = segments,
+    translatable = translatable,
 )
