@@ -200,7 +200,8 @@ internal fun phoneBrowseSections(
         Mode.HONGGUO -> {
             hero(4)
             resume()
-            if (tab.id != "track") top10(if (tab.id == "rank") "Top 10 飙升热榜" else "Top 10 热播榜")
+            // 分类 is in the order picked in its filters, not by plays (#1582).
+            if (tab.id != "track" && tab.id != "category") top10(if (tab.id == "rank") "Top 10 飙升热榜" else "Top 10 热播榜")
             shelves()
             val title = when (tab.id) {
                 "rank" -> "完整榜单"
