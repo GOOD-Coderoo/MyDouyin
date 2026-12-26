@@ -7329,6 +7329,9 @@ func Run() error {
 	if applySoftwareRenderEnv(runtime.GOOS, a.softwareRender) {
 		log.Print("douyin: software UI rendering enabled (MYGO_GPU=0)")
 	}
+	if runtime.GOOS == "linux" {
+		mygo.App.SetDMABUFRenderer(mygo.DMABUFRendererAuto)
+	}
 	a.loadDyDownloads()
 	a.loadLocalVideos()
 	a.pages = []*page{a.launchRoot()}
