@@ -162,6 +162,7 @@ type settings struct {
 	BlurAction            string        `json:"blurAction,omitempty"`            // 切走窗口时: "", "pause" or "pip" (#220)
 	KeepOverlays          bool          `json:"keepOverlays,omitempty"`          // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
 	RevealOnSwitch        bool          `json:"revealOnSwitch,omitempty"`        // 切换视频时显示文案 in 沉浸播放 (#765)
+	SlideAlways           bool          `json:"slideAlways,omitempty"`           // 系统关闭动画时保留上下滑动 (#1555)
 	KeepIdleCaption       bool          `json:"keepIdleCaption,omitempty"`       // 空闲时保留标题 in 沉浸播放 (#795)
 	FSHideProgressBar     bool          `json:"fullscreenHideProgress,omitempty"` // 全屏隐藏进度条 (#1513)
 	ClearScreen           bool          `json:"clearScreen,omitempty"`           // 清屏模式: video alone, no title/rail/danmaku or bar flash on switch (#247)
@@ -504,6 +505,7 @@ func (s settings) equal(other settings) bool {
 		s.BiliRightDouble == other.BiliRightDouble &&
 		s.KeepOverlays == other.KeepOverlays &&
 		s.RevealOnSwitch == other.RevealOnSwitch &&
+		s.SlideAlways == other.SlideAlways &&
 		s.KeepIdleCaption == other.KeepIdleCaption &&
 		s.FSHideProgressBar == other.FSHideProgressBar &&
 		s.ClearScreen == other.ClearScreen &&
@@ -1134,6 +1136,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.biliRight = [2]biliRightAction{parseBiliRightAction(s.BiliRightClick), parseBiliRightAction(s.BiliRightDouble)}
 	a.keepOverlay = s.KeepOverlays
 	a.revealOnSwitch = s.RevealOnSwitch
+	a.slideAlways = s.SlideAlways
 	a.keepIdleCaption = s.KeepIdleCaption
 	a.fsHideProgress = s.FSHideProgressBar
 	a.setClear(s.ClearScreen)
@@ -1466,6 +1469,7 @@ func (a *app) current() settings {
 		BiliRightDouble:       string(a.biliRight[1]),
 		KeepOverlays:          a.keepOverlay,
 		RevealOnSwitch:        a.revealOnSwitch,
+		SlideAlways:           a.slideAlways,
 		KeepIdleCaption:       a.keepIdleCaption,
 		FSHideProgressBar:     a.fsHideProgress,
 		ClearScreen:           a.clear,
@@ -3428,6 +3432,9 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 				ui.Switch(c.Key("keepIdleCaption"), &a.keepIdleCaption).Label(tl("空闲时保留标题开关"))
 			})
 		}
+		s.row("系统关闭动画时保留上下滑动", "系统关闭「动画效果」或开启「减弱动态效果」时，抖音用滚轮或 ↑ / ↓ 切换视频仍整页滑动。默认跟随系统，直接切换", func() {
+			ui.Switch(c.Key("slideAlways"), &a.slideAlways).Label(tl("系统关闭动画时保留上下滑动开关"))
+		})
 		s.row("全屏隐藏进度条", "全屏播放时，控制栏隐藏后不再显示画面底部的细进度条。动一下鼠标，控制栏和进度条照常出现", func() {
 			ui.Switch(c.Key("fsHideProgress"), &a.fsHideProgress).Label(tl("全屏隐藏进度条开关"))
 		})

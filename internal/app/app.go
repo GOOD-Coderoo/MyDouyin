@@ -425,6 +425,7 @@ type app struct {
 	lastNav                   time.Time
 	liveSkip                  liveSkip  // 连播's wait over a live room in a short-video feed (#995)
 	slide                     *slide    // the step to the video shown, sliding in over the last, or nil
+	slideAlways               bool      // 抖音's steps slide though the system asks for less motion (#1555)
 	slides                    int       // steps so far, each slide's own
 	swipeAt                   time.Time // the last trackpad scroll of the swipe on the stage
 	descScrollHit             bool      // current wheel event hit an unfolded caption scroll box (#424)
@@ -6035,7 +6036,11 @@ func (a *app) step(d int) {
 	if now.Sub(a.lastNav) < onOff(p.liveStrip, liveStripWait, 400*time.Millisecond) {
 		return
 	}
+	n := a.slides
 	a.stepVideo(p, d, now)
+	if a.slides != n && a.slide != nil {
+		a.slide.byHand = true
+	}
 }
 
 func (a *app) stepVideo(p *page, d int, now time.Time) {
@@ -6464,8 +6469,7 @@ func (a *app) advanceAfterFrame(p *page, s *slot) {
 			a.toast = "倒序连播已到第一个视频"
 			return
 		}
-		a.lastNav = time.Time{}
-		a.step(d)
+		a.stepVideo(p, d, time.Now())
 	})
 }
 

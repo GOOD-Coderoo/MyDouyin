@@ -2910,6 +2910,9 @@ type slide struct {
 	from string // the cover of the video left
 	to   any    // what was stepped to, a *slot or a Hongguo episode's key: another showing, the slide is stale
 	dir  int
+	// byHand is a step of the wheel, a key or a gesture, not 连播's or a
+	// button's: the one 系统关闭动画时保留上下滑动 keeps (#1555).
+	byHand bool
 }
 
 const slideTime = 320 * time.Millisecond
@@ -2935,7 +2938,8 @@ func (a *app) slideInFit(c *ui.Context, to any, cover string, img *images, h flo
 		box.Jump("t", 0)
 		*started = true
 	}
-	t := box.AnimateTo("t", 1, ui.Animation{Duration: slideTime, Ease: func(x float32) float32 { return 1 - (1-x)*(1-x)*(1-x) }})
+	keep := a.slideAlways && sl.byHand && a.mode == modeDouyin
+	t := box.AnimateTo("t", 1, ui.Animation{Duration: slideTime, NonMotion: keep, Ease: func(x float32) float32 { return 1 - (1-x)*(1-x)*(1-x) }})
 	if t >= 0.999 {
 		a.slide = nil
 		return
