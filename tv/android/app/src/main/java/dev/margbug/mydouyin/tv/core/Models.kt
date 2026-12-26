@@ -772,6 +772,21 @@ data class PluginMarketItem(
 @Serializable
 data class PluginMarketResponse(val plugins: List<PluginMarketItem> = emptyList())
 
+/** A television on the LAN the core can send a stream to (#1587). */
+@Serializable
+data class CastDevice(val id: String, val name: String)
+
+/** What a television was sent. */
+@Serializable
+data class CastSession(val device: CastDevice, val title: String = "")
+
+/** `GET /api/v1/cast/devices`: a fresh scan, some 3 s long, and the cast under way. */
+@Serializable
+data class CastStatus(val devices: List<CastDevice> = emptyList(), val casting: CastSession? = null)
+
+@Serializable
+data class CastRequest(val sessionId: String, val deviceId: String, val title: String)
+
 /** `POST /api/v1/downloads`: one episode of a card at a quality, and the card shown while it saves. */
 @Serializable
 data class DownloadRequest(

@@ -111,6 +111,26 @@
       "url": "https://www.youtube.com/robots.txt"
     }
   },
+  "castRequest": {
+    "sessionId": "sess-1",
+    "deviceId": "uuid:tv",
+    "title": "片名 · 第1集"
+  },
+  "castStatus": {
+    "devices": [
+      {
+        "id": "uuid:tv",
+        "name": "客厅电视"
+      }
+    ],
+    "casting": {
+      "device": {
+        "id": "uuid:tv",
+        "name": "客厅电视"
+      },
+      "title": "片名 · 第1集"
+    }
+  },
   "channelsResponse": {
     "all": [
       {

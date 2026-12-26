@@ -160,6 +160,7 @@ import dev.margbug.mydouyin.tv.remote.loadTvUpDownKeyBehavior
 import dev.margbug.mydouyin.tv.remote.openActionFor
 import dev.margbug.mydouyin.tv.remote.saveTvUpDownKeyBehavior
 import dev.margbug.mydouyin.tv.DeepLink
+import dev.margbug.mydouyin.tv.ui.phone.CastStore
 import dev.margbug.mydouyin.tv.ui.phone.DouyinGridAspect
 import dev.margbug.mydouyin.tv.ui.phone.DownloadPhase
 import dev.margbug.mydouyin.tv.ui.phone.DownloadsStore
@@ -1667,6 +1668,7 @@ class AppViewModel internal constructor(
         timerScope, sleepClockMs, ::onSleepTimerExpired,
         autoExit = { sleepSettings.autoExit }, onExit = ::exitForSleep,
     )
+    internal val cast = CastStore({ client }, viewModelScope, ::showToast)
     private val readerPrefs = app.getSharedPreferences("reader", Context.MODE_PRIVATE)
     var readerAudioToneId by mutableLongStateOf(loadReaderAudioToneId(readerPrefs))
         private set
@@ -4319,13 +4321,17 @@ class AppViewModel internal constructor(
         })
     }
 
-    fun openSleepTimerModal() {
+    fun openSleepTimerModal() = openPlayerModal(ModalKind.SLEEP_TIMER)
+
+    fun openCastModal() = openPlayerModal(ModalKind.CAST)
+
+    private fun openPlayerModal(kind: ModalKind) {
         val st = remote
         if (st is RemoteState.ShortFeed && st.phase != ShortPhase.FEED_PLAYING) {
             intent(UiIntent.PickedFromList)
         }
-        if ((remote as? RemoteState.Modal)?.kind != ModalKind.SLEEP_TIMER) {
-            intent(UiIntent.OpenModal(ModalKind.SLEEP_TIMER))
+        if ((remote as? RemoteState.Modal)?.kind != kind) {
+            intent(UiIntent.OpenModal(kind))
         }
     }
 

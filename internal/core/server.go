@@ -99,6 +99,9 @@ func (c *Core) routes() http.Handler {
 	mode("POST /api/v1/live/follows", c.liveFollow)
 	mode("GET /api/v1/live/follows/backup", c.liveExportFollows)
 	mode("POST /api/v1/live/follows/backup", c.liveImportFollows)
+	h("GET /api/v1/cast/devices", c.castDevices)
+	h("POST /api/v1/cast", c.castPlay)
+	h("DELETE /api/v1/cast", c.castStop)
 	h("GET /api/v1/downloads", c.listDownloads)
 	h("POST /api/v1/downloads", c.addDownload)
 	h("POST /api/v1/downloads/{jobId}/cancel", c.cancelDownloadJob)
@@ -837,6 +840,7 @@ func (c *Core) play(r *http.Request) (any, error) {
 	if s.Headers == nil {
 		s.Headers = map[string]string{}
 	}
+	scope.playURL = s.StreamURL
 	c.addSession(scope, req.KeepLive)
 	return s, nil
 }

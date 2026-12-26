@@ -336,6 +336,13 @@ class ContractJsonTest {
     }
 
     @Test
+    fun cast() {
+        val tv = CastDevice("uuid:tv", "客厅电视")
+        assertEquals(CastStatus(listOf(tv), CastSession(tv, "片名 · 第1集")), fixture("castStatus", CastStatus.serializer()))
+        assertEquals(CastRequest("sess-1", "uuid:tv", "片名 · 第1集"), fixture("castRequest", CastRequest.serializer()))
+    }
+
+    @Test
     fun pluginsAiSearchAndDownloads() {
         val market = fixture("pluginMarketResponse", PluginMarketResponse.serializer()).plugins
         val dongpian: PluginMarketItem = market.first()

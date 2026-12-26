@@ -26,6 +26,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.VideoSize
@@ -339,7 +340,7 @@ class TouchShortVideoScaleUiTest {
                 assertEquals("$orientationLabel: options panel should open", ShortPhase.OPTIONS, (vm.remote as? RemoteState.ShortFeed)?.phase)
                 composeRule.onNodeWithText("画面缩放").assertExists()
 
-                composeRule.onNodeWithText(targetMode.label).performClick()
+                composeRule.onNodeWithText(targetMode.label).performScrollTo().performClick()
                 composeRule.waitUntil(timeoutMillis = 60_000) {
                     ShadowLooper.idleMainLooper()
                     savedSettings.size > beforeSaves

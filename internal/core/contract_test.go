@@ -531,6 +531,11 @@ func contractFixtures() map[string]any {
 			},
 		},
 		"companionSyncResult": syncResult{Files: 3, History: 42},
+		"castStatus": castStatus{
+			Devices: []CastDevice{{ID: "uuid:tv", Name: "客厅电视"}},
+			Casting: &CastSession{Device: CastDevice{ID: "uuid:tv", Name: "客厅电视"}, Title: "片名 · 第1集"},
+		},
+		"castRequest": castRequest{SessionID: "sess-1", DeviceID: "uuid:tv", Title: "片名 · 第1集"},
 		"diskListing": map[string]any{
 			"entries": []map[string]any{
 				{"id": "remote:d1:/a.mp4", "cover": "", "name": "a.mp4", "path": "/a.mp4", "isDir": false, "size": 1024, "isVideo": true, "url": ""},

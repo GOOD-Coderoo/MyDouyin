@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"golang.org/x/net/ipv4"
+
+	lan "douyin/internal/companion"
 )
 
 const (
@@ -113,11 +115,10 @@ func DiscoverCastDevices(ctx context.Context) ([]CastDevice, error) {
 func sendMSearch(conn *net.UDPConn) error {
 	var ifaces []*net.Interface
 	if ssdpAddr.IP.IsMulticast() {
-		all, _ := net.Interfaces()
+		all := lan.LocalInterfaces() // Android denies net.Interfaces
 		for i := range all {
-			ifi := &all[i]
-			if ifi.Flags&net.FlagUp != 0 && ifi.Flags&net.FlagMulticast != 0 && ifi.Flags&net.FlagLoopback == 0 && hasIPv4(ifi) {
-				ifaces = append(ifaces, ifi)
+			if all[i].Flags&net.FlagMulticast != 0 {
+				ifaces = append(ifaces, &all[i].Interface)
 			}
 		}
 	}
@@ -150,16 +151,6 @@ func sendMSearch(conn *net.UDPConn) error {
 		return fmt.Errorf("tvbox: SSDP M-SEARCH: %w", lastErr)
 	}
 	return nil
-}
-
-func hasIPv4(ifi *net.Interface) bool {
-	addrs, _ := ifi.Addrs()
-	for _, a := range addrs {
-		if ipn, ok := a.(*net.IPNet); ok && ipn.IP.To4() != nil {
-			return true
-		}
-	}
-	return false
 }
 
 func castHostAllowed(host string, sender *net.UDPAddr) bool {

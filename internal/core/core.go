@@ -28,6 +28,7 @@ import (
 	"douyin/internal/media"
 	"douyin/internal/netproxy"
 	"douyin/internal/plugin"
+	"douyin/internal/tvbox"
 )
 
 // Config is startCore's configJson.
@@ -93,6 +94,7 @@ type Core struct {
 	hidden    *hiddenStore
 	update    tvUpdater
 	downloads *downloads
+	cast      caster
 
 	resumeMu sync.Mutex
 	mu       sync.Mutex
@@ -194,6 +196,7 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 		pluginModes: map[Mode]plugin.Manifest{},
 		remoteKey:   randHex(6),
 		hidden:      openHidden(filepath.Join(dataDir, "hub-hidden.json")),
+		cast:        caster{discover: tvbox.DiscoverCastDevices},
 	}
 	c.env = &env{
 		dataDir:    dataDir,
@@ -525,6 +528,7 @@ func (c *Core) Stop() {
 	if apiLn != nil {
 		_ = apiLn.Close()
 	}
+	c.cast.stop()
 	if c.downloads != nil {
 		c.downloads.close()
 	}

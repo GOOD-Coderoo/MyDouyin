@@ -356,6 +356,9 @@ class CoreClient(
         if (sessionId.isBlank()) return
         send<Unit>("DELETE", v1("play", sessionId))
     }
+    suspend fun castDevices(): CastStatus = get(v1("cast", "devices"))
+    suspend fun cast(request: CastRequest): CastSession = post(v1("cast"), request)
+    suspend fun stopCast() { send<Unit>("DELETE", v1("cast")) }
     suspend fun reportProgress(report: ProgressReport) { post<ProgressReport, Unit>(v1("play", "progress"), report) }
     suspend fun interact(request: InteractRequest): PlayActions = post(v1("play", "interact"), request)
 

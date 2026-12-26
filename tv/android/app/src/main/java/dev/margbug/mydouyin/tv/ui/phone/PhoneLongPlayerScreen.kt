@@ -1178,6 +1178,7 @@ private fun StageTopBar(
             }
         }
         if (showGridToggle) StageIconButton(PhoneIcons.Grid, "多屏直播：${grid.label}", onGrid)
+        if (session != null && grid == LiveGridMode.SINGLE) StageIconButton(PhoneIcons.Tv, "投屏", vm::openCastModal)
         if (showPip) PipButton(onPip)
         StageIconButton(PhoneIcons.More, "更多", onMore)
     }

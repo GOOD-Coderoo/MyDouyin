@@ -1944,6 +1944,21 @@ func ExposeLANProxy(ctx context.Context, source string, opts StreamOptions, vod 
 	return lanProxy.registerAt(ctx, ip, source, opts, vod)
 }
 
+// ExposeLANCoreProxy is ExposeLANProxy for what the core plays: split DASH and
+// SABR tracks go out muxed, and a live FLV or endless MPEG-TS cut into HLS,
+// which a television opens where it does not open those.
+func ExposeLANCoreProxy(ctx context.Context, source string, opts StreamOptions, vod bool, targetHost string) (string, func(), error) {
+	ip, err := lanIPFor(targetHost)
+	if err != nil {
+		return "", nil, err
+	}
+	opts.passthrough = vod
+	if muxed, ok := muxedForExternal(opts); ok {
+		opts = muxed
+	}
+	return lanProxy.registerAt(ctx, ip, source, opts, vod)
+}
+
 // lanIPFor returns this machine's IPv4 address on the route to targetHost (a
 // host or host:port; "" means the SSDP multicast group). Dialing UDP sends
 // nothing, it only picks the route.
