@@ -1,7 +1,8 @@
 import XCTest
 @testable import MyDouyin
 
-/// #1571: an answer opened by itself swipes on to the others of its question, and back.
+/// An answer opened by itself goes on to the others of its question: by a swipe sideways, and back (#1571), and by
+/// scrolling down (#1585).
 @MainActor
 final class ZhihuAnswerSwipeTests: XCTestCase {
 
@@ -36,10 +37,12 @@ final class ZhihuAnswerSwipeTests: XCTestCase {
         return try! JSONSerialization.data(withJSONObject: body)
     }
 
-    private func routeChapter(_ id: String, _ text: String, delay: TimeInterval = 0) {
-        let body: [String: Any] = ["bookId": "question:9", "itemId": id, "title": "", "index": 0, "total": 1, "paragraphs": [text]]
-        MockURLProtocol.route("/api/v1/modes/zhihu/chapter", 200, try! JSONSerialization.data(withJSONObject: body))
-        MockURLProtocol.delay("/api/v1/modes/zhihu/chapter", delay)
+    /// `item` is what the page asks for: nothing for the answer opened, else the id in the question's list.
+    private func routeChapter(_ id: String, item: String, _ paragraphs: [String], delay: TimeInterval = 0) {
+        let body: [String: Any] = ["bookId": "question:9", "itemId": id, "title": "", "index": 0, "total": 1, "paragraphs": paragraphs]
+        let path = "/api/v1/modes/zhihu/chapter?item=\(item)"
+        MockURLProtocol.route(path, 200, try! JSONSerialization.data(withJSONObject: body))
+        MockURLProtocol.delay(path, delay)
     }
 
     private func makeClient() throws -> CoreClient {
@@ -61,7 +64,8 @@ final class ZhihuAnswerSwipeTests: XCTestCase {
         XCTAssertTrue(done(), what)
     }
 
-    func testSwipingGoesThroughTheQuestionsAnswers() async throws {
+    /// 甲's answer, its text `lines` long, opened over a question that has 乙's too.
+    private func open(lines: Int) throws -> (page: ZhihuArticleViewController, window: UIWindow) {
         let client = try makeClient()
         let store = AppStore(repository: MockMediaRepository.shared)
         store.attachCore(state: .stopped, client: client, repository: CoreMediaRepository(client: client))
@@ -71,7 +75,10 @@ final class ZhihuAnswerSwipeTests: XCTestCase {
         MockURLProtocol.route("\(path)?id=question:9", 200, detail("question:9", author: "", comments: 0, episodes: [
             ("answer:102", "乙 · 5 赞同"), ("answer:101", "甲 · 9 赞同"),
         ]))
-        routeChapter("answer:101", "甲的正文")
+        let first = ["甲的正文"] + (1..<lines).map { "甲的第 \($0) 段" }
+        routeChapter("answer:101", item: "", first)
+        routeChapter("answer:101", item: "answer:101|answer:101", first)
+        routeChapter("answer:102", item: "answer:102|answer:102", ["乙的正文"], delay: 0.3)
 
         let card = MediaCard(
             id: "answer:101", source: ModeID(rawValue: "zhihu"), title: "同一个问题", subtitle: "", author: "甲", authorId: "",
@@ -83,19 +90,26 @@ final class ZhihuAnswerSwipeTests: XCTestCase {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = UINavigationController(rootViewController: vc)
         window.makeKeyAndVisible()
-        defer { window.isHidden = true }
+        return (vc, window)
+    }
 
-        try await wait("the other answer joins the one opened") { labels(in: vc.view).contains("第 1 / 2 个回答") }
+    private func chaptersAsked() -> [String] {
+        MockURLProtocol.captured(path: "/api/v1/modes/zhihu/chapter").map { $0.request.url?.query?.removingPercentEncoding ?? "" }
+    }
+
+    func testSwipingGoesThroughTheQuestionsAnswers() async throws {
+        let (vc, window) = try open(lines: 60)
+        defer { window.isHidden = true }
+        let pan = StubPan()
+        pan.speed = CGPoint(x: -600, y: 20)
+        try await wait("the other answer joins the one opened") { vc.answerStep(for: pan) == 1 }
         XCTAssertTrue(labels(in: vc.view).contains("甲的正文"))
 
-        let pan = StubPan()
         // A swipe to the right goes back from the first answer; one that is mostly down scrolls.
         pan.speed = CGPoint(x: 600, y: 0)
         XCTAssertNil(vc.answerStep(for: pan))
         pan.speed = CGPoint(x: -300, y: 600)
         XCTAssertNil(vc.answerStep(for: pan))
-        pan.speed = CGPoint(x: -600, y: 20)
-        XCTAssertEqual(vc.answerStep(for: pan), 1)
 
         // Stopping short changes nothing.
         pan.moved = CGPoint(x: -60, y: 0)
@@ -104,19 +118,17 @@ final class ZhihuAnswerSwipeTests: XCTestCase {
         vc.handleAnswerPan(pan)
         try await Task.sleepCompat(milliseconds: 400)
         XCTAssertTrue(labels(in: vc.view).contains("甲的正文"))
+        XCTAssertEqual(chaptersAsked().count, 1, "the next answer waits until this one is nearly read")
 
-        routeChapter("answer:102", "乙的正文", delay: 0.6)
         pan.moved = CGPoint(x: -200, y: 0)
         vc.handleAnswerPan(pan)
-        try await wait("on to the second") { labels(in: vc.view).contains("第 2 / 2 个回答") }
-        XCTAssertFalse(labels(in: vc.view).contains("甲的正文"), "the first answer's text stands in for the second's")
+        try await wait("on to the second") { !labels(in: vc.view).contains("甲的正文") }
         XCTAssertTrue(labels(in: vc.view).contains("乙"), "the second's author, from the list")
         try await wait("the second's text and counts") {
             let shown = labels(in: vc.view)
             return shown.contains("乙的正文") && shown.contains("3") && !shown.contains("500")
         }
-        let asked = MockURLProtocol.captured(path: "/api/v1/modes/zhihu/chapter").last?.request.url?.query ?? ""
-        XCTAssertTrue(asked.removingPercentEncoding?.contains("question:9") == true, "read from the question: \(asked)")
+        XCTAssertTrue(chaptersAsked().last?.contains("question:9") == true, "read from the question: \(chaptersAsked())")
 
         pan.speed = CGPoint(x: 600, y: 0)
         XCTAssertEqual(vc.answerStep(for: pan), -1)
@@ -124,11 +136,38 @@ final class ZhihuAnswerSwipeTests: XCTestCase {
         pan.moved = CGPoint(x: 200, y: 0)
         XCTAssertNil(vc.answerStep(for: pan))
 
-        routeChapter("answer:101", "甲的正文")
         vc.handleAnswerPan(pan)
         try await wait("back to the first") {
             let shown = labels(in: vc.view)
-            return shown.contains("甲的正文") && shown.contains("第 1 / 2 个回答") && shown.contains("500")
+            return shown.contains("甲的正文") && shown.contains("500")
         }
+    }
+
+    func testScrollingDownReadsOnIntoTheNextAnswer() async throws {
+        let (vc, window) = try open(lines: 60)
+        defer { window.isHidden = true }
+        let pan = StubPan()
+        pan.speed = CGPoint(x: -600, y: 0)
+        try await wait("the question's answers") { vc.answerStep(for: pan) == 1 }
+        let page = try XCTUnwrap(vc.view.shown(UIScrollView.self).first)
+        func scroll(to y: CGFloat) {
+            page.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+            vc.view.layoutIfNeeded()
+        }
+        scroll(to: page.contentSize.height - page.bounds.height * 1.5)
+        try await wait("the next answer below") { labels(in: vc.view).contains("乙的正文") && labels(in: vc.view).contains("甲的正文") }
+        XCTAssertTrue(labels(in: vc.view).contains("500"), "the bar is still on the one being read")
+
+        scroll(to: page.contentSize.height - page.bounds.height)
+        try await wait("the bar on the second") { labels(in: vc.view).contains("3") && !labels(in: vc.view).contains("500") }
+        XCTAssertTrue(labels(in: vc.view).contains("没有更多了 · 已加载 2 / 2 个回答"))
+        let like = try XCTUnwrap(vc.view.shown(UIControl.self).first { $0.accessibilityIdentifier == "zhihu.bar.upvote" })
+        like.sendActions(for: .touchUpInside)
+        try await wait("the like") { !MockURLProtocol.captured(path: "/api/v1/play/interact").isEmpty }
+        let body = try XCTUnwrap(MockURLProtocol.captured(path: "/api/v1/play/interact").first).body
+        XCTAssertEqual((try JSONSerialization.jsonObject(with: body) as? [String: Any])?["id"] as? String, "answer:102")
+
+        scroll(to: 0)
+        try await wait("the bar back on the first") { labels(in: vc.view).contains("500") }
     }
 }

@@ -103,6 +103,7 @@
 		CF4F739B2B94B7C684BCECAA /* SearchViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42A278713CC8B0AD85F41EF2 /* SearchViewController.swift */; };
 		D23AE6AB9CB2B798563264EB /* AuthLoginControllers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 620D57E87384D7B4590F4AEC /* AuthLoginControllers.swift */; };
 		D4D245F7D4975E49BC19E5A8 /* PhoneParity1507To1583Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12C4F75603038492773AE063 /* PhoneParity1507To1583Tests.swift */; };
+		DD03E1DDB02A221390169744 /* ZhihuAnswerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9F8EDAD8460A7BA5C68EE6E /* ZhihuAnswerView.swift */; };
 		DD2D86EF7306ACF4C763EF63 /* CreatorPlayingWork1390Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70B64A4166DB2AE2A794EDFB /* CreatorPlayingWork1390Tests.swift */; };
 		DE93145A6A33C92E7344E3C8 /* SharedViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6808237D962560F6AB97295 /* SharedViews.swift */; };
 		DF7ECB646682E9ABD2610C38 /* ComicPluginTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E802F0A8245992499C629E2B /* ComicPluginTests.swift */; };
@@ -213,6 +214,7 @@
 		AEE46540AF20803C146F84FE /* AppStore+PluginDeck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppStore+PluginDeck.swift"; sourceTree = "<group>"; };
 		B6808237D962560F6AB97295 /* SharedViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedViews.swift; sourceTree = "<group>"; };
 		B84DD6F7C8EE0560E87597C8 /* CreatorProfileViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreatorProfileViewController.swift; sourceTree = "<group>"; };
+		B9F8EDAD8460A7BA5C68EE6E /* ZhihuAnswerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZhihuAnswerView.swift; sourceTree = "<group>"; };
 		BC6B17CE2AE22A9D911BA3E6 /* AppRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRouter.swift; sourceTree = "<group>"; };
 		BCEC8F6D0FF980413DE56067 /* BackupTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupTransfer.swift; sourceTree = "<group>"; };
 		BDC053F009EA1F37AF527B40 /* NovelReaderViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NovelReaderViewController.swift; sourceTree = "<group>"; };
@@ -344,6 +346,7 @@
 				0A626F25DC566B44FC245118 /* PhotoNoteText.swift */,
 				CBC26884651A0D6FC565A219 /* PhotoNoteViewController.swift */,
 				55FB6CF561827FE68CFFD01C /* TweetDetailViewController.swift */,
+				B9F8EDAD8460A7BA5C68EE6E /* ZhihuAnswerView.swift */,
 				0E290812F2AFAF40CF327661 /* ZhihuArticleViewController.swift */,
 			);
 			path = Detail;
@@ -781,6 +784,7 @@
 				4B71B2EBF7A007491F69ACB6 /* SubtitleEngine.swift in Sources */,
 				A291933C9F661040361CB5FD /* Theme.swift in Sources */,
 				60EFF92D75C9C530B561ACEB /* TweetDetailViewController.swift in Sources */,
+				DD03E1DDB02A221390169744 /* ZhihuAnswerView.swift in Sources */,
 				5ACEF490741310B6BA5B84B1 /* ZhihuArticleViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
