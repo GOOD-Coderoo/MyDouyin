@@ -193,6 +193,18 @@ func SeedMarketItems() []MarketItem {
 			}
 		}
 	}
+	var davPNG []byte
+	var davCaps []string
+	davVer := "0.1.0"
+	if sub, err := fs.Sub(builtinFS, "builtin/webdav"); err == nil {
+		if m, merr := readManifestFromFS(sub, true, ""); merr == nil {
+			davPNG = m.PNGBytes
+			davCaps = slices.Clone(m.Capabilities)
+			if strings.TrimSpace(m.Version) != "" {
+				davVer = strings.TrimSpace(m.Version)
+			}
+		}
+	}
 	var rdPNG []byte
 	var rdCaps []string
 	rdVer := "0.1.0"
@@ -403,6 +415,24 @@ func SeedMarketItems() []MarketItem {
 			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/jellyfin-" + jfVer + ".mdp",
 			Official:      true,
 			IconPNG:       jfPNG,
+		},
+		{
+			ID:            "webdav",
+			Name:          "MyWebDAV",
+			Label:         "网盘影视",
+			LabelEn:       "WebDAV",
+			Version:       davVer,
+			Author:        "MyDouyin Official",
+			Description:   "直接播放 Alist / OpenList 与任意 WebDAV 里的影视：多服务器、文件夹浏览与海报墙、按文件名自动整理剧集和电影、原片直连与 302 直链、同目录外挂字幕、继续观看、可选 TMDB 海报简介与弹弹play 弹幕，服务器不转码，低性能主机也流畅",
+			DescriptionEn: "Play films and series straight from Alist, OpenList or any WebDAV server: multiple servers, folder browsing and a poster wall organized from file names, DirectPlay with 302 links, sidecar subtitles, Continue Watching, optional TMDB metadata and Dandanplay danmaku, with no server-side transcoding",
+			Group:         GroupVODDrama,
+			AccentColor:   "#0D9488",
+			Capabilities:  davCaps,
+			Tags:          []string{"官方精选", "Alist", "WebDAV", "网盘影视", "原片直连", "弹幕"},
+			TagsEn:        []string{"Official", "Alist", "WebDAV", "Cloud Drive", "DirectPlay", "Danmaku"},
+			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/webdav-" + davVer + ".mdp",
+			Official:      true,
+			IconPNG:       davPNG,
 		},
 		{
 			ID:            "reddit",

@@ -42,8 +42,8 @@ const (
 	tvboxLivePrefix   = "live:"
 	tvboxSearchPrefix = "search:"
 
-	// tvboxFolderPrefix and a folder card's id make the channel that lists it.
-	tvboxFolderPrefix = "folder:"
+	// folderChannelPrefix and a folder card's id make the channel that lists it.
+	folderChannelPrefix = "folder:"
 
 	tvboxNeedCompanion = "该片源需要电脑端伴侣的安卓源引擎：在电脑上打开 MyDouyin 的客厅伴侣服务并与电视配对后再试"
 	// tvboxCompanionOffline is tvboxNeedCompanion once a desktop is paired:
@@ -669,7 +669,7 @@ func (t *tvboxMode) Channels(context.Context) ([]ChannelTab, error) {
 func (t *tvboxMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	var p FeedPage
 	var err error
-	if id, ok := strings.CutPrefix(q.Channel, tvboxFolderPrefix); ok {
+	if id, ok := strings.CutPrefix(q.Channel, folderChannelPrefix); ok {
 		p, err = t.folderFeed(ctx, id, q.Cursor)
 		if err != nil {
 			return FeedPage{}, err

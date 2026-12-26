@@ -353,6 +353,11 @@ func (p *pluginMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	if id, ok := strings.CutPrefix(q.Channel, "author:"); ok {
 		return p.authorFeed(ctx, id, q)
 	}
+	if id, ok := strings.CutPrefix(q.Channel, folderChannelPrefix); ok {
+		page, err := p.catalogFeed(ctx, plugin.ChannelSpec{ID: id}, FeedQuery{Cursor: q.Cursor, Filter: url.Values{"list": {id}}})
+		page.Filters = nil
+		return page, err
+	}
 	specs, err := p.channelSpecs(ctx)
 	if err != nil {
 		return FeedPage{}, err
@@ -799,6 +804,9 @@ func (p *pluginMode) catalogCard(c plugin.CatalogCard) MediaCard {
 			"contentKind": c.ContentKind,
 			"workId":      c.WorkID,
 		},
+	}
+	if kind == plugin.ContentKindList {
+		card.Extra["folder"] = true // opened as channel folder:<id>
 	}
 	if c.AuthorToken != "" {
 		card.Extra["authorToken"] = c.AuthorToken
