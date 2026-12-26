@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -25,59 +25,31 @@ func osVersion() string {
 	return runtime.GOOS
 }
 
-// gpuNames reports Linux DRM GPU drivers (e.g. "amdgpu (1002:15BF)") for
-// diagnostics.
-func gpuNames() []string {
-	if runtime.GOOS != "linux" {
-		return nil
-	}
-	return linuxGPUNamesFrom("/sys/class/drm")
-}
+// gpuNames is the driver and PCI ID of each GPU, "amdgpu (1002:15BF)", as
+// Linux's DRM reports them.
+func gpuNames() []string { return drmGPUNames("/sys/class/drm") }
 
-func linuxGPUNamesFrom(drmRoot string) []string {
-	cards, err := filepath.Glob(filepath.Join(drmRoot, "card*"))
-	if err != nil || len(cards) == 0 {
-		return nil
-	}
-	seen := make(map[string]bool)
-	var out []string
-	for _, card := range cards {
-		base := filepath.Base(card)
-		if strings.Contains(base, "-") {
-			continue // skip connector entries like card0-DP-1
+func drmGPUNames(root string) []string {
+	// A connector's, card0-DP-1, has no driver of its own.
+	files, _ := filepath.Glob(filepath.Join(root, "card*", "device", "uevent"))
+	var names []string
+	for _, file := range files {
+		b, _ := os.ReadFile(file)
+		var driver, id string
+		for line := range strings.Lines(string(b)) {
+			switch k, v, _ := strings.Cut(strings.TrimSpace(line), "="); k {
+			case "DRIVER":
+				driver = v
+			case "PCI_ID":
+				id = " (" + v + ")"
+			}
 		}
-		dev := filepath.Join(card, "device")
-		driverPath, err := os.Readlink(filepath.Join(dev, "driver"))
-		if err != nil {
-			continue
-		}
-		name := filepath.Base(driverPath)
-		if name == "" {
-			continue
-		}
-		if pciID := readLinuxDRMField(filepath.Join(dev, "uevent"), "PCI_ID="); pciID != "" {
-			name += " (" + pciID + ")"
-		}
-		if !seen[name] {
-			seen[name] = true
-			out = append(out, name)
+		if driver != "" {
+			names = append(names, driver+id)
 		}
 	}
-	sort.Strings(out)
-	return out
-}
-
-func readLinuxDRMField(path, prefix string) string {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	for line := range strings.SplitSeq(string(b), "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(line), prefix); ok {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 func gpuIDs() []string { return nil }

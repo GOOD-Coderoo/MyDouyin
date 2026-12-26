@@ -5,35 +5,27 @@ package app
 import (
 	"os"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"testing"
 )
 
-func TestLinuxGPUNamesFrom(t *testing.T) {
+func TestDRMGPUNames(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-
-	// card0 with driver symlink + PCI_ID
-	dev0 := filepath.Join(root, "card0", "device")
-	if err := os.MkdirAll(dev0, 0o755); err != nil {
-		t.Fatal(err)
+	for card, uevent := range map[string]string{
+		"card0":      "DRIVER=amdgpu\nPCI_CLASS=30000\nPCI_ID=1002:15BF\n",
+		"card0-DP-1": "MAJOR=226\nMINOR=0\nDEVNAME=dri/card0\nDEVTYPE=drm_minor\n",
+		"card1":      "DRIVER=panfrost\n",
+	} {
+		dir := filepath.Join(root, card, "device")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "uevent"), []byte(uevent), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.Symlink("/sys/bus/pci/drivers/amdgpu", filepath.Join(dev0, "driver")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dev0, "uevent"), []byte("DRIVER=amdgpu\nPCI_ID=1002:15BF\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// connector entry should be skipped
-	conn := filepath.Join(root, "card0-DP-1", "device")
-	if err := os.MkdirAll(conn, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	got := linuxGPUNamesFrom(root)
-	want := []string{"amdgpu (1002:15BF)"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("linuxGPUNamesFrom = %v, want %v", got, want)
+	if got, want := drmGPUNames(root), []string{"amdgpu (1002:15BF)", "panfrost"}; !slices.Equal(got, want) {
+		t.Fatalf("drmGPUNames = %q, want %q", got, want)
 	}
 }
