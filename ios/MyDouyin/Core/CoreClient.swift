@@ -359,6 +359,19 @@ final class CoreClient: Sendable {
         try await send("DELETE", ["hub", "history"], query: ["source": source.rawValue, "id": id])
     }
 
+    /// 本地收藏, kept on this device.
+    func bookmarks() async throws -> [CoreMediaCard] {
+        try await get(["hub", "bookmarks"])
+    }
+
+    func setBookmark(_ card: CoreMediaCard, saved: Bool) async throws {
+        if saved {
+            try await send("PUT", ["hub", "bookmarks"], body: card)
+        } else {
+            try await send("DELETE", ["hub", "bookmarks"], query: ["source": card.source.rawValue, "id": card.id])
+        }
+    }
+
     // MARK: - Offline downloads
 
     func downloads() async throws -> [CoreDownloadItem] {

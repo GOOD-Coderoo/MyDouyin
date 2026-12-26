@@ -74,6 +74,8 @@ struct ModeID: RawRepresentable, Hashable, Sendable, Codable, WireDefaultable, E
     var supportsAccount: Bool { info.supportsAccount }
     /// Whether the mode's search answers (built-ins always; a plugin when it declares `search`).
     var supportsSearch: Bool { !isPlugin || capabilities.contains(.search) }
+    /// Whether the site has a collect of its own; a plugin without one (懂片帝) has only 本地收藏 (#1586).
+    var siteCollects: Bool { !isPlugin || capabilities.contains(.interact) }
 }
 
 /// What a mode's works are, which decides the page a card of it opens.

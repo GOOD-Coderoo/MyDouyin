@@ -11,6 +11,7 @@ final class PhoneParity1583To1605Tests: XCTestCase {
         window?.isHidden = true
         window = nil
         MockURLProtocol.reset()
+        ModeRegistry.shared.update(plugins: []) { _ in nil }
     }
 
     /// #1605: 翻译 puts a comment or a reply into Chinese in its place, and 查看原文 brings it back.
@@ -41,5 +42,48 @@ final class PhoneParity1583To1605Tests: XCTestCase {
         let row = try XCTUnwrap(rows(player.view).first { $0.shows("So good") })
         try XCTUnwrap(row.button(titled: "翻译")).sendActions(for: .touchUpInside)
         await waitFor("the Chinese in the player", in: window) { row.shows("太棒了") && row.button(titled: "查看原文") != nil }
+    }
+
+    /// #1586: 懂片帝 keeps no collection, so the detail page and the player save its works to 本地收藏, which 片库 lists.
+    func testASiteWithoutCollectingSavesLocally() async throws {
+        let harness = try DouyinHarness()
+        ModeRegistry.shared.update(plugins: [CoreModeInfo(
+            id: .dongpian, name: "MyDongpian", label: "懂片帝", group: ModeGroup.vodDrama.rawValue, accentColor: "#6366F1",
+            ready: true, capabilities: ["home", "detail"], isPlugin: true
+        )]) { _ in nil }
+        let path = "/api/v1/hub/bookmarks"
+        let wire = #"{"source":"dongpian","id":"av_1","title":"漫长的季节","totalEpisodes":12}"#
+        MockURLProtocol.route("/api/v1/modes/dongpian/detail", 200, Data(#"{"card":\#(wire)}"#.utf8))
+        MockURLProtocol.route(path, 200, Data(#"{"ok":true}"#.utf8))
+        let card = harness.repository.card(CoreMediaCard(source: .dongpian, id: "av_1", title: "漫长的季节", totalEpisodes: 12))
+        func asked() -> [String] { MockURLProtocol.captured(path: path).compactMap(\.request.httpMethod) }
+        func star(_ root: UIView, _ label: String) -> UIControl? { root.shown(UIControl.self).first { $0.accessibilityLabel == label } }
+
+        let detail = MediaDetailViewController(card: card, store: harness.store, router: harness.router)
+        window = harness.show(UINavigationController(rootViewController: detail))
+        await waitFor("the star", in: window) { star(detail.view, "追剧收藏") != nil }
+        try await Task.sleepCompat(milliseconds: 200) // the page's own collected: false has come
+        try XCTUnwrap(star(detail.view, "追剧收藏")).sendActions(for: .touchUpInside)
+        await waitFor("the saved star", in: window) { star(detail.view, "取消追剧收藏") != nil }
+        XCTAssertEqual(asked(), ["PUT"])
+        XCTAssertTrue(MockURLProtocol.captured(path: "/api/v1/play/interact").isEmpty, "the site is not asked")
+
+        MockURLProtocol.route(path, 200, Data("[\(wire)]".utf8))
+        await harness.store.refreshBookmarks()
+        let library = LibraryViewController(store: harness.store, router: harness.router)
+        window = harness.show(UINavigationController(rootViewController: library))
+        let tabs = try XCTUnwrap(library.view.shown(UISegmentedControl.self).first)
+        tabs.selectedSegmentIndex = LibraryViewController.LibraryTab.collections.rawValue
+        tabs.sendActions(for: .valueChanged)
+        await waitFor("本地收藏", in: window) { library.view.shows("本地收藏") && library.view.shows("漫长的季节") }
+
+        let player = LongPlayerViewController(card: card, episodeIndex: nil, multiLive: false, store: harness.store, router: harness.router)
+        window = harness.show(player)
+        func track(_ title: String) -> UIButton? {
+            player.view.shown(UIButton.self).first { $0.configuration?.attributedTitle.map { String($0.characters) } == title }
+        }
+        await waitFor("the player's saved mark", in: window) { track("已收藏") ?? track("已追剧") != nil }
+        try XCTUnwrap(track("已收藏") ?? track("已追剧")).sendActions(for: .touchUpInside)
+        await waitFor("taken out", in: window) { asked().last == "DELETE" && !harness.store.isCollected(card) }
     }
 }

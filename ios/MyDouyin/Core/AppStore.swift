@@ -179,6 +179,8 @@ final class AppStore {
     private(set) var authStates: [ModeID: CoreAuthState] = [:]
     private(set) var watchHistory: [MediaCard] = []
     private(set) var collections: [MediaCard] = []
+    /// 本地收藏: the works of the sites with no collect of their own (#1586).
+    private(set) var bookmarks: [MediaCard] = []
     private(set) var tvboxSources: [TvboxSourceItem] = []
     private(set) var companionStatus: CompanionStatusSnapshot?
     private(set) var recentSearches: [String] = []
@@ -587,10 +589,11 @@ final class AppStore {
         async let settings: Void = refreshSettings()
         async let statuses: Void = refreshModeStatuses()
         async let history: Void = refreshHistory()
+        async let bookmarks: Void = refreshBookmarks()
         async let sources: Void = refreshTvboxSources()
         async let companion: Void = refreshCompanion()
         async let downloads: Void = refreshDownloads()
-        _ = await (settings, statuses, history, sources, companion, downloads)
+        _ = await (settings, statuses, history, bookmarks, sources, companion, downloads)
     }
 
     func refreshModeStatuses() async {
@@ -631,6 +634,12 @@ final class AppStore {
     func refreshHistory() async {
         guard let coreRepository, let items = try? await coreRepository.history(limit: 60) else { return }
         watchHistory = items
+        NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
+    }
+
+    func refreshBookmarks() async {
+        guard let coreRepository, let items = try? await coreRepository.bookmarks() else { return }
+        bookmarks = items
         NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
     }
 
@@ -1618,6 +1627,12 @@ final class AppStore {
     }
 
     func toggleCollection(_ card: MediaCard) -> Bool {
+        guard card.source.siteCollects else {
+            let saved = !isCollected(card)
+            markBookmarked(saved, card: card)
+            Task { try? await saveBookmark(saved, card: card) }
+            return saved
+        }
         if let idx = collections.firstIndex(where: { $0.id == card.id && $0.source == card.source }) {
             collections.remove(at: idx)
             NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
@@ -1628,9 +1643,27 @@ final class AppStore {
         return true
     }
 
-    /// Mirrors a collect the core confirmed, so `isCollected` agrees with it.
+    private func markBookmarked(_ saved: Bool, card: MediaCard) {
+        bookmarks.removeAll { $0.id == card.id && $0.source == card.source }
+        if saved { bookmarks.insert(card, at: 0) }
+        NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
+    }
+
+    /// Has the core keep what `markBookmarked` showed; what it holds shows again when it refuses.
+    private func saveBookmark(_ saved: Bool, card: MediaCard) async throws {
+        guard !usesMockData else { return }
+        do {
+            _ = try await client()
+            try await coreRepository?.setBookmark(card, saved: saved)
+        } catch {
+            await refreshBookmarks()
+            throw error
+        }
+    }
+
+    /// Mirrors a collect the site confirmed, so `isCollected` agrees with it.
     func setCollected(_ collected: Bool, card: MediaCard) {
-        guard collected != isCollected(card) else { return }
+        guard card.source.siteCollects, collected != isCollected(card) else { return }
         _ = toggleCollection(card)
     }
 
@@ -1658,6 +1691,11 @@ final class AppStore {
     /// Returns the collect count the core reports (0 when it has none).
     @discardableResult
     func setCollectedRemotely(_ collected: Bool, card: MediaCard) async throws -> Int64 {
+        guard card.source.siteCollects else {
+            markBookmarked(collected, card: card)
+            try await saveBookmark(collected, card: card)
+            return 0
+        }
         setCollected(collected, card: card)
         guard !usesMockData else {
             if card.source == .hongguo {
@@ -1709,7 +1747,7 @@ final class AppStore {
     }
 
     func isCollected(_ card: MediaCard) -> Bool {
-        collections.contains { $0.id == card.id && $0.source == card.source }
+        (card.source.siteCollects ? collections : bookmarks).contains { $0.id == card.id && $0.source == card.source }
     }
 
     // MARK: - Search history
