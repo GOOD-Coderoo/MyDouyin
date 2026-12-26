@@ -3778,8 +3778,10 @@ func (a *app) pipView(c *ui.Context) {
 				a.pipVideo.video(c, vp, false, ui.Element{}, 0).Fill().Fit(ui.Contain)
 				a.fitPip(vp.Size())
 			}
-			if !videoPictureReady(vp) {
-				a.hgPlaybackCover(c, a.hg, hp.coverOf(hp.epIdx))
+			if videoPictureReady(hp.pl.vp) {
+				hp.poster = ""
+			} else if !videoPictureReady(vp) {
+				a.hgPlaybackCover(c, a.hg, hp.stageCover())
 				waiting = onOff(hp.errInfo.Message == "" && hp.listErr.Message == "", "正在加载…", "视频暂时无法播放")
 			}
 			paused, title = hp.paused, hp.series.Title
