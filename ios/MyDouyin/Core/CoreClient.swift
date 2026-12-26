@@ -213,6 +213,13 @@ final class CoreClient: Sendable {
         ))
     }
 
+    func translateComment(mode: ModeID, text: String) async throws -> String {
+        let translated: CoreCommentTranslation = try await send(
+            "POST", ["modes", mode.rawValue, "comments", "translate"], body: CoreCommentTranslation(text: text)
+        )
+        return translated.text
+    }
+
     func emotePanel(mode: ModeID) async throws -> CoreEmotePanel {
         try await get(["modes", mode.rawValue, "emotes"], query: [:])
     }

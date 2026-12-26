@@ -461,6 +461,7 @@ struct CommentReplyItem: Hashable, Sendable {
     var liked: Bool = false
     var imageURLs: [URL] = []
     var segments: [CommentSegment] = []
+    var translatable: Bool = false
 }
 
 /// A run of a comment's text as the site marks it up; a comment without any keeps `segments` empty
@@ -512,6 +513,7 @@ struct CommentItem: Hashable, Sendable {
     var replyTo: String = ""
     var score: String = ""
     var segments: [CommentSegment] = []
+    var translatable: Bool = false
 }
 
 struct ReadChapterImage: Hashable, Sendable {

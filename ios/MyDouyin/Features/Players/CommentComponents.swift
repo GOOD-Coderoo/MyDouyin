@@ -21,6 +21,7 @@ struct CommentContent {
     var imageURLs: [URL] = []
     var likeCount = 0
     var liked = false
+    var translatable = false
 
     init(_ item: CommentItem) {
         id = item.id
@@ -39,6 +40,7 @@ struct CommentContent {
         imageURLs = item.imageURLs
         likeCount = item.likeCount
         liked = item.liked
+        translatable = item.translatable
     }
 
     init(_ reply: CommentReplyItem) {
@@ -54,6 +56,7 @@ struct CommentContent {
         imageURLs = reply.imageURLs
         likeCount = reply.likeCount
         liked = reply.liked
+        translatable = reply.translatable
     }
 }
 
@@ -63,8 +66,80 @@ extension CommentItem {
         CommentReplyItem(
             id: id, author: author, text: text, timeText: timeText,
             avatarURL: avatarURL, avatarMood: avatarMood, replyTo: replyTo, location: location,
-            likeCount: likeCount, liked: liked, imageURLs: imageURLs, segments: segments
+            likeCount: likeCount, liked: liked, imageURLs: imageURLs, segments: segments, translatable: translatable
         )
+    }
+}
+
+// MARK: - Translation
+
+/// A comment's Chinese text (#1605): on its way, not to be had, or here and, while `shown`, in the original's place.
+enum CommentTranslation: Equatable {
+    case loading
+    case failed
+    case ready(text: String, shown: Bool)
+
+    var shownText: String? {
+        if case .ready(let text, true) = self { return text }
+        return nil
+    }
+}
+
+/// The translations asked for on a page of comments, by comment id.
+@MainActor
+final class CommentTranslations {
+    private(set) var byId: [String: CommentTranslation] = [:]
+    /// Hears the id of each comment whose translation changes.
+    var onChange: ((String) -> Void)?
+
+    /// Translates the comment; once that is here, switches between it and the original.
+    func toggle(_ id: String, text: String, source: ModeID, repository: CoreMediaRepository?) {
+        guard let repository, byId[id] != .loading else { return }
+        if case .ready(let translated, let shown) = byId[id] {
+            set(.ready(text: translated, shown: !shown), for: id)
+            return
+        }
+        set(.loading, for: id)
+        Task { [weak self] in
+            let translated = try? await repository.translateComment(text, source: source)
+            self?.set(translated.map { .ready(text: $0, shown: true) } ?? .failed, for: id)
+        }
+    }
+
+    private func set(_ translation: CommentTranslation, for id: String) {
+        byId[id] = translation
+        onChange?(id)
+    }
+}
+
+/// 翻译 / 查看原文, beside a comment's like button.
+@MainActor
+final class CommentTranslateButton: UIButton {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        titleLabel?.font = .systemFont(ofSize: 12, weight: .medium)
+        setTitleColor(Theme.textSecondary, for: .normal)
+        contentEdgeInsets = UIEdgeInsets(top: 2, left: 6, bottom: 2, right: 6)
+        translatesAutoresizingMaskIntoConstraints = false
+        show(nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func show(_ translation: CommentTranslation?) {
+        let title = switch translation {
+        case .loading: "翻译中…"
+        case .failed: "翻译失败，重试"
+        case .ready(_, true): "查看原文"
+        case .ready(_, false), nil: "翻译"
+        }
+        setTitle(title, for: .normal)
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: 0, dy: -10).contains(point)
     }
 }
 
@@ -240,6 +315,7 @@ private final class CommentTextActionButton: UIButton {
 final class CommentRowView: UIView, UIGestureRecognizerDelegate {
     var onReply: (() -> Void)?
     var onLike: (() -> Void)?
+    var onTranslate: (() -> Void)?
     var onOpenImage: ((Int) -> Void)?
     var onOpenLink: ((URL) -> Void)?
     /// A tap on the comment itself, off its links and buttons.
@@ -255,6 +331,13 @@ final class CommentRowView: UIView, UIGestureRecognizerDelegate {
     private let textScale: CGFloat
     private let bodyLabel = CommentBodyLabel()
     private let likeButton = CommentHeartButton(type: .custom)
+    private let translateButton = CommentTranslateButton()
+    var translation: CommentTranslation? {
+        didSet {
+            translateButton.show(translation)
+            renderBody()
+        }
+    }
     private var compactHeaderLabel: UILabel?
     private var likedState = false
     private var likeCountState = 0
@@ -391,8 +474,8 @@ final class CommentRowView: UIView, UIGestureRecognizerDelegate {
         // Keep dynamic UIColors directly in NSAttributedString (never freeze light-mode
         // resolvedColor during init before entering a dark-mode UIWindow).
         bodyLabel.attributedText = CommentRichText.make(
-            text: content.text,
-            segments: content.segments,
+            text: translation?.shownText ?? content.text,
+            segments: translation?.shownText == nil ? content.segments : [],
             replyTo: "",
             font: .systemFont(ofSize: (compact ? 14.5 : 15) * textScale, weight: .regular),
             color: Theme.textPrimary,
@@ -504,8 +587,12 @@ final class CommentRowView: UIView, UIGestureRecognizerDelegate {
         setLiked(content.liked, count: content.likeCount)
         likeButton.addAction(UIAction { [weak self] _ in self?.onLike?() }, for: .touchUpInside)
 
+        translateButton.isHidden = !content.translatable
+        translateButton.addAction(UIAction { [weak self] _ in self?.onTranslate?() }, for: .touchUpInside)
+
         row.addSubview(metaLabel)
         row.addSubview(replyButton)
+        row.addSubview(translateButton)
         row.addSubview(likeButton)
 
         let replyLeading: NSLayoutConstraint
@@ -521,7 +608,11 @@ final class CommentRowView: UIView, UIGestureRecognizerDelegate {
             metaLabel.centerYAnchor.constraint(equalTo: row.centerYAnchor),
             replyLeading,
             replyButton.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-            replyButton.trailingAnchor.constraint(lessThanOrEqualTo: likeButton.leadingAnchor, constant: -8),
+            replyButton.trailingAnchor.constraint(
+                lessThanOrEqualTo: content.translatable ? translateButton.leadingAnchor : likeButton.leadingAnchor, constant: -8
+            ),
+            translateButton.trailingAnchor.constraint(equalTo: likeButton.leadingAnchor, constant: -4),
+            translateButton.centerYAnchor.constraint(equalTo: row.centerYAnchor),
             likeButton.trailingAnchor.constraint(equalTo: row.trailingAnchor),
             likeButton.centerYAnchor.constraint(equalTo: row.centerYAnchor),
             likeButton.topAnchor.constraint(greaterThanOrEqualTo: row.topAnchor),

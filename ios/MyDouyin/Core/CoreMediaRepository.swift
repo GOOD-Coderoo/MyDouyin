@@ -172,6 +172,10 @@ final class CoreMediaRepository: AsyncMediaRepository {
         )
     }
 
+    func translateComment(_ text: String, source: ModeID) async throws -> String {
+        try await client.translateComment(mode: source, text: text)
+    }
+
     func emotePanel(for card: MediaCard) async throws -> [EmotePackageItem] {
         let source = card.source
         return try await client.emotePanel(mode: source).packages.map { pkg in
@@ -875,7 +879,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
                     likeCount: Int(clamping: reply.likeCount),
                     liked: reply.liked,
                     imageURLs: reply.images.compactMap { client.imageURL(for: $0, source: source.rawValue) },
-                    segments: commentSegments(reply.segments, source: source)
+                    segments: commentSegments(reply.segments, source: source),
+                    translatable: reply.translatable
                 )
             },
             avatarMood: Self.mood(seed: comment.author),
@@ -887,7 +892,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
             isAuthor: comment.isAuthor,
             replyTo: comment.replyTo,
             score: comment.score,
-            segments: commentSegments(comment.segments, source: source)
+            segments: commentSegments(comment.segments, source: source),
+            translatable: comment.translatable
         )
     }
 

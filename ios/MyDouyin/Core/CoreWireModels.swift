@@ -407,6 +407,7 @@ struct CoreCommentReply: Codable, Sendable, Hashable {
     @Lenient var liked: Bool = false
     @Lenient var images: [String] = []
     @Lenient var segments: [CoreCommentSegment] = []
+    @Lenient var translatable: Bool = false
 }
 
 /// A run of a comment's text (internal/core/model.go CommentSegment).
@@ -436,6 +437,8 @@ struct CoreComment: Codable, Sendable, Hashable {
     @Lenient var images: [String] = []
     @Lenient var replies: [CoreCommentReply] = []
     @Lenient var segments: [CoreCommentSegment] = []
+    /// Whether POST /api/v1/modes/{mode}/comments/translate has anything to do for `text`.
+    @Lenient var translatable: Bool = false
 }
 
 struct CoreCommentPage: Codable, Sendable, Hashable {
@@ -464,6 +467,11 @@ struct CoreCommentLikeRequest: Encodable, Sendable, Hashable {
 
 struct CoreCommentLikeResult: Codable, Sendable, Hashable {
     @Lenient var liked: Bool = false
+}
+
+/// POST /api/v1/modes/{mode}/comments/translate: a comment's text, answered with the Chinese one.
+struct CoreCommentTranslation: Codable, Sendable, Hashable {
+    var text: String
 }
 
 /// POST /api/v1/live/follows: a room link, share text or room number to follow (#1111).

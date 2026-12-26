@@ -84,6 +84,8 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(page.items.first?.vip, true)
         XCTAssertEqual(page.items.first?.isAuthor, true)
         XCTAssertEqual(page.items.first?.liked, true)
+        XCTAssertEqual(page.items.first?.translatable, true)
+        XCTAssertEqual(try decode(CoreCommentTranslation.self, "commentTranslation").text, "讲得真透彻！")
         XCTAssertEqual(page.items.first?.segments.map(\.kind), ["text", "emote"])
         XCTAssertEqual(page.items.first?.replies.first?.segments.first?.text, "@观众")
         XCTAssertEqual(page.total, 26000)

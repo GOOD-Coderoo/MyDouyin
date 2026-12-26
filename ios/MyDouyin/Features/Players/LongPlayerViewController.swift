@@ -65,6 +65,14 @@ final class LongPlayerViewController: UIViewController {
     /// The comment rows on screen, so a like updates its row in place.
     private var commentRowViews: [String: CommentRowView] = [:]
     private var replyRowViews: [String: CommentRowView] = [:]
+    private lazy var commentTranslations: CommentTranslations = {
+        let translations = CommentTranslations()
+        translations.onChange = { [weak self] id in
+            let row = self?.commentRowViews[id] ?? self?.replyRowViews[id]
+            row?.translation = self?.commentTranslations.byId[id]
+        }
+        return translations
+    }()
     private var expandedReplyParents: Set<String> = []
     private var fetchedRepliesParents: Set<String> = []
     private var replyCursorByParent: [String: String] = [:]
@@ -3945,6 +3953,8 @@ final class LongPlayerViewController: UIViewController {
             }
         }
         row.onLike = { [weak self] in self?.toggleCommentLike(item.id) }
+        row.translation = commentTranslations.byId[item.id]
+        row.onTranslate = { [weak self] in self?.toggleTranslation(item.id, text: item.text) }
         row.onOpenImage = { [weak self] index in self?.openCommentImages(item.imageURLs, at: index) }
         row.onOpenLink = { [weak self] url in self?.openCommentLink(url) }
         if !item.replies.isEmpty || item.replyCount > 0 {
@@ -3992,6 +4002,8 @@ final class LongPlayerViewController: UIViewController {
                 replyRow.onLike = { [weak self] in
                     self?.toggleReplyLike(parentId: item.id, replyId: reply.id)
                 }
+                replyRow.translation = commentTranslations.byId[reply.id]
+                replyRow.onTranslate = { [weak self] in self?.toggleTranslation(reply.id, text: reply.text) }
                 replyRow.onOpenImage = { [weak self] index in
                     self?.openCommentImages(reply.imageURLs, at: index)
                 }
@@ -4195,6 +4207,10 @@ final class LongPlayerViewController: UIViewController {
                 self.rebuildCommentsTab(preservingScroll: true)
             }
         }
+    }
+
+    private func toggleTranslation(_ id: String, text: String) {
+        commentTranslations.toggle(id, text: text, source: card.source, repository: store.coreRepository)
     }
 
     private func toggleCommentLike(_ id: String) {
