@@ -359,7 +359,7 @@ func (t *tvboxMode) Sources(ctx context.Context) (any, error) {
 			} else if local {
 				out.LocalType3 = append(out.LocalType3, s.Name)
 			}
-			out.Sites = append(out.Sites, tvboxSiteView{Key: s.Key, Name: s.Name, Type: s.Type.Label(), Searchable: s.CanSearch(), Active: s.Key == site.Key})
+			out.Sites = append(out.Sites, tvboxSiteView{Key: s.Key, Name: s.Name, Type: s.TypeLabel(), Searchable: s.CanSearch(), Active: s.Key == site.Key})
 		}
 		out.SkippedType3 = append(out.SkippedType3, cfg.Diag.SkippedNames...)
 	}

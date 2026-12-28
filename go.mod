@@ -5,6 +5,7 @@ go 1.27.3
 require (
 	github.com/MoeForge/moejs v0.1.1
 	github.com/andybalholm/brotli v1.3.0
+	github.com/andybalholm/cascadia v1.3.5
 	github.com/beilunyang/openhongguo v0.4.1
 	github.com/coder/websocket v1.8.15
 	github.com/darui3018823/opus v1.9.1
@@ -23,7 +24,6 @@ require (
 require (
 	github.com/MoeForge/moego v0.1.0-alpha.3 // indirect
 	github.com/ProtonMail/go-crypto v1.4.1 // indirect
-	github.com/andybalholm/cascadia v1.3.5 // indirect
 	github.com/cloudflare/circl v1.6.2 // indirect
 	github.com/go-text/typesetting v0.3.5 // indirect
 	github.com/hajimehoshi/go-mp3 v0.3.4 // indirect

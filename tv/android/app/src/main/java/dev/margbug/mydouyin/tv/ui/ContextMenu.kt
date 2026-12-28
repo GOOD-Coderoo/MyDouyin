@@ -106,6 +106,7 @@ internal fun cardSupportsCreatorMenu(card: MediaCard): Boolean =
     !card.isDynamicPostCard && card.creatorAuthorId.isNotEmpty() && (
         card.isUserCard ||
             card.source == Mode.DOUYIN ||
+            card.source == Mode.TIKTOK ||
             card.source == Mode.BILI ||
             card.source == Mode.YOUTUBE
         )

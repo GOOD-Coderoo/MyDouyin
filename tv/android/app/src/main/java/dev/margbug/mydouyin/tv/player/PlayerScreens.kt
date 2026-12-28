@@ -696,10 +696,10 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                 LoadingPlayerDrawer(vm, Modifier.align(Alignment.BottomCenter))
             }
         } else {
-            pb.sponsorSkip?.let { skip ->
-                // 空降助手's skip just made (#758); OK takes it back (AppViewModel.sponsorUndoKey).
+            (pb.sponsorSkip?.let { "已跳过「${it.label}」· 按 OK 撤销" } ?: pb.sponsorOffer?.let { "按 OK 跳过「${it.label}」" })?.let { notice ->
+                // 空降助手's skip just made (#758), or the one it offers (#1716); OK takes it (AppViewModel.sponsorKey).
                 Text(
-                    "已跳过「${skip.label}」· 按 OK 撤销",
+                    notice,
                     style = MaterialTheme.typography.labelLarge,
                     color = Color.White,
                     modifier = Modifier.align(Alignment.BottomEnd)
@@ -1094,7 +1094,7 @@ private fun PlayerChrome(
                     val corner = CornerRadius(thick / 2)
                     drawRoundRect(Color(0x44FFFFFF), Offset(0f, top), Size(size.width, thick), corner)
                     drawRoundRect(accent, Offset(0f, top), Size(size.width * fraction, thick), corner)
-                    if (vm.skipsSponsors(s)) drawSkipSegments(s.skipSegments, dur, thick)
+                    drawSkipSegments(vm.coloredSegments(s), dur, thick)
                     drawChapterMarks(s.chapters, dur)
                     if (lit) drawCircle(accent, 8.dp.toPx(), Offset(size.width * fraction, center.y))
                 }
@@ -1597,7 +1597,7 @@ private fun BottomDrawer(
                             val followLabel = listOf(if (s.actions.followed) "已关注" else "关注", s.author).filter { it.isNotEmpty() }.joinToString(" ")
                             item { PillButton(followLabel, { vm.interact(InteractAction.FOLLOW) }, selected = s.actions.followed) }
                         }
-                        if (s.source == Mode.DOUYIN && vm.authorIdOf(s).isNotEmpty()) {
+                        if (canOpenCreatorPage(s, vm.playbackQueue?.current)) {
                             item { PillButton("进入作者主页", { vm.openCurrentPlayerCreator() }, leading = Glyph.User) }
                         }
                         if (s.cover.isNotBlank()) {
@@ -2102,6 +2102,7 @@ private fun InfoPanel(
             avatarUrl = avatarUrl,
             onOpenCreator = if (canOpenCreator) vm::openCurrentPlayerCreator else null,
             captionHidden = vm.tvShortCaptionHidden,
+            aiNotice = if (vm.settings.showAINotice) s?.aiNotice.orEmpty() else "",
         )
         if (hasProgress) {
             Row(
@@ -2159,7 +2160,7 @@ private fun InfoPanel(
 
 internal fun canOpenCreatorPage(session: PlaySession?, card: MediaCard?): Boolean {
     val source = session?.source ?: card?.source ?: return false
-    if (source != Mode.DOUYIN) return false
+    if (source != Mode.DOUYIN && source != Mode.TIKTOK) return false
     val authorId = session?.authorId?.ifEmpty { null } ?: card?.creatorAuthorId.orEmpty()
     return authorId.isNotEmpty()
 }
@@ -2180,6 +2181,7 @@ private fun ShortInfo(
     onOpenCreator: (() -> Unit)? = null,
     onFollowToggle: (() -> Unit)? = null,
     captionHidden: Boolean = false,
+    aiNotice: String = "",
 ) {
     val author = s?.author?.ifEmpty { null } ?: fallbackAuthor
     if (author.isNotEmpty() && !captionHidden) {
@@ -2219,8 +2221,8 @@ private fun ShortInfo(
     }
     if (!captionHidden) Text(s?.title ?: fallbackTitle, style = MaterialTheme.typography.bodyLarge, color = TvColors.text,
         maxLines = if (LocalIsTv.current) 5 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-    if (s != null && s.aiNotice.isNotEmpty() && !captionHidden) {
-        Text(s.aiNotice, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim, modifier = Modifier.padding(top = 8.dp))
+    if (aiNotice.isNotEmpty() && !captionHidden) {
+        Text(aiNotice, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim, modifier = Modifier.padding(top = 8.dp))
     }
     s?.douyinMix?.takeIf { !captionHidden && !it.active }?.let { mix ->
         Text(mix.mixLabel, style = MaterialTheme.typography.titleSmall, color = LocalAccent.current, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -2670,7 +2672,7 @@ private fun TouchCommentRow(
                         Text(error, style = MaterialTheme.typography.labelSmall, color = TvColors.textDim, modifier = Modifier.weight(1f, fill = false))
                         thread?.verify?.let { challenge ->
                             Text(
-                                "去验证", style = MaterialTheme.typography.labelMedium, color = accent,
+                                challenge.actionLabel, style = MaterialTheme.typography.labelMedium, color = accent,
                                 modifier = Modifier.clickable { verifyReplies(challenge) }.padding(10.dp),
                             )
                         }

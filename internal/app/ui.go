@@ -704,7 +704,7 @@ func (a *app) view(c *ui.Context) {
 	a.browserWindowKeys(c, modalOpen, textFocused)
 	if !a.browser.on {
 		a.windowPinKeys(c, true, a.toggleAlwaysOnTop)
-		a.windowSeeThroughKeys(c, true, false)
+		a.windowSeeThroughKeys(c, false)
 	}
 	a.windowZoomKeys(c, false)
 	a.openSettingsKeys(c, modalOpen, textFocused)
@@ -2209,6 +2209,7 @@ func (a *app) card(c *ui.Context, p *page, i int, s *slot, viewport ui.Element) 
 				ui.Text(c, tl(count(v.Likes))).FontSize(12).FontWeight(500).TextColor(white).Margin(0, 0, 0, 4).Grow(1)
 				ui.Text(c, tl(lengthLabel(v))).FontSize(12).FontWeight(500).TextColor(white)
 			})
+			watchBar(c, a.dyWatched(p, v), pal.accent)
 		})
 		title := ui.Text(c, tl(v.Desc)).FontSize(14).TextColor(pal.text).MaxLines(2)
 		if b.Hovered() {
@@ -2262,6 +2263,8 @@ func (a *app) bigCard(c *ui.Context, p *page, s *slot, width, height float32, vi
 		})
 		if previewing {
 			previewControls(c, &a.pickPrev.paused, &a.pickPrev.sound, a.sync)
+		} else {
+			watchBar(c, a.dyWatched(p, v), pal.accent)
 		}
 		a.dislikeButton(c, p, 0, b.Hovered())
 	})
@@ -3190,6 +3193,10 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 					a.toggleVideoSheet(s, sheetTabMix)
 				}
 			}
+			if !compact && a.mode == modeDouyin && s.v.Live == nil && s.v.Music.ID != "" {
+				ui.Box(c).Grow(1)
+				a.musicChip(c, s, &hovered)
+			}
 		})
 		a.ttEnsureAutoDesc(s)
 		bilingualCaption := a.isTikTok() && a.ttAutoTranslate && !compact
@@ -3204,8 +3211,7 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 		if bilingualCaption && s.descShowTrans && ttDiffersFromOriginal(s.v.Desc, s.descTrans) {
 			stageH -= 42
 		}
-		music := a.mode == modeDouyin && s.v.Live == nil && s.v.Music.ID != ""
-		if !compact && (s.v.Mix.ID != "" || music) {
+		if !compact && s.v.Mix.ID != "" {
 			stageH -= 38
 		}
 		a.captionDesc(c, p, s, descText, a.isTikTok(), stageH, &hovered)
@@ -3229,7 +3235,7 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 				a.toggleDescTranslation(s)
 			}
 		}
-		mix := func() {
+		if !compact && s.v.Mix.ID != "" {
 			m := s.v.Mix
 			text := "合集 · " + m.Name
 			if m.Episode > 0 {
@@ -3248,25 +3254,9 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 				ui.Icon(c, iconLayers).Size(14, 14).TextColor(white)
 				ui.Text(c, tl(text)).FontSize(12.5).FontWeight(500).TextColor(white).SingleLine()
 			})
-			if music { // they share the row
-				b.Shrink(1).MinWidth(0).Margin(0)
-			}
 			if b.Clicked() { // 合集 beside the video, as the avatar opens TA的作品 (#266)
 				a.toggleVideoSheet(s, sheetTabMix)
 			}
-		}
-		switch {
-		case compact:
-		case music:
-			ui.Row(c.Key("mix-music")).Gap(10).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
-				if s.v.Mix.ID != "" {
-					mix()
-				}
-				ui.Box(c).Grow(1)
-				a.musicChip(c, s, &hovered)
-			})
-		case s.v.Mix.ID != "":
-			mix()
 		}
 	})
 	return hovered
@@ -3778,7 +3768,7 @@ func (a *app) pipView(c *ui.Context) {
 		a.volumeKeys(c, false, func(d float64) { a.liveNudgeCellVolume(ls, d) })
 	}
 	a.windowPinKeys(c, false, a.togglePipAlwaysOnTop)
-	a.windowSeeThroughKeys(c, false, true)
+	a.windowSeeThroughKeys(c, true)
 	t := *ui.DarkTheme()
 	t.Inverse, t.InverseText = t.Text, t.Background // keep tooltip text opaque over the transparent video surface
 	t.Background = ui.Color{}
@@ -4036,8 +4026,10 @@ func (a *app) pipView(c *ui.Context) {
 				ui.Row(c).Wrap().GapX(4).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					a.pipShapeButton(c)
 					pipPinLabel := onOff(a.pipPinned(), "取消置顶", "窗口置顶")
-					if iconButton(c.Key("pip-pin"), onOff(a.pipPinned(), iconPinFilled, iconPin), 16, onOff(a.pipPinned(), vid.accent, white), pipPinLabel).
-						Tooltip(tl(pipPinLabel)).Clicked() {
+					pin := iconButton(c.Key("pip-pin"), onOff(a.pipPinned(), iconPinFilled, iconPin), 16, onOff(a.pipPinned(), vid.accent, white), pipPinLabel).
+						Tooltip(tl(onOff(a.pipPinned(), "取消置顶，右键调透明度", "窗口置顶，右键调透明度")))
+					seeThroughMenu(pin, a.pipSeeThrough, a.pickPipSeeThrough)
+					if pin.Clicked() {
 						a.togglePipAlwaysOnTop()
 					}
 					through := a.pipThroughLabel()
@@ -6668,7 +6660,7 @@ func (a *app) sheetVideoList(c *ui.Context, sh *sheet, t sheetTab, panelW float3
 			watched := a.isMixEpisodeWatched(vMix)
 			b = a.mixSideRow(c, fmt.Sprint(i), vMix, lead, a.img.getSized(v.Cover, thumbEdge), lengthLabel(v), panelW, v.ID == sh.v.ID, watched)
 		} else {
-			b = sideRow(c, fmt.Sprint(i), v.Desc, true, a.img.getSized(v.Cover, thumbEdge), lengthLabel(v), panelW, v.ID == sh.v.ID, func() {
+			b = sideRow(c, fmt.Sprint(i), v.Desc, true, a.img.getSized(v.Cover, thumbEdge), lengthLabel(v), a.dyWatched(a.cur(), v), panelW, v.ID == sh.v.ID, func() {
 				subLine(c, tl(lead)+a.remark(v.AuthorID), v.Likes)
 			})
 		}
@@ -7189,7 +7181,7 @@ func playingBarHeights(now time.Time, moving bool) [3]float32 {
 // lists them: B 站's 选集 and 相关推荐 and 抖音's 相关推荐 alike. Its cover,
 // where it has one, with length on it, near half the row; the title in two
 // lines beside it, and sub under that; the one playing tinted.
-func sideRow(c *ui.Context, key, title string, hasCover bool, cover *ui.Bitmap, length string, panelW float32, active bool, sub func()) ui.Element {
+func sideRow(c *ui.Context, key, title string, hasCover bool, cover *ui.Bitmap, length string, watched, panelW float32, active bool, sub func()) ui.Element {
 	thumbW := float32(int(min(max((panelW-36)*0.46, 132), 184)))
 	btn := ui.ButtonBase(c.Key(key)).Row().FillWidth().Padding(8, 10).Gap(12).Radius(8).
 		AlignItems(ui.Start).Justify(ui.Start).FocusRing(false).Label(tl(title))
@@ -7209,6 +7201,9 @@ func sideRow(c *ui.Context, key, title string, hasCover bool, cover *ui.Bitmap, 
 					ui.Box(c).Absolute().Right(5).Bottom(5).Padding(1, 5).Radius(4).Background(ui.RGBA(0, 0, 0, 0.72)).Children(func() {
 						ui.Text(c, tl(length)).FontSize(11).FontWeight(boldWeight(600)).TextColor(white).SingleLine()
 					})
+				}
+				if !active {
+					watchBar(c, watched, pal.accent)
 				}
 			})
 		}

@@ -65,6 +65,7 @@ import dev.margbug.mydouyin.tv.core.CompanionStatus
 import dev.margbug.mydouyin.tv.core.SavedCompanion
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.Load
+import dev.margbug.mydouyin.tv.ui.MAX_MANUAL_ADDR_LEN
 import dev.margbug.mydouyin.tv.ui.ManualAddressResult
 import dev.margbug.mydouyin.tv.ui.Page
 import dev.margbug.mydouyin.tv.ui.PairUi
@@ -87,7 +88,6 @@ import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
-private const val MAX_PHONE_MANUAL_ADDR_LEN = 64
 private val DEFAULT_LAN_PREFIXES = listOf("192.168.1.", "192.168.31.", "10.0.0.")
 
 private fun phoneLanPrefixes(): List<String> {
@@ -376,7 +376,7 @@ internal fun PhoneCompanionScreen(vm: AppViewModel) {
                         color = tokens.textPrimary,
                     )
                     Text(
-                        text = "输入电脑「设置 → 客厅伴侣服务」里显示的 IP:端口（如 192.168.1.10:43220），也可只填 IP 自动探测端口。",
+                        text = "输入电脑「设置 → 客厅伴侣服务」里显示的 IP:端口（如 192.168.1.10:43220），也可只填 IP 自动探测端口，或填「域名:端口」。",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
                         color = tokens.textSecondary,
                     )
@@ -413,7 +413,7 @@ internal fun PhoneCompanionScreen(vm: AppViewModel) {
                                 value = manualInput,
                                 onValueChange = {
                                     manualError = ""
-                                    manualInput = it.take(MAX_PHONE_MANUAL_ADDR_LEN)
+                                    manualInput = it.take(MAX_MANUAL_ADDR_LEN)
                                 },
                                 singleLine = true,
                                 textStyle = TextStyle(

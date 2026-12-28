@@ -103,6 +103,7 @@ import dev.margbug.mydouyin.tv.core.creatorAuthorId
 import dev.margbug.mydouyin.tv.core.douyinMix
 import dev.margbug.mydouyin.tv.core.episodeIndex
 import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
+import dev.margbug.mydouyin.tv.core.turnsForOneVideo
 import dev.margbug.mydouyin.tv.core.isDynamicPostCard
 import dev.margbug.mydouyin.tv.core.isUserCard
 import dev.margbug.mydouyin.tv.core.photoCount
@@ -133,7 +134,6 @@ import dev.margbug.mydouyin.tv.player.feedPoolCapacity
 import dev.margbug.mydouyin.tv.player.forVideo
 import dev.margbug.mydouyin.tv.player.isLowRamDevice
 import dev.margbug.mydouyin.tv.player.listenTitleFor
-import dev.margbug.mydouyin.tv.player.onStage
 import dev.margbug.mydouyin.tv.player.resolveTouchStageLayout
 import dev.margbug.mydouyin.tv.player.stageLift
 import dev.margbug.mydouyin.tv.remote.KeyInput
@@ -252,7 +252,7 @@ internal fun EmbeddedPhoneShortFeed(vm: AppViewModel, mode: Mode, cards: List<Me
     val playing = vm.embeddedFeedKey == feedKey && vm.playbackQueue?.feedKey == feedKey
     // Douyin 推荐 turns for its 横屏 pill, or with 横屏视频自动横屏播放 for a wide video; never in a shared window (#1021, #969).
     if (mode == Mode.DOUYIN && onTop) {
-        val auto = vm.douyinAutoLandscape && playing && vm.playback.session?.let { it.isDouyinShortVideo && it.photos.isEmpty() } == true
+        val auto = vm.feedAutoLandscape && playing && vm.playback.session?.let { it.isDouyinShortVideo && it.photos.isEmpty() } == true
         TouchPlayerOrientation(vm.playback, autoLandscape = auto, orientationPref = vm.touchOrientation)
     }
     val refreshing = vm.feeds[feedKey]?.load is Load.Loading
@@ -301,8 +301,8 @@ private val EmbeddedHeaderHeight = 60.dp
 
 /**
  * The embedded feed's stage: the cover until the first frame, then the shared player's surface, and
- * the video's danmaku from the top of the screen, behind the shell's header, or below it with 弹幕位置 so set
- * (#1639) where there is one (#1458).
+ * the video's danmaku below the shell's header where there is one (#1458, #1700), or behind it, from the top of
+ * the screen, with 弹幕位置 so set (#1639).
  */
 @Composable
 private fun embeddedStageSlots(vm: AppViewModel): ShortStageSlots = remember(vm) {
@@ -314,10 +314,12 @@ private fun embeddedStageSlots(vm: AppViewModel): ShortStageSlots = remember(vm)
                 TouchPlayerSurface(pb, sized, layout.mode)
                 if (!pb.renderedFirstFrame && coverUrl.isNotBlank()) Cover(coverUrl, sized, contentScale = layout.coverScale)
                 val headerHidden = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE && vm.cleanScreenChromeHidden
+                // A tablet's sidebar layout has its tabs above the feed, not over it.
+                val headerOver = LocalTouchLayout.current == TouchLayout.Phone && !headerHidden
                 DanmakuLayer(
                     pb, vm.settings, pb.session?.isLive == true,
                     Modifier.align(Alignment.TopCenter)
-                        .touchDanmakuArea(header = if (vm.settings.danmakuBelowHeader && !headerHidden) EmbeddedHeaderHeight else 0.dp),
+                        .touchDanmakuArea(header = if (headerOver && !vm.settings.danmakuBehindHeader) EmbeddedHeaderHeight else 0.dp),
                 )
                 // The hold for 2× shows its badge here too, under the shell's header (#1070).
                 if (pb.boosted) {
@@ -480,7 +482,6 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         }
         // The embedded feed sits under the shell's floating header.
         val topChrome = topSafeInset + if (host.embedded) EmbeddedHeaderHeight else 52.dp
-        val stageWidth = maxWidth
         val stageHeight = maxHeight
         val layout = resolveTouchStageLayout(vm.playingVideoScale.forVideo(pb.isLandscapeVideo), maxWidth, maxHeight, pb.videoAspect, topSafeInset)
         if (!portrait && !layout.fillsParent && !vm.settings.oledPureBlack && coverUrl.isNotEmpty()) {
@@ -501,8 +502,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                         .background(Color.Black),
                 ) {
                     if (neighbor is MediaCard) {
-                        val aspect = PlaybackController.expectedAspectFor(neighbor)
-                        val scale = vm.shortVideoScale(neighbor.source).forVideo(aspect > 1f).onStage(stageWidth, stageHeight, aspect)
+                        val scale = vm.shortVideoScale(neighbor.source).forVideo(PlaybackController.expectedAspectFor(neighbor) > 1f)
                         Cover(coverOf(neighbor), Modifier.fillMaxSize(), contentScale = scale.coverContentScale())
                     } else {
                         EpisodeSlideCard(coverUrl, at + 1, loading = false, modifier = Modifier.fillMaxSize())
@@ -765,10 +765,10 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 pb, "", (chrome || session == null || listening) && !inPip && !locked,
                 // Its 返回 is the way out, so 界面显隐与防烧屏 fades it but never hides it (#1032).
                 Modifier.align(Alignment.TopCenter).alpha(look.topAlpha),
-                autoLandscape = session?.isDouyinShortVideo != true || vm.douyinAutoLandscape,
+                autoLandscape = session?.turnsForOneVideo != true || vm.feedAutoLandscape,
                 orientationPref = vm.touchOrientation,
                 // 抖音 has its own 锁定横屏 (#1021), and 红果 turns for each drama's own shape.
-                staysLandscape = session != null && session.source != Mode.DOUYIN && session.source != Mode.HONGGUO,
+                staysLandscape = session != null && !session.turnsForOneVideo && session.source != Mode.DOUYIN && session.source != Mode.HONGGUO,
                 onFullScreen = { setClean(true) },
                 onPip = if (pip?.supported == true && session != null && !listening) ({ if (!pip.enter()) vm.showToast("当前设备暂不支持画中画") }) else null,
             ) { host.back?.invoke() }
@@ -1004,7 +1004,7 @@ private fun StageGestures(
     }
 }
 
-/** 抖音's authors, and a plugin's whose cards name them with the token their page needs (推特, #1402). */
+/** 抖音's and TikTok's authors, and a plugin's whose cards name them with the token their page needs (推特, #1402). */
 internal fun canOpenCreatorPage(session: PlaySession?, card: MediaCard?): Boolean =
     canOpenDouyinCreatorPage(session, card) ||
         (session?.authorId?.ifEmpty { null } ?: card?.creatorAuthorId.orEmpty()).isNotEmpty() &&
@@ -1113,7 +1113,7 @@ private fun ShortBottomChrome(
                         if (session.description.isNotBlank()) {
                             ShortDescriptionExpandable(vm, session.sessionId, session.description)
                         }
-                        if (session.aiNotice.isNotEmpty()) {
+                        if (vm.settings.showAINotice && session.aiNotice.isNotEmpty()) {
                             PhoneText(session.aiNotice, style = onVideo(PhoneTypography.meta.copy(fontSize = 12.sp)).copy(color = Color(0xB8FFFFFF)), maxLines = 1)
                         }
                         session.douyinMix?.let { MixBar(it) { host.openDrawer(ShortDrawerTab.MIX) } }

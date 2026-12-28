@@ -100,8 +100,11 @@ type Series struct {
 	ReleaseStatus ReleaseStatus
 	Author        string
 	AuthorID      string
-	// Producer is the 出品方 (copyright), which only search results carry (#1651).
+	// Producer is the 出品方. Detail gives its account, ProducerID, and the
+	// account's name (#1707); search results have only the company that holds
+	// the copyright (#1651).
 	Producer    string
+	ProducerID  string
 	Actors      []string
 	Tags        []string
 	ContentType int
@@ -341,6 +344,7 @@ func (s Season) DisplayStatus() string {
 
 type Person struct {
 	UserID     string
+	HongguoID  string // 红果号, as the app shows it
 	Name       string
 	AvatarURL  string
 	Intro      string
@@ -373,9 +377,10 @@ type Service interface {
 	SeriesRecommend(ctx context.Context, seriesID string) ([]Series, error)
 	Person(ctx context.Context, userID string) (Person, error)
 	PersonWorks(ctx context.Context, userID, cursor string) (Page[Series], error)
-	// ProducerWorks is a page of what the 出品方 called name put out, and on
-	// the first page its account, without a UserID when it has none.
-	ProducerWorks(ctx context.Context, name, cursor string) (Person, Page[Series], error)
+	// ProducerWorks is a page of what the 出品方 put out, newest first, and on
+	// the first page its account. With userID "" it is looked for by name, and
+	// one that has no account comes without a UserID.
+	ProducerWorks(ctx context.Context, userID, name, cursor string) (Person, Page[Series], error)
 	ResolvePlayback(ctx context.Context, episodeID string) (Playback, error)
 	ListDanmaku(ctx context.Context, seriesID, episodeID string, startMs int64, cursor string) (DanmakuPage, error)
 	ListEpisodeComments(ctx context.Context, seriesID, episodeID, cursor string) (CommentPage, error)

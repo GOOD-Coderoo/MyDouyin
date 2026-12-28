@@ -156,8 +156,10 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(settings.biliAudioQuality, "flac")
         XCTAssertTrue(settings.biliSponsor)
         XCTAssertEqual(settings.biliSponsorServer, "https://bsb.example.com")
+        XCTAssertEqual(settings.biliSponsorPolicy, ["intro": "manual", "filler": "off"])
         XCTAssertEqual(settings.hiddenModes, ["tiktok"])
         XCTAssertEqual(settings.danmakuBlock, ["剧透"])
+        XCTAssertTrue(settings.danmakuBehindHeader && settings.showAINotice)
         XCTAssertEqual(settings.knownModes.count, 12)
         XCTAssertTrue(settings.knownModes.contains(ModeID(rawValue: "weread")), "微信读书 is a known mode since it merged")
 
@@ -186,6 +188,8 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(held.code, "need_verify")
         XCTAssertEqual(held.verify?.pageUrl, "https://www.douyin.com/user/self")
         XCTAssertTrue(held.verify?.probeUrl.contains("/aweme/v1/web/comment/list/reply/") == true)
+        XCTAssertEqual(held.verify?.probeHeaders, ["bd-ticket-guard-version": "2"])
+        XCTAssertEqual(held.verify?.unsigned, true)
     }
 
     @MainActor

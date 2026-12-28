@@ -83,9 +83,9 @@ type hongguoMode struct {
 	cloudFavs     map[string]hg.Series
 	updates       map[string]hgUpdate // by series, for those followed (#1578)
 
-	producers       []hgFollowedProducer // newest first
-	producerOf      map[string]string    // by series, those opened
-	producerAvatars map[string]string    // by name, those opened
+	producers       []hgFollowedProducer  // newest first
+	producerOf      map[string]hgProducer // by series, those opened
+	producerAvatars map[string]string     // by id, those opened
 }
 
 func newHongguoMode(e *env) (adapter, error) {
@@ -112,7 +112,7 @@ func newHongguoMode(e *env) (adapter, error) {
 		updates:       loadHGUpdates(e.profileDir),
 
 		producers:       loadHGProducers(e.profileDir),
-		producerOf:      map[string]string{},
+		producerOf:      map[string]hgProducer{},
 		producerAvatars: map[string]string{},
 	}
 	h.takeSyncedHistory() // what the desktop synced before 红果 opened
@@ -246,8 +246,8 @@ func (h *hongguoMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	if ch == "" {
 		ch = hgChRecommend
 	}
-	if name, ok := strings.CutPrefix(ch, "author:"+hgProducerPrefix); ok {
-		return h.producerFeed(ctx, name, q.Cursor)
+	if id, ok := strings.CutPrefix(ch, "author:"+hgProducerPrefix); ok {
+		return h.producerFeed(ctx, parseHGProducer(id), q.Cursor)
 	}
 	if name, ok := hgDiscoverChannel[ch]; ok {
 		var p hg.Page[hg.Series]
@@ -577,7 +577,7 @@ func (h *hongguoMode) track(ctx context.Context, filter url.Values) (FeedPage, e
 	if signedIn {
 		options = append(options, FilterOption{Value: "reservations", Label: "我的预约"})
 	}
-	options = append(options, FilterOption{Value: "producers", Label: "出品方"})
+	options = append(options, FilterOption{Value: "producers", Label: h.producersLabel()})
 	out := FeedPage{Items: []MediaCard{}, Filters: []FilterGroup{{Key: "track", Label: "追剧", Options: options}}}
 	if tab == "" || tab == "favorites" || tab == "recent" {
 		out.Filters = append(out.Filters, hgStatusFilter)
@@ -1228,7 +1228,7 @@ func (h *hongguoMode) Detail(ctx context.Context, q DetailQuery) (Detail, error)
 	var (
 		related  []MediaCard
 		seasons  []hg.Season
-		producer string
+		producer hgProducer
 	)
 	if err == nil && !q.EpisodesOnly {
 		related, seasons, producer = h.relatedWorks(ctx, s)
@@ -1264,8 +1264,8 @@ func (h *hongguoMode) Detail(ctx context.Context, q DetailQuery) (Detail, error)
 		d.Card.Episode, d.Card.ProgressSec = idx+1, d.ResumePositionSec
 	}
 	d.Related = related
-	if producer != "" {
-		d.Card.Extra["producer"] = map[string]any{"id": hgProducerPrefix + producer, "name": producer}
+	if producer.Name != "" {
+		d.Card.Extra["producer"] = map[string]any{"id": producer.id(), "name": producer.Name}
 		d.CanFollow, d.Followed = true, h.followsProducer(producer)
 	}
 	if len(seasons) >= 2 {
@@ -1358,7 +1358,7 @@ func (h *hongguoMode) cacheSeasons(id string, seasons []hg.Season) {
 	}
 }
 
-func (h *hongguoMode) relatedWorks(ctx context.Context, s hg.Series) (related []MediaCard, seasons []hg.Season, producer string) {
+func (h *hongguoMode) relatedWorks(ctx context.Context, s hg.Series) (related []MediaCard, seasons []hg.Season, producer hgProducer) {
 	preloaded, _ := h.seasons.get(s.ID)
 	rel := hg.ResolveRelated(ctx, h.svc, s, hg.RelatedOptions{
 		PreloadedSeasons: preloaded,
@@ -1366,8 +1366,9 @@ func (h *hongguoMode) relatedWorks(ctx context.Context, s hg.Series) (related []
 		Timeout:          hg.DefaultRelatedTimeout,
 	})
 	h.cacheSeasons(s.ID, rel.Seasons)
-	if rel.Producer != "" {
-		h.noteProducer(s.ID, rel.Producer)
+	producer = hgProducer{UserID: rel.ProducerID, Name: rel.Producer}
+	if producer.Name != "" {
+		h.noteProducer(s.ID, producer)
 	}
 	var out []MediaCard
 	for _, ad := range rel.OtherAdaptations() {
@@ -1380,7 +1381,7 @@ func (h *hongguoMode) relatedWorks(ctx context.Context, s hg.Series) (related []
 	for _, rec := range rel.Recommends {
 		out = append(out, h.card(rec))
 	}
-	return out, rel.Seasons, rel.Producer
+	return out, rel.Seasons, producer
 }
 
 func (h *hongguoMode) seasonAdaptationCard(ad hg.Adaptation) MediaCard {

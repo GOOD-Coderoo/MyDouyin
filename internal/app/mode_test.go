@@ -60,7 +60,7 @@ func (f *fakeHGService) ListEpisodes(context.Context, string) ([]hg.Episode, err
 	return nil, nil
 }
 func (f *fakeHGService) Seasons(context.Context, string) ([]hg.Season, error) { return nil, nil }
-func (f *fakeHGService) ProducerWorks(context.Context, string, string) (hg.Person, hg.Page[hg.Series], error) {
+func (f *fakeHGService) ProducerWorks(context.Context, string, string, string) (hg.Person, hg.Page[hg.Series], error) {
 	return hg.Person{}, hg.Page[hg.Series]{}, nil
 }
 func (f *fakeHGService) SameIP(context.Context, string) ([]string, error) { return nil, nil }

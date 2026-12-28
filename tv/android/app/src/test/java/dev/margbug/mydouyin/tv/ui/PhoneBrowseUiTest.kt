@@ -22,6 +22,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -42,6 +44,7 @@ import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.ui.phone.DramaPosterCard
+import dev.margbug.mydouyin.tv.ui.phone.HongguoCompactRow
 import dev.margbug.mydouyin.tv.ui.phone.PhoneBrowseScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneBrowseSection
 import dev.margbug.mydouyin.tv.ui.phone.PhoneCardStyle
@@ -54,6 +57,8 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -258,6 +263,18 @@ class PhoneBrowseUiTest {
         val layouts = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText(title).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertEquals(3, layouts.single().lineCount)
+    }
+
+    /** #1707: what a followed drama or 出品方 has new shows on its card, in either 红果 layout. */
+    @Test fun followedHongguoCardsSayWhatIsNew() {
+        val card = MediaCard(Mode.HONGGUO, "1", "幻漫剧场", extra = buildJsonObject { put("update", "上新2部") })
+        compose.setContent {
+            Column {
+                DramaPosterCard(card, "", Modifier.width(108.dp))
+                HongguoCompactRow(card, "")
+            }
+        }
+        compose.onAllNodesWithText("上新2部").assertCountEquals(2)
     }
 
     @Test fun longPressRemovesOnlyTheSelectedRecentBook() = removeRecentBook(tv = false)

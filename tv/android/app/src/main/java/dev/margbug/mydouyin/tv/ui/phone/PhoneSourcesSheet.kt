@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -38,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -333,6 +335,8 @@ internal fun SheetField(
     secret: Boolean = false,
     minHeight: Dp = 44.dp,
     singleLine: Boolean = true,
+    modifier: Modifier = Modifier,
+    onDone: (() -> Unit)? = null,
 ) {
     val tokens = MyDouyinColors.current
     BasicTextField(
@@ -341,9 +345,10 @@ internal fun SheetField(
         singleLine = singleLine,
         textStyle = PhoneTypography.body.copy(color = tokens.textPrimary),
         cursorBrush = SolidColor(tokens.textPrimary),
-        keyboardOptions = KeyboardOptions(keyboardType = keyboard, autoCorrectEnabled = false),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard, autoCorrectEnabled = false, imeAction = if (onDone != null) ImeAction.Done else ImeAction.Unspecified),
+        keyboardActions = KeyboardActions(onDone = onDone?.let { done -> { done() } }),
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         decorationBox = { inner ->
             Box(
                 Modifier.fillMaxWidth().height(if (singleLine) minHeight else minHeight.coerceAtLeast(120.dp))

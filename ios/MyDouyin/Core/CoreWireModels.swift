@@ -172,6 +172,12 @@ struct CoreErrorAction: RawRepresentable, WireDefaultable, Sendable, Expressible
 struct CoreVerifyChallenge: Codable, Sendable, Hashable {
     @Lenient var pageUrl: String = ""
     @Lenient var probeUrl: String = ""
+    /// Sign the probe for a page without keys of its own (#1520).
+    @Lenient var probeHeaders: [String: String] = [:]
+    /// The page would show no captcha, the login being another device's: only signing in here helps (#1704).
+    @Lenient var unsigned: Bool = false
+
+    var actionTitle: String { unsigned ? "本机重新登录" : "去验证" }
 }
 
 struct CoreErrorDetail: Codable, Sendable, Hashable {
@@ -493,6 +499,8 @@ struct CoreBackupImportResult: Codable, Sendable, Hashable {
 struct CoreHongguoUpdates: Codable, Sendable, Hashable {
     @Lenient var checked: Int = 0
     @Lenient var updated: Int = 0
+    /// The 出品方 followed that put out dramas not seen yet (#1707).
+    @Lenient var producers: Int = 0
 }
 
 /// The room followed; `added` is false when it already was.
@@ -656,6 +664,16 @@ struct CorePlaySession: Codable, Sendable, Hashable {
     var nextCard: CoreMediaCard? = nil
     /// A 图文 post's pictures; `streamUrl` is the music under them.
     @Lenient var photos: [CoreSessionPhoto] = []
+    @Lenient var skipSegments: [CoreSkipSegment] = []
+}
+
+/// A stretch the SponsorBlock community marked, `category` its type; 空降助手 skips those whose `action` is "skip" (#1716).
+struct CoreSkipSegment: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var category: String = ""
+    @Lenient var action: String = ""
+    @Lenient var startSec: Double = 0
+    @Lenient var endSec: Double = 0
 }
 
 struct CoreSessionPhoto: Codable, Sendable, Hashable {
@@ -1187,7 +1205,8 @@ struct CoreSettings: Codable, Sendable, Hashable {
     @Lenient var danmakuSize: Double = 1
     @Lenient var danmakuOpacity: Double = 0.85
     @Lenient var danmakuArea: Double = 0.35
-    @Lenient var danmakuBelowHeader: Bool = false
+    @Lenient var danmakuBehindHeader: Bool = false
+    @Lenient var showAINotice: Bool = false
     @Lenient var danmakuBlock: [String] = []
     @Lenient var subtitles: Bool = true
     @Lenient var subtitleBilingual: Bool = true
@@ -1209,6 +1228,8 @@ struct CoreSettings: Codable, Sendable, Hashable {
     /// B站空降助手 (#1140): Core asks `biliSponsorServer`, a SponsorBlock-compatible server, for segments to skip.
     @Lenient var biliSponsor: Bool = false
     @Lenient var biliSponsorServer: String = ""
+    /// What it does with each type of segment the user picked for (#1716).
+    @Lenient var biliSponsorPolicy: [String: String] = [:]
     /// TikTok's and YouTube's captions and comments show in Chinese without a tap on each (#1651).
     @Lenient var autoTranslate: Bool = false
     /// 无痕模式 (#1645): plays leave no record and 继续观看 hides what is there until it is off again.

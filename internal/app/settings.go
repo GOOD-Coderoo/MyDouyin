@@ -154,7 +154,8 @@ type settings struct {
 	Subtitles             *bool         `json:"subtitles,omitempty"`             // nil or true shows WebVTT subtitles on TikTok, a local video and in plugins
 	SubTranslate          *bool         `json:"subTranslate,omitempty"`          // nil or true translates TikTok's non-Chinese subtitles to Chinese
 	SubtitleSize          float32       `json:"subtitleSize,omitempty"`          // 字幕大小, a scale of subSizes; 0 for 标准
-	SeeThrough            float64       `json:"seeThrough,omitempty"`            // the pinned window's and 小窗's 透明度, 0 to maxSeeThrough
+	SeeThrough            float64       `json:"seeThrough,omitempty"`            // the main window's 透明度, 0 to maxSeeThrough
+	PipSeeThrough         *float64      `json:"pipSeeThrough,omitempty"`         // 小窗's (#1725); nil, as before it was its own, takes SeeThrough
 	PipShape              string        `json:"pipShape,omitempty"`              // 小窗方向: "" follows the picture, "portrait" or "landscape" (#371)
 	CloseToTray           bool          `json:"closeToTray,omitempty"`           // 关闭窗口时缩到托盘 rather than quit
 	MinimizeToTray        bool          `json:"minimizeToTray,omitempty"`        // 最小化窗口时缩到托盘 (#362)
@@ -251,6 +252,7 @@ type settings struct {
 	BiliDynamicGridDensity string `json:"biliDynamicGridDensity,omitempty"` // default medium
 
 	BiliWatchLayout       string         `json:"biliWatchLayout,omitempty"` // MyBili watch page layout: "" (classic wide) or "immersive"
+	BiliImmersivePanel    string         `json:"biliImmersivePanel,omitempty"` // its sidebar as last left: "open", "closed" or "" (#1732)
 	BiliWindowMode        string         `json:"biliWindowMode,omitempty"`  // MyBili window mode: "" (single window) or "multi" (independent video windows, #541)
 	BiliWheelVolumeOff    bool           `json:"biliWheelVolumeOff,omitempty"`
 	BiliPauseOnSwitch     bool           `json:"biliPauseOnSwitch,omitempty"`
@@ -343,6 +345,14 @@ type settings struct {
 	// StartPages are the sidebar entries the modes but 抖音 open on, by
 	// appMode.String (#1568).
 	StartPages map[string]string `json:"startPages,omitempty"`
+}
+
+// pipSeeThrough is 小窗's 透明度, which was the main window's too before #1725.
+func (s settings) pipSeeThrough() float64 {
+	if s.PipSeeThrough != nil {
+		return *s.PipSeeThrough
+	}
+	return s.SeeThrough
 }
 
 // biliAutoNext is B 站's 连播: 抖音's in a file from before it had its own.
@@ -503,6 +513,7 @@ func (s settings) equal(other settings) bool {
 		s.YTSubTransOnly == other.YTSubTransOnly &&
 		s.SubtitleSize == other.SubtitleSize &&
 		s.SeeThrough == other.SeeThrough &&
+		s.pipSeeThrough() == other.pipSeeThrough() &&
 		s.PipShape == other.PipShape &&
 		s.CloseToTray == other.CloseToTray &&
 		s.MinimizeToTray == other.MinimizeToTray &&
@@ -582,6 +593,7 @@ func (s settings) equal(other settings) bool {
 		s.BiliGridDensity == other.BiliGridDensity &&
 		s.BiliDynamicGridDensity == other.BiliDynamicGridDensity &&
 		s.BiliWatchLayout == other.BiliWatchLayout &&
+		s.BiliImmersivePanel == other.BiliImmersivePanel &&
 		normalizeBiliWindowMode(s.BiliWindowMode) == normalizeBiliWindowMode(other.BiliWindowMode) &&
 		s.BiliWheelVolumeOff == other.BiliWheelVolumeOff &&
 		s.BiliPauseOnSwitch == other.BiliPauseOnSwitch &&
@@ -1146,6 +1158,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.commentBilingual = s.CommentBilingual
 	a.subSize = s.SubtitleSize
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
+	a.pipSeeThrough = min(maxSeeThrough, max(0, s.pipSeeThrough()))
 	if slices.ContainsFunc(pipShapes, func(p struct{ value, label string }) bool { return p.value == s.PipShape }) {
 		a.pipShape = s.PipShape
 	}
@@ -1238,6 +1251,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.biliGridDensity = normalizeBiliGridDensity(s.BiliGridDensity)
 	a.biliDynamicGridDensity = normalizeBiliDynamicGridDensity(s.BiliDynamicGridDensity)
 	a.biliWatchLayout = normalizeBiliWatchLayout(s.BiliWatchLayout)
+	a.biliImmersivePanel = s.BiliImmersivePanel
 	a.settingsSave.biliWindowMode = normalizeBiliWindowMode(s.BiliWindowMode)
 	a.settingsSave.biliFocusMainOnReturn = s.BiliFocusMainOnReturn
 	a.settingsSave.biliWheelVolumeOff = s.BiliWheelVolumeOff
@@ -1487,6 +1501,7 @@ func (a *app) current() settings {
 		YTSubTransOnly:        a.ytSubTransOnly,
 		SubtitleSize:          a.subSize,
 		SeeThrough:            a.seeThrough,
+		PipSeeThrough:         new(a.pipSeeThrough),
 		PipShape:              a.pipShape,
 		CloseToTray:           a.closeToTray,
 		MinimizeToTray:        a.minimizeToTray,
@@ -1575,6 +1590,7 @@ func (a *app) current() settings {
 		BiliDynamicGridDensity: onOff(dynamicDensity == "medium", "", dynamicDensity),
 
 		BiliWatchLayout:       normalizeBiliWatchLayout(a.biliWatchLayout),
+		BiliImmersivePanel:    a.biliImmersivePanel,
 		BiliWindowMode:        a.biliWindowModeValue(),
 		BiliFocusMainOnReturn: a.settingsSave.biliFocusMainOnReturn,
 		BiliWheelVolumeOff:    a.settingsSave.biliWheelVolumeOff,
@@ -3046,7 +3062,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					a.biliAudioQuality = tiers[slices.Index(labels, v)]
 				})
 			})
-			s.row("观看页布局", "经典宽屏把简介与三连放视频下方，沉浸布局视频全高展示", func() {
+			s.row("观看页布局", "经典宽屏把简介与三连放视频下方，沉浸布局视频全高展示，并记住侧栏上次展开还是收起", func() {
 				cur := onOff(a.biliImmersiveWatch(), "沉浸", "经典宽屏")
 				s.seg("biliWatchLayout", "观看页布局选择", cur, []string{"经典宽屏", "沉浸"}, func(v string) {
 					a.biliWatchLayout = onOff(v == "沉浸", "immersive", "")
@@ -3532,6 +3548,7 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 			s.seg("defaultVideoPanel", "打开视频后默认展开右侧面板选择", cur, labels, func(v string) {
 				if i := slices.Index(labels, v); i >= 0 {
 					a.defaultVideoPanel = values[i]
+					a.biliImmersivePanel = "" // the choice just made goes for MyBili's immersive layout too
 				}
 			})
 		})
@@ -3876,7 +3893,7 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				ui.Switch(c.Key("blurKeepLive"), &a.blurKeepLive).Label(tl("直播时不自动暂停开关"))
 			})
 		}
-		s.row("关闭窗口时缩到托盘", "关窗后应用留在托盘，默认暂停播放。点击托盘图标恢复窗口，右键可退出", func() {
+		s.row("关闭窗口时缩到托盘", "关窗后应用留在托盘，默认暂停播放。点击托盘图标恢复窗口，右键可退出。小窗开着时，关窗总会缩到托盘，小窗接着播", func() {
 			ui.Switch(c.Key("closeToTray"), &a.closeToTray).Label(tl("关闭窗口时缩到托盘"))
 		})
 		s.row("最小化窗口时缩到托盘", "最小化时可按设置暂停或打开小窗。缩到托盘后，任务栏图标会隐藏，第三方 Dock 也可能不再显示窗口", func() {
@@ -3903,14 +3920,20 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				a.setPipShape(pipShapes[slices.Index(labels, v)].value)
 			})
 		})
-		s.row("透明度", "调节主窗口与小窗透明度，也可按 "+seeThroughKeyName+" 或右键置顶按钮", func() {
-			tenths := math.Round(a.seeThrough * 10) // whole steps: a step of 0.1 snaps 0.7 down to 0.6
+		seeThrough := func(key, label string, now float64, set func(float64)) {
+			tenths := math.Round(now * 10) // whole steps: a step of 0.1 snaps 0.7 down to 0.6
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				if ui.Slider(c.Key("seeThrough"), &tenths, 0, maxSeeThrough*10).Step(1).Width(150).Label(tl("窗口透明度")).Changed() {
-					a.setSeeThrough(tenths / 10)
+				if ui.Slider(c.Key(key), &tenths, 0, maxSeeThrough*10).Step(1).Width(150).Label(tl(label)).Changed() {
+					set(tenths / 10)
 				}
-				ui.Text(c, fmt.Sprintf("%d%%", int(math.Round(a.seeThrough*100)))).FontSize(13).TextColor(pal.muted).Width(36)
+				ui.Text(c, fmt.Sprintf("%.0f%%", tenths*10)).FontSize(13).TextColor(pal.muted).Width(36)
 			})
+		}
+		s.row("小窗透明度", "只调小窗，已打开的立即变化。在小窗里也可按 "+seeThroughKeyName+" 或右键置顶按钮", func() {
+			seeThrough("pipSeeThrough", "小窗透明度滑块", a.pipSeeThrough, a.setPipSeeThrough)
+		})
+		s.row("主窗口透明度", "只调主窗口，也可按 "+seeThroughKeyName+" 或右键置顶按钮", func() {
+			seeThrough("seeThrough", "窗口透明度", a.seeThrough, a.setSeeThrough)
 		})
 		if runtime.GOOS == "windows" {
 			s.row("兼容渲染模式（禁用 GPU 界面渲染）", "遇到画面泛白、过曝、花屏或与游戏监控叠加层冲突时开启，重启后生效", func() {

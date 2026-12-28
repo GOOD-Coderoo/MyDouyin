@@ -1292,6 +1292,9 @@ func (p *pluginApp) inputFocused(c *ui.Context) bool {
 		if top.player != nil && top.player.comments != nil && c.Focused(top.player.comments.inputBox) {
 			return true
 		}
+		if top.comicReader != nil && c.Focused(top.comicReader.pageBox) {
+			return true
+		}
 	}
 	return false
 }

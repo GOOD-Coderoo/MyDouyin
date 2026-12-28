@@ -408,6 +408,8 @@ data class PostBody(val title: String = "", val blocks: List<PostBlock>, val ima
 data class HongguoUpdatesResult(
     val checked: Int = 0,
     val updated: Int = 0,
+    /** The 出品方 followed that put out dramas not seen yet (#1707). */
+    val producers: Int = 0,
 )
 
 @Serializable
@@ -640,6 +642,15 @@ internal val RouteOption.mixLabel: String
 
 internal val PlaySession.isDouyinShortVideo: Boolean
     get() = source == Mode.DOUYIN && !isLive && episodes.size <= 1 && !id.startsWith("mix:")
+
+/**
+ * Swiped through with the phone held one way (#633, 小红书 #1723): 横屏 turns it for one video, and a wide video does
+ * so by itself only under 横屏视频自动横屏播放.
+ */
+internal val PlaySession.turnsForOneVideo: Boolean
+    get() = isDouyinShortVideo || source.isXhs && !isLive
+
+internal val Mode.isXhs: Boolean get() = id == "xhs"
 
 @Serializable
 enum class InteractAction {
@@ -1001,7 +1012,7 @@ val MediaCard.isPhotoNote: Boolean
 val MediaCard.creatorAuthorId: String
     get() = authorId.ifEmpty { if (id.startsWith("user:")) id.removePrefix("user:") else "" }
 
-/** Leads the author id of a 红果 出品方, `producer:<name>`, whose page is a creator feed (#1651). */
+/** Leads the author id of a 红果 出品方, whose page is a creator feed (#1651). */
 const val PRODUCER_AUTHOR_PREFIX = "producer:"
 
 /** The 出品方 a 红果 drama's detail names: a card its page opens from. */
@@ -1024,7 +1035,7 @@ val MediaCard.relatedSearches: List<String>
 val MediaCard.authorAvatarUrl: String
     get() = if (isUserCard) cover else extra["authorAvatar"]?.jsonPrimitive?.contentOrNull.orEmpty()
 
-/** The update marker attached to a Hongguo followed-drama card after 检查更新. */
+/** The update marker attached to a followed Hongguo drama or 出品方 after 检查更新. */
 val MediaCard.hongguoUpdateBadge: String
     get() = if (source == Mode.HONGGUO) extra["update"]?.jsonPrimitive?.contentOrNull.orEmpty() else ""
 
@@ -1457,8 +1468,10 @@ data class TvSettings(
     val danmakuArea: Float = 0.35f,
     /** Most rows danmaku use inside [danmakuArea]; 0 fills the area (#748). */
     val danmakuLines: Int = 0,
-    /** The danmaku of a phone's 推荐 start under its top tabs rather than at the top of the screen, behind them (#1639). */
-    val danmakuBelowHeader: Boolean = false,
+    /** The danmaku of a phone's 推荐 start at the top of the screen, behind its top tabs, rather than under them (#1639, #1700). */
+    val danmakuBehindHeader: Boolean = false,
+    /** 抖音's notice that AI made a video shows under its caption (#1698). */
+    val showAINotice: Boolean = false,
     val danmakuBlock: List<String> = emptyList(),
     @SerialName("subtitles") val subtitlesEnabled: Boolean = true,
     @SerialName("subtitleBilingual") val subtitlesBilingual: Boolean = true,
@@ -1509,6 +1522,8 @@ data class TvSettings(
     val biliSponsor: Boolean = false,
     /** Empty until the user sets one: bsbsb.top stopped in 2026-12 (#1108). */
     val biliSponsorServer: String = "",
+    /** What 空降助手 does with each type of segment the user picked for, `auto`, `manual`, `mark` or `off` by SponsorBlock category (#1716). */
+    val biliSponsorPolicy: Map<String, String> = emptyMap(),
 ) {
     fun incognitoFor(mode: Mode): Boolean = incognitoSources[mode] ?: incognito
 
@@ -1680,14 +1695,18 @@ data class ErrorDetail(
 /**
  * A read the platform held back for its verification (internal/core/errors.go VerifyChallenge): show [pageUrl],
  * fetch [probeUrl] from it until the answer is no longer held back, then `POST /auth/{mode}/verified` and retry.
- * [probeHeaders] go with the fetch from a page that has no signing keys of its own (#1520).
+ * [probeHeaders] go with the fetch from a page that has no signing keys of its own (#1520). [unsigned] is one the
+ * page would show no captcha for, the login being another device's: only signing in here helps (#1704).
  */
 @Serializable
 data class VerifyChallenge(
     val pageUrl: String = "",
     val probeUrl: String = "",
     val probeHeaders: Map<String, String> = emptyMap(),
-)
+    val unsigned: Boolean = false,
+) {
+    val actionLabel: String get() = if (unsigned) "本机重新登录" else "去验证"
+}
 
 @Serializable
 data class ErrorBody(val error: ErrorDetail = ErrorDetail())

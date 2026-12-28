@@ -119,6 +119,7 @@ func (c *Client) useConfig(cfg *LoadedConfig, err error) (*LoadedConfig, error) 
 	c.mu.Lock()
 	c.parses = cfg.Parses
 	c.mu.Unlock()
+	c.jsSpiders().forget()
 	return cfg, nil
 }
 
@@ -291,10 +292,16 @@ func (c configLoader) parseConfig(ctx context.Context, text, subURL, finalURL, d
 	}
 
 	spiders := c.companionReady()
+	localDir := ""
+	if allowLocal && finalURL != "" {
+		localDir = filepath.Dir(localPath(finalURL))
+	}
 	for _, rs := range rc.Sites {
 		cfg.Diag.TotalSites++
 		t := SiteType(rs.Type.v)
-		if t == SiteSpider && !spiders {
+		api := strings.TrimSpace(string(rs.API))
+		js := Site{Type: t, API: resolveSpiderAPI(finalURL, api), Jar: strings.TrimSpace(firstNonEmpty(string(rs.Jar), string(rc.Spider))), LocalDir: localDir}.IsJSSpider()
+		if t == SiteSpider && !spiders && !js {
 			cfg.Diag.SkippedType3++
 			if rs.Hide.v != 1 && DexSpider(string(rs.API), firstNonEmpty(string(rs.Jar), string(rc.Spider))) {
 				cfg.Diag.SkippedDex++
@@ -304,13 +311,16 @@ func (c configLoader) parseConfig(ctx context.Context, text, subURL, finalURL, d
 			}
 			continue
 		}
-		api := strings.TrimSpace(string(rs.API))
 		if !(t.Supported() || t == SiteSpider) || api == "" || rs.Hide.v == 1 {
 			continue
 		}
 		if t == SiteSpider {
 			api = resolveSpiderAPI(finalURL, api)
-			cfg.Diag.EnabledType3++
+			if js {
+				cfg.Diag.EnabledJS++
+			} else {
+				cfg.Diag.EnabledType3++
+			}
 		} else {
 			api = unwrapLocalProxyURL(resolveRef(finalURL, api))
 		}
@@ -329,6 +339,7 @@ func (c configLoader) parseConfig(ctx context.Context, text, subURL, finalURL, d
 			Categories:  rs.Categories,
 			Headers:     parseSiteHeaders(rs.Header, rs.Headers),
 			Timeout:     rs.Timeout.v,
+			LocalDir:    localDir,
 		}
 		if t == SiteSpider {
 			s.Jar = firstNonEmpty(resolveSpiderRef(finalURL, string(rs.Jar)), resolveSpiderRef(finalURL, string(rc.Spider)))

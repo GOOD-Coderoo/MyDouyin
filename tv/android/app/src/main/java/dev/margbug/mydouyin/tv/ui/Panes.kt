@@ -56,6 +56,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -100,6 +101,7 @@ import dev.margbug.mydouyin.tv.core.INCOGNITO_HISTORY_NOTE
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.ModeInfo
+import dev.margbug.mydouyin.tv.core.isXhs
 import dev.margbug.mydouyin.tv.core.SavedCompanion
 import dev.margbug.mydouyin.tv.core.SearchResponse
 import dev.margbug.mydouyin.tv.core.SearchSection
@@ -113,7 +115,10 @@ import dev.margbug.mydouyin.tv.core.WebLoginSite
 import dev.margbug.mydouyin.tv.core.isUserCard
 import dev.margbug.mydouyin.tv.core.pickId
 import dev.margbug.mydouyin.tv.player.DANMAKU_LINES
+import dev.margbug.mydouyin.tv.player.SponsorCategory
+import dev.margbug.mydouyin.tv.player.SponsorPolicy
 import dev.margbug.mydouyin.tv.player.danmakuLinesLabel
+import dev.margbug.mydouyin.tv.player.sponsorPolicy
 import dev.margbug.mydouyin.tv.ui.phone.PhoneCompanionScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneLibraryScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneSearchScreen
@@ -135,12 +140,22 @@ internal const val SEARCH_IME_FOCUSED_HINT = "确认键打开输入法 · 返回
 internal const val SEARCH_BOX_LABEL = "搜索框"
 
 /**
- * The search box. The remote keyboards below type into it, and OK on it opens the TV's own input
- * method, for Chinese, voice or a Bluetooth keyboard (#1203). Focus alone does not raise the input
- * method, so moving through the page never covers it, and Back closes it before leaving the page.
+ * A text box for a remote. OK on it opens the TV's own input method, for letters, Chinese, voice or a
+ * Bluetooth keyboard (#1203). Focus alone does not raise the input method, so moving through the page
+ * never covers it, and Back closes it before leaving the page. A keyboard's Enter submits what was
+ * typed; so does a remote sending Enter for OK over text already there, unless [enterOpens].
  */
 @Composable
-private fun SearchImeField(vm: AppViewModel, text: String, placeholder: String) {
+internal fun TvImeField(
+    text: String,
+    onText: (String) -> Unit,
+    placeholder: String,
+    label: String,
+    keyboardOptions: KeyboardOptions,
+    onFocus: (Boolean) -> Unit,
+    onSubmit: (String) -> Unit,
+    enterOpens: Boolean = false,
+) {
     var focused by remember { mutableStateOf(false) }
     // Typing, and so the input method, only once OK asked for it: a read-only field opens no input
     // session on focus. Turning editable while focused opens one, which raises the input method;
@@ -155,74 +170,93 @@ private fun SearchImeField(vm: AppViewModel, text: String, placeholder: String) 
         editing = true
     }
     val state = rememberTextFieldState(text)
+    val currentText by rememberUpdatedState(text)
+    val currentOnText by rememberUpdatedState(onText)
     LaunchedEffect(text) { if (state.text.toString() != text) state.setTextAndPlaceCursorAtEnd(text) }
-    LaunchedEffect(state) { snapshotFlow { state.text.toString() }.collect { if (it != vm.search.text) vm.setSearchText(it) } }
-    DisposableEffect(Unit) { onDispose { vm.searchFieldFocused = false } }
+    LaunchedEffect(state) { snapshotFlow { state.text.toString() }.collect { if (it != currentText) currentOnText(it) } }
     fun submit() {
         editing = false
-        vm.submitSearch(state.text.toString())
+        onSubmit(state.text.toString())
     }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        BasicTextField(
-            state = state,
-            readOnly = !editing,
-            lineLimits = TextFieldLineLimits.SingleLine,
-            textStyle = MaterialTheme.typography.titleMedium.copy(color = TvColors.text),
-            cursorBrush = SolidColor(LocalAccent.current),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            onKeyboardAction = { submit() },
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { contentDescription = SEARCH_BOX_LABEL }
-                .onFocusChanged {
-                    focused = it.isFocused
-                    if (!it.isFocused) editing = false
-                    vm.searchFieldFocused = it.isFocused
-                    if (it.isFocused) vm.onNonCardContentFocused()
+    BasicTextField(
+        state = state,
+        readOnly = !editing,
+        lineLimits = TextFieldLineLimits.SingleLine,
+        textStyle = MaterialTheme.typography.titleMedium.copy(color = TvColors.text),
+        cursorBrush = SolidColor(LocalAccent.current),
+        keyboardOptions = keyboardOptions,
+        onKeyboardAction = { submit() },
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { contentDescription = label }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (!it.isFocused) editing = false
+                onFocus(it.isFocused)
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (!editing) raises++
                 }
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        if (!editing) raises++
+            }
+            .onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (e.key) {
+                    Key.DirectionCenter -> raises++
+                    Key.Enter, Key.NumPadEnter -> if (state.text.isBlank() || enterOpens && !editing) raises++ else submit()
+                    Key.Backspace -> {
+                        if (editing || state.text.isEmpty()) return@onPreviewKeyEvent false
+                        state.setTextAndPlaceCursorAtEnd(state.text.dropLast(1).toString())
+                        editing = true
                     }
-                }
-                .onPreviewKeyEvent { e ->
-                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (e.key) {
-                        Key.DirectionCenter -> raises++
-                        // A keyboard's Enter searches what it typed; a remote sending Enter for OK opens the input method on an empty box.
-                        Key.Enter, Key.NumPadEnter -> if (state.text.isBlank()) raises++ else submit()
-                        Key.Backspace -> {
-                            if (editing || state.text.isEmpty()) return@onPreviewKeyEvent false
-                            vm.backspace()
-                            editing = true
-                        }
-                        else -> {
-                            if (!editing && e.nativeKeyEvent.isPrintingKey) {
-                                val ch = e.nativeKeyEvent.unicodeChar
-                                if (ch != 0 && (ch and KeyCharacterMap.COMBINING_ACCENT) == 0 && !Character.isISOControl(ch)) {
-                                    state.setTextAndPlaceCursorAtEnd(state.text.toString() + ch.toChar())
-                                    editing = true
-                                    return@onPreviewKeyEvent true
-                                }
+                    else -> {
+                        if (!editing && e.nativeKeyEvent.isPrintingKey) {
+                            val ch = e.nativeKeyEvent.unicodeChar
+                            if (ch != 0 && (ch and KeyCharacterMap.COMBINING_ACCENT) == 0 && !Character.isISOControl(ch)) {
+                                state.setTextAndPlaceCursorAtEnd(state.text.toString() + ch.toChar())
+                                editing = true
+                                return@onPreviewKeyEvent true
                             }
-                            return@onPreviewKeyEvent false
                         }
+                        return@onPreviewKeyEvent false
                     }
-                    true
                 }
-                .background(if (focused) TvColors.surfaceHigh else TvColors.surface, RoundedCornerShape(10.dp))
-                .border(TvDims.focusBorder, if (focused) TvColors.focusRing else Color.Transparent, RoundedCornerShape(10.dp))
-                .padding(14.dp),
-            decorator = { field ->
-                // One height typed or not, so the keypad below never jumps.
-                Box(Modifier.height(26.dp), contentAlignment = Alignment.CenterStart) {
-                    if (state.text.isEmpty()) {
-                        Text(placeholder, style = MaterialTheme.typography.titleMedium, color = TvColors.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    field()
+                true
+            }
+            .background(if (focused) TvColors.surfaceHigh else TvColors.surface, RoundedCornerShape(10.dp))
+            .border(TvDims.focusBorder, if (focused) TvColors.focusRing else Color.Transparent, RoundedCornerShape(10.dp))
+            .padding(14.dp),
+        decorator = { field ->
+            // One height typed or not, so the keypad below never jumps.
+            Box(Modifier.height(26.dp), contentAlignment = Alignment.CenterStart) {
+                if (state.text.isEmpty()) {
+                    Text(placeholder, style = MaterialTheme.typography.titleMedium, color = TvColors.textFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                field()
+            }
+        },
+    )
+}
+
+/** The search box, which the remote keyboards below type into too. */
+@Composable
+private fun SearchImeField(vm: AppViewModel, text: String, placeholder: String) {
+    var focused by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) { onDispose { vm.searchFieldFocused = false } }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        TvImeField(
+            text = text,
+            onText = vm::setSearchText,
+            placeholder = placeholder,
+            label = SEARCH_BOX_LABEL,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            onFocus = {
+                focused = it
+                vm.searchFieldFocused = it
+                if (it) vm.onNonCardContentFocused()
             },
+            onSubmit = vm::submitSearch,
         )
         Text(
             if (focused) SEARCH_IME_FOCUSED_HINT else SEARCH_IME_HINT,
@@ -1121,6 +1155,8 @@ internal data class PlatformSettingsVisibility(
     val showShortVideoSkipLive: Boolean,
     val showDouyinOptions: Boolean,
     val showTikTokRegion: Boolean,
+    /** 横屏视频自动横屏播放, for 抖音 and 小红书 (#1723). */
+    val showFeedAutoLandscape: Boolean,
     val accountModes: List<Mode>,
 )
 
@@ -1136,6 +1172,7 @@ internal fun platformSettingsVisibility(
         showShortVideoSkipLive = shortVideoVisible,
         showDouyinOptions = douyinVisible,
         showTikTokRegion = tiktokVisible,
+        showFeedAutoLandscape = douyinVisible || modeInfos.any { it.id.isXhs && it.id !in hiddenModes },
         accountModes = accountSettingsModes(hiddenModes, modeInfos),
     )
 }
@@ -1470,6 +1507,9 @@ private fun LazyListScope.platformAccountSettingsItems(
                 SettingRow(stringResource(R.string.dy_keyword, word), stringResource(R.string.dy_keyword_remove)) { vm.removeDouyinKeyword(word) }
             }
             item {
+                SettingRow(stringResource(R.string.dy_ai_notice), onOff(s.showAINotice)) { set { it.copy(showAINotice = !it.showAINotice) } }
+            }
+            item {
                 SettingRow(stringResource(R.string.dy_skip_ads), onOff(s.skipAds)) { set { it.copy(skipAds = !it.skipAds) } }
             }
             if (s.skipAds) {
@@ -1531,7 +1571,10 @@ private fun LazyListScope.platformAccountSettingsItems(
             }
         }
         item { SettingRow("B 站空降助手", biliSponsorSummary(s)) { set { it.copy(biliSponsor = !it.biliSponsor) } } }
-        if (s.biliSponsor) item { BiliSponsorServerField(vm) }
+        if (s.biliSponsor) {
+            item { BiliSponsorServerField(vm) }
+            sponsorPolicyRows(vm)
+        }
     }
     if (Mode.YOUTUBE !in hidden) {
         item { SettingsHeader("YouTube") }
@@ -1547,10 +1590,12 @@ private fun LazyListScope.platformAccountSettingsItems(
         }
         item { SettingRow("YouTube 浏览布局", if (vm.youtubeList) "单列列表" else "网格") { vm.toggleYouTubeLayout() } }
         item {
-            SettingRow("YouTube 空降助手（SponsorBlock）", if (vm.youtubeSponsorBlock) "开 · 跳过赞助、片头与片尾" else "关") {
+            SettingRow("YouTube 空降助手（SponsorBlock）", if (vm.youtubeSponsorBlock) "开 · ${sponsorAutoSummary(s)}" else "关") {
                 vm.setYouTubeSponsorBlock(!vm.youtubeSponsorBlock)
             }
         }
+        // B站's rows above set both.
+        if (vm.youtubeSponsorBlock && (Mode.BILI in hidden || !s.biliSponsor)) sponsorPolicyRows(vm)
     }
     item { SettingsHeader("网络与代理") }
     item { SettingRow("海外代理（YouTube / TikTok）", s.proxyUrl.ifEmpty { "跟随系统" } + " · 用手机修改") { vm.openPhoneRemote() } }
@@ -1960,7 +2005,7 @@ fun CompanionPane(vm: AppViewModel) {
             is Load.Failed -> Text(p.error.message, color = TvColors.danger)
             is Load.Ready -> if (p.value.isEmpty()) {
                 Text(
-                    "没找到。确认电脑和电视在同一个 Wi-Fi 且已开启「客厅伴侣服务」；若 5G Wi-Fi 下搜不到，点「手动输入地址」填写电脑显示的 IP:端口。",
+                    "没找到。确认电脑和电视在同一个 Wi-Fi 且已开启「客厅伴侣服务」；若 5G Wi-Fi 下搜不到，点「手动输入地址」填写电脑显示的 IP:端口，或域名:端口。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TvColors.textDim,
                 )
@@ -2143,7 +2188,18 @@ private fun PairingPad(vm: AppViewModel, p: PairUi) {
 internal fun biliSponsorSummary(s: TvSettings): String = when {
     !s.biliSponsor -> "关"
     s.biliSponsorServer.isEmpty() -> "开 · 请先填写服务器"
-    else -> "开 · 跳过广告、片头与片尾"
+    else -> "开 · ${sponsorAutoSummary(s)}"
+}
+
+/** The types of segment 空降助手 skips by itself. */
+internal fun sponsorAutoSummary(s: TvSettings): String =
+    SponsorCategory.entries.filter { s.sponsorPolicy(it) == SponsorPolicy.AUTO }.joinToString("、") { it.label }
+        .let { if (it.isEmpty()) "没有自动跳过的类型" else "自动跳过$it" }
+
+/** What 空降助手 does with each type of segment (#1716); OK goes to the next. */
+private fun LazyListScope.sponsorPolicyRows(vm: AppViewModel) = items(SponsorCategory.entries) { category ->
+    val policy = vm.settings.sponsorPolicy(category)
+    SettingRow("空降 · ${category.label}", policy.label) { vm.setSponsorPolicy(category, cycle(SponsorPolicy.entries, policy)) }
 }
 
 /** The 空降助手 server, saved via the keyboard's 完成 or the 保存 button below it. */

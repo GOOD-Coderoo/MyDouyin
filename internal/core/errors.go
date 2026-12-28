@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
+
+	"douyin/internal/media"
 )
 
 // Actions an error asks of the TV (contract §4).
@@ -37,6 +40,10 @@ type VerifyChallenge struct {
 	PageURL      string            `json:"pageUrl"`
 	ProbeURL     string            `json:"probeUrl"`
 	ProbeHeaders map[string]string `json:"probeHeaders,omitempty"`
+	// Unsigned: PageURL would show no captcha, as the login came from another
+	// device without its signing keys. The app has the user sign in on this
+	// device instead, then retries (#1704).
+	Unsigned bool `json:"unsigned,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Message }
@@ -73,6 +80,16 @@ func ErrNeedCompanion(msg string) *Error {
 // ErrUpstream wraps a site's failure: worth a retry.
 func ErrUpstream(err error) *Error {
 	return &Error{Status: http.StatusBadGateway, Code: "upstream", Message: err.Error(), Action: ActionRetry}
+}
+
+// errNotPlayable says what the device's player cannot take of a stream
+// (media.ErrNeedsExternalPlayer), as an MKV's DTS on iOS: no retry helps (#1703).
+func errNotPlayable(err error) *Error {
+	reason := strings.TrimPrefix(err.Error(), media.ErrNeedsExternalPlayer.Error()+": ")
+	if codec, ok := strings.CutPrefix(reason, "MKV audio is "); ok {
+		reason = "声音格式是 " + codec
+	}
+	return ErrUnsupported("这台设备的播放器暂不支持此片源（" + reason + "），请换一条线路，或到电脑端用外部播放器观看")
 }
 
 // asError turns any error into the envelope: an *Error as it is, a timeout

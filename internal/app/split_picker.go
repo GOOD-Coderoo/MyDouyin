@@ -1121,8 +1121,7 @@ func (a *app) sidePickerTile(c *ui.Context, section string, it hub.Item, st spli
 				})
 			}
 			if it.Progress > 0 && it.Duration > 0 {
-				frac := min(1, float32(it.Progress)/float32(it.Duration))
-				ui.Box(c).Absolute().Left(0).Bottom(0).Height(3).Width(w * frac).Background(a.hubSourceColor(it.Source))
+				watchBar(c, watchedFrac(it, 0), a.hubSourceColor(it.Source))
 			}
 		})
 		ui.Text(c, tl(title)).FontSize(st.titleSize).FontWeight(boldWeight(600)).TextColor(onOff(hot, pal.strong, pal.text)).TextAlign(ui.Start).MaxLines(2)
@@ -1152,8 +1151,7 @@ func (a *app) sidePickerCard(c *ui.Context, section string, it hub.Item) {
 				ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(onOff(a.hubPortrait(it.Source), ui.Contain, ui.Cover)).Transition(coverFadeFor(bmp))
 			}
 			if it.Progress > 0 && it.Duration > 0 {
-				frac := min(1, float32(it.Progress)/float32(it.Duration))
-				ui.Box(c).Absolute().Left(0).Bottom(0).Height(3).Width(thumbW * frac).Background(a.hubSourceColor(it.Source))
+				watchBar(c, watchedFrac(it, 0), a.hubSourceColor(it.Source))
 			}
 		})
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(4).Children(func() {

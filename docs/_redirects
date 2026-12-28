@@ -1,6 +1,7 @@
 # https://mydouyin.pages.dev/mydouyin/<file>: release files live on GitHub Releases.
 # Same table as releaseMirrors in internal/netproxy/mirror.go; first match wins.
 /mydouyin/mobile-latest.json https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/mobile-latest.json 302
+/mydouyin/sidestore-source.json https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/sidestore-source.json 302
 /mydouyin/mydouyin-tv-* https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/mydouyin-tv-:splat 302
 /mydouyin/mydouyin-ios-* https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/mydouyin-ios-:splat 302
 /mydouyin/companion-latest.json https://github.com/margbug01/MyDouyin/releases/latest/download/companion-latest.json 302

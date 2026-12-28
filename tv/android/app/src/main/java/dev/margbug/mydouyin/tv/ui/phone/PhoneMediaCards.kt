@@ -51,6 +51,7 @@ import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.SourceEntry
 import dev.margbug.mydouyin.tv.core.authorAvatarUrl
+import dev.margbug.mydouyin.tv.core.hongguoUpdateBadge
 import dev.margbug.mydouyin.tv.core.isDynamicPostCard
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.CompactTouchWidth
@@ -326,6 +327,7 @@ internal fun DramaPosterCard(card: MediaCard, cover: String, modifier: Modifier 
             seed = "${card.source.id}/${card.id}",
             title = card.title,
             modifier = Modifier.fillMaxWidth().aspectRatio(ratio),
+            topStart = card.hongguoUpdateBadge.takeIf { it.isNotEmpty() }?.let { { ArtworkBadge(it, fill = tokens.danger) } },
             topEnd = { PosterMetrics(card) },
             bottomEnd = episodeBadge(card)?.let { { ArtworkBadge(it) } },
         )
@@ -368,7 +370,8 @@ internal fun HongguoCompactRow(card: MediaCard, cover: String, modifier: Modifie
                         Box(Modifier.size(5.dp).background(kindColor, CircleShape))
                         PhoneText(if (comic) "漫剧" else "真人剧", style = PhoneTypography.badge, color = kindColor, maxLines = 1)
                     }
-                    episodeBadge(card)?.let { MetaText(it) }
+                    if (card.hongguoUpdateBadge.isNotEmpty()) MetaText(card.hongguoUpdateBadge, color = tokens.danger)
+                    else episodeBadge(card)?.let { MetaText(it) }
                 }
                 val metrics = card.hongguoMetrics("")
                 if (metrics.isNotEmpty()) MetaText(metrics.joinToString(" · "), color = tokens.scoreGold)

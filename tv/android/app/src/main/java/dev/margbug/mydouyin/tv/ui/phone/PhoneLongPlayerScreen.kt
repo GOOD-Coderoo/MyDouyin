@@ -150,7 +150,6 @@ import dev.margbug.mydouyin.tv.player.drawChapterMarks
 import dev.margbug.mydouyin.tv.player.longStageTap
 import dev.margbug.mydouyin.tv.player.playerWheel
 import dev.margbug.mydouyin.tv.player.SeekPreviewThumb
-import dev.margbug.mydouyin.tv.player.SponsorSkip
 import dev.margbug.mydouyin.tv.player.drawSkipSegments
 import dev.margbug.mydouyin.tv.player.rememberSeekPreview
 import dev.margbug.mydouyin.tv.player.seekBarInput
@@ -648,9 +647,9 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                     if (pb.boosted) {
                         SpeedBoostBadge(Modifier.align(Alignment.TopCenter).padding(top = if (fullscreen) 56.dp else 44.dp))
                     }
-                    pb.sponsorSkip?.let { skip ->
-                        SponsorSkipPill(skip, pb::undoSponsorSkip, Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = if (fullscreen) 96.dp else 52.dp))
-                    }
+                    val sponsorPill = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = if (fullscreen) 96.dp else 52.dp)
+                    pb.sponsorSkip?.let { SponsorPill("已跳过「${it.label}」", "撤销", pb::undoSponsorSkip, sponsorPill) }
+                        ?: pb.sponsorOffer?.let { SponsorPill(it.label, "跳过", pb::takeSponsorOffer, sponsorPill) }
                     (scrub ?: barPreviewMs?.let { ms -> ScrubState(position.value, ms, pb.durationMs(), session?.chapters?.let { ch -> ch.getOrNull(ch.activeChapterIndex(ms))?.title }) })?.let {
                         ScrubPill(it, seekPreview, if (fullscreen) 176.dp else 120.dp, Modifier.align(Alignment.Center))
                     }
@@ -884,15 +883,15 @@ private fun StageStatus(vm: AppViewModel, pb: PlaybackController, live: Boolean,
     }
 }
 
-/** 空降助手's skip just made, with 撤销 to go back (#758). */
+/** 空降助手's skip just made, with 撤销 to go back (#758), or the segment it offers to skip (#1716). */
 @Composable
-private fun SponsorSkipPill(skip: SponsorSkip, onUndo: () -> Unit, modifier: Modifier) {
+private fun SponsorPill(text: String, action: String, onAction: () -> Unit, modifier: Modifier) {
     Row(
         modifier.background(Color(0xB3000000), CircleShape).padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PhoneText("已跳过「${skip.label}」", style = PhoneTypography.label, color = Color.White, maxLines = 1)
-        StageTextButton("撤销", onUndo, active = true)
+        PhoneText(text, style = PhoneTypography.label, color = Color.White, maxLines = 1)
+        StageTextButton(action, onAction, active = true)
     }
 }
 
@@ -1213,7 +1212,7 @@ private fun StageBottomBar(
     val playIcon = if (pb.isPlaying) PhoneIcons.Pause else PhoneIcons.Play
     val play = { pb.togglePlayPause(); onPoke() }
     val scrubber: @Composable (Modifier) -> Unit = { mod ->
-        val segments = if (vm.skipsSponsors(s)) s.skipSegments else emptyList()
+        val segments = vm.coloredSegments(s)
         if (s.isLive) Spacer(mod) else StageScrubber(shown, duration, s, segments, { preview = it; onPreview(it) }, { pb.seekTo(it); onPoke() }, mod)
     }
     Column(

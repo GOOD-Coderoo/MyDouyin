@@ -52,8 +52,9 @@ type RelatedOptions struct {
 	PreloadedSeasons []Season
 	// PreloadedRecommends avoids a redundant SeriesRecommend RPC when already loaded.
 	PreloadedRecommends []Series
-	// WithProducer finds the 出品方 of the series, with one more search when
-	// its title is not what the adaptations are searched by (#1651).
+	// WithProducer finds the 出品方 of a series whose detail names none, with
+	// one more search when its title is not what the adaptations are searched
+	// by (#1651).
 	WithProducer bool
 	// Timeout bounds ResolveRelated when ctx has no shorter deadline.
 	// Defaults to DefaultRelatedTimeout when <= 0.
@@ -69,6 +70,7 @@ type RelatedWorks struct {
 	ComicRecs   []Series
 	Recommends  []Series
 	Producer    string
+	ProducerID  string
 }
 
 // OtherAdaptations returns Adaptations excluding the current series.
@@ -415,7 +417,7 @@ func ResolveRelated(ctx context.Context, svc Service, s Series, opts RelatedOpti
 			}
 		}()
 	}
-	if opts.WithProducer && s.Title != searchQuery {
+	if opts.WithProducer && s.ProducerID == "" && s.Title != searchQuery {
 		wg.Go(func() {
 			page, _ := safeOptional(func() (Page[Series], error) { return svc.Search(rctx, s.Title, "", SearchAll) })
 			titleHits = page.Items
@@ -625,6 +627,7 @@ func ResolveRelated(ctx context.Context, svc Service, s Series, opts RelatedOpti
 	}
 	return RelatedWorks{
 		Producer:    producer,
+		ProducerID:  s.ProducerID,
 		Novel:       novel,
 		Seasons:     seasons,
 		Adaptations: adaptations,

@@ -48,8 +48,9 @@ import dev.margbug.mydouyin.tv.core.ProgressReport
 import dev.margbug.mydouyin.tv.core.QualityOption
 import dev.margbug.mydouyin.tv.core.StreamType
 import dev.margbug.mydouyin.tv.core.SubtitleTrack
+import dev.margbug.mydouyin.tv.core.SkipSegment
 import dev.margbug.mydouyin.tv.core.TvSettings
-import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
+import dev.margbug.mydouyin.tv.core.turnsForOneVideo
 import dev.margbug.mydouyin.tv.core.legacyAmlogic
 import dev.margbug.mydouyin.tv.core.legacyHevcDecoder
 import java.io.EOFException
@@ -392,7 +393,7 @@ class PlaybackController(
         resetLiveRecovery()
         placeholderAspect = targetCard?.let { expectedAspectFor(it) } ?: videoAspect
         // A queued card can repeat the same video ID. Restore orientation before it resolves.
-        if (targetCard != null && session?.isDouyinShortVideo == true && !landscapeLocked) manualLandscape = null
+        if (targetCard != null && session?.turnsForOneVideo == true && !landscapeLocked) manualLandscape = null
         measuredAspect = null
         player?.let { p ->
             p.playWhenReady = false
@@ -527,6 +528,7 @@ class PlaybackController(
         if (!sameItem) {
             sponsorDone.clear()
             sponsorSkip = null
+            sponsorOffer = null
         }
         // A series keeps the way it was turned from episode to episode (#673, #1542). MyTV may open the next one
         // on another site, under that site's id. B 站's parts are videos of their own.
@@ -1678,18 +1680,37 @@ class PlaybackController(
     var sponsorSkip: SponsorSkip? by mutableStateOf(null)
         private set
 
-    /** The segments of this video skipped already, or gone back into by 撤销: each skips once. */
+    /** The segment playing that 空降助手 offers to skip (#1716); null when none is. */
+    var sponsorOffer: SponsorOffer? by mutableStateOf(null)
+        private set
+
+    /** The segments of this video skipped already, gone back into by 撤销, or offered and left: each comes up once. */
     private val sponsorDone = mutableSetOf<String>()
 
     /**
-     * Skips the SponsorBlock segment [positionMs] has played into, when 空降助手 is on, and lets the
-     * 撤销 offer lapse; the position it seeks to, or null.
+     * Skips the SponsorBlock segment [positionMs] has played into, or offers to, as 空降助手 is set for its type,
+     * and lets the 撤销 and 跳过 offers lapse; the position it seeks to, or null.
      */
     internal fun sponsorTick(positionMs: Long): Long? {
         sponsorSkip?.let { if (clockMs() - it.atMs > SPONSOR_UNDO_MS) sponsorSkip = null }
-        val s = session ?: return null
-        if (s.isLive || switching || !skipsSponsors(s, youtubeSponsorBlock(), settings())) return null
-        val seg = s.skipSegments.skipAt(positionMs, sponsorDone) ?: return null
+        sponsorOffer?.let { if (clockMs() - it.atMs > SPONSOR_OFFER_MS) sponsorDone += it.segment.id }
+        val s = session?.takeIf { !it.isLive && !switching && skipsSponsors(it, youtubeSponsorBlock(), settings()) }
+        val auto = s?.skipSegments?.skipAt(positionMs, sponsorDone, settings(), SponsorPolicy.AUTO)
+        if (auto != null) return skipSegment(auto, positionMs)
+        val offered = s?.skipSegments?.skipAt(positionMs, sponsorDone, settings(), SponsorPolicy.MANUAL)
+        if (offered != sponsorOffer?.segment) {
+            sponsorOffer = offered?.let { SponsorOffer(it, SponsorCategory.of(it.category)?.label ?: it.category, clockMs()) }
+        }
+        return null
+    }
+
+    /** 跳过 on the segment offered. */
+    fun takeSponsorOffer() {
+        sponsorOffer?.let { skipSegment(it.segment, positionMs()) }
+    }
+
+    private fun skipSegment(seg: SkipSegment, positionMs: Long): Long {
+        sponsorOffer = null
         sponsorDone += seg.id
         val to = (seg.endSec * 1000).toLong()
         sponsorSkip = SponsorSkip(SponsorCategory.of(seg.category)?.label ?: seg.category, positionMs, clockMs())

@@ -1217,7 +1217,7 @@ func (bw *biliWindow) registerShortcuts(c *ui.Context, root ui.Element, blocked 
 	bind(actTheater, bw.toggleTheater)
 	bind(actBiliTheater, bw.toggleTheater)
 	bind(actClear, func() { bw.setClear(!bw.clear) })
-	bind(actBiliDrawer, func() { bp.drawerOpen = !bp.drawerOpen })
+	bind(actBiliDrawer, func() { a.biliOpenPanel(bp, !bp.drawerOpen) })
 	bind(actRotateVideo, func() { bw.rot.change(func(o *orientation) { o.turn(1) }) })
 	bind(actResetRotation, func() { bw.rot.change((*orientation).reset) })
 	bind(actMirrorH, func() { bw.rot.change(func(o *orientation) { o.mirror(true) }) })

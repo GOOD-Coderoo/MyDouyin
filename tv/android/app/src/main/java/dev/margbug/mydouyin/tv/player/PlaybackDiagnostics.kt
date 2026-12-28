@@ -4,18 +4,23 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
 import dev.margbug.mydouyin.tv.BuildConfig
 import dev.margbug.mydouyin.tv.core.CoreRuntime
 import dev.margbug.mydouyin.tv.core.runningAbi
 import dev.margbug.mydouyin.tv.core.NativeCrash
 import dev.margbug.mydouyin.tv.core.PlaySession
+import dev.margbug.mydouyin.tv.image.CoverImages
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -29,6 +34,8 @@ internal class PlaybackDiagnostics(private val currentSession: () -> PlaySession
     private var summary = "暂无播放记录"
     private var videoDecoder = "—"
     private var audioDecoder = "—"
+    /** The sound tracks, and whether this device takes them: one it does not plays in silence, without an error (#1703). */
+    private var audioTracks = "—"
     /** The view the video is drawn on: an old decoder can garble one and not the other (#734, #1422). */
     var videoOutput = "—"
     private var resolution = "—"
@@ -51,6 +58,7 @@ internal class PlaybackDiagnostics(private val currentSession: () -> PlaySession
         // Keep the decoder names: Media3 reuses a codec for the next item without reporting it again.
         // A new player starts them over in [attach].
         resolution = "—"
+        audioTracks = "—"
         dropped = 0L
         buffer = "—"
         playState = "—"
@@ -98,6 +106,21 @@ internal class PlaybackDiagnostics(private val currentSession: () -> PlaySession
 
     override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
         audioDecoder = decoderName
+    }
+
+    override fun onTracksChanged(eventTime: AnalyticsListener.EventTime, tracks: Tracks) {
+        val sound = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { g -> (0 until g.length).map { g to it } }
+        if (sound.isEmpty()) return // also what a player reports as it stops
+        audioTracks = sound.joinToString("；") { (group, i) ->
+            val f = group.getTrackFormat(i)
+            val state = if (group.isTrackSelected(i)) "在播" else if (group.isTrackSupported(i)) "可播" else "本机不支持"
+            "${f.sampleMimeType} ${f.channelCount}ch ${f.sampleRate}Hz $state"
+        }
+    }
+
+    /** Sound handed to the TV or amplifier undecoded has no decoder to name. */
+    override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
+        if (!Util.isEncodingLinearPcm(audioTrackConfig.encoding)) audioDecoder = "直通（交给电视或功放解码）"
     }
 
     override fun onVideoSizeChanged(eventTime: AnalyticsListener.EventTime, videoSize: VideoSize) {
@@ -181,11 +204,13 @@ internal class PlaybackDiagnostics(private val currentSession: () -> PlaySession
         appendLine("ABI  ${runningAbi(context).orEmpty()}")
         appendLine("支持的 ABI  ${Build.SUPPORTED_ABIS.joinToString()}")
         appendLine("Android ${Build.VERSION.RELEASE}  SDK=${Build.VERSION.SDK_INT}  lowRamDevice=${am?.isLowRamDevice}")
+        appendLine(CoverImages.diagnostics())
         appendLine("\n最近播放")
         appendLine(summary)
         appendLine("视频解码器  $videoDecoder")
         appendLine("视频输出  $videoOutput")
         appendLine("音频解码器  $audioDecoder")
+        appendLine("音轨  $audioTracks")
         appendLine("本机 HEVC 解码器  ${hevcDecoders()?.joinToString()?.ifEmpty { "无" } ?: "未知"}")
         appendLine("分辨率  $resolution")
         appendLine("累计掉帧  $dropped")

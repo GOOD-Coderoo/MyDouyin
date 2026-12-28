@@ -406,6 +406,9 @@ func (t *rawHTTPTransport) Do(ctx context.Context, req *sdk.Request) (*sdk.Respo
 	if err != nil {
 		return nil, err
 	}
+	if req, err = askForCreators(req); err != nil {
+		return nil, err
+	}
 	method := req.Method
 	if method == "" {
 		method = http.MethodGet
@@ -607,12 +610,14 @@ func (c *Client) NewReleases(ctx context.Context, date, cursor string) (NewRelea
 
 func (c *Client) GetSeries(ctx context.Context, seriesID string) (Series, error) {
 	sc := c.sdkClient()
+	ctx, rc := withRawCapture(ctx, seriesDetailPath)
 	series, err := sc.GetSeries(ctx, seriesID)
 	if err != nil {
 		return Series{}, err
 	}
 	settleAlbum(ctx, sc, series)
 	s := mapSeriesDetail(series)
+	s.Producer, s.ProducerID = detailProducer(rc.bytes())
 	c.noteContentType(s.ID, s.ContentType)
 	return s, nil
 }
@@ -807,6 +812,7 @@ func (c *Client) SeriesRecommend(ctx context.Context, seriesID string) ([]Series
 }
 
 func (c *Client) Person(ctx context.Context, userID string) (Person, error) {
+	ctx, rc := withRawCapture(ctx, profilePath)
 	p, err := c.sdkClient().Person(ctx, userID)
 	if err != nil {
 		return Person{}, err
@@ -821,6 +827,7 @@ func (c *Client) Person(ctx context.Context, userID string) (Person, error) {
 	}
 	return Person{
 		UserID:    firstNonEmpty(p.UserID, userID),
+		HongguoID: profileHongguoID(rc.bytes()),
 		Name:      p.Name,
 		AvatarURL: p.AvatarURL,
 		Intro:     intro,

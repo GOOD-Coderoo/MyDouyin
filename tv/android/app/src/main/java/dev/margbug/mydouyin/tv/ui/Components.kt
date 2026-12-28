@@ -93,6 +93,7 @@ import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.ModeInfo
 import dev.margbug.mydouyin.tv.core.hongguoUpdateBadge
 import dev.margbug.mydouyin.tv.core.isDynamicPostCard
+import dev.margbug.mydouyin.tv.image.HeifDecodeException
 import dev.margbug.mydouyin.tv.ui.designsystem.progressFillFor
 import dev.margbug.mydouyin.tv.ui.theme.Glyph
 import dev.margbug.mydouyin.tv.ui.theme.GlyphIcon
@@ -254,7 +255,8 @@ internal fun Modifier.tvPointerClick(onClick: () -> Unit, onLongClick: (() -> Un
     }
 }
 
-internal fun jpegFallbackCoverUrl(url: String): String? {
+internal fun jpegFallbackCoverUrl(url: String, error: Throwable): String? {
+    if (error !is HeifDecodeException) return null
     val base = url.substringBefore('#')
     if (!base.substringBefore('?').endsWith("/api/v1/image") || '?' !in base) return null
     val query = base.substringAfter('?')
@@ -277,7 +279,7 @@ fun Cover(url: String, modifier: Modifier = Modifier, contentScale: ContentScale
         onSuccess = { loaded = true },
         onError = {
             loaded = false
-            jpegFallbackCoverUrl(activeUrl)?.let { activeUrl = it }
+            jpegFallbackCoverUrl(activeUrl, it.result.throwable)?.let { activeUrl = it }
         },
         contentDescription = null,
         contentScale = contentScale,

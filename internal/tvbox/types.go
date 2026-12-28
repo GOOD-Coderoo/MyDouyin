@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -131,6 +132,31 @@ type Site struct {
 	Categories  []string          `json:"categories,omitempty"`
 	Headers     map[string]string `json:"headers,omitempty"`
 	Timeout     int               `json:"timeout,omitempty"`
+	// LocalDir is the folder of the local subscription file the site is from,
+	// where its scripts may be read; "" for any other subscription.
+	LocalDir string `json:"-"`
+}
+
+// jsModuleRe matches the address of a script; drpyRe the drpy2 framework,
+// whose rules call functions that only the T3 engine has.
+var (
+	jsModuleRe = regexp.MustCompile(`(?i)\.m?js([?#]|$)`)
+	drpyRe     = regexp.MustCompile(`(?i)(^|[/\\])drpy2\d?(\.min)?\.js([?#]|$)`)
+)
+
+// IsJSSpider reports whether s is a type-3 site that needs no engine: an ES
+// module, with no JAR beside it, which jsSpiders runs.
+func (s Site) IsJSSpider() bool {
+	return s.Type == SiteSpider && s.Jar == "" && (isHTTP(s.API) || s.LocalDir != "") &&
+		jsModuleRe.MatchString(s.API) && !drpyRe.MatchString(s.API)
+}
+
+// TypeLabel names the kind of site s is.
+func (s Site) TypeLabel() string {
+	if s.IsJSSpider() {
+		return "JS"
+	}
+	return s.Type.Label()
 }
 
 // CanSearch reports whether the site allows keyword search.
@@ -165,6 +191,7 @@ type LoadDiagnostics struct {
 	TotalSites     int
 	SupportedSites int
 	EnabledType3   int
+	EnabledJS      int // type-3 sites that need no engine, not in EnabledType3
 	SkippedType3   int
 	SkippedDex     int // of SkippedType3, the DEX JAR spiders an Android engine could run
 	SkippedNames   []string

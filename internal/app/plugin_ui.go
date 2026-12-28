@@ -876,8 +876,13 @@ func (a *app) pluginPosterCard(
 	a.pluginPosterCardWithAspect(c, p, key, card, cardW, badgeOverride, onPick, openInTab)
 }
 
+// playsVideo reports whether p's works are watched, not read or listened to.
+func (p *pluginApp) playsVideo() bool {
+	return p != nil && !isRadioPlugin(p) && !p.hasCap(plugin.CapReader) && !p.hasCap(plugin.CapComic) && !p.manifest.IsAudio()
+}
+
 func (p *pluginApp) dramaPosters() bool {
-	if p == nil || isRadioPlugin(p) || p.hasCap(plugin.CapReader) || p.hasCap(plugin.CapComic) || p.manifest.IsAudio() || pluginIsFeed(p) || pluginIsSocialFeed(p) {
+	if !p.playsVideo() || pluginIsFeed(p) || pluginIsSocialFeed(p) {
 		return false
 	}
 	group := p.manifest.EffectiveGroup()
@@ -998,24 +1003,21 @@ func (a *app) pluginPosterCardWithAspect(
 			if p.dramaPosters() && !a.incognitoFor(p.hubSource()) {
 				if e, ok := p.hist.Get(card.ID); ok && (e.PositionSec > 0 || e.EpisodeNum > 0 || len(e.Watched) > 0) {
 					release, badgeOverride = pluginWatchCaption(e)
-					card.PositionSec, card.DurationSec, card.ProgressPercent = e.PositionSec, e.DurationSec, 0
+					card.PositionSec, card.DurationSec, card.ProgressPercent = e.PositionSec, e.DurationSec, onOff[float64](e.Finished() && !e.Rewatching, 100, 0)
 				}
 			}
-			progFrac := float32(0)
-			if card.ProgressPercent > 0 {
-				progFrac = float32(card.ProgressPercent / 100)
-			} else if card.PositionSec > 0 && card.DurationSec > 0 {
-				progFrac = float32(card.PositionSec / card.DurationSec)
+			watched := float32(0)
+			switch {
+			case card.ProgressPercent > 0:
+				watched = float32(card.ProgressPercent / 100)
+			case card.PositionSec > 0 && card.DurationSec > 0:
+				watched = float32(card.PositionSec / card.DurationSec)
+			case p.playsVideo() && !p.dramaPosters():
+				watched = a.watchedOn(p.hubSource(), card.ID, 0)
 			}
-			if progFrac < 0 {
-				progFrac = 0
-			} else if progFrac > 1 {
-				progFrac = 1
-			}
-			hasProgress := progFrac > 0 && (progFrac < 1 || release != "")
 			remark := pluginFirstNonEmpty(badgeOverride, card.Remarks)
 			if remark != "" || release != "" {
-				remBottom := onOff(hasProgress, float32(4), 0)
+				remBottom := onOff(watched > 0, float32(3), 0)
 				ui.Column(c).Absolute().Left(0).Right(0).Bottom(remBottom).Padding(16, 8, 7, 8).Gap(2).
 					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.82), 180).AlignItems(ui.Stretch).Children(func() {
 					if release != "" {
@@ -1026,18 +1028,8 @@ func (a *app) pluginPosterCardWithAspect(
 					}
 				})
 			}
-			if hasProgress {
-				accent := pal.accent
-				frac := progFrac
-				ui.Box(c.Key(key+":progress")).Absolute().Left(0).Right(0).Bottom(0).Height(4).PassThrough().Draw(func(painter *ui.Painter, rect ui.Rect) {
-					painter.Fill(rect, ui.RGBA(0, 0, 0, 0.45), 0)
-					fillW := rect.W * frac
-					if fillW > 0 {
-						painter.Fill(ui.Rect{X: rect.X, Y: rect.Y, W: fillW, H: rect.H}, accent, 0)
-					}
-				})
-			}
 			a.pluginCardHoverPreview(c, p, poster, card)
+			watchBar(c, watched, pal.accent)
 		})
 
 		rawText(c, title).FontSize(13.5).FontWeight(boldWeight(600)).

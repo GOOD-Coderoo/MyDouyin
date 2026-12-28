@@ -792,7 +792,8 @@
         "probeUrl": "https://www.douyin.com/aweme/v1/web/comment/list/reply/?device_platform=webapp\u0026aid=6383\u0026channel=channel_pc_web\u0026item_id=1\u0026comment_id=2\u0026cut_version=1\u0026cursor=0\u0026count=20\u0026item_type=0",
         "probeHeaders": {
           "bd-ticket-guard-version": "2"
-        }
+        },
+        "unsigned": true
       }
     }
   },
@@ -935,7 +936,8 @@
   },
   "hongguoUpdatesResult": {
     "checked": 4,
-    "updated": 2
+    "updated": 2,
+    "producers": 1
   },
   "importSourcesRequest": {
     "text": "{\"urls\":[{\"name\":\"主源\",\"url\":\"https://example.com/a.json\"}]}",
@@ -1611,7 +1613,8 @@
     "tapToPause": "single",
     "doubleTapLike": false,
     "doubleTapSeek": false,
-    "danmakuBelowHeader": true,
+    "danmakuBehindHeader": true,
+    "showAINotice": true,
     "backgroundPlayback": true,
     "incognito": true,
     "incognitoSources": {
@@ -1625,6 +1628,10 @@
     "refreshOnEnter": true,
     "biliSponsor": true,
     "biliSponsorServer": "https://bsb.example.com",
+    "biliSponsorPolicy": {
+      "filler": "off",
+      "intro": "manual"
+    },
     "douyinPickTabs": [
       {
         "value": "",

@@ -186,6 +186,8 @@ done < <(find "$stage_dir" -maxdepth 2 -type f \( -name '*.apk' -o -name '*.ipa'
 
 manifest_path="$stage_dir/mobile-latest.json"
 sums_path="$stage_dir/SHA256SUMS"
+sidestore_source_path="$stage_dir/sidestore-source.json"
+rm -f "$sidestore_source_path"
 
 # When publishing only one mobile OS (--only android or --only ios), carry forward
 # the other OS's live entries from existing mobile-latest.json so partial hotfixes
@@ -208,21 +210,27 @@ if [[ -n $only ]]; then
   fi
 fi
 
-python3 - "$version" "$repo/CHANGELOG.md" "$manifest_path" "$sums_path" "$only" "$existing_manifest" "${asset_files[@]}" <<'PY'
+python3 - "$version" "$repo/CHANGELOG.md" "$manifest_path" "$sums_path" "$sidestore_source_path" "$only" "$existing_manifest" "$public_url" "$gh_repo" "${asset_files[@]}" <<'PY'
+import datetime
 import hashlib
 import json
 import os
 import pathlib
+import plistlib
 import re
 import sys
+import zipfile
 
 ver = sys.argv[1]
 changelog_path = pathlib.Path(sys.argv[2])
 manifest_path = pathlib.Path(sys.argv[3])
 sums_path = pathlib.Path(sys.argv[4])
-only_os = sys.argv[5]
-existing_manifest_path = sys.argv[6]
-files = sys.argv[7:]
+sidestore_source_path = pathlib.Path(sys.argv[5])
+only_os = sys.argv[6]
+existing_manifest_path = sys.argv[7]
+public_url = sys.argv[8].rstrip("/")
+gh_repo = sys.argv[9]
+files = sys.argv[10:]
 
 changelog = changelog_path.read_text(encoding="utf-8") if changelog_path.is_file() else ""
 notes = ""
@@ -271,9 +279,65 @@ manifest = {
 }
 manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 sums_path.write_text("".join(sum_lines), encoding="utf-8")
+
+# AltStore and SideStore refuse an IPA whose version, build, size or privacy
+# keys differ from what the source declares, so those come from the IPA itself.
+ipa_name = f"mydouyin-ios-{ver}-unsigned.ipa"
+for ipa_path in (pathlib.Path(f) for f in files if os.path.basename(f) == ipa_name):
+    with zipfile.ZipFile(ipa_path) as ipa:
+        info = plistlib.loads(ipa.read("Payload/MyDouyin.app/Info.plist"))
+    icon_url = (
+        f"https://raw.githubusercontent.com/{gh_repo}/main/"
+        "ios/MyDouyin/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+    )
+    source = {
+        "name": "MyDouyin",
+        "identifier": "dev.margbug.mydouyin.source",
+        "sourceURL": f"{public_url}/sidestore-source.json",
+        "subtitle": "一款面向手机、平板与电视的多平台媒体客户端",
+        "iconURL": icon_url,
+        "website": "https://mydouyin.pages.dev/",
+        "tintColor": "#FE2C55",
+        "apps": [
+            {
+                "name": "MyDouyin",
+                "bundleIdentifier": info["CFBundleIdentifier"],
+                "developerName": "margbug01",
+                "subtitle": "原生 iOS 多平台媒体客户端",
+                "localizedDescription": (
+                    "MyDouyin 是一款原生 iOS / iPadOS 多平台媒体客户端。"
+                    "应用数据仅保存在本机沙盒内。"
+                ),
+                "iconURL": icon_url,
+                "tintColor": "#FE2C55",
+                "appPermissions": {
+                    "entitlements": [],
+                    "privacy": {k: v for k, v in info.items() if k.endswith("UsageDescription")},
+                },
+                "versions": [
+                    {
+                        "version": info["CFBundleShortVersionString"],
+                        "buildVersion": info["CFBundleVersion"],
+                        "date": datetime.datetime.now(datetime.timezone.utc).date().isoformat(),
+                        "localizedDescription": notes or f"MyDouyin Mobile v{ver}",
+                        "downloadURL": f"{public_url}/{ipa_path.name}",
+                        "size": ipa_path.stat().st_size,
+                        "minOSVersion": info["MinimumOSVersion"],
+                    }
+                ],
+            }
+        ],
+    }
+    sidestore_source_path.write_text(
+        json.dumps(source, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
 PY
 
 printf '==> Generated %s (%d assets) and %s\n' "$manifest_path" "${#asset_files[@]}" "$sums_path"
+if [[ -f $sidestore_source_path ]]; then
+  printf '==> Generated %s\n' "$sidestore_source_path"
+fi
 
 if [[ $no_upload -eq 1 ]]; then
   printf 'Mobile release artifacts staged in %s\n' "$stage_dir"
@@ -371,8 +435,10 @@ publish_r2() {
     r2_sums="$merged_sums"
   fi
 
-  # Phase 2: mutable manifest + merged SHA256SUMS (after all immutable assets succeed).
-  upload_r2_batch "no-cache" "$manifest_path" "$r2_sums"
+  # Phase 2: mutable manifests + merged SHA256SUMS (after all immutable assets succeed).
+  local mutable_files=("$manifest_path" "$r2_sums")
+  [[ -f $sidestore_source_path ]] && mutable_files+=("$sidestore_source_path")
+  upload_r2_batch "no-cache" "${mutable_files[@]}"
 
   if [[ $no_prune -eq 0 && ${R2_PRUNE:-1} != 0 && -f $prune_script ]]; then
     local has_s3
@@ -437,6 +503,7 @@ body = (m.get("notes") or "").strip() or f"MyDouyin Mobile v{ver}"
 footer = (
     "\n\n---\n"
     "iOS 未签名 `.ipa` 适用于 TrollStore / SideStore / AltStore / Sideloadly 侧载安装。\n"
+    f"SideStore Source：`{url}/sidestore-source.json`\n"
     f"国内非 CF 备用直连（无代理可用）：`https://wget.la/https://github.com/{gh_repo}/releases/download/mobile-latest/mydouyin-tv-{ver}-universal.apk`（官网 [多线路下载](https://mydouyin.pages.dev/#install) 支持一键切换）\n"
 )
 notes_file.write_text(header + body + footer, encoding="utf-8")
@@ -447,6 +514,7 @@ rolling_file.write_text(
 PY
 
   local gh_assets=("$manifest_path" "$sums_path" "${asset_files[@]}")
+  [[ -f $sidestore_source_path ]] && gh_assets+=("$sidestore_source_path")
   publish_github_tag "$tag" "MyDouyin Mobile v${version}" "$notes_file" "${gh_assets[@]}"
   publish_github_tag "$rolling_tag" "MyDouyin Mobile Latest (v${version})" "$rolling_notes_file" "${gh_assets[@]}"
 }

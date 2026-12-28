@@ -759,7 +759,14 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 mkdir -p "$rel_dir/ios"
-printf 'mock-ios-ipa-%s\n' "$ver" >"$rel_dir/ios/mydouyin-ios-${ver}-unsigned.ipa"
+python3 - "$ver" "$rel_dir/ios/mydouyin-ios-${ver}-unsigned.ipa" <<'PY'
+import plistlib, sys, zipfile
+with zipfile.ZipFile(sys.argv[2], "w") as z:
+    z.writestr("Payload/MyDouyin.app/Info.plist", plistlib.dumps({
+        "CFBundleIdentifier": "dev.margbug.mydouyin.ios", "CFBundleShortVersionString": sys.argv[1],
+        "CFBundleVersion": "7", "MinimumOSVersion": "16.0", "NSCameraUsageDescription": "scan",
+    }, fmt=plistlib.FMT_BINARY))
+PY
 EOF
 chmod +x "$mob_repo/scripts/build-android-tv.sh" "$mob_repo/scripts/build-ios-ipa.sh"
 
@@ -827,10 +834,26 @@ for name, info in manifest["assets"].items():
     digest = hashlib.sha256((mob_out / sub / name).read_bytes()).hexdigest()
     assert info["sha256"] == digest, (name, info, digest)
 
+source = json.loads((mob_out / "sidestore-source.json").read_text(encoding="utf-8"))
+assert source["identifier"] == "dev.margbug.mydouyin.source", source
+assert source["sourceURL"] == "https://mydouyin.pages.dev/mydouyin/sidestore-source.json", source
+assert len(source["apps"]) == 1, source
+app = source["apps"][0]
+assert app["bundleIdentifier"] == "dev.margbug.mydouyin.ios", app
+assert len(app["versions"]) == 1, app
+version = app["versions"][0]
+ipa = mob_out / "ios" / "mydouyin-ios-0.4.0-unsigned.ipa"
+assert version["version"] == "0.4.0", version
+assert version["downloadURL"] == "https://mydouyin.pages.dev/mydouyin/mydouyin-ios-0.4.0-unsigned.ipa", version
+assert version["size"] == ipa.stat().st_size, version
+# Read from the IPA: the stores refuse one that differs from its source.
+assert (version["buildVersion"], version["minOSVersion"]) == ("7", "16.0"), version
+assert app["appPermissions"] == {"entitlements": [], "privacy": {"NSCameraUsageDescription": "scan"}}, app
+
 imm = [l for l in lines if "immutable" in l]
 mut = [l for l in lines if "no-cache" in l]
 assert len(imm) == 7, imm
-assert len(mut) == 2, mut
+assert len(mut) == 3, mut
 imm_ts = [float(l.split()[0]) for l in imm]
 mut_ts = [float(l.split()[0]) for l in mut]
 assert max(imm_ts) <= min(mut_ts), f"immutable {max(imm_ts)} finished after mutable {min(mut_ts)}"
@@ -839,6 +862,7 @@ mut_keys = {l.split()[4] for l in mut}
 assert mut_keys == {
     "almago-releases/mydouyin/mobile-latest.json",
     "almago-releases/mydouyin/SHA256SUMS",
+    "almago-releases/mydouyin/sidestore-source.json",
 }, mut_keys
 
 # Uploaded R2 SHA256SUMS must preserve desktop 0.3.19 + install.sh and drop old mobile 0.3.19.
@@ -854,6 +878,7 @@ v_create = [l for l in gh_lines if "release create mobile-v0.4.0" in l]
 assert len(v_create) == 1, gh_lines
 assert "--latest=false" in v_create[0], v_create[0]
 assert "mobile-latest.json" in v_create[0] and "SHA256SUMS" in v_create[0], v_create[0]
+assert "sidestore-source.json" in v_create[0], v_create[0]
 for name in want_assets:
     assert name in v_create[0], (name, v_create[0])
 
@@ -861,6 +886,7 @@ latest_upload = [l for l in gh_lines if "release upload mobile-latest" in l]
 latest_edit = [l for l in gh_lines if "release edit mobile-latest" in l]
 assert len(latest_upload) == 1 and "--clobber" in latest_upload[0], gh_lines
 assert "mobile-latest.json" in latest_upload[0] and "SHA256SUMS" in latest_upload[0], latest_upload[0]
+assert "sidestore-source.json" in latest_upload[0], latest_upload[0]
 for name in want_assets:
     assert name in latest_upload[0], (name, latest_upload[0])
 assert len(latest_edit) == 1 and "--latest=false" in latest_edit[0], gh_lines
@@ -887,6 +913,27 @@ assert "mydouyin-tv-0.4.0-arm64-v8a.apk" in m["assets"], m["assets"]
 assert "mydouyin-tv-api22-0.4.0-universal.apk" in m["assets"], m["assets"]
 assert "mydouyin-ios-0.4.0-unsigned.ipa" not in m["assets"], m["assets"]
 assert "mydouyin-tv-0.4.0-arm64-v8a.apk" in sums and "mydouyin-ios-0.4.1-unsigned.ipa" in sums, sums
+source = json.loads((pathlib.Path(sys.argv[1]).parent / "sidestore-source.json").read_text(encoding="utf-8"))
+assert source["apps"][0]["versions"][0]["version"] == "0.4.1", source
+PY
+
+# Android-only releases preserve the previous IPA manifest but do not upload a stale SideStore source.
+android_only_out="$tmp/mobile-android-only"
+mkdir -p "$android_only_out"
+printf '{"stale":true}\n' >"$android_only_out/sidestore-source.json"
+PATH="$fake_bin:$PATH" MYDOUYIN_REPO="$mob_repo" \
+  EXISTING_MOBILE_MANIFEST_FILE="$mob_out/mobile-latest.json" \
+  EXISTING_SHA256SUMS_FILE="$mob_existing_sums" \
+  BUILD_ANDROID_TV_SCRIPT="$mob_repo/scripts/build-android-tv.sh" \
+  BUILD_IOS_IPA_SCRIPT="$mob_repo/scripts/build-ios-ipa.sh" \
+  R2_PRUNE=0 \
+  "$script_dir/release-mobile.sh" --only android --version 0.4.2 --no-upload --out "$android_only_out" >/dev/null
+[[ ! -e "$android_only_out/sidestore-source.json" ]] || { echo "android-only release retained stale SideStore source" >&2; exit 1; }
+python3 - "$android_only_out/mobile-latest.json" <<'PY'
+import json, pathlib, sys
+m = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+assert "mydouyin-ios-0.4.0-unsigned.ipa" in m["assets"], m["assets"]
+assert "mydouyin-tv-0.4.2-universal.apk" in m["assets"], m["assets"]
 PY
 
 # 13. inject-signed-windows-exe.sh replaces MyDouyin.exe by arch and skips non-app files.

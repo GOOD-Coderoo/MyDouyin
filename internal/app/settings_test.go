@@ -222,7 +222,7 @@ func TestSeeThroughMenuAndSlider(t *testing.T) {
 	a.alwaysOnTop = false
 	a.openSettings(settingsLook)
 	tt.Frame()
-	if !tt.HasText("透明度") || !tt.HasText("0%") {
+	if !tt.HasText("主窗口透明度") || !tt.HasText("0%") {
 		t.Fatalf("settings 外观与窗口: %q", tt.Texts())
 	}
 	tvClickScrolled(t, a, tt, "窗口透明度")
@@ -934,7 +934,7 @@ func TestSettingsTrayHints(t *testing.T) {
 		tt := newTester(a)
 		tt.Frame()
 		for _, note := range []string{
-			"关窗后应用留在托盘，默认暂停播放。点击托盘图标恢复窗口，右键可退出",
+			"关窗后应用留在托盘，默认暂停播放。点击托盘图标恢复窗口，右键可退出。小窗开着时，关窗总会缩到托盘，小窗接着播",
 			"最小化时可按设置暂停或打开小窗。缩到托盘后，任务栏图标会隐藏，第三方 Dock 也可能不再显示窗口",
 			"适合听音乐。关闭或最小化到托盘后继续在后台播放，不会自动暂停或打开小窗",
 		} {

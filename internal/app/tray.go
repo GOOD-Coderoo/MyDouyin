@@ -50,10 +50,11 @@ func unreadTrayPNG(base []byte) []byte {
 
 // keepInTray decides what closing the main window does: with 关闭窗口时缩到
 // 托盘 on it keeps the app (true), the video paused unless 缩到托盘时继续播放
-// is on; off, or once a quit is under way, the window closes and the app
+// is on, and with 小窗 open it does so whatever the setting, 小窗 playing on
+// (#1726); else, or once a quit is under way, the window closes and the app
 // with it.
 func (a *app) keepInTray() bool {
-	if !a.closeToTray || a.quitting {
+	if !a.closeToTray && !a.pipOn || a.quitting {
 		return false
 	}
 	a.pauseForTray()
@@ -63,11 +64,11 @@ func (a *app) keepInTray() bool {
 // pauseForTray pauses what plays as the window goes to the tray, unless
 // 缩到托盘时继续播放 keeps it playing, as for music (#362): the player
 // showing, every MyLive room and the split's other side (#1191). Background
-// tabs fall silent while there (trayHushed).
+// tabs fall silent while there (trayHushed). 小窗, still in sight, plays on.
 func (a *app) pauseForTray() {
 	a.leaveHoverPreviews()
 	a.blurAutoPause, a.blurResume = false, nil
-	if !a.trayKeepsPlaying {
+	if !a.trayKeepsPlaying && !a.pipOn {
 		a.pausePlayback()
 		if pause := a.livePlayToggle(); pause != nil {
 			pause()
@@ -78,6 +79,10 @@ func (a *app) pauseForTray() {
 	}
 	a.syncFollowAway()
 }
+
+// playerInTray reports whether what plays is out of sight in the tray: 小窗
+// stays on the screen as the main window goes there (#1726).
+func (a *app) playerInTray() bool { return a.inTray && !a.pipOn }
 
 // trayHushed reports whether background tabs play silent: the window is in
 // the tray without 缩到托盘时继续播放, or behind 老板键 (#1191).
@@ -463,7 +468,7 @@ func (a *app) pauseOnStreamOpen() func(live bool) bool {
 			}
 			return true
 		}
-		return a.inTray && !a.trayKeepsPlaying
+		return a.playerInTray() && !a.trayKeepsPlaying
 	}
 }
 
@@ -874,7 +879,8 @@ func (a *app) onTrayClick() {
 // hideToTray hides the window, and its Dock icon, behind a tray icon whose
 // click brings them back and whose menu quits, and reports whether it did:
 // without a tray nothing could bring the window back, which stays. What
-// plays there is followed as in a minimized window.
+// plays there is followed as in a minimized window. 小窗 stays open, but for
+// 老板键, which hides everything.
 func (a *app) hideToTray() bool {
 	if !a.makeTray() {
 		return false
@@ -883,7 +889,9 @@ func (a *app) hideToTray() bool {
 	if a.searchInline != nil {
 		a.release(a.searchInline)
 	}
-	a.setPip(false)
+	if a.bossHidden {
+		a.setPip(false)
+	}
 	if a.win != nil {
 		a.win.Hide()
 	}

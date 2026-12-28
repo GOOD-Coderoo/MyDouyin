@@ -170,7 +170,7 @@ func (s *stubHGService) ListEpisodes(ctx context.Context, seriesID string) ([]hg
 	return nil, nil
 }
 
-func (s *stubHGService) ProducerWorks(context.Context, string, string) (hg.Person, hg.Page[hg.Series], error) {
+func (s *stubHGService) ProducerWorks(context.Context, string, string, string) (hg.Person, hg.Page[hg.Series], error) {
 	return hg.Person{}, hg.Page[hg.Series]{}, nil
 }
 

@@ -2286,7 +2286,7 @@ func (a *app) ytDrawerVideos(c *ui.Context, y *ytApp, yp *ytPlayer, width float3
 		}
 		active := queue && v.ID == yp.video.ID
 		badge := onOff(!queue && v.PlaylistID != "", "合辑", v.DurationText)
-		row := sideRow(c, key+":"+v.CardKey(), v.Title, true, cover, badge, width, active, func() {
+		row := sideRow(c, key+":"+v.CardKey(), v.Title, true, cover, badge, a.ytWatched(v), width, active, func() {
 			if active {
 				ui.Text(c, tl("正在播放")).FontSize(12).TextColor(pal.accent).SingleLine()
 			}
@@ -2326,7 +2326,7 @@ func (a *app) ytDrawerChapters(c *ui.Context, yp *ytPlayer, width float32) {
 			nextStart = chaps[i+1].StartSec
 		}
 		active := curSec >= ch.StartSec && curSec < nextStart
-		if sideRow(c, fmt.Sprintf("ytch:%d", i), ch.Title, false, nil, "", width, active, func() {
+		if sideRow(c, fmt.Sprintf("ytch:%d", i), ch.Title, false, nil, "", 0, width, active, func() {
 			ui.Text(c, tl(formatClock(time.Duration(ch.StartSec)*time.Second))).FontSize(12).
 				TextColor(onOff(active, pal.accent, pal.faint)).SingleLine()
 		}).Clicked() {

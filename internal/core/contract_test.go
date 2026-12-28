@@ -48,7 +48,7 @@ func contractFixtures() map[string]any {
 	}
 	settings := defaultSettings
 	settings.DanmakuBlock = []string{"剧透"}
-	settings.DanmakuBelowHeader = true
+	settings.DanmakuBehindHeader, settings.ShowAINotice = true, true
 	settings.PreferredQuality = "1080P"
 	settings.BiliAudioQuality = "flac"
 	settings.YouTubeQuality = 1440
@@ -78,6 +78,7 @@ func contractFixtures() map[string]any {
 	settings.AutoTranslate = true
 	settings.BiliSponsor = true
 	settings.BiliSponsorServer = "https://bsb.example.com"
+	settings.BiliSponsorPolicy = map[string]string{"intro": "manual", "filler": "off"}
 	return map[string]any{
 		"startCoreConfig": Config{
 			DeviceID:        "android-tv-uuid",
@@ -109,9 +110,10 @@ func contractFixtures() map[string]any {
 				Message: "抖音要求先完成验证",
 				Action:  ActionCompanion,
 				Verify: &VerifyChallenge{
-					PageURL:  "https://www.douyin.com/user/self",
-					ProbeURL: "https://www.douyin.com/aweme/v1/web/comment/list/reply/?device_platform=webapp&aid=6383&channel=channel_pc_web&item_id=1&comment_id=2&cut_version=1&cursor=0&count=20&item_type=0",
+					PageURL:      "https://www.douyin.com/user/self",
+					ProbeURL:     "https://www.douyin.com/aweme/v1/web/comment/list/reply/?device_platform=webapp&aid=6383&channel=channel_pc_web&item_id=1&comment_id=2&cut_version=1&cursor=0&count=20&item_type=0",
 					ProbeHeaders: map[string]string{"bd-ticket-guard-version": "2"},
+					Unsigned:     true,
 				},
 			},
 		},
@@ -540,7 +542,7 @@ func contractFixtures() map[string]any {
 			},
 		},
 		"companionSyncResult": syncResult{Files: 3, History: 42},
-		"hongguoUpdatesResult": hgUpdatesResult{Checked: 4, Updated: 2},
+		"hongguoUpdatesResult": hgUpdatesResult{Checked: 4, Updated: 2, Producers: 1},
 		"companionSyncSkipped": syncResult{Files: 3, SkippedPlugins: []string{"mine（脚本有错）"}},
 		"pluginInstallResult": map[string]any{"ok": true, "plugin": PluginInfo{ID: "mine", Name: "Mine", Label: "我的插件", Version: "1.0.0"}},
 		"castStatus": castStatus{

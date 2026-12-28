@@ -430,8 +430,8 @@ var keyActions = [actCount]keyAction{
 	actModeGroup5:     {"modeGroup5", scopeNormal, "切换分组 5（聚合直播）", []keyCombo{{ui.Cmd, ui.Key5}}, nil},
 	actModeGroup6:     {"modeGroup6", scopeNormal, "切换分组 6（阅读听书）", []keyCombo{{ui.Cmd, ui.Key6}}, nil},
 	actWindowPin:      {"windowPin", scopeNormal, "窗口置顶", []keyCombo{{ui.Cmd | ui.Shift, ui.KeyT}}, nil},
-	actSeeThroughDown: {"seeThroughDown", scopeNormal, "置顶窗口和小窗更不透明（会先置顶）", []keyCombo{{ui.Cmd | ui.Shift, ui.KeyBracketLeft}}, nil},
-	actSeeThroughUp:   {"seeThroughUp", scopeNormal, "置顶窗口和小窗更透明（会先置顶）", []keyCombo{{ui.Cmd | ui.Shift, ui.KeyBracketRight}}, nil},
+	actSeeThroughDown: {"seeThroughDown", scopeNormal, "窗口更不透明（在小窗里只调小窗）", []keyCombo{{ui.Cmd | ui.Shift, ui.KeyBracketLeft}}, nil},
+	actSeeThroughUp:   {"seeThroughUp", scopeNormal, "窗口更透明（在小窗里只调小窗）", []keyCombo{{ui.Cmd | ui.Shift, ui.KeyBracketRight}}, nil},
 	actZoomIn:         {"zoomIn", scopeWindow, "放大界面", []keyCombo{{ui.Cmd, ui.KeyEqual}, {ui.Cmd | ui.Shift, ui.KeyEqual}}, nil},
 	actZoomOut:        {"zoomOut", scopeWindow, "缩小界面", []keyCombo{{ui.Cmd, ui.KeyMinus}}, nil},
 	actZoomReset:      {"zoomReset", scopeWindow, "还原界面缩放", []keyCombo{{ui.Cmd, ui.Key0}}, nil},
@@ -1486,19 +1486,15 @@ func (a *app) windowPinKeys(c *ui.Context, windowScope bool, fn func()) {
 	}
 }
 
-func (a *app) windowSeeThroughKeys(c *ui.Context, windowScope, redraw bool) {
+// windowSeeThroughKeys are 透明度's keys in the main window, or in 小窗 for
+// its own.
+func (a *app) windowSeeThroughKeys(c *ui.Context, pip bool) {
 	register := func(id keyActionID, delta float64) {
 		for _, k := range a.bound(id).combos {
-			run := func() {
-				a.pickSeeThrough(a.seeThrough + delta)
-				if redraw {
-					a.redraw()
-				}
-			}
-			if windowScope {
-				c.OnWindowShortcut(k.mods, k.key, run)
+			if pip {
+				c.OnShortcut(k.mods, k.key, func() { a.pickPipSeeThrough(a.pipSeeThrough + delta) })
 			} else {
-				c.OnShortcut(k.mods, k.key, run)
+				c.OnWindowShortcut(k.mods, k.key, func() { a.pickSeeThrough(a.seeThrough + delta) })
 			}
 		}
 	}

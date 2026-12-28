@@ -1061,7 +1061,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
                 commentCount: Int(clamping: wire.actions.commentCount)
             ),
             nextCard: wire.nextCard.map(card),
-            photoURLs: wire.photos.compactMap { client.tokenizedURL($0.url) }
+            photoURLs: wire.photos.compactMap { client.tokenizedURL($0.url) },
+            skipSegments: wire.skipSegments
         )
     }
 
@@ -1182,12 +1183,16 @@ final class CoreMediaRepository: AsyncMediaRepository {
         app.danmakuFontScale = Float(core.danmakuSize)
         app.danmakuOpacity = Float(core.danmakuOpacity)
         app.danmakuArea = Float(core.danmakuArea)
-        app.danmakuBelowHeader = core.danmakuBelowHeader
+        app.danmakuBehindHeader = core.danmakuBehindHeader
+        app.showsAINotice = core.showAINotice
         app.subtitlesEnabled = core.subtitles
         app.subtitlesBilingual = core.subtitleBilingual
         app.subtitleFontScale = Float(core.subtitleSize)
         app.preferredQuality = core.preferredQuality.isEmpty ? automaticQuality : core.preferredQuality
         app.biliAudioTier = biliAudioTiers.first { $0.wire == core.biliAudioQuality }?.label ?? biliAudioTiers[0].label
+        app.biliSponsor = core.biliSponsor
+        app.biliSponsorServer = core.biliSponsorServer
+        app.biliSponsorPolicy = core.biliSponsorPolicy
         app.youtubeSignedPlay = core.youtubeSignedPlay
         app.autoTranslate = core.autoTranslate
         app.incognito = core.incognito
@@ -1228,7 +1233,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
         core.danmakuSize = keep(base.danmakuSize, app.danmakuFontScale)
         core.danmakuOpacity = keep(base.danmakuOpacity, app.danmakuOpacity)
         core.danmakuArea = keep(base.danmakuArea, app.danmakuArea)
-        core.danmakuBelowHeader = app.danmakuBelowHeader
+        core.danmakuBehindHeader = app.danmakuBehindHeader
+        core.showAINotice = app.showsAINotice
         core.subtitles = app.subtitlesEnabled
         core.subtitleBilingual = app.subtitlesBilingual
         core.subtitleSize = keep(base.subtitleSize, app.subtitleFontScale)
@@ -1236,6 +1242,9 @@ final class CoreMediaRepository: AsyncMediaRepository {
         if let tier = biliAudioTiers.first(where: { $0.label == app.biliAudioTier }) {
             core.biliAudioQuality = tier.wire
         }
+        core.biliSponsor = app.biliSponsor
+        core.biliSponsorServer = app.biliSponsorServer
+        core.biliSponsorPolicy = app.biliSponsorPolicy
         core.youtubeSignedPlay = app.youtubeSignedPlay
         core.autoTranslate = app.autoTranslate
         core.incognito = app.incognito

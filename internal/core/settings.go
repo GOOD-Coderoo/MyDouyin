@@ -139,9 +139,14 @@ type Settings struct {
 	// seek 10 s. Off, the sides tap like the middle, so a pause tap is never
 	// taken for a seek (#1231).
 	DoubleTapSeek bool `json:"doubleTapSeek"`
-	// DanmakuBelowHeader starts the danmaku of a phone's 推荐 under its top tabs
-	// rather than at the top of the screen, behind them (#1639).
-	DanmakuBelowHeader bool `json:"danmakuBelowHeader"`
+	// DanmakuBehindHeader starts the danmaku of a phone's 推荐 at the top of the
+	// screen, behind its top tabs, rather than under them (#1639). It is off
+	// by default (#1700): 0.4.20's danmakuBelowHeader, its opposite, was saved
+	// false on every device that changed any setting, so it is not read.
+	DanmakuBehindHeader bool `json:"danmakuBehindHeader"`
+	// ShowAINotice shows Douyin's notice that AI made a video under its
+	// caption (#1685), off until turned on (#1698).
+	ShowAINotice bool `json:"showAINotice"`
 	// BackgroundPlayback keeps a phone video's sound playing after the app
 	// leaves the screen, with a media notification.
 	BackgroundPlayback bool `json:"backgroundPlayback"`
@@ -169,6 +174,9 @@ type Settings struct {
 	// 2026-12 (#1108), so there is no default server.
 	BiliSponsor       bool   `json:"biliSponsor"`
 	BiliSponsorServer string `json:"biliSponsorServer"`
+	// BiliSponsorPolicy is one of bili.SponsorPolicies by segment category,
+	// where the user picked one (#1716); clients have their own defaults.
+	BiliSponsorPolicy map[string]string `json:"biliSponsorPolicy"`
 }
 
 // incognitoPause is where 无痕模式 is on, as the settings have it.
@@ -336,6 +344,7 @@ func cloneSettings(s Settings) Settings {
 	s.HiddenDouyinPickTabs = slices.Clone(s.HiddenDouyinPickTabs)
 	s.PluginMarketURLs = slices.Clone(s.PluginMarketURLs)
 	s.IncognitoSources = maps.Collect(maps.All(s.IncognitoSources)) // {}, not null, when there are none
+	s.BiliSponsorPolicy = maps.Collect(maps.All(s.BiliSponsorPolicy))
 	s.DouyinFilter.BlockedAuthors = append([]dy.BlockedAuthor{}, s.DouyinFilter.BlockedAuthors...)
 	s.DouyinFilter.Keywords = append([]string{}, s.DouyinFilter.Keywords...)
 	return s
@@ -408,6 +417,11 @@ func (st *settingsStore) Patch(patch []byte) (old, cur Settings, err error) {
 	if next.BiliSponsorServer != "" {
 		if err := bili.CheckSponsorServer(next.BiliSponsorServer); err != nil {
 			return old, old, errBadRequest(err.Error())
+		}
+	}
+	for cat, p := range next.BiliSponsorPolicy {
+		if !slices.Contains(bili.SponsorCategories, cat) || !slices.Contains(bili.SponsorPolicies, p) {
+			return old, old, errBadRequest("未知空降类型或处理方式：" + cat + " " + p)
 		}
 	}
 	if next.DefaultSpeed == 0 {

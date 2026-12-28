@@ -37,7 +37,7 @@ final class LongPlayerViewController: UIViewController {
     private var isDescriptionExpanded: Bool = false
 
     // Playback
-    private lazy var engine: PlaybackEngine = makeEngine()
+    private(set) lazy var engine: PlaybackEngine = makeEngine()
     private lazy var danmakuEngine = DanmakuEngine(store: store)
     /// The core's like / collect / follow state for the card on stage.
     private var actions: PlayActionState?
@@ -214,6 +214,8 @@ final class LongPlayerViewController: UIViewController {
     private let playPauseButton = UIButton(type: .system)
     private let nextEpisodeButton = UIButton(type: .system)
     private let scrubber = LongPlayerScrubberView()
+    private var sponsor = SponsorSkipper()
+    private let sponsorButton = UIButton(type: .system)
     private let timeLabel = UILabel()
     private let danmakuToggleButton = UIButton(type: .system)
     private let danmakuSettingsButton = UIButton(type: .system)
@@ -473,6 +475,9 @@ final class LongPlayerViewController: UIViewController {
 
     // MARK: - Lifecycle
 
+    /// It was playing when a page, as the creator's, covered it: it plays on once that closes (#1715).
+    private var pausedByCover = false
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
@@ -526,6 +531,10 @@ final class LongPlayerViewController: UIViewController {
         super.viewDidAppear(animated)
         store.recordHistory(card)
         scheduleAutoHideHUD()
+        if pausedByCover {
+            pausedByCover = false
+            engine.play()
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -547,6 +556,7 @@ final class LongPlayerViewController: UIViewController {
         if isBeingDismissed {
             closeAllPlayback()
         } else {
+            pausedByCover = engine.state.isPlaying
             engine.pause()
         }
     }
@@ -925,6 +935,7 @@ final class LongPlayerViewController: UIViewController {
         stageContainer.bringSubviewToFront(rightSeekRipple)
         stageContainer.bringSubviewToFront(hudOverlay)
         stageContainer.bringSubviewToFront(meterHUD)
+        stageContainer.bringSubviewToFront(sponsorButton)
         stageContainer.bringSubviewToFront(boostSpeedPill)
         stageContainer.bringSubviewToFront(scrubPreviewPill)
         stageContainer.bringSubviewToFront(screenLockButton)
@@ -942,6 +953,16 @@ final class LongPlayerViewController: UIViewController {
 
         scrubPreviewPill.translatesAutoresizingMaskIntoConstraints = false
         stageContainer.addSubview(scrubPreviewPill)
+
+        var sponsorCfg = UIButton.Configuration.filled()
+        sponsorCfg.baseBackgroundColor = UIColor.black.withAlphaComponent(0.7)
+        sponsorCfg.baseForegroundColor = .white
+        sponsorCfg.cornerStyle = .capsule
+        sponsorButton.configuration = sponsorCfg
+        sponsorButton.isHidden = true
+        sponsorButton.translatesAutoresizingMaskIntoConstraints = false
+        sponsorButton.addTarget(self, action: #selector(didTapSponsor), for: .touchUpInside)
+        stageContainer.addSubview(sponsorButton)
 
         leftSeekRipple.translatesAutoresizingMaskIntoConstraints = false
         rightSeekRipple.translatesAutoresizingMaskIntoConstraints = false
@@ -975,6 +996,9 @@ final class LongPlayerViewController: UIViewController {
 
             boostSpeedPill.centerXAnchor.constraint(equalTo: stageContainer.centerXAnchor),
             boostSpeedPill.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 8),
+
+            sponsorButton.trailingAnchor.constraint(equalTo: stageContainer.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+            sponsorButton.bottomAnchor.constraint(equalTo: stageContainer.bottomAnchor, constant: -64),
 
             scrubPreviewPill.centerXAnchor.constraint(equalTo: stageContainer.centerXAnchor),
             scrubPreviewPill.centerYAnchor.constraint(equalTo: stageContainer.centerYAnchor, constant: -10),
@@ -4574,6 +4598,33 @@ final class LongPlayerViewController: UIViewController {
         danmakuEngine.positionDidChange(state.currentSec)
         refreshSubtitleCue()
         refreshTileCovers()
+        if state.isPlaying, engine.isAtStart, !isScrubbing {
+            seekForSponsor(sponsor.tick(at: state.currentSec, segments: sponsorSegments, settings: store.settings))
+        }
+    }
+
+    // MARK: - 空降助手 (#1716)
+
+    private var sponsorSegments: [CoreSkipSegment] {
+        card.source == .bili && store.settings.biliSponsor ? session?.skipSegments ?? [] : []
+    }
+
+    @objc private func didTapSponsor() {
+        seekForSponsor(sponsor.take(at: engine.currentSeconds))
+    }
+
+    private func seekForSponsor(_ target: Double?) {
+        sponsorButton.isHidden = sponsor.notice == nil
+        if let title = sponsor.notice?.title { sponsorButton.configuration?.title = title }
+        if let target { engine.seek(to: target) }
+    }
+
+    private func refreshSponsorMarks() {
+        scrubber.marks = sponsorSegments.compactMap { segment in
+            guard let category = SponsorCategory(rawValue: segment.category), store.settings.sponsorPolicy(category) != .off,
+                  segment.endSec > segment.startSec else { return nil }
+            return (Float(segment.startSec)...Float(segment.endSec), category.color)
+        }
     }
 
     private func sessionDidChange(_ session: PlaySessionData) {
@@ -4596,6 +4647,7 @@ final class LongPlayerViewController: UIViewController {
         if isLiveMode { rebuildCommentsTab() }
         rebuildMoreMenu()
         loadCommentsIfNeeded()
+        refreshSponsorMarks()
     }
 
     private static let mockLiveChatItems: [CoreDanmakuItem] = [
@@ -5233,6 +5285,7 @@ final class LongPlayerViewController: UIViewController {
             stopDanmaku()
         }
         refreshDanmakuAndSubtitleVisuals()
+        refreshSponsorMarks()
     }
 
     @objc private func didTapScreenLock() {
@@ -6822,9 +6875,25 @@ final class LongPlayerScrubberView: UIControl {
         didSet { baseTrack.backgroundColor = maximumTrackTintColor }
     }
 
+    /// The stretches 空降助手 colors, in the scrubber's values.
+    var marks: [(range: ClosedRange<Float>, color: UIColor)] = [] {
+        didSet {
+            markViews.forEach { $0.removeFromSuperview() }
+            markViews = marks.map { mark in
+                let view = UIView()
+                view.backgroundColor = mark.color
+                view.isUserInteractionEnabled = false
+                insertSubview(view, belowSubview: thumbView)
+                return view
+            }
+            setNeedsLayout()
+        }
+    }
+
     private let baseTrack = UIView()
     private let fillTrack = UIView()
     private let thumbView = UIView()
+    private var markViews: [UIView] = []
     private var isDraggingThumb = false
 
     override var intrinsicContentSize: CGSize {
@@ -6875,6 +6944,11 @@ final class LongPlayerScrubberView: UIControl {
         let fillW = usableW * fraction
         fillTrack.frame = CGRect(x: inset, y: midY - trackH * 0.5, width: fillW, height: trackH)
         fillTrack.layer.cornerRadius = trackH * 0.5
+
+        for (view, mark) in zip(markViews, marks) {
+            let from = CGFloat((mark.range.lowerBound - minimumValue) / span), to = CGFloat((mark.range.upperBound - minimumValue) / span)
+            view.frame = CGRect(x: inset + usableW * min(1, from), y: midY - trackH * 0.5, width: usableW * (min(1, to) - min(1, from)), height: trackH)
+        }
 
         thumbView.frame = CGRect(x: inset + fillW - thumbD * 0.5, y: midY - thumbD * 0.5, width: thumbD, height: thumbD)
         thumbView.layer.cornerRadius = thumbD * 0.5

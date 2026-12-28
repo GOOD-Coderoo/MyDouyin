@@ -61,6 +61,7 @@ class ContractJsonTest {
         assertEquals("https://www.douyin.com/user/self", challenge?.pageUrl)
         assertTrue(challenge?.probeUrl.orEmpty().contains("/aweme/v1/web/comment/list/reply/"))
         assertEquals("2", challenge?.probeHeaders?.get("bd-ticket-guard-version"))
+        assertEquals(true, challenge?.unsigned)
     }
 
     @Test
@@ -342,7 +343,7 @@ class ContractJsonTest {
         assertTrue(activateRes.ok && activateRes.appliedSnapshot && !activateRes.online)
         assertEquals("MyDouyin NAS", activateRes.peerName)
         assertEquals(CompanionSyncResult(3, 42), fixture("companionSyncResult", CompanionSyncResult.serializer()))
-        assertEquals(HongguoUpdatesResult(4, 2), fixture("hongguoUpdatesResult", HongguoUpdatesResult.serializer()))
+        assertEquals(HongguoUpdatesResult(4, 2, 1), fixture("hongguoUpdatesResult", HongguoUpdatesResult.serializer()))
         assertEquals(listOf("mine（脚本有错）"), fixture("companionSyncSkipped", CompanionSyncResult.serializer()).skippedPlugins)
         assertEquals(InstalledPlugin("mine", "我的插件", "1.0.0"), fixture("pluginInstallResult", PluginInstallResult.serializer()).plugin)
     }
@@ -492,7 +493,7 @@ class ContractJsonTest {
         val core = fixtures["settings"]!!.jsonObject
         val s = CoreJson.decodeFromString(TvSettings.serializer(), core.toString())
         assertEquals(listOf("剧透"), s.danmakuBlock)
-        assertTrue(s.danmakuBelowHeader)
+        assertTrue(s.danmakuBehindHeader && s.showAINotice)
         assertEquals(VideoScaleMode.FIT_CENTER, s.shortVideoScale)
         assertEquals(Mode.TVBOX, s.defaultMode)
         assertFalse(s.tvboxUseProxy)
@@ -537,6 +538,7 @@ class ContractJsonTest {
         assertTrue(s.refreshOnEnter)
         assertTrue(s.biliSponsor)
         assertEquals("https://bsb.example.com", s.biliSponsorServer)
+        assertEquals(mapOf("intro" to "manual", "filler" to "off"), s.biliSponsorPolicy)
         val back = CoreJson.parseToJsonElement(CoreJson.encodeToString(TvSettings.serializer(), s)) as JsonObject
         assertEquals(core.keys, back.keys)
         core.forEach { (k, v) ->

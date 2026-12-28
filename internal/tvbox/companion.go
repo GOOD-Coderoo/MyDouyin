@@ -725,7 +725,11 @@ func (c *Client) launch(ctx context.Context, dir, jar, javaPath string, readyTim
 		// runs out of heap below 768m; and ExitGuard needs the security manager
 		// allowed to stop a spider's System.exit from killing the engine.
 		// file.encoding stays the JDK default (UTF-8 since JDK 18): spiders'
-		// new String(bytes) relies on it.
+		// new String(bytes) relies on it. The log is not: into a pipe it takes
+		// the system's code page, GBK on a Chinese Windows, and appendLog
+		// found no nativeUnsupported in it (#1720).
+		"-Dstdout.encoding=UTF-8",
+		"-Dstderr.encoding=UTF-8",
 		"-Djava.awt.headless=true",
 		"-Djava.net.useSystemProxies=false",
 		"-Xverify:all",
@@ -795,8 +799,10 @@ func (c *Client) launch(ctx context.Context, dir, jar, javaPath string, readyTim
 			}
 		}
 	}()
+	stopGoProxy := startGoProxy()
 	go func() {
 		_ = cmd.Wait()
+		stopGoProxy() // before a next engine can want the address
 		close(p.done)
 	}()
 
@@ -1022,9 +1028,13 @@ type spiderReply struct {
 	Stage  flexString      `json:"stage"`
 }
 
-// spiderCall runs one spider method in the companion and returns the
-// method's JSON payload (TVBox's homeContent/categoryContent/... shape).
+// spiderCall runs one spider method, in the companion unless the site needs
+// no engine, and returns the method's JSON payload (TVBox's
+// homeContent/categoryContent/... shape).
 func (c *Client) spiderCall(ctx context.Context, site Site, method string, fields map[string]string) ([]byte, error) {
+	if site.IsJSSpider() {
+		return c.jsSpiders().call(ctx, site, method, fields)
+	}
 	if !c.companionReady() {
 		return nil, ErrUnsupportedType3
 	}

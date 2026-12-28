@@ -254,6 +254,8 @@ final class PlaybackEngine: NSObject {
     private var recoveryTask: Task<Void, Never>?
     private var stallWatchTask: Task<Void, Never>?
     private var pendingStartSec: Int?
+    /// False until the stream has gone to where it starts: before that its position means nothing and a seek is lost.
+    private(set) var isAtStart = false
     private var endedFired = false
     private var lastReport = Date.distantPast
     private var observations: [NSKeyValueObservation] = []
@@ -603,6 +605,7 @@ final class PlaybackEngine: NSObject {
             resumeSec: session.resumePositionSec, skipIntroSec: session.skipIntroSec,
             skipIntro: store.settings.skipIntroOutro, isLive: false
         ))
+        isAtStart = false
         player.replaceCurrentItem(with: item)
         applyVolume()
 
@@ -689,7 +692,13 @@ final class PlaybackEngine: NSObject {
             }
             state = next
             if let start = pendingStartSec, start > 0, !isCurrentStreamLive {
-                player.seek(to: CMTime(seconds: Double(start), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                player.seek(to: CMTime(seconds: Double(start), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak item] _ in
+                    Task { @MainActor in
+                        if let self, self.player.currentItem === item { self.isAtStart = true }
+                    }
+                }
+            } else {
+                isAtStart = true
             }
             pendingStartSec = nil
             if state.isPlaying && player.timeControlStatus == .paused {

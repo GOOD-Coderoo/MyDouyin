@@ -1151,6 +1151,7 @@ func (a *app) hgTrackGroupListCard(c *ui.Context, h *hgApp, tab int, g hgSeasonG
 						if bmp := h.img.getSized(ps.CoverURL, thumbEdge); bmp != nil {
 							ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 						}
+						watchBar(c, hgWatchedFrac(primary.WatchEntry, 0), pal.accent)
 					})
 					ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -1538,6 +1539,7 @@ func (a *app) hgTrackWaterfallCard(c *ui.Context, h *hgApp, tab int, g hgSeasonG
 					Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.78), 180).Children(func() {
 					ui.Text(c, tl(pill)).FontSize(onOff(dense, float32(10), 11)).FontWeight(boldWeight(600)).TextColor(white).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 				})
+				watchBar(c, hgWatchedFrac(primary.WatchEntry, 0), pal.accent)
 			})
 		})
 		if coverBtn.Clicked() && !toggledSeason {
