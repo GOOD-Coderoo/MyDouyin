@@ -56,6 +56,32 @@ return { card, related: [{ id: "v2", title: "下一个", poster_url }] }
 
 ---
 
+## 媒体响应解包
+
+播放线路可以在返回的 `ResolvedStream` 或 `LineOption` 上声明 `media_transform`，让宿主代理把包装成图片或编码文本的清单、分片恢复成播放器可识别的响应。`manifest` 用于主清单请求，`segment` 用于分片请求。
+
+```ts
+const media_transform = {
+  manifest: { encoding: "base64", content_type: "application/vnd.apple.mpegurl" },
+  segment: { encoding: "gzip", content_type: "video/mp2t" }
+}
+```
+
+`encoding` 仅支持省略、`identity`、`base64` 和 `gzip`。也可以用 JSON 的 base64 字段 `strip_prefix`、`strip_suffix` 去掉固定的包装字节。宿主限制转换后的单个响应不超过 16 MiB，继续执行媒体域名白名单、请求取消和 Range 分段传输。插件不能提供任意转换代码。
+
+---
+
+## 繁体转简体
+
+插件宿主提供 `host.toSimplifiedChinese(text)`，供漫画等插件把标题、作者和章节名转换成简体中文。它是同步的纯 Go API，不联网，无法识别的字符会原样保留。
+
+```ts
+const title = host.toSimplifiedChinese("繁體漫畫：第一章")
+// 繁体漫画：第一章
+```
+
+---
+
 ## 加密封面
 
 在列表卡片或 `detail().card` 上提供 `poster_transform`（也接受 `posterTransform`）。

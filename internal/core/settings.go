@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 
 	"douyin/internal/bili"
 	"douyin/internal/dy"
+	"douyin/internal/hub"
 )
 
 // Short-video display scale modes for touch/mobile playback (Settings.ShortVideoScale).
@@ -137,18 +139,27 @@ type Settings struct {
 	// seek 10 s. Off, the sides tap like the middle, so a pause tap is never
 	// taken for a seek (#1231).
 	DoubleTapSeek bool `json:"doubleTapSeek"`
+	// DanmakuBelowHeader starts the danmaku of a phone's 推荐 under its top tabs
+	// rather than at the top of the screen, behind them (#1639).
+	DanmakuBelowHeader bool `json:"danmakuBelowHeader"`
 	// BackgroundPlayback keeps a phone video's sound playing after the app
 	// leaves the screen, with a media notification.
 	BackgroundPlayback bool `json:"backgroundPlayback"`
 	// Incognito is 无痕模式 (#1151): plays leave no record, here or with the
 	// sites, and 继续观看 / 观看记录 list nothing until it is off again.
 	Incognito bool `json:"incognito"`
+	// IncognitoSources is where 无痕模式 differs from Incognito, by platform,
+	// under the desktop's name for it (#1645). A patch replaces it whole.
+	IncognitoSources map[hub.Source]bool `json:"incognitoSources"`
 	// ReleaseSource is 更新线路, the host updates and plugins are asked of first:
 	// one of netproxy.ReleaseSources, or "" for 自动 (#1200).
 	ReleaseSource string `json:"releaseSource"`
 	// PluginMarketURLs are plugin-market indexes merged over the official one,
 	// under the desktop's name for them; the companion sync brings the desktop's.
 	PluginMarketURLs []string `json:"pluginMarketURLs,omitempty"`
+	// AutoTranslate has the phones show TikTok's and YouTube's captions and
+	// comments in Chinese without a tap on each (#1651).
+	AutoTranslate bool `json:"autoTranslate"`
 	// RefreshOnEnter has 抖音, 红果短剧 and TikTok load anew each time one is
 	// switched to, instead of going on where it was left (#1154).
 	RefreshOnEnter bool `json:"refreshOnEnter"`
@@ -160,17 +171,23 @@ type Settings struct {
 	BiliSponsorServer string `json:"biliSponsorServer"`
 }
 
+// incognitoPause is where 无痕模式 is on, as the settings have it.
+func (s Settings) incognitoPause() hub.Pause {
+	return hub.Pause{All: s.Incognito, Sources: s.IncognitoSources}
+}
+
 // DouyinFilter is what 推荐 and App 推荐 leave out, under the desktop's names
 // for it (dyFilter in internal/app).
 type DouyinFilter struct {
 	Commerce       bool               `json:"skipCommerce"` // 增强过滤: SkipAds leaves out 挂车带货 and 商单 too
 	AdsInPicks     bool               `json:"adsInPicks"`   // SkipAds applies to 精选 as well
 	BlockedAuthors []dy.BlockedAuthor `json:"blockedAuthors"`
-	Keywords       []string           `json:"keywords"` // 屏蔽关键词 (#1479), in 精选 as well
+	Keywords       []string           `json:"keywords"`   // 屏蔽关键词 (#1479), in 精选 as well
+	SkipPhotos     bool               `json:"skipPhotos"` // 过滤图文 (#1681)
 }
 
 func (f DouyinFilter) rejects(v dy.Video) bool {
-	return v.HasKeyword(f.Keywords) || slices.ContainsFunc(f.BlockedAuthors, func(b dy.BlockedAuthor) bool { return b.Matches(v) })
+	return f.SkipPhotos && v.IsAlbum() || v.HasKeyword(f.Keywords) || slices.ContainsFunc(f.BlockedAuthors, func(b dy.BlockedAuthor) bool { return b.Matches(v) })
 }
 
 var defaultSettings = Settings{
@@ -318,6 +335,7 @@ func cloneSettings(s Settings) Settings {
 	s.HiddenDouyinChannels = append([]string(nil), s.HiddenDouyinChannels...)
 	s.HiddenDouyinPickTabs = slices.Clone(s.HiddenDouyinPickTabs)
 	s.PluginMarketURLs = slices.Clone(s.PluginMarketURLs)
+	s.IncognitoSources = maps.Collect(maps.All(s.IncognitoSources)) // {}, not null, when there are none
 	s.DouyinFilter.BlockedAuthors = append([]dy.BlockedAuthor{}, s.DouyinFilter.BlockedAuthors...)
 	s.DouyinFilter.Keywords = append([]string{}, s.DouyinFilter.Keywords...)
 	return s
@@ -346,13 +364,20 @@ func (st *settingsStore) Patch(patch []byte) (old, cur Settings, err error) {
 	next.PluginMarketURLs = normalizeMarketSources(next.PluginMarketURLs)
 	// douyinFilter is taken whole: the desktop leaves out of it what is off or
 	// empty, which over the old one would stay on, and an author's missing uid
-	// would be the one of the entry decoded over.
+	// would be the one of the entry decoded over. So is incognitoSources, for a
+	// platform left out of it to follow the main switch again.
 	var whole struct {
-		DouyinFilter *DouyinFilter `json:"douyinFilter"`
+		DouyinFilter     *DouyinFilter       `json:"douyinFilter"`
+		IncognitoSources map[hub.Source]bool `json:"incognitoSources"`
 	}
-	if json.Unmarshal(patch, &whole) == nil && whole.DouyinFilter != nil {
-		next.DouyinFilter = *whole.DouyinFilter
-		next.DouyinFilter.Keywords = dy.CleanKeywords(next.DouyinFilter.Keywords)
+	if json.Unmarshal(patch, &whole) == nil {
+		if whole.DouyinFilter != nil {
+			next.DouyinFilter = *whole.DouyinFilter
+			next.DouyinFilter.Keywords = dy.CleanKeywords(next.DouyinFilter.Keywords)
+		}
+		if whole.IncognitoSources != nil {
+			next.IncognitoSources = whole.IncognitoSources
+		}
 	}
 	if next.DefaultMode != "" {
 		if _, ok := parseModeIn(string(next.DefaultMode), all); !ok {

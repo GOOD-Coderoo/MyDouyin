@@ -983,6 +983,7 @@ func (a *app) changeMainMode(next appMode, returning bool) {
 	a.recordGroupMode(out)
 	a.split.prev = a.mode
 	a.mode = next
+	a.restorePlatformVolume(next)
 	if next.isPlugin() {
 		a.activePluginID = a.resolvePluginID(next)
 	} else {
@@ -1117,7 +1118,7 @@ type modeGroupDef struct {
 
 var modeGroupDefs = [modeGroupCount]modeGroupDef{
 	modeGroupShort:   {modeGroupShort, "短视频", "短视频", []appMode{modeDouyin, modeTikTok}},
-	modeGroupHongguo: {modeGroupHongguo, "红果短剧", "红果", []appMode{modeHongguo}},
+	modeGroupHongguo: {modeGroupHongguo, "红果", "红果", []appMode{modeHongguo}},
 	modeGroupVideo:   {modeGroupVideo, "视频社区", "长视频", []appMode{modeBili, modeYouTube}},
 	modeGroupVOD:     {modeGroupVOD, "影视剧集", "影视", []appMode{modeRenren, modeTVBox}},
 	modeGroupLive:    {modeGroupLive, "聚合直播", "聚合直播", []appMode{modeLive}},
@@ -1826,7 +1827,7 @@ var builtinModeAbout = [int(modePlugin)]modeAboutInfo{
 	modeRenren:   {"人人", "人人视频 · 美剧韩剧 · 弹幕"},
 	modeTVBox:    {"MyTV", "TVBox 订阅 · T4 / CMS · 直播"},
 	modeFanqie:   {"番茄", "番茄小说 · 书架 · 阅读"},
-	modeLive:     {"聚合直播", "聚合直播 · 虎牙 · 斗鱼 · B站 · 抖音 · Twitch"},
+	modeLive:     {"聚合直播", "聚合直播 · 虎牙 · 斗鱼 · B站 · 抖音 · Twitch · Kick · SOOP"},
 	modeXimalaya: {"喜马拉雅", "喜马拉雅 · 有声书 · 播客 · 榜单"},
 }
 

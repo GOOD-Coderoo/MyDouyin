@@ -35,7 +35,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -291,7 +291,8 @@ internal class DanmakuTab(
 
 /**
  * Comments as a modal sheet at 68% of the window: the short feed's comment button and a detail
- * page open it. Dragging down, the scrim and back close it. With [danmaku] the header also offers 弹幕.
+ * page open it. Dragging down, the scrim and back close it. With [danmaku] the header also offers 弹幕, and with
+ * [onSearch] 大家都在搜 above it, a tap closing the sheet to search the word.
  */
 @Composable
 internal fun PhoneCommentsSheet(
@@ -300,16 +301,19 @@ internal fun PhoneCommentsSheet(
     onVerify: ((Mode, VerifyChallenge, () -> Unit) -> Unit)? = null,
     swipe: CommentSwipe? = null,
     danmaku: DanmakuTab? = null,
+    slide: PhoneSheetSlide = remember { PhoneSheetSlide() },
+    scrimColor: Color = MyDouyinColors.current.scrim,
+    onSearch: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
-    val slide = remember { PhoneSheetSlide() }
-    PhoneBottomSheet(onDismiss = onDismiss, detent = 0.68f, containerColor = overVideoSheetColor(), slide = slide) {
+    PhoneBottomSheet(onDismiss = onDismiss, detent = 0.68f, containerColor = overVideoSheetColor(), slide = slide, scrimColor = scrimColor) {
         // The swipe has already carried the sheet out of the window: it closes without sliding down (#1212).
         val gestures = if (swipe == null) Modifier else Modifier.commentSwipe(slide, swipe.onOpenAuthor != null) { toAuthor ->
             onDismiss()
             if (toAuthor) swipe.onOpenAuthor?.invoke()
         }
-        CommentsPanel(controller, core, onClose = { dismiss() }, inlineMode = false, onVerify = onVerify, modifier = Modifier.weight(1f).then(gestures), danmaku = danmaku)
+        CommentsPanel(controller, core, onClose = { dismiss() }, inlineMode = false, onVerify = onVerify, modifier = Modifier.weight(1f).then(gestures), danmaku = danmaku,
+            onSearch = onSearch?.let { search -> { word -> dismiss { search(word) } } })
     }
 }
 
@@ -348,6 +352,7 @@ private fun CommentsPanel(
     modifier: Modifier,
     danmaku: DanmakuTab? = null,
     lead: CommentsLead? = null,
+    onSearch: ((String) -> Unit)? = null,
 ) {
     val tokens = MyDouyinColors.current
     val context = LocalContext.current
@@ -356,7 +361,7 @@ private fun CommentsPanel(
     val shownDanmaku = danmaku?.takeIf { danmakuSelected }
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
+    val listState = controller.listState
     var emotePanel by remember { mutableStateOf(false) }
     var gallery by remember { mutableStateOf<GalleryRequest?>(null) }
     var menu by remember { mutableStateOf<MenuRequest?>(null) }
@@ -386,11 +391,15 @@ private fun CommentsPanel(
         if (target != null) scope.launch { listState.scrollToItem(target + above) }
     }
 
+    val autoTranslates = controller.autoTranslate?.on == true
+    LaunchedEffect(autoTranslates, rows) { if (autoTranslates) controller.translateShown() }
+
     val panelBg = if (inlineMode && !tokens.isDark) tokens.surface else Color.Transparent
     Column(modifier.fillMaxWidth().background(panelBg).imePadding()) {
         if (inlineMode) {
             if (lead == null) InlineCommentsHeader(controller) // else it scrolls with the comments, under the lead
         } else {
+            if (onSearch != null && controller.searchWord.isNotBlank()) CommentSearchBar(controller.searchWord, onSearch)
             CommentsHeader(controller, onClose, danmaku, danmakuSelected) { danmakuSelected = it }
             PhoneHairlineDivider(Modifier)
         }
@@ -616,6 +625,7 @@ private fun InlineCommentsHeader(controller: CommentsController, count: Long = 0
             style = PhoneTypography.label.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold),
             color = tokens.textPrimary,
         )
+        AutoTranslateToggle(controller)
         Row(
             Modifier.clip(CircleShape).clickable(role = Role.Button) { controller.toggleSort() }
                 .semantics { contentDescription = if (controller.sortByTime) "按时间排序" else "按热度排序" }
@@ -629,6 +639,35 @@ private fun InlineCommentsHeader(controller: CommentsController, count: Long = 0
     }
 }
 
+/** 自动翻译 over TikTok's and YouTube's comments, lit while on: every foreign one shows in Chinese (#1651). */
+@Composable
+private fun AutoTranslateToggle(controller: CommentsController) {
+    val auto = controller.autoTranslate ?: return
+    val on = auto.on
+    PhoneText(
+        "自动翻译",
+        Modifier.clip(CircleShape).toggleable(on, role = Role.Switch) { controller.toggleAutoTranslate() }.padding(horizontal = 8.dp, vertical = 6.dp),
+        style = PhoneTypography.meta.copy(fontSize = 12.5.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal),
+        color = if (on) LocalAccent.current else MyDouyinColors.current.textSecondary,
+        maxLines = 1,
+    )
+}
+
+/** Douyin's 大家都在搜, a line of its own above the comments' header (#1683). */
+@Composable
+private fun CommentSearchBar(word: String, onSearch: (String) -> Unit) {
+    val accent = LocalAccent.current
+    Row(
+        Modifier.fillMaxWidth().clickable(onClickLabel = "搜索", role = Role.Button) { onSearch(word) }.height(38.dp).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        PhoneText("大家都在搜：", style = PhoneTypography.meta.copy(fontSize = 13.5.sp), color = MyDouyinColors.current.textSecondary, maxLines = 1)
+        PhoneText(word, Modifier.weight(1f, fill = false), style = PhoneTypography.meta.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium), color = accent, maxLines = 1)
+        PhoneIcon(PhoneIcons.Search, null, Modifier.size(12.dp), tint = accent)
+    }
+}
+
 @Composable
 private fun CommentsHeader(
     controller: CommentsController,
@@ -638,22 +677,10 @@ private fun CommentsHeader(
     onDanmakuSelected: (Boolean) -> Unit,
 ) {
     val tokens = MyDouyinColors.current
-    val accent = LocalAccent.current
     val target = controller.target
     val showComments = danmaku == null || !danmakuSelected
     val underline = target.hasEpisodeTab || danmaku != null
     Column(Modifier.fillMaxWidth()) {
-        if (target.searchWord.isNotBlank()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                PhoneText("大家都在搜：", style = PhoneTypography.meta, color = tokens.textTertiary, maxLines = 1)
-                PhoneText(target.searchWord, Modifier.weight(1f, fill = false), style = PhoneTypography.meta.copy(fontWeight = FontWeight.Medium), color = accent, maxLines = 1)
-                PhoneIcon(PhoneIcons.Search, null, Modifier.size(12.dp), tint = accent)
-            }
-        }
         Row(
             Modifier.fillMaxWidth().height(44.dp).padding(start = 16.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -684,6 +711,7 @@ private fun CommentsHeader(
                 showUnderline = true,
             ) { onDanmakuSelected(true) }
             Spacer(Modifier.weight(1f))
+            if (showComments) AutoTranslateToggle(controller)
             if (showComments) Row(
                 Modifier.clip(CircleShape).clickable(role = Role.Button) { controller.toggleSort() }
                     .semantics { contentDescription = if (controller.sortByTime) "按时间排序" else "按热度排序" }

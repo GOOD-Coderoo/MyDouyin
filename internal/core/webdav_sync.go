@@ -182,7 +182,7 @@ func (s *webdavSync) settingsSet() davsync.Set {
 		Read: func(context.Context) (map[string]davsync.Local, func([]string) []string, error) {
 			rows := map[string]davsync.Local{}
 			for k, v := range portableSettings(s.c.env.settings.Get()) {
-				if k == "theme" || k == "incognito" { // the app's own, and this device's for now
+				if k == "theme" || k == "incognito" || k == "incognitoSources" { // the app's own, and this device's for now
 					continue
 				}
 				b, err := json.Marshal(v)

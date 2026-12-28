@@ -448,6 +448,8 @@ struct CoreCommentPage: Codable, Sendable, Hashable {
     /// The signed-in account may post here (POST /api/v1/modes/{mode}/comments).
     @Lenient var canPost: Bool = false
     @Lenient var total: Int64 = 0
+    /// Douyin's 大家都在搜 for the video, on the first page (#1683).
+    @Lenient var searchWord: String = ""
 }
 
 /// POST /api/v1/modes/{mode}/comments: a top-level comment, or a reply under `replyId`.
@@ -469,9 +471,9 @@ struct CoreCommentLikeResult: Codable, Sendable, Hashable {
     @Lenient var liked: Bool = false
 }
 
-/// POST /api/v1/modes/{mode}/comments/translate: a comment's text, answered with the Chinese one.
+/// POST /api/v1/modes/{mode}/comments/translate: texts, answered in Chinese, "" for one that is already or could not be.
 struct CoreCommentTranslation: Codable, Sendable, Hashable {
-    var text: String
+    var texts: [String]
 }
 
 /// POST /api/v1/live/follows: a room link, share text or room number to follow (#1111).
@@ -570,6 +572,7 @@ struct CoreRouteRef: Codable, Sendable, Hashable {
     @Lenient var id: String = ""
     @Lenient var name: String = ""
     @Lenient var active: Bool = false
+    @Lenient var episode: Int = 0
 }
 
 struct CoreSubtitle: Codable, Sendable, Hashable {
@@ -624,6 +627,8 @@ struct CorePlaySession: Codable, Sendable, Hashable {
     /// The day a short video was posted, as "2026-12-13", and the region, as "广东" (#1467).
     @Lenient var pubTime: String = ""
     @Lenient var ipLabel: String = ""
+    /// 抖音's words that AI made it or may have (#1685).
+    @Lenient var aiNotice: String = ""
     @Lenient var cover: String = ""
     @Lenient var isLive: Bool = false
     @Lenient var isVertical: Bool = false
@@ -1150,6 +1155,8 @@ struct CoreDouyinFilter: Codable, Sendable, Hashable, WireDefaultable {
     @Lenient var adsInPicks: Bool = false
     /// 屏蔽关键词 (#1479), in 精选 as well.
     @Lenient var keywords: [String] = []
+    /// 过滤图文 (#1681).
+    @Lenient var skipPhotos: Bool = false
 }
 
 struct CoreBlockedAuthor: Codable, Sendable, Hashable {
@@ -1180,6 +1187,7 @@ struct CoreSettings: Codable, Sendable, Hashable {
     @Lenient var danmakuSize: Double = 1
     @Lenient var danmakuOpacity: Double = 0.85
     @Lenient var danmakuArea: Double = 0.35
+    @Lenient var danmakuBelowHeader: Bool = false
     @Lenient var danmakuBlock: [String] = []
     @Lenient var subtitles: Bool = true
     @Lenient var subtitleBilingual: Bool = true
@@ -1201,6 +1209,12 @@ struct CoreSettings: Codable, Sendable, Hashable {
     /// B站空降助手 (#1140): Core asks `biliSponsorServer`, a SponsorBlock-compatible server, for segments to skip.
     @Lenient var biliSponsor: Bool = false
     @Lenient var biliSponsorServer: String = ""
+    /// TikTok's and YouTube's captions and comments show in Chinese without a tap on each (#1651).
+    @Lenient var autoTranslate: Bool = false
+    /// 无痕模式 (#1645): plays leave no record and 继续观看 hides what is there until it is off again.
+    @Lenient var incognito: Bool = false
+    /// The platforms, by mode ID, where 无痕模式 differs from `incognito`.
+    @Lenient var incognitoSources: [String: Bool] = [:]
     @Lenient var hiddenModes: [ModeID] = []
     @Lenient var newModesDisabled: Bool = false
     @Lenient var knownModes: [ModeID] = []
@@ -1375,6 +1389,21 @@ struct CoreDownloadRequest: Encodable, Sendable, Hashable {
 }
 
 /// One download job; the `download.updated` event carries the same shape.
+/// One of 番茄's 自定义书源 (#1652); one not `readable` only finds books.
+struct CoreFanqieSource: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var name: String = ""
+    @Lenient var baseUrl: String = ""
+    @Lenient var enabled: Bool = false
+    @Lenient var readable: Bool = false
+}
+
+struct CoreFanqieSources: Codable, Sendable, Hashable {
+    @Lenient var sources: [CoreFanqieSource] = []
+    /// How many an import added.
+    @Lenient var added: Int = 0
+}
+
 struct CoreDownloadItem: Codable, Sendable, Hashable {
     @Lenient var jobId: String = ""
     @Lenient var source: ModeID = ModeID()
@@ -1387,7 +1416,7 @@ struct CoreDownloadItem: Codable, Sendable, Hashable {
     @Lenient var episodeIndex: Int = 0
     @Lenient var episodeId: String = ""
     @Lenient var quality: String = ""
-    /// "video" or "audio".
+    /// "video", "audio" or "comic", a chapter the reader opens and no player.
     @Lenient var mediaType: String = ""
     /// "progressive" (one file at `filePath`) or "hls" (a local bundle the core serves at `fileUrl`).
     @Lenient var streamType: String = ""
@@ -1415,6 +1444,7 @@ struct CoreDownloadItem: Codable, Sendable, Hashable {
     }
 
     var isAudio: Bool { mediaType == "audio" }
+    var isComic: Bool { mediaType == "comic" }
 
     /// The finished single file, when it is still on disk.
     func localFile(fileExists: (String) -> Bool = FileManager.default.fileExists(atPath:)) -> URL? {

@@ -14,7 +14,45 @@ import (
 // 全部直播 lists them (40 a page), and whether more follow. Past the last
 // page Douyu answers code 1 with no data.
 func (c *Client) HotRooms(ctx context.Context, page int) ([]live.SearchRoom, bool, error) {
-	raw, err := c.doGet(ctx, c.webBase()+"/gapi/rkc/directory/mixListV1/0_0/"+strconv.Itoa(page), DesktopUA, c.webBase()+"/directory/all", "")
+	return c.AreaRooms(ctx, "0_0", page)
+}
+
+// Areas are Douyu's 分类, each named level_id as its room lists are.
+func (c *Client) Areas(ctx context.Context) ([]live.Area, error) {
+	raw, err := c.doGet(ctx, "https://m.douyu.com/api/cate/list", DesktopUA, "https://m.douyu.com/", "")
+	if err != nil {
+		return nil, err
+	}
+	var list struct {
+		Data struct {
+			Groups []struct {
+				ID   int    `json:"cate1Id"`
+				Name string `json:"cate1Name"`
+			} `json:"cate1Info"`
+			Games []struct {
+				Group int    `json:"cate1Id"`
+				ID    int    `json:"cate2Id"`
+				Name  string `json:"cate2Name"`
+			} `json:"cate2Info"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, fmt.Errorf("douyu: areas: %w", err)
+	}
+	games := map[int][]live.Area{}
+	for _, g := range list.Data.Games {
+		games[g.Group] = append(games[g.Group], live.Area{ID: "2_" + strconv.Itoa(g.ID), Name: strings.TrimSpace(g.Name)})
+	}
+	var out []live.Area
+	for _, g := range list.Data.Groups {
+		out = append(out, live.Area{ID: "1_" + strconv.Itoa(g.ID), Name: strings.TrimSpace(g.Name), Children: games[g.ID]})
+	}
+	return out, nil
+}
+
+// AreaRooms is HotRooms for one of Areas.
+func (c *Client) AreaRooms(ctx context.Context, area string, page int) ([]live.SearchRoom, bool, error) {
+	raw, err := c.doGet(ctx, c.webBase()+"/gapi/rkc/directory/mixListV1/"+area+"/"+strconv.Itoa(page), DesktopUA, c.webBase()+"/directory/all", "")
 	if err != nil {
 		return nil, false, err
 	}

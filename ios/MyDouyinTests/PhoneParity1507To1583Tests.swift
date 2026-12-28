@@ -3,7 +3,7 @@ import WebKit
 import XCTest
 @testable import MyDouyin
 
-/// The phone's side of #1583, #1507 and #1582, as Android has them.
+/// The phone's side of #1583, #1507, #1582 and #1664, as Android has them.
 @MainActor
 final class PhoneParity1507To1583Tests: XCTestCase {
     private var window: UIWindow?
@@ -35,6 +35,15 @@ final class PhoneParity1507To1583Tests: XCTestCase {
         try await Task.sleepCompat(milliseconds: 200)
         XCTAssertEqual(swipe()?.currentPageIndex, 0)
         XCTAssertEqual(swipe()?.view.shown(UICollectionView.self).first?.numberOfItems(inSection: 0), 6, "and no further")
+    }
+
+    /// #1664: the core sends a video's length as its badge too; the cover shows it once.
+    func testALengthIsNotAlsoTheCoversBadge() throws {
+        let repository = try DouyinHarness().repository
+        func badge(_ text: String, _ seconds: Int) -> String {
+            repository.card(CoreMediaCard(source: .douyin, id: "v", badge: text, durationSec: seconds)).coverBadge
+        }
+        XCTAssertEqual([badge("1:15", 75), badge("61:05", 3665), badge("图文 3", 0), badge("1080P", 75)], ["", "", "图文 3", "1080P"])
     }
 
     /// #1507: in the captcha's frame a finger pans nothing; Douyin's page around it scrolls as ever.

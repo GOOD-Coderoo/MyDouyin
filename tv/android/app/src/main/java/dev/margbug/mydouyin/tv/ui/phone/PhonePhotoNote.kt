@@ -79,7 +79,7 @@ internal fun PhotoNoteContent(
     }
     val scope = rememberCoroutineScope()
     val comments = remember(ui.card.source, ui.card.id, core) {
-        CommentsController(core, scope, CommentTarget(ui.card.source, ui.card.id), onMessage = { vm.showToast(it) })
+        vm.commentsController(core, scope, CommentTarget(ui.card.source, ui.card.id))
     }
     PhoneCommentsInlineContent(
         comments, core, modifier.navigationBarsPadding(), vm::startVerification,

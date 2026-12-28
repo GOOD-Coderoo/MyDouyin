@@ -1412,14 +1412,14 @@ private final class DownloadRowCell: UICollectionViewCell {
         artworkView.configure(
             mood: card?.artworkMood ?? .obsidianEmber,
             monogram: card?.artworkMonogram ?? "",
-            topLeftText: item.isAudio ? "音频" : nil,
+            topLeftText: item.isAudio ? "音频" : item.isComic ? "漫画" : nil,
             showBottomScrim: false,
             coverURL: card?.coverURL
         )
         titleLabel.text = item.title.isEmpty ? item.id : item.title
 
         let size = { (bytes: Int64) in ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
-        let episode = item.episodeIndex > 0 ? "第 \(item.episodeIndex + 1) 集" : ""
+        let episode = item.isComic ? item.subtitle : item.episodeIndex > 0 ? "第 \(item.episodeIndex + 1) 集" : ""
         progressView.isHidden = item.phase != .active
         switch item.phase {
         case .active:

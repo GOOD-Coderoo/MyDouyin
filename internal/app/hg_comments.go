@@ -380,7 +380,9 @@ func (a *app) hgCommentsDrawerBody(c *ui.Context, h *hgApp, hp *hgPlayer) {
 
 	rows := flattenHGCommentRows(feed)
 	// Rows keep their identity as replies and pages come between them, as
-	// the ends autoPager watches must.
+	// the ends autoPager watches must. The place stays by offset: the footer,
+	// alone while the first page loads, would take the list to its end (#1666).
+	feed.list.KeepOffset = true
 	feed.list.Key = func(row int) any {
 		r := rows[row]
 		switch r.kind {

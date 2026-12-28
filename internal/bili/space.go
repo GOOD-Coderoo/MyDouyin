@@ -508,6 +508,39 @@ func (c *Client) DynamicUps(ctx context.Context) ([]DynamicUp, error) {
 	return out, nil
 }
 
+// Followings is a page of the uploaders mid, the signed-in account, follows,
+// the latest followed first; DynamicUps has only those who posted lately.
+func (c *Client) Followings(ctx context.Context, mid int64, page int) ([]SearchUser, bool, error) {
+	if err := c.requireLogin(); err != nil {
+		return nil, false, err
+	}
+	const size = 50 // the most the site gives
+	owner := strconv.FormatInt(mid, 10)
+	data, _, err := c.getAPI(ctx, "/x/relation/followings", map[string]string{
+		"vmid": owner, "pn": itoa(page), "ps": itoa(size),
+	}, false, "https://space.bilibili.com/"+owner+"/relation/follow")
+	if err != nil {
+		return nil, false, err
+	}
+	var payload struct {
+		Total int `json:"total"`
+		List  []struct {
+			MID  flexInt64 `json:"mid"`
+			Name string    `json:"uname"`
+			Face string    `json:"face"`
+			Sign string    `json:"sign"`
+		} `json:"list"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return nil, false, err
+	}
+	out := make([]SearchUser, 0, len(payload.List))
+	for _, u := range payload.List {
+		out = append(out, SearchUser{MID: int64(u.MID), Name: strings.TrimSpace(u.Name), Avatar: NormalizeImageURL(u.Face), Sign: strings.TrimSpace(u.Sign)})
+	}
+	return out, len(out) > 0 && page*size < payload.Total, nil
+}
+
 // History fetches cloud watch history via /x/web-interface/history/cursor
 // (supporting both UGC archive videos and Bangumi/PGC episodes).
 func (c *Client) History(ctx context.Context, cursor HistoryCursor) (HistoryPage, error) {

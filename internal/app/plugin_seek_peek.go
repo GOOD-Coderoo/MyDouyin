@@ -44,7 +44,7 @@ func (a *app) pluginSeekPeek(c *ui.Context, p *pluginApp, pl *pluginPlayer, hove
 		}
 		// As the video itself is opened, or the times of the two would differ by
 		// the ads taken out.
-		opts := media.StreamOptions{Headers: pl.stream.Headers, Client: client, FilterAds: true}
+		opts := media.StreamOptions{Headers: pl.stream.Headers, Client: client, FilterAds: true, ResponseTransform: pl.activeTransform}
 		kind := pl.stream.URLKind
 		a.loadHoverVideo(pv, func(ctx context.Context) (players, error) {
 			return a.openPluginResolvedStream(ctx, url, kind, false, false, opts, false)

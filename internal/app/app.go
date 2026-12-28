@@ -259,6 +259,7 @@ type page struct {
 	msg          string
 	order        worksSort
 	paused       bool         // playback state while another page is open
+	covered      coveredPage  // and its layout then (cover)
 	authorID     string       // an author's works, where is_top is meaningful
 	replays      bool         // this creator's 直播回放 grid
 	dramas       *dyDramaList // creator or saved 短剧 poster list (#1236)
@@ -443,11 +444,13 @@ type app struct {
 	picViewer                 picViewer
 	liveChat                  *liveRoomView
 	liveChatHidden            bool // Douyin room preference, independent of clear and theater modes
+	liveFullscreenCompose     bool // the live comment composer floating over fullscreen video (#1637)
 	liveAnonymous             bool
 	liveDanmakuOff            bool // MyLive's 全部弹幕 off, as last chosen (#1193)
 	liveHideGifts             bool // 屏蔽礼物: live chats leave out gift messages (#1137)
 
 	searchBox      ui.Handle
+	searchFieldEl  ui.Element // the field around searchBox this frame, which searchList drops from
 	portableSwitch portableSwitch
 	toast          string     // a message to show once
 	indicator      indicator  // the speed or volume a key set, in the stage's middle (#26)
@@ -619,10 +622,12 @@ type app struct {
 	liveQuality     string  // the live room definition chosen, "" or "智能" for live default
 	ytQuality       int     // MyYouTube's 固定画质: the height each video starts at, 0 for 自动 (#128)
 	ytTheater       bool    // MyYouTube opens videos in 剧场, as its 剧场 button last left it (#130)
-	volume          float64 // 0 to maxVolume()
-	muted           bool
-	muteOnStartup   bool
-	startupVolPct   int
+	volume                float64 // 0 to maxVolume()
+	muted                 bool
+	muteOnStartup         bool
+	startupVolPct         int
+	platformVolumeMemory  bool // remember manual volume separately per platform (#1670)
+	platformVolumes       map[string]float64
 	globalMute      bool // 全局静音 (#981): every player silent, its own volume and mute kept for after
 	clear           bool // 清屏: the video alone, without its text, rail or bullet comments
 	clearDanmaku    bool // 清屏时保留弹幕: Douyin's bullet comments keep flying in 清屏 (#902)
@@ -1015,6 +1020,9 @@ type app struct {
 	pluginMarketLoading   bool
 	pluginMarketFilter    string
 	pluginMarketDraft     string
+	pluginSourcesOpen     bool
+	pluginPrefsOpen       string // the plugin whose 播放偏好 show in 插件市场
+	pluginMenuOpen        string // the plugin whose ⋯ menu shows there
 	pluginMarketURLBox    ui.Handle
 	pluginURLPulling      bool
 	pluginInstalling      map[string]bool
@@ -1115,11 +1123,12 @@ type app struct {
 	fqPageWidth          int    // default 760 (520..1200)
 	comicWheelZoom       bool   // 漫画滚轮缩放 (#1361)
 	comicWebtoonWidthPct int    // 条漫阅读宽度百分比 (35..100, default 65) (#1300)
-	fqPaperTheme         string // "", "follow", "paper", "sepia", "green", "night"
+	fqPaperTheme         string // one of fqPaperThemes
 	fqReaderFont         string
 	fqPageAnimation      string
 	fqPageMode           string // "", "scroll", "paged", "double"
 	fqSpineStyle         string
+	fqBookPaper          bool // 书页质感
 	fqTapTurn            string // "", "off", "lr", "lcr"
 	fqCacheLimitMB       int    // default 100 (0..2048); paired with fqCacheLimitSet
 	fqCacheLimitSet      bool   // true once explicitly configured (keeps 0 distinct from default)
@@ -4812,7 +4821,7 @@ func (a *app) open(p *page) {
 	if old.dmShares && p.dmShares {
 		a.pages[len(a.pages)-1] = p
 	} else {
-		old.paused = a.paused
+		a.cover(p)
 		if old.plays() && old.idx < len(old.list) {
 			a.hold(old.list[old.idx])
 		}
@@ -5250,10 +5259,42 @@ func (a *app) back() {
 	}
 	a.pages[len(a.pages)-1] = nil
 	a.pages = a.pages[:len(a.pages)-1]
-	a.sheet = nil
-	a.paused = a.cur().paused
-	a.exitTheaterIfNotPlaying()
+	a.uncover()
 	a.fill()
+}
+
+// coveredPage is how a page was laid out when one of covers opened over it.
+type coveredPage struct {
+	stage modeMemory // 网页全屏 or 全屏
+	sheet *sheet     // the panel beside its video
+}
+
+// cover keeps how the page on top is laid out, as next opens over it, for
+// uncover to bring back (#1633). A next that plays goes on in that layout,
+// and what the user makes of it there stays.
+func (a *app) cover(next *page) {
+	old := a.cur()
+	old.paused, old.covered = a.paused, coveredPage{}
+	if !next.plays() {
+		// Three columns showing open the comments again themselves.
+		old.covered = coveredPage{a.playerStage(), onOff(a.threeColOn && a.threeColOpened, nil, a.sheet)}
+	}
+}
+
+// uncover shows the page on top, the one over it gone, as cover left it.
+// Its video may have been filtered out of the list since.
+func (a *app) uncover() {
+	p := a.cur()
+	was := p.covered
+	p.covered = coveredPage{}
+	a.paused, a.sheet = p.paused, nil
+	if s := a.shownVideo(); s != nil && was.sheet != nil && was.sheet.v.ID == s.v.ID && a.notes == nil && a.dms == nil {
+		s.comments, a.sheet = was.sheet, was.sheet
+	}
+	if was.stage.stage != modeStageNormal && a.canRestoreModeStage() {
+		a.applyModeStage(was.stage)
+	}
+	a.exitTheaterIfNotPlaying()
 }
 
 func (a *app) prepare(s *slot) {
@@ -6255,7 +6296,7 @@ func (a *app) followWhileMinimized(w *mygo.Window) {
 		if isMain {
 			a.awayMainMin = on
 			if on {
-				a.stopHoverPreview()
+				a.leaveHoverPreviews()
 			}
 		} else {
 			a.awaySideMin = on
@@ -6266,7 +6307,7 @@ func (a *app) followWhileMinimized(w *mygo.Window) {
 		if isMain {
 			a.awayMainOff = on
 			if on {
-				a.stopHoverPreview()
+				a.leaveHoverPreviews()
 			}
 		} else {
 			a.awaySideOff = on
@@ -7378,6 +7419,9 @@ func Run() error {
 			windowOptions.Width, windowOptions.Height = r.Width, r.Height
 		}
 		a.win = a.newWindow(windowOptions)
+		if a.taskMgrIcon != nil {
+			a.syncDockIcon()
+		}
 		a.restoreLaunchWindow(runtime.GOOS)
 		a.healWindowBounds(runtime.GOOS)
 		// Restore local account state after a.win exists so Bilibili's image

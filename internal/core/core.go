@@ -174,7 +174,7 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 		return nil, err
 	}
 	settings := openSettings(filepath.Join(dataDir, "tv-settings.json"))
-	log.SetPaused(settings.Get().Incognito)
+	log.SetPause(settings.Get().incognitoPause())
 	netproxy.SetReleaseSource(settings.Get().ReleaseSource)
 	reg := cfg.Plugins
 	ownsPlugins := false

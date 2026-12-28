@@ -105,6 +105,11 @@ func TestWindowKeysClearRebindAndFreeForBrowserActions1254(t *testing.T) {
 		t.Fatal("cleared actWindowPin still toggled alwaysOnTop on Cmd+Shift+T")
 	}
 
+	// The browser's tabs have these keys too (#1649): cleared, they are free.
+	for _, id := range []keyActionID{actBrowserTab1, actBrowserTab7, actBrowserTab8} {
+		a.unbindKey(id, 0)
+	}
+
 	// Freed Cmd+1 also binds cleanly onto an overlapping non-browser action (actClear).
 	a.keyRec = &keyRecording{id: actClear, slot: 0, other: actNone}
 	a.recordKey(ui.InputEvent{Kind: ui.InputKeyDown, Mods: ui.Cmd, Key: ui.Key1})

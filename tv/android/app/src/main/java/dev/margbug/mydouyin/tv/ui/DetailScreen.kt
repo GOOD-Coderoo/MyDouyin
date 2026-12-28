@@ -52,13 +52,15 @@ import dev.margbug.mydouyin.tv.core.Detail
 import dev.margbug.mydouyin.tv.core.Episode
 import dev.margbug.mydouyin.tv.core.InteractAction
 import dev.margbug.mydouyin.tv.core.Mode
+import dev.margbug.mydouyin.tv.core.producer
+import dev.margbug.mydouyin.tv.core.hongguoUpdateBadge
 import dev.margbug.mydouyin.tv.image.downloadCover
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
 import dev.margbug.mydouyin.tv.remote.RemoteKey
 import dev.margbug.mydouyin.tv.ui.phone.CommentScope
 import dev.margbug.mydouyin.tv.ui.phone.CommentTarget
-import dev.margbug.mydouyin.tv.ui.phone.CommentsController
+import dev.margbug.mydouyin.tv.ui.phone.commentsController
 import dev.margbug.mydouyin.tv.ui.phone.PhoneCommentsSheet
 import dev.margbug.mydouyin.tv.ui.phone.PhoneDetailScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneZhihuDetailScreen
@@ -145,13 +147,7 @@ fun DetailScreen(vm: AppViewModel, blocked: Boolean) {
                             )
                         }
                         val controller = remember(target, core) {
-                            CommentsController(
-                                core = core,
-                                scope = scope,
-                                target = target,
-                                initialScope = CommentScope.SERIES,
-                                onMessage = { vm.showToast(it) },
-                            )
+                            vm.commentsController(core, scope, target, CommentScope.SERIES)
                         }
                         PhoneCommentsSheet(controller, core, vm::startVerification, onDismiss = onDismiss)
                     }
@@ -213,6 +209,7 @@ private fun WideDetailScreen(
                             card.score.takeIf { it.isNotEmpty() }?.let { "评分 $it" },
                             det?.year?.takeIf { it.isNotEmpty() },
                             det?.area?.takeIf { it.isNotEmpty() },
+                            card.hongguoUpdateBadge.takeIf { it.isNotEmpty() },
                             card.badge.takeIf { it.isNotEmpty() },
                         ) + det?.tags.orEmpty().take(4)
                         if (meta.isNotEmpty()) Text(meta.joinToString("  ·  "), style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
@@ -314,10 +311,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
                 PillButton("下载封面", { vm.downloadCover(vm.coverUrl(card)) }, leading = Glyph.Download)
             }
             if (det.canFollow) {
-                val followText = if (source == Mode.LIVE) {
-                    if (det.followed) "已关注" else "关注主播"
-                } else {
-                    if (det.followed) "已追" else "追剧"
+                val producer = card.producer
+                val followText = when {
+                    source == Mode.LIVE -> if (det.followed) "已关注" else "关注主播"
+                    producer != null -> "${if (det.followed) "已关注" else "关注"}出品方 ${producer.title}"
+                    else -> if (det.followed) "已追" else "追剧"
                 }
                 PillButton(followText, { vm.toggleDetailAction(InteractAction.FOLLOW) }, selected = det.followed)
             }

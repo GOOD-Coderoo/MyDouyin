@@ -323,7 +323,9 @@ private fun CinemaHeader(vm: AppViewModel, s: PlaySession, detail: Detail?, info
             modifier = Modifier.width(92.dp).aspectRatio(2f / 3f),
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            PhoneText(s.title.ifBlank { info?.title.orEmpty() }, style = PhoneTypography.sectionTitle.copy(fontSize = 17.sp), maxLines = 2)
+            AutoTranslated(vm, s.source, s.title.ifBlank { info?.title.orEmpty() }, PhoneTypography.meta.copy(color = MyDouyinColors.current.textSecondary)) { title ->
+                PhoneText(title, style = PhoneTypography.sectionTitle.copy(fontSize = 17.sp), maxLines = 2)
+            }
             val facts = listOf(
                 vm.modeInfo(s.source).name,
                 detail?.year.orEmpty(),

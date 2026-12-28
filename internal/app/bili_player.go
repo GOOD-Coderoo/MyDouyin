@@ -2173,7 +2173,9 @@ func (a *app) biliRenderPlayer(c *ui.Context, b *biliApp, bp *biliPlayer) {
 	theater := a.biliTheater(bw)
 	winW, winH := a.biliRoomSize(c, bw)
 	if !bp.drawerInit {
-		bp.drawerOpen = bp.drawerFull.start(theater, winW >= biliDrawerDefaultMinW)
+		// 打开视频后默认展开右侧面板 off leaves it as it is, shut as the video opens (#1675).
+		open := bp.drawerOpen || normalizeDefaultVideoPanel(a.defaultVideoPanel) != ""
+		bp.drawerOpen = bp.drawerFull.start(theater, open && winW >= biliDrawerDefaultMinW)
 		bp.drawerInit = true
 	}
 	bp.drawerFull.follow(theater, &bp.drawerOpen)

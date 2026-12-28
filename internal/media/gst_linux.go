@@ -253,7 +253,7 @@ func PreloadStream(ctx context.Context, source string, opts StreamOptions) *Warm
 	}
 	go func() {
 		defer close(w.done)
-		pu, rel, rerr := localProxy.registerOptions(wctx, norm, StreamOptions{Headers: hdrCopy, DecryptKey: keyCopy, Client: opts.Client}, true)
+		pu, rel, rerr := localProxy.registerOptions(wctx, norm, StreamOptions{Headers: hdrCopy, DecryptKey: keyCopy, Client: opts.Client, ResponseTransform: opts.ResponseTransform}, true)
 		w.mu.Lock()
 		if w.closed {
 			w.mu.Unlock()
@@ -698,6 +698,9 @@ func (l *Live) WaitReady() (int, int, error) {
 	w, h := l.vp.Size()
 	return w, h, nil
 }
+
+// StoodStill is for AVPlayer's layer; the engine here tells its own stalls.
+func (l *Live) StoodStill() time.Duration { return 0 }
 
 func (l *Live) UntilEnd() time.Duration {
 	l.mu.Lock()

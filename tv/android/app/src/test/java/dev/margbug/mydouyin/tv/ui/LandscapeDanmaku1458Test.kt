@@ -39,7 +39,7 @@ import org.robolectric.shadows.ShadowLooper
 
 /**
  * #1458: on a phone in landscape a 9:16 video's danmaku fly across the whole screen from its top, and 显示区域
- * reaches down to the controls; upright they are where they were.
+ * reaches down to the controls. Upright 推荐's fly from the top too, or under the header as 弹幕位置 has it (#1639).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "sw390dp-w844dp-h390dp-land-xhdpi")
@@ -153,8 +153,11 @@ class LandscapeDanmaku1458Test {
 
     @Test
     @Config(qualifiers = "sw390dp-w390dp-h844dp-port-xhdpi")
-    fun uprightRecommendStaysUnderTheHeader() {
-        open(area = 0.35f)
+    fun uprightRecommendFliesFromTheTopOrUnderTheHeader() {
+        val vm = open(area = 0.35f)
+        assertLayer(top = 0f, height = 844f * 0.35f)
+        compose.runMain { vm.updateSettings { it.copy(danmakuBelowHeader = true) } }
+        settle()
         assertLayer(top = 60f, height = (844f - 60f) * 0.35f)
     }
 

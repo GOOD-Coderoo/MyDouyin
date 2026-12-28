@@ -366,7 +366,7 @@ class XimalayaBackgroundPlaybackTest {
             assertTrue("Notification must be ongoing", (notif.flags and Notification.FLAG_ONGOING_EVENT) != 0)
             assertEquals("第5集 面壁者", notif.extras.getString(Notification.EXTRA_TITLE))
             assertEquals("三体全集有声剧", notif.extras.getString(Notification.EXTRA_TEXT))
-            assertNotNull("ContentIntent must bring MainActivity to front", notif.contentIntent)
+            assertNotNull("ContentIntent must bring AppActivity to front", notif.contentIntent)
             assertEquals(2, notif.actions.size)
             assertEquals("暂停", notif.actions[0].title.toString())
             assertEquals("停止", notif.actions[1].title.toString())

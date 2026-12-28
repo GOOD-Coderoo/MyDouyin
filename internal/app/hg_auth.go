@@ -54,13 +54,13 @@ func (a *app) hgLoginDialog(c *ui.Context) {
 	dlg := ui.DialogBase(c.Key("hg-login"), &au.loginOpen, func(back, panel ui.Element) {
 		back.Background(ui.RGBA(0, 0, 0, 0.56))
 		panel.Background(pal.popover).Border(1, pal.popoverBd).
-			Shadow(0, 20, 48, -12, pal.cardShadow).Label(tl("登录红果短剧"))
+			Shadow(0, 20, 48, -12, pal.cardShadow).Label(tl("登录红果"))
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).Children(func() {
 				if hongguoLogo != nil {
 					ui.Image(c, hongguoLogo).Size(22, 22).Radius(6).Fit(ui.Cover)
 				}
-				ui.Text(c, tl("登录红果短剧")).FontSize(15.5).FontWeight(boldWeight(700)).TextColor(pal.strong)
+				ui.Text(c, tl("登录红果")).FontSize(15.5).FontWeight(boldWeight(700)).TextColor(pal.strong)
 			})
 			if iconButton(c.Key("hg-login-close"), iconClose, 16, pal.muted, "关闭").Clicked() {
 				a.hgCloseLogin()

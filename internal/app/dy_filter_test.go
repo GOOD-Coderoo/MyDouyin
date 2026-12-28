@@ -144,6 +144,9 @@ func TestDyFilterRules(t *testing.T) {
 			t.Errorf("%s: %q, want %q", c.v.ID, got, c.want)
 		}
 	}
+	if got := (dyFilter{SkipPhotos: true}).reject(cases[5].v); got != dySkipPhotos {
+		t.Errorf("过滤图文: %q", got)
+	}
 	if got := (dyFilter{}).reject(cases[1].v); got != "" {
 		t.Fatalf("zero filter rejected: %q", got)
 	}

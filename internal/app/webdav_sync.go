@@ -190,6 +190,8 @@ func (a *app) showSyncedDoc(rel string) {
 		if a.xm != nil {
 			a.xm.subsLoaded = false
 		}
+	case "dislike-filter.json":
+		a.biliReloadFilter()
 	}
 }
 

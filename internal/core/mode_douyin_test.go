@@ -2089,8 +2089,9 @@ func TestDouyinShortMetadataFields(t *testing.T) {
 	if _, ok := card.Extra["ipLabel"]; ok {
 		t.Fatalf("a region Douyin did not name: %+v", card.Extra)
 	}
-	v.Place = "广东"
-	if card, sess := shortCard(e, ModeDouyin, v), shortSession(e, ModeDouyin, v, true); card.Extra["ipLabel"] != "广东" || sess.PubTime != "2026-12-13" || sess.IPLabel != "广东" {
+	v.Place, v.AINotice = "广东", "作者声明：内容由 AI 生成"
+	if card, sess := shortCard(e, ModeDouyin, v), shortSession(e, ModeDouyin, v, true); card.Extra["ipLabel"] != "广东" || sess.PubTime != "2026-12-13" || sess.IPLabel != "广东" ||
+		card.Extra["aiNotice"] != v.AINotice || sess.AINotice != v.AINotice {
 		t.Fatalf("posted: card %+v, session %q %q", card.Extra, sess.PubTime, sess.IPLabel)
 	}
 	undated := v
@@ -2151,5 +2152,44 @@ func TestDouyinQRSlowLastPageKeepsWaiting(t *testing.T) {
 	second, err := m.QRPoll(t.Context(), start.SessionID)
 	if err != nil || second.Status != QRWaiting || second.QRURL != "data:image/png;base64,U0xPVw==" {
 		t.Fatalf("second poll = %+v, %v; want the QR code", second, err)
+	}
+}
+
+// 大家都在搜 comes with a video's first comments: the word it was listed with,
+// else the one Douyin gives when asked (#1683).
+func TestDouyinCommentsSearchWord(t *testing.T) {
+	c := startCore(t, Config{ConfigDir: t.TempDir()})
+	a, err := c.mode(ModeDouyin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := a.(*dyMode)
+	var asked atomic.Int32
+	tr := &http.Transport{}
+	tr.RegisterProtocol("https", roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		body := `{"status_code":0}`
+		switch r.URL.Path {
+		case "/aweme/v1/web/comment/list/":
+			body = `{"status_code":0,"comments":[{"cid":"c1","text":"好看"}],"cursor":20,"has_more":1}`
+		case "/aweme/v1/web/api/suggest_words/":
+			asked.Add(1)
+			body = `{"data":[{"words":[{"word":"小米SU7"}]}]}`
+		}
+		return &http.Response{StatusCode: 200, Status: "OK", Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}))
+	if m.c, err = dy.NewAt(c.env.profileDir, tr); err != nil {
+		t.Fatal(err)
+	}
+	m.videos.put("listed", dy.Video{ID: "listed", CommentSearch: dy.SearchPrompt{Word: "行者书单"}})
+	page, err := m.Comments(t.Context(), "listed", "")
+	if err != nil || page.SearchWord != "行者书单" || asked.Load() != 0 {
+		t.Fatalf("listed with a word: %q, asked %d, %v", page.SearchWord, asked.Load(), err)
+	}
+	page, err = m.Comments(t.Context(), "bare", "")
+	if err != nil || page.SearchWord != "小米SU7" {
+		t.Fatalf("listed without: %q, %v", page.SearchWord, err)
+	}
+	if page, err = m.Comments(t.Context(), "bare", page.NextCursor); err != nil || page.SearchWord != "" || asked.Load() != 1 {
+		t.Fatalf("second page: %q, asked %d, %v", page.SearchWord, asked.Load(), err)
 	}
 }

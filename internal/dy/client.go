@@ -129,6 +129,7 @@ func (c *Client) markGeneralVerify() {
 type Video struct {
 	ID, Desc, Author string
 	Public           bool   // explicit public visibility for the personal works filter
+	Private          bool   // 私密: only its author gets it
 	AuthorID         string // sec_uid, which Posts takes
 	AuthorUID        string // the numeric ID, which Watched takes
 	AuthorHandle     string // uniqueId / @handle (TikTok profile fallback)
@@ -153,6 +154,7 @@ type Video struct {
 	WatchedAt        time.Time `json:"-"` // when the user last watched it, in History's list; zero in others
 	Place            string    // the region Douyin shows it was posted from (IP属地), as 广东; "" where the list names none
 	Pinned           bool      // the author pinned it atop their posts
+	AINotice         string    // Douyin's own words that AI made it or may have, as 作者声明：内容由 AI 生成; "" for none
 
 	Liked, Saved bool // whether the user logged in has liked it and saved it (收藏)
 	Recommended  bool // whether the user logged in has recommended it to friends
@@ -1410,7 +1412,14 @@ type aweme struct {
 	Saved       int    `json:"collect_stat"`
 	Recommended int    `json:"user_recommend_status"` // 2: recommended by the signed-in user
 	Top         int    `json:"is_top"`
-	Author      struct {
+	// Risk is the notice Douyin shows under the caption (read 2026-12-27, 56
+	// of 128 in 精选 and 推荐): type 44 作者声明：内容由 AI 生成, 47 疑似使用了
+	// AI 生成技术，请谨慎甄别, and others that say nothing of AI, as 45
+	// 作者声明：虚构演绎，仅供娱乐 and 336 作者声明：个人观点，仅供参考.
+	Risk struct {
+		Content string `json:"content"`
+	} `json:"risk_infos"`
+	Author struct {
 		Nickname     string
 		UID          string `json:"uid"`
 		SecUID       string `json:"sec_uid"`
@@ -1508,6 +1517,14 @@ func (a aweme) coCreators() (out []CoCreator, authorRole string) {
 		})
 	}
 	return out, authorRole
+}
+
+// aiNotice is a's notice where it is about AI.
+func (a aweme) aiNotice() string {
+	if !strings.Contains(a.Risk.Content, "AI") {
+		return ""
+	}
+	return a.Risk.Content
 }
 
 // chapters is a's chapter_list in order of time, the untitled left out.
@@ -1623,13 +1640,13 @@ func videos(list []aweme) []Video {
 			mix = Mix{ID: string(a.Series.ID), Name: a.Series.Name, Episode: a.Series.Stats.Episode, Updated: a.Series.Stats.Updated, IsSeries: true}
 		}
 		public := a.Visibility.Private == "0" && (a.Visibility.Part == "" || a.Visibility.Part == "0" || a.Visibility.Part == "false")
-		v := Video{Mix: mix, Public: public, ID: a.ID, AwemeType: a.Type, Ad: a.Ads, Desc: a.Desc, Author: a.Author.Nickname, AuthorID: a.Author.SecUID, AuthorUID: a.Author.UID, AuthorFollow: a.Author.FollowStatus, AuthorRoom: string(a.Author.RoomID),
+		v := Video{Mix: mix, Public: public, Private: a.Visibility.Private == "1", ID: a.ID, AwemeType: a.Type, Ad: a.Ads, Desc: a.Desc, Author: a.Author.Nickname, AuthorID: a.Author.SecUID, AuthorUID: a.Author.UID, AuthorFollow: a.Author.FollowStatus, AuthorRoom: string(a.Author.RoomID),
 			Likes: a.Stats.Likes, Comments: a.Stats.Comments, Collects: a.Stats.Collects, Shares: a.Stats.Shares,
 			Cover: a.Video.Cover.first(), Poster: firstNonEmpty(a.Video.Origin.first(), a.Video.Cover.first()), WideCover: a.Video.Wide.first(),
 			Avatar: a.Author.Avatar.first(), Created: time.Unix(a.Created, 0), Place: strings.TrimPrefix(a.Place, "IP属地："),
 			Liked: a.Digged == 1, Saved: a.Saved == 1, Recommended: a.Recommended == 2, Pinned: a.Top == 1, CommentSearch: a.commentSearchPrompt(), SearchWords: a.searchWords(),
 			Mentions: a.mentions(), Chapters: a.chapters(), Thumbs: media.BigThumbFrames(a.Video.Thumbs),
-			Commerce: a.commerce(), Music: a.Music.music()}
+			Commerce: a.commerce(), Music: a.Music.music(), AINotice: a.aiNotice()}
 		v.CoCreators, v.AuthorRole = a.coCreators()
 		if album := a.album(); album != nil {
 			first := album.Photos[0]
@@ -2485,12 +2502,12 @@ func (c *Client) Posts(secUID string) Pager[Video] { return c.PostsFrom(secUID, 
 // before it coming next, so one page reaches a video hundreds down, where
 // Posts pages to it 18 at a time.
 func (c *Client) PostsFrom(secUID string, cursor int64) Pager[Video] {
-	return c.posts(secUID, "&publish_video_strategy_type=2", cursor)
+	return c.posts(secUID, cursor, allPublicPosts)
 }
 
 // MyPostsFrom is MyPosts begun at cursor, as PostsFrom.
 func (c *Client) MyPostsFrom(secUID string, cursor int64) Pager[Video] {
-	return c.posts(secUID, "", cursor)
+	return c.posts(secUID, cursor, allPublicPosts, withPrivatePosts)
 }
 
 // PostsNewer pages upward from afterMs (a publish time in ms) toward newer
@@ -2500,17 +2517,25 @@ func (c *Client) MyPostsFrom(secUID string, cursor int64) Pager[Video] {
 // boundary and reports whether more newer videos may remain above it.
 // hintSpanMs hints the time span of one page around afterMs (0 uses a default).
 func (c *Client) PostsNewer(secUID string, afterMs, ceilMs, hintSpanMs int64) func() ([]Video, bool, error) {
-	return c.postsNewer(secUID, "&publish_video_strategy_type=2", afterMs, ceilMs, hintSpanMs)
+	return c.postsNewer(secUID, afterMs, ceilMs, hintSpanMs, allPublicPosts)
 }
 
 // MyPostsNewer is MyPosts paged upward from afterMs, as PostsNewer.
 func (c *Client) MyPostsNewer(secUID string, afterMs, ceilMs, hintSpanMs int64) func() ([]Video, bool, error) {
-	return c.postsNewer(secUID, "", afterMs, ceilMs, hintSpanMs)
+	return c.postsNewer(secUID, afterMs, ceilMs, hintSpanMs, allPublicPosts, withPrivatePosts)
 }
 
+// The two ways to ask for a user's posts, neither of them with all of the
+// logged-in user's own (2026-12-27): the web page's strategy leaves out the
+// private ones (0 of an account's 8), and without it Douyin leaves out 图文
+// posts and some public videos (15 of another's 20).
+const (
+	allPublicPosts   = "&publish_video_strategy_type=2"
+	withPrivatePosts = ""
+)
+
 // MyPosts pages through the logged-in user's own videos, whose secUID it
-// takes: with the strategy the web page asks others' with, they come back
-// none (8 against 0 on 2026-11-16).
+// takes: the public and the private ones, which Douyin gives apart (#1657).
 func (c *Client) MyPosts(secUID string) Pager[Video] { return c.MyPostsFrom(secUID, 0) }
 
 // postsReply is a page of a user's posts.
@@ -2553,21 +2578,61 @@ func (r postsReply) code() int {
 
 func (r postsReply) more() bool { return r.HasMore != nil && *r.HasMore != 0 }
 
-func (c *Client) posts(secUID, strategy string, cursor int64) Pager[Video] {
-	return pager(func() ([]Video, bool, error) {
+// postsPage is the page of secUID's posts that query asks for, put together
+// from the page each strategy gives. While one of them has more, it reaches
+// back only as far as every one of them did, to its cursor: the next page
+// brings what is older.
+func (c *Client) postsPage(secUID, query string, strategies ...string) (vs []Video, more bool, cursor int64, err error) {
+	seen := map[string]bool{}
+	for _, strategy := range strategies {
 		var r postsReply
+		q := fmt.Sprintf("sec_user_id=%s&%s&locate_query=false&show_live_replay_strategy=1&time_list_query=0&whale_cut_token=&cut_version=1%s", url.QueryEscape(secUID), query, strategy)
+		if err := c.getJSONOrPage("/aweme/v1/web/aweme/post/", q, &r); err != nil {
+			return nil, false, 0, err
+		}
+		if r.more() {
+			more, cursor = true, max(cursor, r.Cursor)
+		}
+		for _, v := range videos(r.List.awemes) {
+			if !seen[v.ID] {
+				seen[v.ID] = true
+				vs = append(vs, v)
+			}
+		}
+	}
+	if len(strategies) > 1 {
+		if more {
+			vs = slices.DeleteFunc(vs, func(v Video) bool { return !v.Pinned && v.Created.Unix() < cursor/1000 })
+		}
+		slices.SortStableFunc(vs, func(a, b Video) int {
+			switch {
+			case a.Pinned && b.Pinned:
+				return 0
+			case a.Pinned:
+				return -1
+			case b.Pinned:
+				return 1
+			}
+			return b.Created.Compare(a.Created)
+		})
+	}
+	return vs, more, cursor, nil
+}
+
+func (c *Client) posts(secUID string, cursor int64, strategies ...string) Pager[Video] {
+	return pager(func() ([]Video, bool, error) {
 		count := 18
 		if cursor == 0 && !c.SignedIn() {
 			// A visitor gets no second page. The first holds up to about 41
 			// works when asked for 50 (2026-12-24, 4 authors).
 			count = 50
 		}
-		q := fmt.Sprintf("sec_user_id=%s&max_cursor=%d&count=%d&locate_query=false&show_live_replay_strategy=1&need_time_list=1&time_list_query=0&whale_cut_token=&cut_version=1%s", url.QueryEscape(secUID), cursor, count, strategy)
-		if err := c.getJSONOrPage("/aweme/v1/web/aweme/post/", q, &r); err != nil {
+		vs, more, next, err := c.postsPage(secUID, fmt.Sprintf("max_cursor=%d&count=%d&need_time_list=1", cursor, count), strategies...)
+		if err != nil {
 			return nil, false, err
 		}
-		cursor = r.Cursor
-		return videos(r.List.awemes), r.more(), nil
+		cursor = next
+		return vs, more, nil
 	})
 }
 
@@ -2584,7 +2649,7 @@ const (
 // windows: /aweme/v1/web/aweme/post/ returns up to 18 videos strictly between
 // min_cursor/1000 and max_cursor/1000 in descending order, with has_more=0 once
 // every video in the window fits in one page (guaranteeing zero gap to min_cursor).
-func (c *Client) postsNewer(secUID, strategy string, afterMs, ceilMs, hintSpanMs int64) func() ([]Video, bool, error) {
+func (c *Client) postsNewer(secUID string, afterMs, ceilMs, hintSpanMs int64, strategies ...string) func() ([]Video, bool, error) {
 	afterSec := afterMs / 1000
 	loSec := afterSec
 	hasCeil := ceilMs > 0
@@ -2600,20 +2665,12 @@ func (c *Client) postsNewer(secUID, strategy string, afterMs, ceilMs, hintSpanMs
 
 	seen := make(map[string]bool)
 	done := false
-	escapedUID := url.QueryEscape(secUID)
 
 	fetchRange := func(minMs, maxMs int64) ([]Video, bool, int64, error) {
-		var r postsReply
-		var q string
 		if maxMs == 0 {
-			q = fmt.Sprintf("sec_user_id=%s&max_cursor=0&count=18&locate_query=false&show_live_replay_strategy=1&need_time_list=1&time_list_query=0&whale_cut_token=&cut_version=1%s", escapedUID, strategy)
-		} else {
-			q = fmt.Sprintf("sec_user_id=%s&max_cursor=%d&min_cursor=%d&count=18&locate_query=false&show_live_replay_strategy=1&need_time_list=0&time_list_query=0&whale_cut_token=&cut_version=1%s", escapedUID, maxMs, minMs, strategy)
+			return c.postsPage(secUID, "max_cursor=0&count=18&need_time_list=1", strategies...)
 		}
-		if err := c.getJSONOrPage("/aweme/v1/web/aweme/post/", q, &r); err != nil {
-			return nil, false, 0, err
-		}
-		return videos(r.List.awemes), r.more(), r.Cursor, nil
+		return c.postsPage(secUID, fmt.Sprintf("max_cursor=%d&min_cursor=%d&count=18&need_time_list=0", maxMs, minMs), strategies...)
 	}
 
 	prependUnique := func(acc *[]Video, batch []Video) int {

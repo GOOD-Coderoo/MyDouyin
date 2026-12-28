@@ -95,7 +95,7 @@ func TestSettings(t *testing.T) {
 		t.Fatalf("抖音 playback speed: %v", a.playSpeed())
 	}
 	a.setVolume(0.4, false) // as the bar's volume
-	a.setDanmakuStyle(danmakuStyle{Speed: 0.75, Size: 21, Weight: dmWeightMedium, Stroke: dmStrokeThick, Opacity: 0.75, Area: 0.75})
+	a.setDanmakuStyle(danmakuStyle{Speed: 0.75, Size: 21, Weight: dmWeightMedium, Stroke: dmStrokeThick, Opacity: 0.75, Area: 0.75, OffSubs: true})
 	tt.Frame()
 	flushTestSettings(t, a)
 	b, err := os.ReadFile(file)
@@ -107,7 +107,7 @@ func TestSettings(t *testing.T) {
 	if !next.autoNext || next.volume != 0.4 || next.playSpeed() != 2 || next.dmOff {
 		t.Fatalf("read back: %+v", next.current())
 	}
-	if got := next.danmakuStyle(); got.Speed != 0.75 || got.Size != 21 || got.Weight != dmWeightMedium || got.Stroke != dmStrokeThick || got.Opacity != 0.75 || got.Area != 0.75 {
+	if got := next.danmakuStyle(); got.Speed != 0.75 || got.Size != 21 || got.Weight != dmWeightMedium || got.Stroke != dmStrokeThick || got.Opacity != 0.75 || got.Area != 0.75 || !got.OffSubs {
 		t.Fatalf("danmaku style read back: %+v", got)
 	}
 }
@@ -728,7 +728,7 @@ func TestSettingsSmartContextEntryAndQuickJump(t *testing.T) {
 		{"bili", modeBili, modeGroupVideo, "哔哩哔哩（MyBili）", "YouTube（MyYouTube）"},
 		{"tvbox", modeTVBox, modeGroupVOD, "MyTV 影视（TVBox 订阅与网盘）", "人人视频（MyRenren）"},
 		{"fanqie", modeFanqie, modeGroupRead, "番茄小说（MyFanqie）", "喜马拉雅（MyXimalaya）"},
-		{"hongguo", modeHongguo, modeGroupHongguo, "红果短剧 · 播放与浏览", ""},
+		{"hongguo", modeHongguo, modeGroupHongguo, "红果 · 播放与浏览", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1006,7 +1006,7 @@ func TestSettingsKeysScopeFilterPills(t *testing.T) {
 	a.openSettings(settingsKeys)
 	tt.Frame()
 
-	for _, pill := range []string{"全部", "全局与切模式", "通用播放", "抖音 · TikTok", "红果短剧", "哔哩哔哩", "番茄阅读"} {
+	for _, pill := range []string{"全部", "全局与切模式", "通用播放", "抖音 · TikTok", "红果", "哔哩哔哩", "番茄阅读"} {
 		if !tt.HasText(pill) {
 			t.Fatalf("shortcuts page missing scope pill %q: %q", pill, tt.Texts())
 		}

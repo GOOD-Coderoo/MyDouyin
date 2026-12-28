@@ -1009,7 +1009,7 @@ fun HistoryPane(vm: AppViewModel) {
             Load.Loading -> StatusMessage("加载中…")
             is Load.Failed -> ErrorPane(vm, h.error, retry = { if (local) vm.refreshBookmarks() else vm.refreshHistory() })
             is Load.Ready -> if (h.value.isEmpty()) {
-                StatusMessage(if (local) "长按卡片或在播放时加入本地收藏" else if (vm.settings.incognito) INCOGNITO_HISTORY_NOTE else "还没有观看记录")
+                StatusMessage(if (local) "长按卡片或在播放时加入本地收藏" else if (vm.settings.hidesHistory) INCOGNITO_HISTORY_NOTE else "还没有观看记录")
             } else {
                 val cards = if (selected == null) h.value else h.value.filter { it.source == selected }
                 BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -1297,6 +1297,7 @@ private fun LazyListScope.generalSettingsItems(
         }
     }
     item { SettingRow("界面模式", vm.interfaceMode.label) { vm.cycleInterfaceMode() } }
+    item(key = "app-icon") { TvAppIconSetting(vm) }
     item {
         if (isTv) {
             SettingRow("播放时间显示", vm.tvPlayerClockMode.label) { vm.cycleTvPlayerClockMode() }
@@ -1305,6 +1306,7 @@ private fun LazyListScope.generalSettingsItems(
         }
     }
     if (isTv) item { SettingRow("短视频底部进度条", if (vm.tvShortProgressHidden) "隐藏" else "显示") { vm.toggleTvShortProgressHidden() } }
+    if (isTv) item { SettingRow("隐藏短视频作者与标题", onOff(vm.tvShortCaptionHidden)) { vm.toggleTvShortCaptionHidden() } }
     item { SettingRow("竖屏氛围光", if (s.oledPureBlack) "OLED 纯黑" else "柔光") { set { it.copy(oledPureBlack = !it.oledPureBlack) } } }
     item {
         SettingRow("短视频画面缩放", s.shortVideoScale.label) {
@@ -1318,6 +1320,7 @@ private fun LazyListScope.generalSettingsItems(
     item {
         SettingRow("无痕模式（停止并隐藏观看记录）", onOff(s.incognito)) { set { it.copy(incognito = !it.incognito) } }
     }
+    item(key = "incognito-sources") { IncognitoSources(vm, s, set) }
     item { SettingRow("导入导出与 WebDAV", "设置与登录会话") { vm.showPage(Page.COMPANION) } }
     item { SettingsHeader("版本与更新") }
     item { SettingRow("当前版本", appVersionLine(LocalContext.current)) { vm.checkUpdate() } }
@@ -1327,6 +1330,24 @@ private fun LazyListScope.generalSettingsItems(
     item { SettingRow("诊断信息", "查看与复制") { vm.openDiagnostics() } }
     vm.update.release?.let { release -> item(key = "update-card") { UpdateCard(vm, vm.update, release) } }
 }
+
+/** 按平台单独设置 under 无痕模式 (#1645). */
+@Composable
+private fun IncognitoSources(vm: AppViewModel, s: TvSettings, set: ((TvSettings) -> TvSettings) -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingRow("无痕模式按平台单独设置", if (expanded) "收起" else incognitoSourcesSummary(s)) { expanded = !expanded }
+        if (expanded) ModeGroup.allModes(vm.modes).forEach { m ->
+            val on = s.incognitoFor(m)
+            SettingRow("${vm.modeInfo(m).label} 无痕模式", if (m in s.incognitoSources) "${onOff(on)} · 单独设置" else onOff(on)) {
+                set { it.withIncognito(m, !on) }
+            }
+        }
+    }
+}
+
+internal fun incognitoSourcesSummary(s: TvSettings): String =
+    if (s.incognitoSources.isEmpty()) "全部跟随总开关" else "${s.incognitoSources.size} 个单独设置"
 
 private fun LazyListScope.danmakuSubtitleSettingsItems(
     s: TvSettings,
@@ -1494,7 +1515,7 @@ private fun LazyListScope.platformAccountSettingsItems(
         }
     }
     if (Mode.HONGGUO !in hidden) {
-        item { SettingsHeader("红果短剧") }
+        item { SettingsHeader("红果") }
         item {
             val label = if (s.hongguoResolution == 0) "自动" else "${s.hongguoResolution}p"
             SettingRow("红果偏好分辨率", label) {
@@ -1879,7 +1900,7 @@ fun CompanionPane(vm: AppViewModel) {
                     color = TvColors.text,
                 )
                 if (c.capabilities.isNotEmpty()) Text("能力：" + c.capabilities.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
-                if (c.lastSyncAt.isNotEmpty()) Text("上次同步：${c.lastSyncAt}", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
+                if (c.lastSyncAt.isNotEmpty()) Text("上次同步：${companionSyncTime(c.lastSyncAt)}", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
             }
             if (c.paired && c.saved.isEmpty()) {
                 PillButton("立即同步", vm::syncCompanion, selected = true)
@@ -2003,7 +2024,7 @@ private fun SavedCompanionRow(item: SavedCompanion, vm: AppViewModel) {
     val subtitle = buildString {
         append("${item.host}:${item.port}")
         if (item.lastSyncAt.isNotEmpty()) {
-            append(" · 上次同步：${item.lastSyncAt}")
+            append(" · 上次同步：${companionSyncTime(item.lastSyncAt)}")
         }
         if (item.hasSnapshot) {
             append("（已缓存 ${item.snapshotFiles} 项配置）")

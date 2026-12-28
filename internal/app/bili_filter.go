@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -90,6 +91,29 @@ func (f *biliDislikeFilter) cloneSnapshot() biliDislikeFilter {
 	}
 	cp.rebuildIndex()
 	return cp
+}
+
+// merge adds the rules of in that f lacks, and reports whether there were any.
+func (f *biliDislikeFilter) merge(in biliDislikeFilter) bool {
+	before := len(f.BlockedAuthors) + len(f.MutedTopics) + len(f.DislikedVideos)
+	for _, ba := range in.BlockedAuthors {
+		if !slices.ContainsFunc(f.BlockedAuthors, func(x biliBlockedAuthor) bool {
+			return x.MID == ba.MID && (x.MID > 0 || strings.EqualFold(x.Name, ba.Name))
+		}) {
+			f.BlockedAuthors = append(f.BlockedAuthors, ba)
+		}
+	}
+	for _, topic := range in.MutedTopics {
+		if !slices.Contains(f.MutedTopics, topic) {
+			f.MutedTopics = append(f.MutedTopics, topic)
+		}
+	}
+	for _, bvid := range in.DislikedVideos {
+		if !slices.Contains(f.DislikedVideos, bvid) {
+			f.DislikedVideos = append(f.DislikedVideos, bvid)
+		}
+	}
+	return len(f.BlockedAuthors)+len(f.MutedTopics)+len(f.DislikedVideos) > before
 }
 
 func (f *biliDislikeFilter) isTopicMuted(raw string) bool {
@@ -198,7 +222,83 @@ func (a *app) biliEnsurePrefsLoaded(b *biliApp) {
 		f.DislikedVideos = f.DislikedVideos[len(f.DislikedVideos)-biliMaxDislikedVideos:]
 	}
 	f.rebuildIndex()
-	b.filter = &f
+	if b.filter == nil {
+		b.filter = &biliDislikeFilter{}
+	}
+	*b.filter = f // in place: browser tabs share it
+}
+
+// biliReloadFilter has every open MyBili read the rules another device or a
+// backup changed.
+func (a *app) biliReloadFilter() {
+	open := []*biliApp{a.hostApp().browser.sharedBili}
+	for _, w := range a.allWindows() {
+		open = append(open, w.bili)
+	}
+	for _, b := range open {
+		if b != nil && b.prefsLoaded {
+			b.prefsLoaded = false
+			a.biliEnsurePrefsLoaded(b)
+		}
+	}
+	for _, w := range a.allWindows() {
+		w.biliPruneFilteredFeeds(w.bili)
+	}
+}
+
+// biliFilterBackup is 屏蔽管理's rules as a settings backup carries them, nil
+// without any (#1678).
+func (a *app) biliFilterBackup() json.RawMessage {
+	raw, err := os.ReadFile(a.biliFilterPath(nil))
+	if err != nil || !json.Valid(raw) {
+		return nil
+	}
+	return raw
+}
+
+// restoreBiliFilter adds a backup's rules to the ones here.
+func (a *app) restoreBiliFilter(raw json.RawMessage) error {
+	var in biliDislikeFilter
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return fmt.Errorf("备份里的 B 站屏蔽规则读不出来：%w", err)
+	}
+	b := &biliApp{}
+	a.biliEnsurePrefsLoaded(b)
+	if b.filter.merge(in) {
+		a.biliSaveFilter(b)
+		a.biliReloadFilter()
+	}
+	return nil
+}
+
+// biliPullBlocked adds the account's blacklist, as other devices and Bilibili
+// itself left it, to the one here (#1678). One taken off it elsewhere stays
+// here until it is taken off here too.
+func (a *app) biliPullBlocked(b *biliApp) {
+	svc, gen := b.svc, b.acctGen
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), biliRequestTimeout)
+		defer cancel()
+		list, err := svc.BlockedAuthors(ctx)
+		if err != nil {
+			log.Printf("bili: account blacklist not read (%s)", authFailure(err))
+			return
+		}
+		var in biliDislikeFilter
+		for _, u := range list {
+			in.BlockedAuthors = append(in.BlockedAuthors, biliBlockedAuthor{MID: u.MID, Name: u.Name, BlockedAt: time.Now()})
+		}
+		a.post(func() {
+			if a.bili != b || b.acctGen != gen {
+				return
+			}
+			a.biliEnsurePrefsLoaded(b)
+			if b.filter.merge(in) {
+				a.biliSaveFilter(b)
+				a.biliPruneFilteredFeeds(b)
+			}
+		})
+	}()
 }
 
 func (a *app) biliSavePrefs(b *biliApp) {
@@ -229,6 +329,7 @@ func (a *app) biliSaveFilter(b *biliApp) {
 	if err == nil {
 		_ = os.MkdirAll(filepath.Dir(p), 0o755)
 		_ = writeFileAtomic(filepath.Dir(p), p, raw)
+		a.syncChanged()
 	}
 }
 

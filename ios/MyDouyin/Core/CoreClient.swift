@@ -213,11 +213,11 @@ final class CoreClient: Sendable {
         ))
     }
 
-    func translateComment(mode: ModeID, text: String) async throws -> String {
+    func translateTexts(mode: ModeID, texts: [String]) async throws -> [String] {
         let translated: CoreCommentTranslation = try await send(
-            "POST", ["modes", mode.rawValue, "comments", "translate"], body: CoreCommentTranslation(text: text)
+            "POST", ["modes", mode.rawValue, "comments", "translate"], body: CoreCommentTranslation(texts: texts)
         )
-        return translated.text
+        return translated.texts
     }
 
     func emotePanel(mode: ModeID) async throws -> CoreEmotePanel {
@@ -553,6 +553,24 @@ final class CoreClient: Sendable {
 
     func checkComicShelfUpdates(mode: ModeID) async throws -> [ComicShelfEntryData] {
         try await (send("POST", ["modes", mode.rawValue, "comic", "shelf", "check-updates"], body: [String: String]()) as CoreComicShelfResponse).items
+    }
+
+    /// 番茄's 自定义书源 (#1652); each call answers with the list as it is then.
+    func fanqieSources() async throws -> CoreFanqieSources {
+        try await get(["fanqie", "sources"])
+    }
+
+    /// `text` is a source's JSON, a list of them, or a link to either.
+    func importFanqieSources(_ text: String) async throws -> CoreFanqieSources {
+        try await send("POST", ["fanqie", "sources"], body: ["text": text])
+    }
+
+    func setFanqieSource(_ id: String, enabled: Bool) async throws -> CoreFanqieSources {
+        try await send("PUT", ["fanqie", "sources", id], body: ["enabled": enabled])
+    }
+
+    func deleteFanqieSource(_ id: String) async throws -> CoreFanqieSources {
+        try decode(try await execute(request(try url(["fanqie", "sources", id]), method: "DELETE")))
     }
 
     func fanqieAudioTones(book: String) async throws -> CoreFanqieAudioTones {

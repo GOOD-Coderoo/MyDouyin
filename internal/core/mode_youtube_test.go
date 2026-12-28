@@ -341,7 +341,7 @@ func TestYTPrepareUsesTVWebViewOnlyForBotGuard(t *testing.T) {
 	if bytes.Equal(fresh, po) || len(fresh) == 0 {
 		t.Fatal("SABR refresh reused the rejected BotGuard minter")
 	}
-	reloaded, err := src.OnReload(ctx, "")
+	reloaded, err := src.OnReload(ctx, false)
 	if err != nil || !bytes.Equal(reloaded.PoToken, fresh) {
 		t.Fatalf("SABR reload did not reuse the renewed minter: %v", err)
 	}

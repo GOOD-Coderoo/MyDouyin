@@ -85,8 +85,8 @@ internal fun worksFooter(source: Mode, state: FeedState, signedIn: Boolean): Wor
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun CreatorScreen(vm: AppViewModel, blocked: Boolean) {
-    val ui = vm.creator ?: return
+fun CreatorScreen(vm: AppViewModel, blocked: Boolean, ui: CreatorUi? = vm.creator) {
+    if (ui == null) return
     val isTv = LocalIsTv.current
     if (ui.folder != null) return TvboxFolderScreen(vm, ui, ui.folder, blocked)
     if (!isTv) {

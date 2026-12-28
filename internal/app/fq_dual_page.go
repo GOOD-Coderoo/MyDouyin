@@ -109,6 +109,7 @@ type fqDualGeometry struct {
 	cols         int
 	autoFallback bool
 	outerPadX    float32
+	padTop       float32
 	padBottom    float32
 	spineGap     float32
 	colW         float32
@@ -122,6 +123,7 @@ type fqBookLayout struct {
 	cols         int
 	autoFallback bool
 	outerPadX    float32
+	padTop       float32
 	padBottom    float32
 	spineGap     float32
 	colW         float32
@@ -134,7 +136,7 @@ type fqBookLayout struct {
 	totalWords    int
 }
 
-func computeFQDualGeometry(bodyW, stageH float32, pageWidthSetting int, bubblesAllowed, ttsBarOpen bool) fqDualGeometry {
+func computeFQDualGeometry(bodyW, stageH float32, pageWidthSetting int, bubblesAllowed, ttsBarOpen, book bool) fqDualGeometry {
 	autoFallback := bodyW < fqDualMinStageW
 	cols := onOff(autoFallback, 1, 2)
 
@@ -142,18 +144,25 @@ func computeFQDualGeometry(bodyW, stageH float32, pageWidthSetting int, bubblesA
 	if cols == 2 {
 		outerPadX = min(float32(52), max(float32(28), bodyW*0.04))
 		spineGap = min(float32(64), max(float32(40), bodyW*0.045))
+		if book {
+			outerPadX = min(float32(110), max(float32(60), bodyW*0.065))
+			spineGap = min(float32(88), max(float32(56), bodyW*0.06))
+		}
 		colW = max(float32(220), (bodyW-2*outerPadX-spineGap)/2)
 	} else {
-		colW = min(float32(pageWidthSetting), max(float32(220), bodyW-40))
+		colW = min(float32(pageWidthSetting), max(float32(220), bodyW-onOff[float32](book, 2*fqBookMargin+32, 40)))
 		outerPadX = max(float32(20), (bodyW-colW)/2)
 		spineGap = 0
 	}
 
-	padBottom := fqDualPadBottom
+	padTop, padBottom := fqDualPadTop, fqDualPadBottom
+	if book {
+		padTop, padBottom = fqBookPadTop, fqBookPadBottom
+	}
 	if ttsBarOpen {
 		padBottom += fqDualTTSReserveH
 	}
-	colH := max(float32(120), stageH-fqDualPadTop-padBottom-fqDualRunHeaderH-fqDualRunFooterH-2*fqDualRunGap)
+	colH := max(float32(120), stageH-padTop-padBottom-fqDualRunHeaderH-fqDualRunFooterH-2*fqDualRunGap)
 
 	bubbleGutter := float32(0)
 	textW := colW
@@ -166,6 +175,7 @@ func computeFQDualGeometry(bodyW, stageH float32, pageWidthSetting int, bubblesA
 		cols:         cols,
 		autoFallback: autoFallback,
 		outerPadX:    outerPadX,
+		padTop:       padTop,
 		padBottom:    padBottom,
 		spineGap:     spineGap,
 		colW:         colW,
@@ -258,6 +268,7 @@ func buildFQBookLayout(rd *fqReaderState, nb fqNeighborInfo, geom fqDualGeometry
 		cols:          geom.cols,
 		autoFallback:  geom.autoFallback,
 		outerPadX:     geom.outerPadX,
+		padTop:        geom.padTop,
 		padBottom:     geom.padBottom,
 		spineGap:      geom.spineGap,
 		colW:          geom.colW,
@@ -689,7 +700,7 @@ func (a *app) fqReaderSyncDualLayout(c *ui.Context, f *fqApp, rd *fqReaderState,
 	a.fqSyncParaBubbles(f)
 	bubblesAllowed := !f.paraBubblesOff && fqNormSource(rd.sourceID) == fq.BuiltinSourceID && !ch.FontUnmapped
 	ttsBarOpen := a.fqTTSActiveForReader(f, rd)
-	geom := computeFQDualGeometry(bodyW, stageH, a.fqPageWidthValue(), bubblesAllowed, ttsBarOpen)
+	geom := computeFQDualGeometry(bodyW, stageH, a.fqPageWidthValue(), bubblesAllowed, ttsBarOpen, a.fqBookPaperOn())
 
 	effectiveFont := a.fqBodyFont(rd)
 	if effectiveFont == "" {
@@ -858,7 +869,7 @@ func (a *app) fqReaderDualBody(c *ui.Context, f *fqApp, rd *fqReaderState, rp fq
 	}
 
 	spread := ui.Row(c.Key("fq-rd-dual-spread:"+ch.ItemID)).Fill().
-		Padding(fqDualPadTop, layout.outerPadX, layout.padBottom, layout.outerPadX).Bind(&rd.textBox)
+		Padding(layout.padTop, layout.outerPadX, layout.padBottom, layout.outerPadX).Bind(&rd.textBox)
 	spreadBounds := spread.Bounds()
 	if spreadBounds.W <= 0 || math.Abs(float64(spreadBounds.W-bodyW)) > 1 {
 		spreadBounds.W = bodyW
@@ -919,6 +930,10 @@ func (a *app) fqReaderDualBody(c *ui.Context, f *fqApp, rd *fqReaderState, rp fq
 
 func (a *app) fqReaderDualSpine(c *ui.Context, rp fqReaderPalette, spineGap float32) {
 	if spineGap <= 0 {
+		return
+	}
+	if rp.book { // fqReaderBook draws the spine
+		ui.Box(c.Key("fq-rd-spine-book")).Width(spineGap).FillHeight()
 		return
 	}
 	switch a.fqSpineStyleValue() {

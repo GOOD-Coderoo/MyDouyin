@@ -101,6 +101,16 @@ func TestDouyinPhotoPosts(t *testing.T) {
 		}
 	}
 
+	// 过滤图文 (#1681) leaves them out of the recommendations alone.
+	ask(true, "PUT", "/api/v1/settings", map[string]any{"douyinFilter": map[string]any{"skipPhotos": true}}, nil)
+	for channel, want := range map[string]int{"recommend": 1, "app": 1, "picks": 3, "follow": 3} {
+		var got FeedPage
+		ask(true, "GET", "/api/v1/modes/douyin/feed?channel="+channel, nil, &got)
+		if len(got.Items) != want {
+			t.Errorf("过滤图文 on, %s: %d cards, want %d", channel, len(got.Items), want)
+		}
+	}
+
 	if code := ask(false, "POST", "/api/v1/play", PlayRequest{Source: ModeDouyin, ID: "song"}, nil); code == http.StatusOK {
 		t.Fatal("played a photo post for a client that shows none")
 	}

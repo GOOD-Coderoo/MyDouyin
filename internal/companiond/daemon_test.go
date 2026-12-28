@@ -1062,19 +1062,19 @@ func TestEndToEndCompanionPairingExportHistoryAndForget(t *testing.T) {
 
 	// 5. Verify bidirectional SyncHistory merges TV and NAS items!
 	tvWatchedAt := time.Now().UTC().Truncate(time.Second)
-	merged, err := tvClient.SyncHistory(ctx, []hub.Item{{
+	merged, err := tvClient.SyncHistory(ctx, companion.HistorySync{Items: []hub.Item{{
 		Source:    hub.Hongguo,
 		ID:        "hg-series-42",
 		Episode:   8,
 		Title:     "电视端短剧",
 		Progress:  45 * time.Second,
 		WatchedAt: tvWatchedAt,
-	}})
+	}}})
 	if err != nil {
 		t.Fatalf("tvClient.SyncHistory: %v", err)
 	}
-	if len(merged) != 2 {
-		t.Fatalf("merged history count = %d, want 2 (%+v)", len(merged), merged)
+	if len(merged.Items) != 2 {
+		t.Fatalf("merged history count = %d, want 2 (%+v)", len(merged.Items), merged.Items)
 	}
 
 	// 6. Verify /admin/api/status lists the paired TV, clears spent pairCode, and updates historyCount.

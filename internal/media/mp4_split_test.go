@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -317,6 +318,41 @@ func TestMP4SplitRequiresProgressiveAAC(t *testing.T) {
 			data, _ := mp4SplitFixture(test.codec, test.fragmented, 2*(mp4SplitBlock+vodHeadCacheSize))
 			if _, _, ok := mp4SplitTracks(data[:vodHeadCacheSize], uint64(len(data))); ok {
 				t.Fatal("an unsupported MP4 splits")
+			}
+		})
+	}
+}
+
+// A sound that starts after the picture, by an empty edit before its one
+// stretch, splits (#1634); one of several stretches does not.
+func TestMP4SplitTakesSoundThatStartsLate(t *testing.T) {
+	t.Parallel()
+	const one = 1 << 16
+	for _, test := range []struct {
+		name  string
+		edits []uint32 // the duration, media time and rate of each
+		want  bool
+	}{
+		{"primed", []uint32{246788180, 2048, one}, true},
+		{"late", []uint32{126000, ^uint32(0), one, 246788180, 0, one}, true},
+		{"empty", []uint32{126000, ^uint32(0), one}, false},
+		{"two stretches", []uint32{126000, 0, one, 246788180, 500000, one}, false},
+		{"gap inside", []uint32{126000, 0, one, 126000, ^uint32(0), one}, false},
+		{"slowed", []uint32{126000, ^uint32(0), one, 246788180, 0, one / 2}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			data, soundType := mp4SplitFixture("mp4a", false, 2*(mp4SplitBlock+vodHeadCacheSize))
+			elst := binary.BigEndian.AppendUint32(nil, uint32(len(test.edits)/3))
+			for _, v := range test.edits {
+				elst = binary.BigEndian.AppendUint32(elst, v)
+			}
+			edts := buildMP4Box("edts", buildMP4FullBox("elst", 0, 0, elst))
+			for _, box := range []int{int(binary.BigEndian.Uint32(data)), soundType - 4} { // moov, trak
+				binary.BigEndian.PutUint32(data[box:], binary.BigEndian.Uint32(data[box:])+uint32(len(edts)))
+			}
+			data = slices.Insert(data, soundType+4, edts...)
+			if _, _, ok := mp4SplitTracks(data[:vodHeadCacheSize], uint64(len(data))); ok != test.want {
+				t.Fatalf("splits = %v, want %v", ok, test.want)
 			}
 		})
 	}

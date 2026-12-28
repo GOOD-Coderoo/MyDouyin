@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -302,9 +303,40 @@ func (m *ttMode) CommentReplies(ctx context.Context, id, replyID, cursor string)
 	return shortComments(m.e, ModeTikTok, cs, next), nil
 }
 
-func (m *ttMode) TranslateComment(_ context.Context, text string) (string, error) {
-	out, err := m.c.TranslateText(text, m.translateTarget())
-	return out, m.err(err)
+// TranslateTexts asks for the one-line texts at once, and for a text with
+// line breaks, which that would lose, by itself, as the desktop's
+// ttBatchTranslator.
+func (m *ttMode) TranslateTexts(_ context.Context, texts []string) ([]string, error) {
+	target := m.translateTarget()
+	out := make([]string, len(texts))
+	var at []int
+	var lines []tiktok.SubtitleCue
+	for i, text := range texts {
+		if !strings.ContainsAny(text, "\r\n") {
+			at, lines = append(at, i), append(lines, tiktok.SubtitleCue{Text: text})
+		}
+	}
+	translated, firstErr := m.c.TranslateCues(lines, target)
+	for i, cue := range translated {
+		if cue.Text != lines[i].Text {
+			out[at[i]] = cue.Text
+		}
+	}
+	for i, text := range texts {
+		if out[i] != "" || !strings.ContainsAny(text, "\r\n") {
+			continue
+		}
+		one, err := m.c.TranslateText(text, target)
+		if err != nil {
+			firstErr = cmp.Or(firstErr, err)
+			continue
+		}
+		out[i] = one
+	}
+	if strings.Join(out, "") == "" {
+		return nil, m.err(firstErr)
+	}
+	return out, nil
 }
 
 // translateTarget is the Chinese the region reads.

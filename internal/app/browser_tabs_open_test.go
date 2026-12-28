@@ -714,7 +714,7 @@ func TestBrowserTabsMatchClipboardURL(t *testing.T) {
 			name:     "hongguo",
 			raw:      "https://hongguoduanju.com/detail?series_id=7601365416262257726",
 			wantCand: "https://hongguoduanju.com/detail?series_id=7601365416262257726",
-			wantPlat: "红果短剧",
+			wantPlat: "红果",
 			wantOK:   true,
 		},
 		{

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -104,4 +105,30 @@ func (c *Client) LiveAreaRooms(ctx context.Context, groupID, areaID int64, page 
 		})
 	}
 	return rooms, len(payload.List) > 0 && page*size < int(payload.Count), nil
+}
+
+// LiveFaces are the avatars of the hosts with these UIDs, which the rooms'
+// batch status leaves out.
+func (c *Client) LiveFaces(ctx context.Context, uids []int64) (map[int64]string, error) {
+	faces := make(map[int64]string, len(uids))
+	for chunk := range slices.Chunk(uids, 50) {
+		query := make(map[string]string, len(chunk))
+		for i, uid := range chunk {
+			query["uids["+strconv.Itoa(i)+"]"] = strconv.FormatInt(uid, 10)
+		}
+		data, _, err := c.getAPIAt(ctx, c.liveBaseURL, "/room/v1/Room/get_status_info_by_uids", query, false, liveReferer)
+		if err != nil {
+			return faces, err
+		}
+		var hosts map[int64]struct {
+			Face string `json:"face"`
+		}
+		if err := json.Unmarshal(data, &hosts); err != nil {
+			return faces, err
+		}
+		for uid, host := range hosts {
+			faces[uid] = NormalizeImageURL(host.Face)
+		}
+	}
+	return faces, nil
 }

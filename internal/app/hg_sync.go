@@ -1201,7 +1201,8 @@ func hgBehindAccount(h *hgApp, p hg.CloudProgress) bool {
 		return false
 	}
 	// Replaying an episode played through, as 继续播放 does a finished series' last (#346).
-	if cloud.EpisodeIndex == p.EpisodeIndex && hg.PlayedThrough(cloud.Position, cloud.Duration) {
+	// The account's record may lack the episode's length (#1653).
+	if cloud.EpisodeIndex == p.EpisodeIndex && hg.PlayedThrough(cloud.Position, cmp.Or(p.Duration, cloud.Duration)) {
 		return false
 	}
 	if h.hist == nil {

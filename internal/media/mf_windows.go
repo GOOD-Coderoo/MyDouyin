@@ -984,6 +984,9 @@ func (l *Live) WaitReady() (int, int, error) {
 	return w, h, nil
 }
 
+// StoodStill is for AVPlayer's layer; the engine here tells its own stalls.
+func (l *Live) StoodStill() time.Duration { return 0 }
+
 func (l *Live) UntilEnd() time.Duration {
 	if !l.lockOpen() {
 		return time.Hour
@@ -1875,6 +1878,11 @@ type AudioDecoder struct {
 	at      time.Duration
 	pcm     []float32 // the last sample decoded
 	pending []float32 // what Read has not given of pcm
+	// late has a sound that starts past at, as an MP4's empty edit has it do,
+	// start with silence: Read counts samples, not timestamps (#1634).
+	late    bool
+	silence int  // the samples of it Read has still to give, before pending
+	started bool // a sample was decoded since at
 	eos     bool
 	closed  bool
 	finish  func()
@@ -1888,7 +1896,7 @@ func (f *File) Audio() (*AudioDecoder, error) {
 	if finish == nil {
 		return nil, context.Canceled
 	}
-	return &AudioDecoder{f: f, finish: finish}, nil
+	return &AudioDecoder{f: f, late: true, finish: finish}, nil
 }
 
 func (a *AudioDecoder) SampleRate() int { return sampleRate }
@@ -2002,7 +2010,7 @@ func audioSamples(dst []float32, raw []byte, channels, rate int) []float32 {
 }
 
 func (a *AudioDecoder) seekLocked(at time.Duration) error {
-	a.pending = a.pending[:0]
+	a.pending, a.silence, a.started = a.pending[:0], 0, false
 	a.eos = false
 	pv := propVariant{vt: vtI8, val: max(0, at.Nanoseconds()/100)}
 	hr := mfCall(a.reader, vtSRSetCurrentPosition, uintptr(unsafe.Pointer(&guidNull)), uintptr(unsafe.Pointer(&pv)))
@@ -2040,6 +2048,9 @@ func (a *AudioDecoder) Read(samples []float32) (int, error) {
 	samples = samples[:len(samples)&^1]
 	if len(samples) == 0 {
 		return 0, nil
+	}
+	if a.silence > 0 {
+		return a.readSilence(samples), nil
 	}
 	if len(a.pending) > 0 {
 		n := copy(samples, a.pending)
@@ -2113,10 +2124,25 @@ func (a *AudioDecoder) Read(samples []float32) (int, error) {
 		if len(a.pcm) == 0 {
 			continue
 		}
+		if gap := time.Duration(ts)*100 - a.at; a.late && !a.started && gap > 0 {
+			a.silence = 2 * int(gap.Seconds()*sampleRate)
+		}
+		a.started = true
+		if a.silence > 0 {
+			a.pending = a.pcm
+			return a.readSilence(samples), nil
+		}
 		n := copy(samples, a.pcm)
 		a.pending = a.pcm[n:]
 		return n, nil
 	}
+}
+
+func (a *AudioDecoder) readSilence(samples []float32) int {
+	n := min(len(samples), a.silence)
+	clear(samples[:n])
+	a.silence -= n
+	return n
 }
 
 // sourceReaderStall is how long a Source Reader read may take before it is

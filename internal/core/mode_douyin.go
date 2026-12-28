@@ -1458,7 +1458,36 @@ func (m *dyMode) Verified(context.Context) error {
 	return nil
 }
 
+// commentSearchWait is how long a video's comments are held for their 大家都在搜
+// word once they are in: past it they show without one.
+const commentSearchWait = 500 * time.Millisecond
+
+// commentSearch looks up the 大家都在搜 word of video id while its comments
+// load: the one it was listed with, else what Douyin says when asked.
+func (m *dyMode) commentSearch(id string) (word func() string) {
+	if v, _ := m.videos.get(id); v.CommentSearch.Word != "" {
+		return func() string { return v.CommentSearch.Word }
+	}
+	got := make(chan string, 1)
+	go func() {
+		p, _ := m.c.CommentSearchPrompt(id)
+		got <- p.Word
+	}()
+	return func() string {
+		select {
+		case w := <-got:
+			return w
+		case <-time.After(commentSearchWait):
+			return ""
+		}
+	}
+}
+
 func (m *dyMode) Comments(ctx context.Context, id, cursor string) (CommentPage, error) {
+	searchWord := func() string { return "" }
+	if cursor == "" {
+		searchWord = m.commentSearch(id)
+	}
 	cs, next, err := m.notes.page(ctx, "comments:"+id, cursor, func() dy.Pager[dy.Comment] { return m.c.Comments(id) })
 	if err != nil {
 		return CommentPage{}, m.readErr(err)
@@ -1470,6 +1499,7 @@ func (m *dyMode) Comments(ctx context.Context, id, cursor string) (CommentPage, 
 	if v, ok := m.videos.get(id); ok && v.Comments > 0 {
 		out.Total = int64(v.Comments)
 	}
+	out.SearchWord = searchWord()
 	return out, nil
 }
 
@@ -1632,7 +1662,7 @@ func (m *dyMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 		setCollection(&s, collection, ep)
 	} else if v.Mix.ID != "" {
 		// Let short-feed viewers opt in without fetching an entire series on every swipe.
-		s.Routes = []RouteRef{{ID: "mix:" + v.Mix.ID, Name: adaptFirst(v.Mix.Name, "合集")}}
+		s.Routes = []RouteRef{{ID: "mix:" + v.Mix.ID, Name: adaptFirst(v.Mix.Name, "合集"), Episode: v.Mix.Episode}}
 	}
 	resumeShort(m.e, ModeDouyin, &s)
 	s.Danmaku = DanmakuInfo{Supported: true, Mode: "vod", Endpoint: "/api/v1/danmaku?source=douyin&id=" + v.ID}
@@ -2710,6 +2740,9 @@ func shortCard(e *env, mode Mode, v dy.Video) MediaCard {
 	if v.Place != "" {
 		extra["ipLabel"] = v.Place
 	}
+	if v.AINotice != "" {
+		extra["aiNotice"] = v.AINotice
+	}
 	if v.CommentSearch.Word != "" {
 		extra["commentSearch"] = v.CommentSearch.Word
 	}
@@ -2756,6 +2789,9 @@ func shortCard(e *env, mode Mode, v dy.Video) MediaCard {
 		c.Badge, c.DurationSec = fmt.Sprintf("图文 %d", len(v.Album.Photos)), 0
 	} else if v.Duration > 0 {
 		c.Badge = fmt.Sprintf("%d:%02d", int(v.Duration.Minutes()), int(v.Duration.Seconds())%60)
+	}
+	if v.Private {
+		c.Badge = "私密"
 	}
 	return c
 }
@@ -2879,7 +2915,7 @@ func shortSession(e *env, mode Mode, v dy.Video, signed bool) PlaySession {
 		Cover:  e.ImageURL(mode, firstNonEmptyString(v.Poster, v.Cover)),
 		IsLive: v.Live != nil, IsVertical: v.W == 0 || v.H >= v.W, DurationSec: int(v.Duration.Seconds()),
 		Actions: shortActions(v, signed), Qualities: []Quality{}, Routes: []RouteRef{}, Episodes: []Episode{},
-		Subtitles: []Subtitle{}, PubTime: pubDay(v), IPLabel: v.Place,
+		Subtitles: []Subtitle{}, PubTime: pubDay(v), IPLabel: v.Place, AINotice: v.AINotice,
 	}
 	if v.W > 0 && v.H > 0 {
 		s.AspectRatio = float64(v.W) / float64(v.H)

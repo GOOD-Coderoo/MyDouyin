@@ -117,6 +117,16 @@ final class DouyinBlockAuthor1373Tests: XCTestCase {
         XCTAssertEqual(works.numberOfItems(inSection: 0), 4, "turned off, they are back")
     }
 
+    /// 过滤图文 (#1681) leaves photo posts out of 推荐 and App 推荐 only.
+    func testSkippingPhotoPosts() throws {
+        let harness = try DouyinHarness()
+        let post = harness.repository.card(CoreMediaCard(source: .douyin, id: "p", title: "图", isVertical: true, extra: ["photoCount": .int(3)]))
+        XCTAssertFalse(DouyinAdRules().leavesOut(post, of: "recommend"))
+        let rules = DouyinAdRules(skipsPhotos: true)
+        XCTAssertTrue(rules.leavesOut(post, of: "recommend") && rules.leavesOut(post, of: "app"))
+        XCTAssertFalse(rules.leavesOut(post, of: "picks") || rules.leavesOut(post, of: "follow"))
+    }
+
     /// 屏蔽关键词 (#1479) leave out by caption and author, in 精选 too, while 跳过广告带货 is off; saving keeps them.
     func testKeywordsLeaveVideosOutOfTheRecommendations() async throws {
         let harness = try DouyinHarness()

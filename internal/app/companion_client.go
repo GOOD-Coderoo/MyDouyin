@@ -29,7 +29,6 @@ import (
 	"douyin/internal/dy"
 	"douyin/internal/fq"
 	"douyin/internal/fq/tts"
-	"douyin/internal/hub"
 	"douyin/internal/plugin"
 	"douyin/internal/tiktok"
 	"douyin/internal/tvbox"
@@ -289,11 +288,9 @@ func (a *app) onCompanionClientStatus(client *companion.Client, runCtx context.C
 		if p, err := client.Ping(ctx); err == nil {
 			caps = append([]string(nil), p.Capabilities...)
 		}
-		var merged []hub.Item
+		var merged companion.HistorySync
 		if a.hub != nil {
-			if items, err := client.SyncHistory(ctx, a.hub.Recent(0)); err == nil {
-				merged = items
-			}
+			merged, _ = client.SyncHistory(ctx, companion.HistoryOf(a.hub))
 		}
 		a.post(func() {
 			if a.comp.cli.client != client {
@@ -307,9 +304,7 @@ func (a *app) onCompanionClientStatus(client *companion.Client, runCtx context.C
 				a.comp.cli.caps = caps
 				a.updatePCCompanionSnapshotCaps(targetID, caps)
 			}
-			if len(merged) > 0 {
-				a.mergeCompanionHubHistory(merged)
-			}
+			a.mergeCompanionHubHistory(merged)
 			a.tvSyncCompanionEngine()
 		})
 	}()
@@ -333,7 +328,7 @@ func (a *app) companionClientHistoryChanged() {
 	a.comp.cli.histTimer = time.AfterFunc(companionClientHistoryDelay, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), companionClientHistTimeout)
 		defer cancel()
-		merged, err := client.SyncHistory(ctx, a.hub.Recent(0))
+		merged, err := client.SyncHistory(ctx, companion.HistoryOf(a.hub))
 		if err != nil {
 			return
 		}
@@ -346,19 +341,14 @@ func (a *app) companionClientHistoryChanged() {
 	})
 }
 
-func (a *app) mergeCompanionHubHistory(merged []hub.Item) int {
+func (a *app) mergeCompanionHubHistory(merged companion.HistorySync) int {
 	if a.hub == nil {
 		return 0
 	}
-	items := slices.DeleteFunc(append([]hub.Item(nil), merged...), func(it hub.Item) bool {
-		return it.WatchedAt.IsZero()
-	})
-	if len(items) > 0 {
-		a.hub.RecordBatch(items)
-		a.hubRev++
-		a.hgTakeSyncedHistory()
-	}
-	return len(merged)
+	merged.MergeInto(a.hub)
+	a.hubRev++
+	a.hgTakeSyncedHistory()
+	return len(merged.Items)
 }
 
 // parsePCCompanionAddr parses a companion host with an optional ":port".
@@ -465,10 +455,7 @@ func (a *app) companionClientStartPair() {
 	if probe == nil {
 		probe = companion.ProbeHost
 	}
-	var localHist []hub.Item
-	if a.hub != nil {
-		localHist = a.hub.Recent(0)
-	}
+	localHist := companion.HistoryOf(a.hub)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), companionClientSyncTimeout)
 		defer cancel()
@@ -529,10 +516,10 @@ type fetchedCompanionBundle struct {
 	peer    companion.Peer
 	exp     companion.Export
 	caps    []string
-	history []hub.Item
+	history companion.HistorySync
 }
 
-func fetchCompanionBundle(ctx context.Context, client *companion.Client, peer companion.Peer, localHist []hub.Item) (fetchedCompanionBundle, error) {
+func fetchCompanionBundle(ctx context.Context, client *companion.Client, peer companion.Peer, localHist companion.HistorySync) (fetchedCompanionBundle, error) {
 	exp, err := client.Export(ctx, companion.PartConfig, companion.PartSessions, companion.PartComic)
 	if err != nil {
 		return fetchedCompanionBundle{}, err
@@ -544,10 +531,7 @@ func fetchCompanionBundle(ctx context.Context, client *companion.Client, peer co
 	if p, perr := client.Ping(ctx); perr == nil {
 		caps = append([]string(nil), p.Capabilities...)
 	}
-	var merged []hub.Item
-	if items, herr := client.SyncHistory(ctx, localHist); herr == nil {
-		merged = items
-	}
+	merged, _ := client.SyncHistory(ctx, localHist) // what of it failed waits for the next sync
 	return fetchedCompanionBundle{
 		peer:    peer,
 		exp:     exp,
@@ -566,10 +550,7 @@ func (a *app) companionClientSyncOnce(ctx context.Context) (companionClientSyncR
 	if !paired {
 		return companionClientSyncResult{}, companion.ErrNotPaired
 	}
-	var localHist []hub.Item
-	if a.hub != nil {
-		localHist = a.hub.Recent(0)
-	}
+	localHist := companion.HistoryOf(a.hub)
 	fetched, err := fetchCompanionBundle(ctx, client, peer, localHist)
 	if err != nil {
 		a.comp.cli.lastErr = err.Error()
@@ -599,10 +580,7 @@ func (a *app) companionClientSyncNow() {
 	a.comp.cli.lastErr = ""
 	a.comp.cli.syncSeq++
 	seq := a.comp.cli.syncSeq
-	var localHist []hub.Item
-	if a.hub != nil {
-		localHist = a.hub.Recent(0)
-	}
+	localHist := companion.HistoryOf(a.hub)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), companionClientSyncTimeout)
 		defer cancel()
@@ -701,10 +679,7 @@ func (a *app) companionClientActivate(peerID string) (companionClientActivateRes
 	if runCtx == nil {
 		runCtx = context.Background()
 	}
-	var localHist []hub.Item
-	if a.hub != nil {
-		localHist = a.hub.Recent(0)
-	}
+	localHist := companion.HistoryOf(a.hub)
 	go func() {
 		ctx, cancel := context.WithTimeout(runCtx, companionClientSwitchTimeout)
 		defer cancel()

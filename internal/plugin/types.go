@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"douyin/internal/media"
 )
 
 const (
@@ -780,23 +782,24 @@ type AudioTrack struct {
 // makes the stream while it is read, at one place at a time: read at two, it
 // starts over for each (#1441).
 type LineOption struct {
-	ID               string          `json:"id"`
-	ProviderID       string          `json:"provider_id"`
-	Label            string          `json:"label"`
-	URL              string          `json:"url"`
-	URLKind          string          `json:"url_kind"`
-	Transcoded       bool            `json:"transcoded,omitempty"`
-	BackupURLs       []string        `json:"backup_urls,omitempty"`
-	ResolveRequired  bool            `json:"resolve_required,omitempty"`
-	PreferenceWeight int             `json:"preference_weight,omitempty"`
-	Quality          string          `json:"quality,omitempty"`
-	MediaSourceID    string          `json:"media_source_id,omitempty"`
-	PlaySessionID    string          `json:"play_session_id,omitempty"`
-	Subtitles        []SubtitleTrack `json:"subtitles,omitempty"`
-	AudioTracks      []AudioTrack    `json:"audio_tracks,omitempty"`
-	PreviewSprites   *PreviewSprites `json:"preview_sprites,omitempty"`
-	Storyboard       *PreviewSprites `json:"storyboard,omitempty"`
-	Thumbnails       *PreviewSprites `json:"thumbnails,omitempty"`
+	ID               string                   `json:"id"`
+	ProviderID       string                   `json:"provider_id"`
+	Label            string                   `json:"label"`
+	URL              string                   `json:"url"`
+	URLKind          string                   `json:"url_kind"`
+	Transcoded       bool                     `json:"transcoded,omitempty"`
+	BackupURLs       []string                 `json:"backup_urls,omitempty"`
+	ResolveRequired  bool                     `json:"resolve_required,omitempty"`
+	PreferenceWeight int                      `json:"preference_weight,omitempty"`
+	Quality          string                   `json:"quality,omitempty"`
+	MediaSourceID    string                   `json:"media_source_id,omitempty"`
+	PlaySessionID    string                   `json:"play_session_id,omitempty"`
+	Subtitles        []SubtitleTrack          `json:"subtitles,omitempty"`
+	AudioTracks      []AudioTrack             `json:"audio_tracks,omitempty"`
+	MediaTransform   *media.ResponseTransform `json:"media_transform,omitempty"`
+	PreviewSprites   *PreviewSprites          `json:"preview_sprites,omitempty"`
+	Storyboard       *PreviewSprites          `json:"storyboard,omitempty"`
+	Thumbnails       *PreviewSprites          `json:"thumbnails,omitempty"`
 }
 
 type EpisodeResolve struct {
@@ -810,29 +813,30 @@ type EpisodeResolve struct {
 }
 
 type ResolvedStream struct {
-	StreamURL           string            `json:"stream_url"`
-	URLKind             string            `json:"url_kind"`
-	IsLive              bool              `json:"is_live,omitempty"`
-	Transcoded          bool              `json:"transcoded,omitempty"` // LineOption.Transcoded of StreamURL
-	ProviderID          string            `json:"provider_id,omitempty"`
-	Label               string            `json:"label,omitempty"`
-	Headers             map[string]string `json:"headers,omitempty"`
-	SniffContainerMagic bool              `json:"sniff_container_magic,omitempty"`
-	EpisodeID           string            `json:"episode_id,omitempty"`
-	EpisodeToken        string            `json:"episode_token,omitempty"`
-	DisplayName         string            `json:"display_name,omitempty"`
-	NextEpisodeToken    string            `json:"next_episode_token,omitempty"`
-	Lines               []LineOption      `json:"lines,omitempty"`
-	Subtitles           []SubtitleTrack   `json:"subtitles,omitempty"`
-	SubtitleLang        string            `json:"subtitle_lang,omitempty"` // the language the plugin's settings want shown, "off" for none
-	AudioTracks         []AudioTrack      `json:"audio_tracks,omitempty"`
-	ResumePositionSec   float64           `json:"resume_position_sec,omitempty"`
-	DurationSec         float64           `json:"duration_sec,omitempty"`
-	PlaySessionID       string            `json:"play_session_id,omitempty"`
-	MediaSourceID       string            `json:"media_source_id,omitempty"`
-	PreviewSprites      *PreviewSprites   `json:"preview_sprites,omitempty"`
-	Storyboard          *PreviewSprites   `json:"storyboard,omitempty"`
-	Thumbnails          *PreviewSprites   `json:"thumbnails,omitempty"`
+	StreamURL           string                   `json:"stream_url"`
+	URLKind             string                   `json:"url_kind"`
+	IsLive              bool                     `json:"is_live,omitempty"`
+	Transcoded          bool                     `json:"transcoded,omitempty"` // LineOption.Transcoded of StreamURL
+	ProviderID          string                   `json:"provider_id,omitempty"`
+	Label               string                   `json:"label,omitempty"`
+	Headers             map[string]string        `json:"headers,omitempty"`
+	SniffContainerMagic bool                     `json:"sniff_container_magic,omitempty"`
+	MediaTransform      *media.ResponseTransform `json:"media_transform,omitempty"`
+	EpisodeID           string                   `json:"episode_id,omitempty"`
+	EpisodeToken        string                   `json:"episode_token,omitempty"`
+	DisplayName         string                   `json:"display_name,omitempty"`
+	NextEpisodeToken    string                   `json:"next_episode_token,omitempty"`
+	Lines               []LineOption             `json:"lines,omitempty"`
+	Subtitles           []SubtitleTrack          `json:"subtitles,omitempty"`
+	SubtitleLang        string                   `json:"subtitle_lang,omitempty"` // the language the plugin's settings want shown, "off" for none
+	AudioTracks         []AudioTrack             `json:"audio_tracks,omitempty"`
+	ResumePositionSec   float64                  `json:"resume_position_sec,omitempty"`
+	DurationSec         float64                  `json:"duration_sec,omitempty"`
+	PlaySessionID       string                   `json:"play_session_id,omitempty"`
+	MediaSourceID       string                   `json:"media_source_id,omitempty"`
+	PreviewSprites      *PreviewSprites          `json:"preview_sprites,omitempty"`
+	Storyboard          *PreviewSprites          `json:"storyboard,omitempty"`
+	Thumbnails          *PreviewSprites          `json:"thumbnails,omitempty"`
 }
 
 const (
@@ -881,6 +885,16 @@ func IsAudioURLKind(urlKind string) bool {
 	default:
 		return false
 	}
+}
+
+// EffectiveMediaTransform lets a line override the stream-wide default.
+func (r ResolvedStream) EffectiveMediaTransform() *media.ResponseTransform {
+	for _, line := range r.Lines {
+		if line.URL == r.StreamURL && line.MediaTransform != nil {
+			return line.MediaTransform
+		}
+	}
+	return r.MediaTransform
 }
 
 func (r ResolvedStream) IsLiveStream() bool {

@@ -32,6 +32,7 @@ const (
 	dySkipLikes    = "likes"
 	dySkipDuration = "duration"
 	dySkipOrient   = "orient"
+	dySkipPhotos   = "photos"
 	dySkipRelated  = "related" // 相关推荐's filter, on a page played from it (#1041)
 )
 
@@ -96,6 +97,7 @@ type dyFilter struct {
 	FeedOrient     dyOrient          `json:"feedOrient,omitempty"`  // 推荐, its stream and its grid (#1037)
 	PicksOrient    dyOrient          `json:"picksOrient,omitempty"` // 精选 and its tabs (#1037)
 	Related        dyRelatedFilter   `json:"related,omitzero"`      // 相关推荐's (#1041)
+	SkipPhotos     bool              `json:"skipPhotos,omitempty"`  // 过滤图文 (#1681), which only App 推荐 brings
 }
 
 type dyBlockedAuthor = dy.BlockedAuthor
@@ -114,7 +116,7 @@ type dyFilterState struct {
 func (f dyFilter) equal(o dyFilter) bool {
 	return f.Commerce == o.Commerce && f.AdsInPicks == o.AdsInPicks && f.MinLikes == o.MinLikes &&
 		f.MinSeconds == o.MinSeconds && f.MaxSeconds == o.MaxSeconds && f.SkipCap == o.SkipCap &&
-		f.FeedOrient == o.FeedOrient && f.PicksOrient == o.PicksOrient && f.Related == o.Related &&
+		f.FeedOrient == o.FeedOrient && f.PicksOrient == o.PicksOrient && f.Related == o.Related && f.SkipPhotos == o.SkipPhotos &&
 		slices.Equal(f.Keywords, o.Keywords) && slices.Equal(f.BlockedAuthors, o.BlockedAuthors)
 }
 
@@ -153,7 +155,7 @@ func (f dyFilter) normalized() dyFilter {
 // ruleCount is how many of 推荐流过滤与屏蔽's rules are on.
 func (f dyFilter) ruleCount() int {
 	n := len(f.Keywords) + len(f.BlockedAuthors) + f.Related.ruleCount()
-	for _, on := range []bool{f.MinLikes > 0, f.MinSeconds > 0, f.MaxSeconds > 0, f.FeedOrient != dyOrientAny, f.PicksOrient != dyOrientAny} {
+	for _, on := range []bool{f.MinLikes > 0, f.MinSeconds > 0, f.MaxSeconds > 0, f.FeedOrient != dyOrientAny, f.PicksOrient != dyOrientAny, f.SkipPhotos} {
 		if on {
 			n++
 		}
@@ -173,6 +175,9 @@ func (f dyFilter) reject(v dy.Video) string {
 	}
 	if v.Live != nil {
 		return ""
+	}
+	if f.SkipPhotos && v.IsAlbum() {
+		return dySkipPhotos
 	}
 	if f.MinLikes > 0 && v.Likes > 0 && v.Likes < f.MinLikes {
 		return dySkipLikes
@@ -355,10 +360,17 @@ func (a *app) dyFilterSettings(s *settingsUI) {
 	if n := f.ruleCount(); n > 0 {
 		pill = fmt.Sprintf("已开启 %d 项", n)
 	}
-	s.disclosure("dyFilter", "推荐流过滤与屏蔽", "按画幅、点赞、时长、关键词与作者过滤推荐，仅保存在本机", pill, pill != "", &a.dyf.open, func() {
+	s.disclosure("dyFilter", "推荐流过滤与屏蔽", "按图文、画幅、点赞、时长、关键词与作者过滤推荐，仅保存在本机", pill, pill != "", &a.dyf.open, func() {
 		likes := func(n int) { f.MinLikes = n; a.setDyFilter(f) }
 		minLen := func(n int) { a.setDyLengths(n, f.MaxSeconds) }
 		maxLen := func(n int) { a.setDyLengths(f.MinSeconds, n) }
+		s.row("过滤图文", "推荐和 App 推荐只看视频，跳过图文作品", func() {
+			on := f.SkipPhotos
+			if ui.Switch(c.Key("dySkipPhotos"), &on).Label(tl("过滤图文开关")).Changed() {
+				f.SkipPhotos = on
+				a.setDyFilter(f)
+			}
+		})
 		s.row("点赞数下限", "跳过点赞少于此数的视频，可直接输入任意数，0 或留空为不限", func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				dyPresetSeg(s, "dyMinLikes", "点赞数下限选择", dyLikesPresets, f.MinLikes, likes)

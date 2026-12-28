@@ -21,6 +21,8 @@ extension Notification.Name {
     static let myDouyinComicSourcesDidChange = Notification.Name("MyDouyin.ComicSourcesDidChange")
     /// A plugin's declarative settings changed (`plugin.settings_updated` or action with `reload: true`).
     static let myDouyinPluginSettingsDidChange = Notification.Name("MyDouyin.PluginSettingsDidChange")
+    /// The core took a change of 无痕模式: the lists of what was watched are stale (#1645).
+    static let myDouyinIncognitoDidChange = Notification.Name("MyDouyin.IncognitoDidChange")
 }
 
 /// Bridge from AppStore / MiniAudioBar / AppRouter into the native audio player engine.
@@ -178,6 +180,8 @@ final class AppStore {
     /// Each mode's login state and the ways it can sign in, from GET /api/v1/auth/status.
     private(set) var authStates: [ModeID: CoreAuthState] = [:]
     private(set) var watchHistory: [MediaCard] = []
+    /// The episode the full player was last at in each 红果 drama, by card ID: 刷剧 plays on from it (#1654).
+    var dramaEpisodeLeft: [String: Int] = [:]
     private(set) var collections: [MediaCard] = []
     /// 本地收藏: the works of the sites with no collect of their own (#1586).
     private(set) var bookmarks: [MediaCard] = []
@@ -732,13 +736,13 @@ final class AppStore {
 
     /// Queues one episode of `card` (POST /api/v1/downloads); the core fetches it in the background.
     func enqueueDownload(
-        for card: MediaCard, episodeIndex: Int = 0, episodeId: String = "", routeId: String = "",
+        for card: MediaCard, episodeIndex: Int = 0, episodeId: String = "", episodeTitle: String? = nil, routeId: String = "",
         quality: String = "", audioQuality: String = ""
     ) async throws {
         let client = try await self.client()
         let item = try await client.enqueueDownload(CoreDownloadRequest(
             source: card.source, id: card.id,
-            title: card.title, subtitle: card.subtitle, author: card.author, cover: client.rawImageURL(card.coverURL),
+            title: card.title, subtitle: episodeTitle ?? card.subtitle, author: card.author, cover: client.rawImageURL(card.coverURL),
             aspect: card.aspect.rawValue, routeId: routeId, episodeIndex: episodeIndex, episodeId: episodeId,
             quality: quality, audioQuality: audioQuality
         ))
@@ -831,6 +835,11 @@ final class AppStore {
                 _ = try? await loadChannels(for: .tvbox)
                 NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self)
             }
+            if saved.incognito != base.incognito || saved.incognitoSources != base.incognitoSources {
+                clearFeedSnapshots()
+                NotificationCenter.default.post(name: .myDouyinIncognitoDidChange, object: self)
+                await refreshHistory()
+            }
         } catch {
             applyCoreSettings(base)
             throw error
@@ -844,6 +853,8 @@ final class AppStore {
         static let readerAutoScrollWPM = "MyDouyin.local.readerAutoScrollWPM"
         static let defaultQuality = "MyDouyin.local.defaultQuality"
         static let douyinOrient = "MyDouyin.local.douyinOrient"
+        static let hidesShortCaption = "MyDouyin.local.hidesShortCaption"
+        static let leftSwipeOpensAuthor = "MyDouyin.local.leftSwipeOpensAuthor"
         static let xhsTextPercent = "MyDouyin.local.xhsTextPercent"
         static let xhsBrowsePercent = "MyDouyin.local.xhsBrowsePercent"
         static let hongguoCompactList = "MyDouyin.local.hongguoCompactList"
@@ -875,6 +886,8 @@ final class AppStore {
         if let raw = defaults.string(forKey: LocalSettingsKey.douyinOrient), let value = DouyinOrient(rawValue: raw) {
             settings.douyinOrient = value
         }
+        settings.hidesShortCaption = defaults.bool(forKey: LocalSettingsKey.hidesShortCaption)
+        settings.leftSwipeOpensAuthor = defaults.object(forKey: LocalSettingsKey.leftSwipeOpensAuthor) as? Bool ?? true
         if let percent = defaults.object(forKey: LocalSettingsKey.xhsTextPercent) as? Int, AppSettings.xhsTextPercents.contains(percent) {
             settings.xhsTextPercent = percent
         }
@@ -891,6 +904,8 @@ final class AppStore {
         defaults.set(settings.readerAutoScrollWPM, forKey: LocalSettingsKey.readerAutoScrollWPM)
         defaults.set(settings.defaultQuality.rawValue, forKey: LocalSettingsKey.defaultQuality)
         defaults.set(settings.douyinOrient.rawValue, forKey: LocalSettingsKey.douyinOrient)
+        defaults.set(settings.hidesShortCaption, forKey: LocalSettingsKey.hidesShortCaption)
+        defaults.set(settings.leftSwipeOpensAuthor, forKey: LocalSettingsKey.leftSwipeOpensAuthor)
         defaults.set(settings.xhsTextPercent, forKey: LocalSettingsKey.xhsTextPercent)
         defaults.set(settings.xhsBrowsePercent, forKey: LocalSettingsKey.xhsBrowsePercent)
     }
@@ -1112,11 +1127,15 @@ final class AppStore {
                 ChannelTab(id: "bilibili", title: "B站", kind: .live),
                 ChannelTab(id: "douyin", title: "抖音", kind: .live),
                 ChannelTab(id: "twitch", title: "Twitch", kind: .live),
+                ChannelTab(id: "kick", title: "Kick", kind: .live),
+                ChannelTab(id: "soop", title: "SOOP", kind: .live),
                 ChannelTab(id: "rec_huya", title: "虎牙热门", kind: .live),
                 ChannelTab(id: "rec_douyu", title: "斗鱼热门", kind: .live),
                 ChannelTab(id: "rec_bili", title: "B站热门", kind: .live),
                 ChannelTab(id: "rec_dy", title: "抖音热门", kind: .live),
                 ChannelTab(id: "rec_twitch", title: "Twitch热门", kind: .live),
+                ChannelTab(id: "rec_kick", title: "Kick热门", kind: .live),
+                ChannelTab(id: "rec_soop", title: "SOOP热门", kind: .live),
             ]
         case .fanqie:
             return [
@@ -1666,6 +1685,7 @@ final class AppStore {
     // MARK: - Library & History
 
     func recordHistory(_ card: MediaCard) {
+        guard !settings.isIncognito(card.source) else { return }
         watchHistory.removeAll { $0.id == card.id && $0.source == card.source }
         watchHistory.insert(card, at: 0)
         NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
@@ -1675,15 +1695,25 @@ final class AppStore {
     func removeHistory(_ card: MediaCard) {
         watchHistory.removeAll { $0.id == card.id && $0.source == card.source }
         NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
-        guard let coreClient else { return }
-        let source = card.source
+        guard coreClient != nil else { return }
         Task { [weak self] in
             do {
-                try await coreClient.deleteHistory(source: source, id: card.id)
+                try await self?.deleteHistory(card)
+                if card.source == .hongguo { self?.notifyHongguoTrackChanged() }
             } catch {
                 await self?.refreshHistory()
             }
         }
+    }
+
+    /// Deletes the card's record from the core, or the record of each season a 红果 card folds.
+    func deleteHistory(_ card: MediaCard) async throws {
+        let seasons = HongguoSeasonGrouper.trackedSeasons(from: card).map(\.id)
+        for id in seasons.isEmpty ? [card.id] : seasons {
+            try await client().deleteHistory(source: card.source, id: id)
+            watchHistory.removeAll { $0.id == id && $0.source == card.source }
+        }
+        NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
     }
 
     func toggleCollection(_ card: MediaCard) -> Bool {
@@ -1798,12 +1828,32 @@ final class AppStore {
     }
 
     /// Follows or unfollows a creator (POST /api/v1/play/interact with `follow`); returns the core's answer.
+    /// The 出品方 followed or not since the app started, for a drama's page to say so on the way back from theirs.
+    private(set) var producerFollows: [String: Bool] = [:]
+
     func setFollowing(_ on: Bool, source: ModeID, id: String, authorId: String) async throws -> Bool {
         guard !usesMockData else { return on }
         let actions = try await client().interact(CoreInteraction(
             source: source, id: id, authorId: authorId, action: .follow, on: on
         ))
+        if authorId.hasPrefix(DetailProducer.idPrefix) {
+            producerFollows[authorId] = actions.followed
+            notifyHongguoTrackChanged()
+        }
         return actions.followed
+    }
+
+    /// 自动翻译's Chinese for the captions shown, by the original; "" for one the core left alone.
+    private var captionTranslations: [String: String] = [:]
+
+    /// `text` in Chinese when 自动翻译 is on for `source` and the core has it; nil otherwise.
+    func autoTranslation(of text: String, source: ModeID) async -> String? {
+        guard settings.autoTranslates(source), !text.isEmpty else { return nil }
+        if captionTranslations[text] == nil, let repository = coreRepository,
+           let chinese = try? await repository.translateTexts([text], source: source).first {
+            captionTranslations[text] = chinese
+        }
+        return captionTranslations[text].flatMap { $0.isEmpty ? nil : $0 }
     }
 
     func isCollected(_ card: MediaCard) -> Bool {
@@ -1937,6 +1987,7 @@ final class AppStore {
         await refreshCompanion()
         await reloadPlugins()
         await refreshHistory()
+        notifyHongguoTrackChanged()
         return result
     }
 

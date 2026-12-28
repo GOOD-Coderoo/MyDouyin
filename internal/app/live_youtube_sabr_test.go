@@ -66,7 +66,7 @@ func TestMyLiveConcurrentSABRSigning(t *testing.T) {
 			if n, err := opts.SABR.OnSolveN(t.Context(), "original"); err != nil || n != "solved" {
 				t.Errorf("signing %s: %q %v", id, n, err)
 			}
-			if _, err := opts.SABR.OnReload(t.Context(), ""); err != nil {
+			if _, err := opts.SABR.OnReload(t.Context(), false); err != nil {
 				t.Error(err)
 			}
 		})
@@ -102,13 +102,13 @@ func TestMyLiveYouTubeSABROptionsAndReload(t *testing.T) {
 		if !tv && (s.ClientNameID != 1 || s.OnMintPo == nil || string(s.PoToken) != "web-po") {
 			t.Fatal("WEB preparation lost")
 		}
-		r, err := s.OnReload(t.Context(), "")
+		r, err := s.OnReload(t.Context(), false)
 		if err != nil || svc.reloads != 1 || r.StreamingURL != ws.ServerABRURL || (tv && len(r.PoToken) != 0) {
 			t.Fatal("live reload failed")
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if _, err := s.OnReload(ctx, ""); !errors.Is(err, context.Canceled) {
+		if _, err := s.OnReload(ctx, false); !errors.Is(err, context.Canceled) {
 			t.Fatal("reload ignored cancellation")
 		}
 		for _, change := range []func(*yt.WatchSession){
@@ -121,20 +121,20 @@ func TestMyLiveYouTubeSABROptionsAndReload(t *testing.T) {
 			next := *ws
 			change(&next)
 			svc.ws = &next
-			if _, err := s.OnReload(t.Context(), ""); err == nil {
+			if _, err := s.OnReload(t.Context(), false); err == nil {
 				t.Fatal("accepted incompatible or untrusted reload")
 			}
 		}
 		replay := *ws
 		replay.IsLive = false
 		svc.ws = &replay
-		if _, err := s.OnReload(t.Context(), ""); err == nil {
+		if _, err := s.OnReload(t.Context(), false); err == nil {
 			t.Fatal("a replay replaced the selected live broadcast")
 		}
 		other := *ws
 		other.VideoID = "other000001"
 		svc.ws = &other
-		if _, err := s.OnReload(t.Context(), ""); err == nil {
+		if _, err := s.OnReload(t.Context(), false); err == nil {
 			t.Fatal("reload switched broadcasts")
 		}
 	}
@@ -174,7 +174,7 @@ func TestMyLiveYouTubeManualQualitySelectsExactVideo(t *testing.T) {
 		if err != nil || opts.SABR.Video.Itag != tc.itag || opts.SABR.Audio.Itag != 140 {
 			t.Fatalf("quality %s selected wrong tracks: %v", tc.quality, err)
 		}
-		if _, err := opts.SABR.OnReload(t.Context(), ""); err != nil || opts.SABR.Video.Itag != tc.itag {
+		if _, err := opts.SABR.OnReload(t.Context(), false); err != nil || opts.SABR.Video.Itag != tc.itag {
 			t.Fatal("reload lost selected video quality")
 		}
 	}

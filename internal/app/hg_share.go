@@ -23,7 +23,7 @@ type hgShare struct {
 
 func (a *app) hgOpenShare(s hg.Series, episode int) {
 	h := a.hg
-	p := &hgShare{title: hgFirstNonEmpty(s.Title, "红果短剧"), status: tl(s.DisplayStatus())}
+	p := &hgShare{title: hgFirstNonEmpty(s.Title, "红果"), status: tl(s.DisplayStatus())}
 	if episode > 0 {
 		if p.status != "" {
 			p.status += " · "

@@ -714,6 +714,7 @@ func (a *app) pluginSelectMKVAudioTrack(p *pluginApp, pl *pluginPlayer, trackNum
 	gen := pl.loadGen
 
 	urlKind, transcoded := pl.stream.URLKind, pl.stream.Transcoded
+	transform := pl.activeTransform
 	isAudioCard := pl.isAudioCard()
 	headers := pl.stream.Headers
 	var mc *http.Client
@@ -724,11 +725,12 @@ func (a *app) pluginSelectMKVAudioTrack(p *pluginApp, pl *pluginPlayer, trackNum
 
 	go func() {
 		opts := media.StreamOptions{
-			Headers:    headers,
-			Client:     mc,
-			FilterAds:  !isAudioCard,
-			AudioTrack: trackNum,
-			OneReader:  transcoded,
+			Headers:           headers,
+			Client:            mc,
+			FilterAds:         !isAudioCard,
+			AudioTrack:        trackNum,
+			ResponseTransform: transform,
+			OneReader:         transcoded,
 		}
 		mediaPlayers, err := a.openPluginResolvedStream(ctx, rawURL, urlKind, false, isAudioCard, opts, native)
 		a.postTab(p, func() {
@@ -791,6 +793,7 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 	isAudioCard := pl.isAudioCard()
 	headers := pl.stream.Headers
 	fallbackKind := pl.stream.URLKind
+	transform := pl.activeTransform
 	var mc *http.Client
 	if inst != nil {
 		mc = inst.MediaClient()
@@ -814,6 +817,7 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 					err = rerr
 				} else {
 					resolvedStream = &st
+					transform = st.EffectiveMediaTransform()
 					rawURL, transcoded = strings.TrimSpace(st.StreamURL), st.Transcoded
 					urlKind = pluginFirstNonEmpty(st.URLKind, pluginAudioURLKind(rawURL, fallbackKind))
 					if len(st.Headers) > 0 {
@@ -829,10 +833,11 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 				err = fmt.Errorf("未解析到有效视频流地址")
 			} else {
 				opts := media.StreamOptions{
-					Headers:   headers,
-					Client:    mc,
-					FilterAds: !isAudioCard,
-					OneReader: transcoded,
+					Headers:           headers,
+					Client:            mc,
+					FilterAds:         !isAudioCard,
+					OneReader:         transcoded,
+					ResponseTransform: transform,
 				}
 				mediaPlayers, err = a.openPluginResolvedStream(ctx, rawURL, urlKind, false, isAudioCard, opts, native)
 			}
@@ -859,6 +864,7 @@ func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr pl
 			pl.errMsg = ""
 			pl.finished = false
 			pl.stream.StreamURL, pl.stream.Transcoded = rawURL, transcoded
+			pl.activeTransform = transform
 			if urlKind != "" {
 				pl.stream.URLKind = urlKind
 			}

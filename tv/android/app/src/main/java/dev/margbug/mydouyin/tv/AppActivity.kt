@@ -58,7 +58,7 @@ import dev.margbug.mydouyin.tv.ui.hasTouchscreen
 import dev.margbug.mydouyin.tv.ui.shouldKeepScreenOn
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+class AppActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
     private val touchscreen by lazy { hasTouchscreen() }
     private val isTv: Boolean get() = vm.showsTv

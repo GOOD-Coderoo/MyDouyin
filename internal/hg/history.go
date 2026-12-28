@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -44,10 +45,12 @@ func ShouldPreferCloudProgress(local WatchEntry, hasLocal bool, cloud CloudProgr
 
 // replays reports whether e is part way through episode index again, which a
 // record has at its end, pos of dur, from before. That end is no further on:
-// taken for it, the episode would start over each time (#1473).
+// taken for it, the episode would start over each time (#1473). The length is
+// e's own, as ResumePosition reads it: the account's record may lack one (#1653).
 func (e WatchEntry) replays(index int, pos, dur time.Duration, at time.Time) bool {
+	dur = cmp.Or(e.Duration, dur)
 	return index == e.EpisodeIndex && PlayedThrough(pos, dur) &&
-		e.Position > 0 && !PlayedThrough(e.Position, cmp.Or(e.Duration, dur)) &&
+		e.Position > 0 && !PlayedThrough(e.Position, dur) &&
 		(e.Done[index] || e.UpdatedAt.After(at))
 }
 
@@ -124,8 +127,23 @@ func (s *HistoryStore) MergeCloudHistory(items []CloudProgress) int {
 // MergeSynced takes in the dramas on a timeline another device shares
 // (a companion pairing's hub.Log) as MergeCloudHistory takes the account's:
 // a record further ahead moves a drama on, a rewind chosen here stands. The
-// 历史 card and 继续观看 then agree on where it goes on (#1156).
-func (s *HistoryStore) MergeSynced(items []hub.Item) int {
+// 历史 card and 继续观看 then agree on where it goes on (#1156). What either
+// device deleted, as hub.Log.Forgotten has it, leaves this history too, but
+// for the dramas recorded here since (#1679).
+func (s *HistoryStore) MergeSynced(items []hub.Item, forgotten map[string]time.Time) int {
+	removed := 0
+	s.mu.Lock()
+	for key, at := range forgotten {
+		id, ok := strings.CutPrefix(key, string(hub.Hongguo)+":")
+		if ok && at.After(s.hidden[id]) && !s.entries[id].UpdatedAt.After(at) {
+			s.removeLocked(id, at)
+			removed++
+		}
+	}
+	if removed > 0 {
+		s.scheduleSaveLocked()
+	}
+	s.mu.Unlock()
 	var progress []CloudProgress
 	for _, it := range items {
 		if it.Source != hub.Hongguo {
@@ -140,7 +158,7 @@ func (s *HistoryStore) MergeSynced(items []hub.Item) int {
 			EpisodeCount: it.TotalEpisodes,
 		})
 	}
-	return s.MergeCloudHistory(progress)
+	return removed + s.MergeCloudHistory(progress)
 }
 
 type WatchEntry struct {
@@ -740,7 +758,14 @@ func (s *HistoryStore) RemoveHistory(seriesID string) error {
 	}
 
 	s.mu.Lock()
-	s.hidden[seriesID] = s.now()
+	s.removeLocked(seriesID, s.now())
+	s.mu.Unlock()
+
+	return s.flushOnce()
+}
+
+func (s *HistoryStore) removeLocked(seriesID string, at time.Time) {
+	s.hidden[seriesID] = at
 	if entry := s.entries[seriesID]; entry.Favorited {
 		entry.EpisodeID = ""
 		entry.EpisodeIndex = 0
@@ -754,9 +779,6 @@ func (s *HistoryStore) RemoveHistory(seriesID string) error {
 		delete(s.entries, seriesID)
 	}
 	s.dirty = true
-	s.mu.Unlock()
-
-	return s.flushOnce()
 }
 
 // Flush waits for any in-flight asynchronous save and writes any remaining

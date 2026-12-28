@@ -22,6 +22,13 @@ final class PluginPlayer1449Tests: XCTestCase {
         MockURLProtocol.reset()
     }
 
+    func testBatchRangeSkipsAlreadyQueuedRowsInEitherDirection() {
+        var selection = EpisodeBatchSelection(available: [0, 2, 3], ranging: true)
+        selection.tap(3)
+        selection.tap(0)
+        XCTAssertEqual(selection.picked, [0, 2, 3])
+    }
+
     func testWorksAndTheirRelatedOnesOpenInTheSwipeFeed() throws {
         let repository = try DouyinHarness().repository
         let detail = repository.detail(try CoreJSON.decoder().decode(CoreDetail.self, from: Data(#"""

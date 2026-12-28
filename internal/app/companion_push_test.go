@@ -216,7 +216,7 @@ func TestPushNeedsACompanionThatTakesIt(t *testing.T) {
 	if _, _, err := a.companionClientPair(context.Background(), fmt.Sprintf("127.0.0.1:%d", srv.Port()), code); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := companionPush(context.Background(), a.ensureCompanionClient(), nil, nil, nil); err == nil || !strings.Contains(err.Error(), "升级") {
+	if _, err := companionPush(context.Background(), a.ensureCompanionClient(), nil, nil, companion.HistorySync{}); err == nil || !strings.Contains(err.Error(), "升级") {
 		t.Fatalf("pushed to an old companion: %v", err)
 	}
 }

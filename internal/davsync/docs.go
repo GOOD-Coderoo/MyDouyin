@@ -83,6 +83,13 @@ var docs = map[string][]docList{
 	"Douyin/comic-progress.json": {
 		{set: setLibrary, time: []string{"updatedAt"}},
 	},
+	// B 站's blacklist and 减少推荐 (#1678). An author known by name alone has
+	// mid 0, which names nobody elsewhere.
+	"Douyin/dislike-filter.json": {
+		{set: setLibrary, field: "blocked_authors", key: []string{"mid"}, time: []string{"blocked_at"}, created: true,
+			here: func(mid string) bool { return mid == "0" }},
+		{set: setLibrary, field: "muted_topics", plain: true},
+	},
 }
 
 // pluginHistory is a plugin's plugin.HistoryStore. The hongguo and ximalaya

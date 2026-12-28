@@ -158,7 +158,9 @@ import dev.margbug.mydouyin.tv.core.VerifyChallenge
 import dev.margbug.mydouyin.tv.core.VideoScaleMode
 import dev.margbug.mydouyin.tv.core.authorAvatarUrl
 import dev.margbug.mydouyin.tv.core.creatorAuthorId
+import dev.margbug.mydouyin.tv.core.douyinMix
 import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
+import dev.margbug.mydouyin.tv.core.mixLabel
 import dev.margbug.mydouyin.tv.image.downloadCover
 import dev.margbug.mydouyin.tv.image.downloadImages
 import dev.margbug.mydouyin.tv.remote.KeyInput
@@ -2099,6 +2101,7 @@ private fun InfoPanel(
             card?.title.orEmpty(),
             avatarUrl = avatarUrl,
             onOpenCreator = if (canOpenCreator) vm::openCurrentPlayerCreator else null,
+            captionHidden = vm.tvShortCaptionHidden,
         )
         if (hasProgress) {
             Row(
@@ -2135,7 +2138,7 @@ private fun InfoPanel(
                 s?.source == Mode.HONGGUO && s.episodes.size > 1 -> "选集 / 相关作品"
                 s?.source == Mode.HONGGUO -> "相关作品 / 评论"
                 s != null && s.episodes.size > 1 -> "选集"
-                s?.douyinMix() != null -> "合集 / 评论"
+                s?.douyinMix != null -> "合集 / 评论"
                 s?.source == Mode.TIKTOK -> "双语文案"
                 else -> "评论"
             }) { vm.onKey(KeyInput(RemoteKey.RIGHT, KeyPhase.UP)) }
@@ -2176,9 +2179,10 @@ private fun ShortInfo(
     avatarUrl: String = "",
     onOpenCreator: (() -> Unit)? = null,
     onFollowToggle: (() -> Unit)? = null,
+    captionHidden: Boolean = false,
 ) {
     val author = s?.author?.ifEmpty { null } ?: fallbackAuthor
-    if (author.isNotEmpty()) {
+    if (author.isNotEmpty() && !captionHidden) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             val authorModifier = Modifier.weight(1f, fill = false)
             if (onOpenCreator != null) {
@@ -2213,8 +2217,15 @@ private fun ShortInfo(
             }
         }
     }
-    Text(s?.title ?: fallbackTitle, style = MaterialTheme.typography.bodyLarge, color = TvColors.text,
+    if (!captionHidden) Text(s?.title ?: fallbackTitle, style = MaterialTheme.typography.bodyLarge, color = TvColors.text,
         maxLines = if (LocalIsTv.current) 5 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+    if (s != null && s.aiNotice.isNotEmpty() && !captionHidden) {
+        Text(s.aiNotice, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim, modifier = Modifier.padding(top = 8.dp))
+    }
+    s?.douyinMix?.takeIf { !captionHidden && !it.active }?.let { mix ->
+        Text(mix.mixLabel, style = MaterialTheme.typography.titleSmall, color = LocalAccent.current, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 8.dp))
+    }
     if (s != null && s.episodes.size > 1) {
         Text("第 ${s.currentEpisodeIndex + 1} / ${s.episodes.size} 集", style = MaterialTheme.typography.titleSmall, color = LocalAccent.current, modifier = Modifier.padding(top = 8.dp))
     }
@@ -2222,8 +2233,6 @@ private fun ShortInfo(
         Text("赞 ${s.actions.likeCount}   评论 ${s.actions.commentCount}", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim, modifier = Modifier.padding(top = 8.dp))
     }
 }
-
-private fun PlaySession.douyinMix() = routes.firstOrNull { source == Mode.DOUYIN && it.id.startsWith("mix:") }
 
 internal fun shortDrawerTabs(session: PlaySession, hasCues: Boolean, hasRelated: Boolean): List<ShortDrawerTab> = when {
     session.source == Mode.DOUYIN && session.episodes.size > 1 -> listOf(ShortDrawerTab.EPISODES, ShortDrawerTab.COMMENTS)
@@ -2274,7 +2283,7 @@ private fun SideDrawer(vm: AppViewModel, s: PlaySession) {
         Modifier
     }
     Column(Modifier.fillMaxSize().background(Color(0xE6101014), RoundedCornerShape(16.dp)).padding(16.dp).then(leftEdgeCloses)) {
-        val mix = s.douyinMix()
+        val mix = s.douyinMix
         if (mix != null) {
             PillButton("从本集连播 · ${mix.name}", {
                 vm.switchRoute(mix.id)

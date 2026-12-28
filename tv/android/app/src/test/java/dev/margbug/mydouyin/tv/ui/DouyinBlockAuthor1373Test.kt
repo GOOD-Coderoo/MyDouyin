@@ -210,6 +210,23 @@ class DouyinBlockAuthor1373Test {
         assertEquals("back at once", cards.map { it.id }, shown(vm, "recommend"))
     }
 
+    /** #1681: 过滤图文 takes the photo posts out of 推荐 and App 推荐 at once, and leaves other lists alone. */
+    @Test fun skippingPhotoPostsFiltersWhatIsLoaded() {
+        cards = listOf(card("photos", "路人").copy(extra = buildJsonObject { put("photoCount", 3) }), card("video", "路人"))
+        val vm = core.readyVm(Mode.DOUYIN).also { vms += it }
+        core.await { vm.feeds["douyin/recommend"]?.load is Load.Ready }
+        compose.runMain {
+            for (channel in listOf("app", "follow")) vm.feeds["douyin/$channel"] = FeedState(Load.Ready(FeedPage(items = cards)))
+            vm.setTouchRouting(true)
+        }
+        compose.setContent { CompositionLocalProvider(LocalIsTv provides false) { PhoneAccountsProxyPage(vm, {}, {}) } }
+        assertEquals("off at first", listOf("photos", "video"), shown(vm, "recommend"))
+        toggle(R.string.dy_skip_photos)
+        core.await { saved.get().douyinFilter.skipPhotos }
+        for (channel in listOf("recommend", "app")) assertEquals(listOf("video"), shown(vm, channel))
+        assertEquals(listOf("photos", "video"), shown(vm, "follow"))
+    }
+
     /** #1479: words typed in 设置 leave 推荐, App 推荐 and 精选 at once, by caption and by author, and come back when removed. */
     @Test fun keywordsFilterWhatIsLoadedUntilTheyAreRemoved() {
         cards = listOf(card("k1", "路人").copy(title = "聊聊 Bitcoin 行情"), card("k2", "某某带货王"), card("k3", "路人").copy(title = "猫咪 #探店"), card("k4", "路人"))

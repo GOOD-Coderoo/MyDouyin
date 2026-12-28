@@ -14,6 +14,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -29,6 +30,7 @@ type taskMgrIcon struct {
 	png    []byte // taskMgrIconSize square, as kept on disk
 	tray   []byte // the same at the tray's 32 pixels
 	bitmap *ui.Bitmap
+	preset int // the appIconPresets entry it is, 0 for a picture of the user's own
 }
 
 const (
@@ -54,7 +56,7 @@ func newTaskMgrIcon(data []byte) (*taskMgrIcon, error) {
 		return nil, err
 	}
 	bitmap, err := ui.DecodeBitmap(data)
-	return &taskMgrIcon{png: data, tray: tray, bitmap: bitmap}, err
+	return &taskMgrIcon{png: data, tray: tray, bitmap: bitmap, preset: appIconPresetOf(img)}, err
 }
 
 // taskMgrIconFile is where the icon is kept, beside the settings: a file of
@@ -74,15 +76,19 @@ func taskMgrIconID(data []byte) string {
 
 // iconPNG fits img into a transparent square of size pixels.
 func iconPNG(img image.Image, size int) ([]byte, error) {
+	var buf bytes.Buffer
+	err := png.Encode(&buf, squareIcon(img, size))
+	return buf.Bytes(), err
+}
+
+func squareIcon(img image.Image, size int) *image.NRGBA {
 	b := img.Bounds()
 	long := max(b.Dx(), b.Dy())
 	w, h := max(1, b.Dx()*size/long), max(1, b.Dy()*size/long)
 	x, y := (size-w)/2, (size-h)/2
 	dst := image.NewNRGBA(image.Rect(0, 0, size, size))
 	draw.CatmullRom.Scale(dst, image.Rect(x, y, x+w, y+h), img, b, draw.Src, nil)
-	var buf bytes.Buffer
-	err := png.Encode(&buf, dst)
-	return buf.Bytes(), err
+	return dst
 }
 
 // importTaskMgrIcon reads the icon of a picture, an .ico or a program.
@@ -307,7 +313,8 @@ func (a *app) setTaskMgrIcon(data []byte) error {
 	}
 	h.taskMgrIcon = icon
 	h.syncAllWindows()
-	a.toast = tl(onOff(icon != nil, "已更换窗口、任务栏和托盘图标", "已恢复默认图标"))
+	changed := onOff(runtime.GOOS == "darwin", "已更换 Dock 和菜单栏图标", "已更换窗口、任务栏和托盘图标")
+	a.toast = tl(onOff(icon != nil, changed, "已恢复默认图标"))
 	return nil
 }
 
@@ -321,7 +328,11 @@ func (a *app) taskMgrIconPNG() []byte {
 
 func (a *app) taskMgrIconRow(s *settingsUI) {
 	c, icon := s.c, a.hostApp().taskMgrIcon
-	s.row("自定义图标", "可选图片、.ico 或从 .exe 提取。窗口、任务栏和托盘立即更换，任务管理器在重启应用后更换", func() {
+	note := "可选图片、.ico 或从 .exe 提取。窗口、任务栏和托盘立即更换，任务管理器在重启应用后更换"
+	if runtime.GOOS == "darwin" {
+		note = "可选图片、.ico 或从 .exe 提取，Dock 和菜单栏图标立即更换"
+	}
+	s.row("自定义图标", note, func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			shown := logo
 			if icon != nil {

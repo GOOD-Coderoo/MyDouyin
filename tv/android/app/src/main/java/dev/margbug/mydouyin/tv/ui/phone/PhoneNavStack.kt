@@ -31,6 +31,9 @@ class PhoneNavStack {
     val depth: Int get() = entries.size
     val top: PhoneRoute? get() = entries.lastOrNull()
 
+    /** The page [top] was opened from. */
+    val below: PhoneRoute? get() = entries.getOrNull(entries.lastIndex - 1)
+
     fun push(route: PhoneRoute) {
         entries += route
     }

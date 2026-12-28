@@ -99,6 +99,28 @@ func (a *app) toggleLiveChat() {
 	}
 }
 
+func (a *app) toggleLiveFullscreenCompose(c *ui.Context) {
+	if a.liveChat == nil {
+		return
+	}
+	if a.liveFullscreenCompose {
+		a.closeLiveFullscreenCompose()
+		dropFocus(c)
+		return
+	}
+	a.liveFullscreenCompose = true
+	if a.liveChat.signedIn {
+		a.liveChat.input.RequestFocus(c)
+	}
+}
+
+func (a *app) closeLiveFullscreenCompose() {
+	a.liveFullscreenCompose = false
+	if a.liveChat != nil {
+		a.liveChat.input.CancelFocus()
+	}
+}
+
 func (a *app) syncLiveRoom(p *page) {
 	if a.isTikTok() {
 		a.closeLiveRoom()
@@ -169,6 +191,7 @@ func (a *app) syncLiveRoom(p *page) {
 
 func (a *app) closeLiveRoom() {
 	if chat := a.liveChat; chat != nil {
+		a.closeLiveFullscreenCompose()
 		a.liveChat = nil
 		if chat.cancel != nil {
 			chat.cancel()
@@ -384,7 +407,33 @@ func (a *app) liveMessageLine(c *ui.Context, msg dy.LiveMessage) {
 }
 
 func (a *app) liveCommentInput(c *ui.Context, chat *liveRoomView) {
-	ui.Column(c.Key("compose")).Padding(8, 14, 12, 14).Gap(6).Children(func() {
+	a.liveCommentInputKey(c, chat, "compose")
+}
+
+func (a *app) liveFullscreenCommentInput(c *ui.Context, width, barHeight float32) {
+	chat := a.liveChat
+	if chat == nil || !a.liveFullscreenCompose {
+		return
+	}
+	cardWidth := min(float32(520), max(float32(280), width-32))
+	ui.Column(c.Key("live-fullscreen-compose")).Absolute().Left(0).Right(0).Bottom(barHeight + 8).
+		AlignItems(ui.Center).ZIndex(20).Children(func() {
+		ui.Column(c.Key("live-fullscreen-compose-card")).Width(cardWidth).Radius(12).
+			Padding(8, 10, 4, 10).Gap(2).Background(ui.RGBA(0, 0, 0, 0.78)).
+			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.35)).Children(func() {
+			ui.Row(c.Key("live-fullscreen-compose-head")).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tl("全屏发送弹幕")).FontSize(12).FontWeight(boldWeight(600)).TextColor(white).Grow(1)
+				if iconButton(c.Key("live-fullscreen-compose-close"), iconClose, 14, white.Alpha(0.75), "关闭全屏弹幕输入").Clicked() {
+					a.toggleLiveFullscreenCompose(c)
+				}
+			})
+			a.liveCommentInputKey(c, chat, "fullscreen-compose")
+		})
+	})
+}
+
+func (a *app) liveCommentInputKey(c *ui.Context, chat *liveRoomView, key string) {
+	ui.Column(c.Key(key)).Padding(8, 14, 12, 14).Gap(6).Children(func() {
 		if !chat.signedIn {
 			if ui.Button(c.Key("login"), tl("登录后发评论")).Clicked() {
 				a.openLogin()
@@ -392,10 +441,10 @@ func (a *app) liveCommentInput(c *ui.Context, chat *liveRoomView) {
 			return
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			in := ui.TextInputBase(c.Key("input"), &chat.draft).Bind(&chat.input).Grow(1).Shrink(1).MinWidth(0).
+			in := ui.TextInputBase(c.Key(key+"-input"), &chat.draft).Bind(&chat.input).Grow(1).Shrink(1).MinWidth(0).
 				Height(32).PaddingX(9).Radius(7).Background(pal.hover).FontSize(13).Placeholder(tl("说点什么…")).Label(tl("直播评论内容"))
 			n := utf8.RuneCountInString(strings.TrimSpace(chat.draft))
-			button := ui.Button(c.Key("send"), tl(onOff(chat.sending, "发送中…", "发送"))).Label(tl("发送直播评论")).
+			button := ui.Button(c.Key(key+"-send"), tl(onOff(chat.sending, "发送中…", "发送"))).Label(tl("发送直播评论")).
 				Disabled(chat.send == nil || chat.sending || n == 0 || n > dy.LiveCommentLimit)
 			if in.Changed() {
 				chat.sendError = ""
@@ -437,6 +486,9 @@ func (a *app) sendLiveComment(chat *liveRoomView) {
 			}
 			if chat.draft == draft {
 				chat.draft = ""
+			}
+			if a.liveFullscreenCompose {
+				a.closeLiveFullscreenCompose()
 			}
 			p := a.cur()
 			if msg.ID != 0 && p.plays() && p.idx < len(p.list) && p.list[p.idx].v.Live == chat.room {

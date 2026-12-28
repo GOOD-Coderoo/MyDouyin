@@ -161,7 +161,7 @@ func TestLiveHubUIDeleteDefaultGroupAndRestore(t *testing.T) {
 		t.Fatalf("expected default group LOL before delete: %v", env.a.ml.follows.Groups())
 	}
 
-	// Select default group pill "LOL" -> delete confirm button appears -> double click deletes it.
+	// Click default group "LOL" -> its confirm button appears -> double click deletes it.
 	if err := env.tt.Click("LOL"); err != nil {
 		t.Fatalf("click LOL pill: %v", err)
 	}
@@ -177,9 +177,6 @@ func TestLiveHubUIDeleteDefaultGroupAndRestore(t *testing.T) {
 
 	if slices.Contains(env.a.ml.follows.Groups(), "LOL") {
 		t.Fatalf("LOL still present after UI delete: %v", env.a.ml.follows.Groups())
-	}
-	if env.a.ml.groupFilter != "全部" {
-		t.Fatalf("groupFilter = %q, want 全部", env.a.ml.groupFilter)
 	}
 
 	// Restore default groups button should be shown and restore LOL.

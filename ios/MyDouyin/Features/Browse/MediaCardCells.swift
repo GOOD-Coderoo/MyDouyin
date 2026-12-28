@@ -399,17 +399,15 @@ final class ShortVideoCardCell: UICollectionViewCell {
         aspectConstraint = constraint
     }
 
-    func configure(with card: MediaCard, coverRatio: CGFloat = 3.0 / 4.0, scale: CGFloat = 1) {
+    func configure(with card: MediaCard, coverRatio: CGFloat = 3.0 / 4.0, scale: CGFloat = 1, titleLines: Int = 2) {
+        titleLabel.numberOfLines = titleLines
         setCoverRatio(coverRatio)
         setScale(scale)
         let accent = Theme.accent(for: card.source)
         artworkView.configure(
             mood: card.artworkMood,
             monogram: card.artworkMonogram,
-            // Douyin's badge is often the duration again; the corner already shows it.
-            topLeftText: card.badge.isEmpty
-                || card.badge.drop(while: { $0 == "0" }) == card.formattedDuration.drop(while: { $0 == "0" })
-                ? nil : card.badge,
+            topLeftText: card.coverBadge.isEmpty ? nil : card.coverBadge,
             bottomRightText: card.formattedDuration.isEmpty ? nil : card.formattedDuration,
             progress: card.progressFraction,
             progressAccent: accent,
@@ -872,6 +870,8 @@ extension MediaCard {
             case "bilibili", "bili": return "B站"
             case "douyin": return "抖音"
             case "twitch": return "Twitch"
+            case "kick": return "Kick"
+            case "soop": return "SOOP"
             default: return platform
             }
         }

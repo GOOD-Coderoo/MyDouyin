@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"douyin/internal/companion"
-	"douyin/internal/hub"
 	"douyin/internal/plugin"
 )
 
@@ -43,7 +42,7 @@ func appendPluginPackages(files []companion.File, reg *plugin.Registry) ([]compa
 	return files, nil
 }
 
-func companionPush(ctx context.Context, client *companion.Client, pluginIDs []string, reg *plugin.Registry, history []hub.Item) (companion.ImportResult, error) {
+func companionPush(ctx context.Context, client *companion.Client, pluginIDs []string, reg *plugin.Registry, history companion.HistorySync) (companion.ImportResult, error) {
 	info, err := client.Ping(ctx)
 	if err != nil {
 		return companion.ImportResult{}, err
@@ -94,10 +93,7 @@ func (a *app) companionClientPush(andPull bool) {
 		}
 	}
 	ids, reg := a.pluginIDs(), a.pluginReg
-	var history []hub.Item
-	if a.hub != nil {
-		history = a.hub.Recent(0)
-	}
+	history := companion.HistoryOf(a.hub)
 	a.comp.cli.syncing = true
 	a.comp.cli.lastErr = ""
 	a.comp.cli.syncSeq++

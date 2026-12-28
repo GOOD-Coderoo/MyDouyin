@@ -251,10 +251,11 @@ type CommentLikeRequest struct {
 	Like      bool   `json:"like"`
 }
 
-// CommentTranslation is the body of POST /modes/{mode}/comments/translate, a
-// comment's text, and its answer, the text in Chinese.
+// CommentTranslation is the body of POST /modes/{mode}/comments/translate,
+// comments' or videos' texts, and its answer, each in Chinese: "" for one that
+// is Chinese already or that no provider translated.
 type CommentTranslation struct {
-	Text string `json:"text"`
+	Texts []string `json:"texts"`
 }
 
 type CommentReply struct {
@@ -278,6 +279,9 @@ type CommentPage struct {
 	// CanPost is whether POST /modes/{mode}/comments takes a comment here.
 	CanPost bool  `json:"canPost,omitempty"`
 	Total   int64 `json:"total,omitempty"`
+	// SearchWord is what Douyin suggests searching atop a video's comments
+	// (大家都在搜), on the first page; "" when it suggests nothing.
+	SearchWord string `json:"searchWord,omitempty"`
 }
 
 // CommentPostRequest is POST /api/v1/modes/{mode}/comments: a comment on
@@ -324,6 +328,9 @@ type RouteRef struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Active bool   `json:"active"`
+	// Episode is the playing video's number in a 抖音 合集 it is not played
+	// from, 0 where Douyin gives none (#1687).
+	Episode int `json:"episode,omitempty"`
 	// Episodes lists an inactive route a client shows on its own, as Bili's
 	// 合集 beside 选集; the active route's are PlaySession.Episodes.
 	Episodes []Episode `json:"episodes,omitempty"`
@@ -381,6 +388,7 @@ type PlaySession struct {
 	Description         string            `json:"description,omitempty"` // the uploader's description (Bili videos)
 	PubTime             string            `json:"pubTime,omitempty"`     // the day a short video was posted, as 2026-12-13
 	IPLabel             string            `json:"ipLabel,omitempty"`     // the region it was posted from, as 广东, where the site names one
+	AINotice            string            `json:"aiNotice,omitempty"`    // 抖音's words that AI made it or may have, as 作者声明：内容由 AI 生成
 	IsLive              bool              `json:"isLive"`
 	IsVertical          bool              `json:"isVertical"`
 	AspectRatio         float64           `json:"aspectRatio"`
@@ -629,7 +637,7 @@ type DownloadItem struct {
 	EpisodeIndex int     `json:"episodeIndex"`
 	EpisodeID    string  `json:"episodeId"`
 	Quality      string  `json:"quality"`
-	MediaType    string  `json:"mediaType"`  // video audio
+	MediaType    string  `json:"mediaType"`  // video audio comic
 	StreamType   string  `json:"streamType"` // progressive hls
 	Status       string  `json:"status"`
 	Progress     float64 `json:"progress"`

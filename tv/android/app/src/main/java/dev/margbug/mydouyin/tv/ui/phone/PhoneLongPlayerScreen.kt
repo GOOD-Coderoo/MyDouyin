@@ -425,7 +425,7 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
     val core = vm.client
     val commentTarget = session?.takeIf(::phoneLongCommentsEnabled)?.let { commentTargetFor(it) }
     val comments = remember(commentTarget, core) {
-        if (commentTarget != null && core != null) CommentsController(core, scope, commentTarget, onMessage = { vm.showToast(it) }) else null
+        if (commentTarget != null && core != null) vm.commentsController(core, scope, commentTarget) else null
     }
 
     fun close() {

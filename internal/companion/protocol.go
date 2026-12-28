@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -121,9 +122,22 @@ type ImportResult struct {
 }
 
 // HistorySync is POST /companion/v1/history/sync both ways: the TV's items
-// in, the merged timeline out.
+// in, the merged timeline out. Forgotten is hub.Log's: a side from before
+// #1679 leaves it out.
 type HistorySync struct {
-	Items []hub.Item `json:"items"`
+	Items     []hub.Item           `json:"items"`
+	Forgotten map[string]time.Time `json:"forgotten,omitempty"`
+}
+
+// HistoryOf is l's timeline and deletions, as a sync sends them.
+func HistoryOf(l *hub.Log) HistorySync {
+	return HistorySync{Items: l.Recent(0), Forgotten: l.Forgotten()}
+}
+
+// MergeInto merges the other side's timeline and deletions into l.
+func (h HistorySync) MergeInto(l *hub.Log) {
+	l.MergeForgotten(h.Forgotten)
+	l.RecordBatch(slices.DeleteFunc(slices.Clone(h.Items), func(it hub.Item) bool { return it.WatchedAt.IsZero() }))
 }
 
 type YTBgChallenge struct {

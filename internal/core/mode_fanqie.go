@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -61,7 +62,7 @@ func newFanqieMode(e *env) (adapter, error) {
 	}
 	cfg := fq.DefaultConfig(dir)
 	cfg.DirectoryTTL = fqDirectoryTTL
-	cfg.Paused = func(string) bool { return e.hub.Paused() }
+	cfg.Paused = func(string) bool { return e.hub.Pause().For(hub.Fanqie) }
 	if dir != "" {
 		cfg.Secrets = fq.NewFileSecretStore(filepath.Join(dir, "fanqie-session.json"))
 	}
@@ -305,16 +306,46 @@ func (f *fanqieMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	return FeedPage{}, errNotFound("番茄小说没有这个频道：" + q.Channel)
 }
 
+// Search finds 番茄's books and the custom sources' (#1652), whose few hits
+// lead the page. The cursor is 番茄's offset and the sources' page,
+// "<offset>:<page>", either empty once that side has no more.
 func (f *fanqieMode) Search(ctx context.Context, q, cursor string) (SearchSection, error) {
 	const pageSize = 20
-	offset := adaptAtoi(cursor)
-	res, err := f.svc.Search(ctx, q, offset, pageSize)
-	if err != nil {
-		return SearchSection{}, err
+	if cursor == "" {
+		cursor = "0:1"
 	}
-	out := SearchSection{Items: f.bookCards(res.Items)}
+	offsetText, pageText, _ := strings.Cut(cursor, ":")
+	var (
+		res        = &fq.SearchResult{}
+		err        error
+		custom     []fq.BookSummary
+		customMore bool
+		wg         sync.WaitGroup
+	)
+	offset, page := adaptAtoi(offsetText), adaptAtoi(pageText)
+	if offsetText != "" {
+		wg.Go(func() { res, err = f.svc.Search(ctx, q, offset, pageSize) })
+	}
+	if pageText != "" {
+		wg.Go(func() { custom, customMore = f.searchSources(ctx, q, page) })
+	}
+	wg.Wait()
+	if err != nil {
+		if len(custom) == 0 {
+			return SearchSection{}, err
+		}
+		res = &fq.SearchResult{}
+	}
+	out := SearchSection{Items: f.bookCards(slices.Concat(custom, res.Items))}
+	offsetText, pageText = "", ""
 	if res.HasMore && len(res.Items) > 0 {
-		out.NextCursor = strconv.Itoa(offset + len(res.Items))
+		offsetText = strconv.Itoa(offset + len(res.Items))
+	}
+	if customMore {
+		pageText = strconv.Itoa(page + 1)
+	}
+	if offsetText != "" || pageText != "" {
+		out.NextCursor = offsetText + ":" + pageText
 	}
 	return out, nil
 }
@@ -322,7 +353,7 @@ func (f *fanqieMode) Search(ctx context.Context, q, cursor string) (SearchSectio
 func (f *fanqieMode) bookCards(bs []fq.BookSummary) []MediaCard {
 	out := make([]MediaCard, 0, len(bs))
 	for _, b := range bs {
-		if b.BookID == "" || !fqListed(b.SourceID) {
+		if b.BookID == "" || !f.listed(b.SourceID) {
 			continue
 		}
 		status := fqStatus(b.CreationStatus, "")
@@ -343,6 +374,9 @@ func (f *fanqieMode) bookCards(bs []fq.BookSummary) []MediaCard {
 		badge := ""
 		if len(tags) > 0 {
 			badge = tags[0]
+		}
+		if name := f.sourceName(b.SourceID); name != "" {
+			badge = name
 		}
 		var cardExtra map[string]any
 		if len(extra) > 0 {
@@ -650,7 +684,7 @@ func fqBookTags(raw string) []string {
 func (f *fanqieMode) shelfCards(items []fq.ShelfItem) []MediaCard {
 	out := make([]MediaCard, 0, len(items))
 	for _, it := range items {
-		if !fqListed(it.SourceID) {
+		if !f.listed(it.SourceID) {
 			continue
 		}
 		c := MediaCard{
@@ -659,6 +693,7 @@ func (f *fanqieMode) shelfCards(items []fq.ShelfItem) []MediaCard {
 			Cover: f.e.ImageURL(ModeFanqie, it.CoverURL), Aspect: Aspect3x4,
 			Episode: it.LastOrder, TotalEpisodes: it.ChapterTotal, Subtitle: "未开始",
 		}
+		c.Badge = f.sourceName(it.SourceID)
 		if it.HasUpdate && it.InShelf {
 			c.Badge = "有更新"
 		}
@@ -749,12 +784,6 @@ func (f *fanqieMode) comicShelfCards(ctx context.Context) []MediaCard {
 		})
 	}
 	return out
-}
-
-// fqListed is whether books of the source show here: 番茄's own and those
-// imported from files. Their IDs are fq.BookRef's.
-func fqListed(sourceID string) bool {
-	return sourceID == "" || sourceID == fq.BuiltinSourceID || sourceID == fq.LocalSourceID
 }
 
 func (f *fanqieMode) shelfItem(ref string) (fq.ShelfItem, bool) {
@@ -1092,6 +1121,9 @@ func (f *fanqieMode) ChapterWithRefresh(ctx context.Context, bookID, itemID stri
 	case ch.Locked || len(ch.Paragraphs) == 0:
 		out.Locked = true
 		out.Notice = "这一章需要在番茄小说 App 里购买或登录后才能读"
+		if name := f.sourceName(src); name != "" {
+			out.Notice = "书源「" + name + "」没有给出这一章的正文"
+		}
 	default:
 		out.Paragraphs = ch.Paragraphs
 		for i := range ch.Paragraphs { // a publication's pictures (#1218)

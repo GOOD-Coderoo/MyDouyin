@@ -455,6 +455,9 @@ func (a *app) liveCellIsOccluded(l *liveApp, slotIdx int) bool {
 	if a.split.on && a.split.side == modeLive {
 		return slotIdx != l.focusedPlaySlot()
 	}
+	if l.hall.open && !a.enlarged() {
+		return true
+	}
 	vis := l.layout.visibleCount()
 	if slotIdx >= vis {
 		return true
@@ -521,6 +524,7 @@ func (a *app) liveSetLayout(ly liveGridLayout) {
 		return
 	}
 	l.layout = ly
+	l.hall.open = false
 	l.maximizedSlot = -1
 	l.fullscreenRestoresGrid = false
 	vis := ly.visibleCount()
@@ -776,13 +780,7 @@ func (a *app) liveSetCellVolume(l *liveApp, slotIdx int, volume float64) {
 // Grid slots remember their own levels. New detached windows share the
 // last detached level (-1), but each open window still adjusts independently.
 func (a *app) liveInitialVolume(idx int) float64 {
-	if a.startupVolPct > 0 {
-		return float64(a.startupVolPct) / 100
-	}
-	if v, ok := a.liveVolumes[idx]; ok {
-		return max(0, min(liveMaxVolume, v))
-	}
-	return 1
+	return a.liveInitialVolumeForPlatform(idx, "")
 }
 
 func (a *app) liveSetVolumeForCell(cell *liveCell, volume float64) {
@@ -791,6 +789,7 @@ func (a *app) liveSetVolumeForCell(cell *liveCell, volume float64) {
 		a.liveVolumes = make(map[int]float64)
 	}
 	a.liveVolumes[cell.idx] = cell.volume
+	a.rememberPlatformVolume(string(cell.platform), cell.volume)
 	if cell.owner != nil {
 		if cell.volume > 0 {
 			cell.muted = false
@@ -1018,6 +1017,7 @@ func (l *liveApp) revealSlot(slotIdx int) {
 		}
 	}
 	l.focusedSlot = slotIdx
+	l.hall.open = false
 }
 
 func (a *app) liveOpenRoomForCell(cell *liveCell, platform livepkg.Platform, roomID, title, anchor, cover, channelID string) {
@@ -1042,6 +1042,9 @@ func (a *app) liveOpenBroadcastForCell(cell *liveCell, room liveChanDrag) {
 
 	cell.channelID = channelID
 	cell.platform = platform
+	if !sameRoom {
+		cell.volume = a.liveInitialVolumeForPlatform(cell.idx, platform)
+	}
 	cell.roomID = strings.TrimSpace(roomID)
 	cell.videoID = room.VideoID
 	cell.realRoomID = ""
@@ -2019,7 +2022,7 @@ func (a *app) liveTopBar(c *ui.Context, l *liveApp) {
 	}
 	reset := l.layout != liveLayout1x1 && (math.Abs(float64(l.colPct-50)) > 0.5 || math.Abs(float64(l.rowPct-50)) > 0.5)
 	// Reserve space for the brand, layouts, danmaku and mute before showing labels.
-	labelWidth := float32(720) + onOff(reset, float32(80), 0) + onOff(l.soloSlot >= 0, float32(90), 0)
+	labelWidth := float32(810) + onOff(reset, float32(80), 0) + onOff(l.soloSlot >= 0, float32(90), 0)
 	if uiEnglish.Load() {
 		labelWidth += 120
 	}
@@ -2046,6 +2049,8 @@ func (a *app) liveTopBar(c *ui.Context, l *liveApp) {
 				l.sidebarCollapsed = !l.sidebarCollapsed
 			}
 		})
+
+		a.liveHallButton(c, l, labels)
 
 		// Layout switcher (1x1 / 1x2 / 2x1 / 1+2 / 2x2)
 		ui.Row(c.Key("live-layout-group")).Height(32).Padding(3).Gap(2).Radius(9).AlignItems(ui.Center).
@@ -2106,21 +2111,22 @@ func (a *app) liveTopBar(c *ui.Context, l *liveApp) {
 			}
 		}
 
-		ui.Row(c.Key("live-dm-controls")).Height(30).Radius(8).AlignItems(ui.Center).Background(vid.bg).Children(func() {
+		ui.Row(c.Key("live-dm-controls")).Height(30).Radius(8).AlignItems(ui.Center).
+			Background(pal.pillBg).Border(1, pal.pillBorder).Children(func() {
 			var toggle ui.Element
 			if labels {
-				toggle = toggleChip(c.Key("live-dm-all"), "全部弹幕", l.danmakuOn)
+				toggle = toggleChipIn(c.Key("live-dm-all"), "全部弹幕", l.danmakuOn, pal.accent, pal.text)
 			} else {
 				toggle = ui.ButtonBase(c.Key("live-dm-all")).Size(28, 28).Center().Radius(7).FocusRing(false).
 					Role(ui.RoleSwitch).Checked(l.danmakuOn).Label(tl("全部弹幕")).Tooltip(tl("全部弹幕"))
-				toggle.Background(onOff(l.danmakuOn, pal.accent, vid.bg)).Children(func() {
-					ui.Text(c, tl(onOff(uiEnglish.Load(), "DM", "弹"))).FontSize(12).FontWeight(boldWeight(600)).TextColor(white)
+				toggle.Background(onOff(l.danmakuOn, pal.accent, ui.Transparent)).Children(func() {
+					ui.Text(c, tl(onOff(uiEnglish.Load(), "DM", "弹"))).FontSize(12).FontWeight(boldWeight(600)).TextColor(onOff(l.danmakuOn, white, pal.text))
 				})
 			}
 			if toggle.Clicked() {
 				a.liveSetAllDanmaku(!l.danmakuOn)
 			}
-			a.danmakuSettingsButton(c, "live-top-dm-set", &l.dmSettingsOpen, nil)
+			a.danmakuSettingsButtonIn(c, "live-top-dm-set", &l.dmSettingsOpen, nil, pal.accent, pal.text)
 		})
 
 		gmLbl := onOff(l.globalMuted, "取消全局静音", "全局静音")
@@ -2146,7 +2152,11 @@ func (a *app) liveStageRow(c *ui.Context, l *liveApp) {
 	ui.Row(c.Key("live-stage-row")).Grow(1).MinWidth(0).MinHeight(0).Padding(pad).Gap(gap).AlignItems(ui.Stretch).Children(func() {
 		wrap := ui.Box(c.Key("live-grid-wrap")).Grow(1).MinWidth(0).MinHeight(0)
 		wrap.Children(func() {
-			a.liveGridStage(c, l)
+			if l.hall.open && !immersive {
+				a.liveHallView(c, l)
+			} else {
+				a.liveGridStage(c, l)
+			}
 			if l.drag.on {
 				a.liveStageDropZones(c, l)
 			}
@@ -2240,6 +2250,10 @@ func (a *app) liveChatReadOnly(l *liveApp, cell *liveCell) (string, func()) {
 	switch {
 	case cell.platform == livepkg.PlatformTwitch:
 		return "Twitch 弹幕只能查看，暂不支持发送", nil
+	case cell.platform == livepkg.PlatformKick:
+		return "Kick 弹幕只能查看，暂不支持发送", nil
+	case cell.platform == livepkg.PlatformSOOP:
+		return "SOOP 弹幕只能查看，暂不支持发送", nil
 	case !a.livePlatformLoggedIn(l, cell.platform):
 		return "登录" + name + "账号后可直接发送弹幕", signIn
 	default: // signed in, without what its chat needs
@@ -3129,10 +3143,16 @@ func (a *app) liveEmptyCellStage(c *ui.Context, l *liveApp, slotIdx int) {
 		})
 		ui.Text(c, tl(fmt.Sprintf("画面 #%d 待播放", slotIdx+1))).FontSize(13.5).FontWeight(boldWeight(600)).TextColor(pal.muted)
 		ui.Text(c, tl("点击左侧已关注主播，或粘贴直播间链接 / 口令立即开看")).FontSize(11.5).TextColor(pal.faint).TextAlign(ui.Center).MaxLines(2)
-		if !l.hot.open && ui.Button(c.Key(fmt.Sprintf("empty-hot-%d", slotIdx)), tl("逛逛热门直播")).Clicked() {
-			l.focusedSlot = slotIdx
-			a.liveOpenHot()
-		}
+		ui.Row(c).Gap(8).Children(func() {
+			if ui.Button(c.Key(fmt.Sprintf("empty-hall-%d", slotIdx)), tl("打开直播大厅")).Clicked() {
+				l.focusedSlot = slotIdx
+				a.liveToggleHall()
+			}
+			if !l.hot.open && ui.Button(c.Key(fmt.Sprintf("empty-hot-%d", slotIdx)), tl("逛逛热门直播")).Clicked() {
+				l.focusedSlot = slotIdx
+				a.liveOpenHot()
+			}
+		})
 
 		// Offer quick-open pills for up to 3 live followed streamers not currently playing.
 		var quick []livepkg.Channel

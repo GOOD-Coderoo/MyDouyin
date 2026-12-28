@@ -199,6 +199,7 @@ func openMP4Sound(source string, s *mp4Split) *mp4Sound {
 		VideoDiagf("split MP4 audio open: %v", err)
 		return nil
 	}
+	dec.late = true
 	first := make([]float32, dec.Channels())
 	n, err := dec.Read(first)
 	if err != nil || n == 0 || dec.Len() <= 0 {

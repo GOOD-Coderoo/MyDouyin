@@ -1922,7 +1922,7 @@ func TestPostsNewer(t *testing.T) {
 		}
 	})
 
-	t.Run("stops at ceilMs without fetching max_cursor=0 and MyPostsNewer drops strategy", func(t *testing.T) {
+	t.Run("stops at ceilMs without fetching max_cursor=0 and MyPostsNewer asks both ways", func(t *testing.T) {
 		c, reqs := fakeDouyin(servePosts)
 		c.login.Store(&login{cookie: "sessionid=s"})
 		c.nowFunc = func() time.Time { return time.Unix(baseSec+3600, 0) }
@@ -1942,13 +1942,15 @@ func TestPostsNewer(t *testing.T) {
 				break
 			}
 		}
+		asked := map[bool]bool{}
 		for _, r := range *reqs {
 			if r.URL.Query().Get("max_cursor") == "0" {
 				t.Fatalf("unexpected max_cursor=0 request with ceilMs set: %s", r.URL.RawQuery)
 			}
-			if r.URL.Query().Has("publish_video_strategy_type") {
-				t.Fatalf("MyPostsNewer sent publish_video_strategy_type: %s", r.URL.RawQuery)
-			}
+			asked[r.URL.Query().Has("publish_video_strategy_type")] = true
+		}
+		if len(asked) != 2 {
+			t.Fatalf("MyPostsNewer asked with the strategy or without only: %v", asked)
 		}
 		// Should cover chrono[17..39] inclusive of ceil (chrono[17]) and exclusive of anchor (chrono[40]).
 		var want, gotIDs []string

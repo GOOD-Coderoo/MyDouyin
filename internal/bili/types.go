@@ -953,6 +953,7 @@ type Service interface {
 	CleanInvalidFavResources(ctx context.Context, folderID int64) error
 	FollowAuthor(ctx context.Context, mid int64, follow bool) error
 	SetAuthorBlocked(ctx context.Context, mid int64, blocked bool) error
+	BlockedAuthors(ctx context.Context) ([]Author, error)
 	PostComment(ctx context.Context, aid, rootRPID, parentRPID int64, message string) (Comment, error)
 	LikeComment(ctx context.Context, aid, rpid int64, like bool) error
 	EmotePanel(ctx context.Context) ([]EmotePackage, error)
@@ -962,6 +963,7 @@ type Service interface {
 	// Phase 3: Dynamic, Library, UP Space, Multi-Search, Live, and PGC
 	DynamicVideos(ctx context.Context, q DynamicQuery) (DynamicPage, error)
 	DynamicUps(ctx context.Context) ([]DynamicUp, error)
+	Followings(ctx context.Context, mid int64, page int) (ups []SearchUser, hasMore bool, err error)
 	History(ctx context.Context, cursor HistoryCursor) (HistoryPage, error)
 	FavResources(ctx context.Context, folderID int64, page int) ([]Video, bool, error)
 	WatchLater(ctx context.Context) ([]Video, error)

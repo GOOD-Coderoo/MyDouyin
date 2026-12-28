@@ -97,9 +97,11 @@ var livePlatforms = []livepkg.Platform{
 	livepkg.PlatformBili,
 	livepkg.PlatformDouyin,
 	livepkg.PlatformTwitch,
+	livepkg.PlatformKick,
+	livepkg.PlatformSOOP,
 }
 
-// Twitch plays and shows its chat without an account. YouTube shares its
+// Twitch, Kick and SOOP play and show chat without an account. YouTube shares its
 // sign-in session with the YouTube mode.
 var liveAccountPlatforms = append(slices.Clone(livePlatforms[:4]), livepkg.PlatformYouTube)
 
@@ -123,6 +125,10 @@ func livePlatformLabel(p livepkg.Platform) string {
 		return "YouTube"
 	case livepkg.PlatformTwitch:
 		return "Twitch"
+	case livepkg.PlatformKick:
+		return "Kick"
+	case livepkg.PlatformSOOP:
+		return "SOOP"
 	default:
 		return "网页"
 	}
@@ -146,6 +152,10 @@ func livePlatformLogo(p livepkg.Platform) *ui.Bitmap {
 		return platDouyinLogo
 	case livepkg.PlatformTwitch:
 		return platTwitchLogo
+	case livepkg.PlatformKick:
+		return platKickLogo
+	case livepkg.PlatformSOOP:
+		return platSOOPLogo
 	case livepkg.PlatformYouTube:
 		return youtubeLogo
 	default:
@@ -215,6 +225,10 @@ func livePlatformColor(p livepkg.Platform) ui.Color {
 		return youtubeAccent
 	case livepkg.PlatformTwitch:
 		return ui.Hex("#9146ff")
+	case livepkg.PlatformKick:
+		return ui.Hex("#53FC18")
+	case livepkg.PlatformSOOP:
+		return ui.Hex("#1666FF")
 	default:
 		return liveAccent
 	}
@@ -258,6 +272,8 @@ type liveService interface {
 	SendDanmaku(ctx context.Context, platform livepkg.Platform, roomID, text string) (livepkg.DanmakuMsg, error)
 	AccountFollows(ctx context.Context) []livepkg.AccountFollows
 	Hot(ctx context.Context, platform livepkg.Platform) dy.Pager[livepkg.SearchRoom]
+	Areas(ctx context.Context, platform livepkg.Platform) ([]livepkg.Area, error)
+	AreaRooms(ctx context.Context, platform livepkg.Platform, area string) dy.Pager[livepkg.SearchRoom]
 }
 
 // liveApp holds all runtime state for MyLive (modeLive).
@@ -330,7 +346,6 @@ type liveApp struct {
 	searchQuery    string
 	searchBox      ui.Handle
 	platformFilter livepkg.Platform // "" = all
-	groupFilter    string           // "全部" = all
 	onlyLive       bool
 	sortCustom     bool
 	channelList    ui.ListState
@@ -359,7 +374,8 @@ type liveApp struct {
 	discoverResults    []livepkg.SearchRoom
 	discoverList       ui.ListState
 
-	hot liveHot // live_hot_1494.go
+	hot  liveHot  // live_hot_1494.go
+	hall liveHall // live_hall_1680.go
 
 	// Drag-to-partition state
 	drag liveChanDragTrack
@@ -403,7 +419,6 @@ func newLiveApp(danmakuOn bool) *liveApp {
 		autoHighest:   true,
 		danmakuOn:     danmakuOn,
 		inputGroup:    liveAutoGroupValue,
-		groupFilter:   "全部",
 		statuses:      map[string]livepkg.RoomStatus{},
 	}
 	for i := range l.cells {
@@ -860,7 +875,7 @@ func (l *liveApp) inputFocused(c *ui.Context) bool {
 	}
 	if c.Focused(l.inputBox) || c.Focused(l.nameBox) || c.Focused(l.searchBox) ||
 		c.Focused(l.newGroupBox) || c.Focused(l.renameGroupBox) || c.Focused(l.editingChanBox) ||
-		c.Focused(l.auth.cookieBox) {
+		c.Focused(l.auth.cookieBox) || c.Focused(l.hall.box) {
 		return true
 	}
 	for i := range l.cells {
@@ -910,6 +925,10 @@ func (a *app) liveEscape() bool {
 	}
 	if a.enlarged() {
 		a.liveExitFullScreen()
+		return true
+	}
+	if l.hall.open {
+		l.hall.open = false
 		return true
 	}
 	if l.maximizedSlot >= 0 {
@@ -1564,7 +1583,6 @@ func (a *app) liveAddCustomGroup(name string) {
 		name = string(r[:12])
 	}
 	_ = l.follows.AddGroup(name)
-	l.groupFilter = name
 }
 
 func (a *app) liveRenameGroup(oldName, newName string) {
@@ -1575,9 +1593,6 @@ func (a *app) liveRenameGroup(oldName, newName string) {
 		return
 	}
 	_ = l.follows.RenameGroup(oldName, newName)
-	if l.groupFilter == oldName {
-		l.groupFilter = newName
-	}
 	if l.inputGroup == oldName {
 		l.inputGroup = newName
 	}
@@ -1590,9 +1605,6 @@ func (a *app) liveDeleteGroup(groupName string) {
 		return
 	}
 	_ = l.follows.DeleteGroup(groupName)
-	if l.groupFilter == groupName {
-		l.groupFilter = "全部"
-	}
 	if l.inputGroup == groupName {
 		l.inputGroup = liveAutoGroupValue
 	}
@@ -1697,6 +1709,16 @@ func liveStateRank(st livepkg.LiveState) int {
 	}
 }
 
+// filterKeyword is what the words typed in the sidebar narrow the
+// subscriptions to.
+func (l *liveApp) filterKeyword() string {
+	q := strings.TrimSpace(l.searchQuery)
+	if q == "" && !l.discoverOpen && !livepkg.IsDirectLinkOrCommand(l.rawInput) {
+		q = strings.TrimSpace(l.rawInput)
+	}
+	return q
+}
+
 func (l *liveApp) filteredChannels() []livepkg.Channel {
 	if l == nil || l.follows == nil {
 		return nil
@@ -1725,19 +1747,13 @@ func (l *liveApp) filteredChannels() []livepkg.Channel {
 		})
 	}
 
-	q := strings.ToLower(strings.TrimSpace(l.searchQuery))
-	if q == "" && !l.discoverOpen && !livepkg.IsDirectLinkOrCommand(l.rawInput) {
-		q = strings.ToLower(strings.TrimSpace(l.rawInput))
-	}
+	q := strings.ToLower(l.filterKeyword())
 	out := make([]livepkg.Channel, 0, len(all))
 	for _, ch := range all {
 		if !livepkg.IsLivePlatform(ch.Platform) {
 			continue
 		}
 		if l.platformFilter != "" && ch.Platform != l.platformFilter {
-			continue
-		}
-		if l.groupFilter != "" && l.groupFilter != "全部" && ch.Group != l.groupFilter {
 			continue
 		}
 		st, _ := l.roomStatus(ch)
@@ -1920,106 +1936,7 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 				return
 			}
 
-			// Compact single-row Group pills + group add/rename/delete/restore
-			groups := l.follows.Groups()
-			hasHiddenDefaults := len(l.follows.HiddenDefaultGroups()) > 0
-			ui.Row(c.Key("live-group-pills")).Gap(3.5).Wrap().AlignItems(ui.Center).Children(func() {
-				for _, g := range groups {
-					grp := g
-					if l.renamingGroup == grp && grp != "全部" {
-						ui.Row(c.Key("grp-ren:"+grp)).Width(88).Height(22).PaddingX(6).Radius(5).AlignItems(ui.Center).
-							Background(pal.searchFocus).Border(1, pal.focusBorder).Children(func() {
-							in := ui.TextInputBase(c.Key("grp-ren-in:"+grp), &l.renameGroupValue).Bind(&l.renameGroupBox).
-								Grow(1).MinWidth(0).FontSize(11).Label(tl("重命名分组"))
-							if in.Submitted() {
-								a.liveRenameGroup(grp, l.renameGroupValue)
-								l.renamingGroup = ""
-							}
-						})
-						continue
-					}
-					active := l.groupFilter == grp || (l.groupFilter == "" && grp == "全部")
-					editable := grp != "全部"
-					ui.Row(c.Key("grp-pill:"+grp)).Height(22).Padding(0, onOff(editable && active, float32(4), 6.5), 0, 6.5).Gap(2.5).
-						Radius(11).AlignItems(ui.Center).
-						Background(onOff(active, pal.accent.Alpha(0.16), pal.pillBg)).
-						Border(1, onOff(active, pal.accent.Alpha(0.55), pal.pillBorder)).Children(func() {
-						btn := ui.ButtonBase(c.Key("grp-sel:" + grp)).Height(20).Center().FocusRing(false).Label(tl(grp))
-						if editable || hasHiddenDefaults {
-							btn.ContextMenu(func(m *ui.Menu) {
-								if editable {
-									if m.Item(tl("重命名分组")).Chosen() {
-										l.renamingGroup = grp
-										l.renameGroupValue = grp
-									}
-									if m.Item(tl("删除分组")).Chosen() {
-										a.liveDeleteGroup(grp)
-									}
-								}
-								if hasHiddenDefaults {
-									if editable {
-										m.Separator()
-									}
-									if m.Item(tl("恢复默认分组")).Chosen() {
-										a.liveRestoreDefaultGroups()
-									}
-								}
-							})
-						}
-						btn.Children(func() {
-							ui.Text(c, tl(grp)).FontSize(11).FontWeight(boldWeight(onOff(active, 600, 500))).
-								TextColor(onOff(active, pal.accent, pal.text)).SingleLine()
-						})
-						if btn.Clicked() {
-							l.groupFilter = grp
-						}
-						if editable && active {
-							renBtn := ui.ButtonBase(c.Key("grp-edit:"+grp)).Size(14, 14).Radius(7).Center().FocusRing(false).Label(tl("重命名分组"))
-							renBtn.Children(func() {
-								ui.Icon(c, iconLiveEdit).Size(9.5, 9.5).TextColor(pal.muted)
-							})
-							if renBtn.Clicked() {
-								l.renamingGroup = grp
-								l.renameGroupValue = grp
-							}
-							a.liveConfirmBtn(c, l, "grp-del:"+grp, iconClose, 14, "删除分组", func() { a.liveDeleteGroup(grp) })
-						}
-					})
-				}
-
-				if l.addingGroup {
-					ui.Row(c.Key("grp-add-box")).Width(90).Height(22).PaddingX(6).Radius(5).AlignItems(ui.Center).
-						Background(pal.searchFocus).Border(1, pal.accent).Children(func() {
-						in := ui.TextInputBase(c.Key("grp-add-in"), &l.newGroupName).Bind(&l.newGroupBox).
-							Grow(1).MinWidth(0).Placeholder(tl("新分组")).FontSize(11.5).Label(tl("新建分组名称"))
-						if in.Submitted() {
-							a.liveAddCustomGroup(l.newGroupName)
-							l.newGroupName = ""
-							l.addingGroup = false
-						}
-					})
-				} else {
-					addGrpBtn := ui.ButtonBase(c.Key("grp-add-btn")).Size(22, 22).Radius(11).Center().FocusRing(false).
-						Background(pal.pillBg).Border(1, pal.pillBorder).Label(tl("新建分组")).Tooltip(tl("新建自定义分组"))
-					addGrpBtn.Children(func() {
-						ui.Icon(c, iconPlus).Size(10, 10).TextColor(pal.muted)
-					})
-					if addGrpBtn.Clicked() {
-						l.addingGroup = true
-						l.newGroupName = ""
-					}
-					if hasHiddenDefaults {
-						rstBtn := ui.ButtonBase(c.Key("grp-restore-btn")).Height(22).PaddingX(7).Radius(11).Center().FocusRing(false).
-							Background(pal.pillBg).Border(1, pal.pillBorder).Label(tl("恢复默认分组")).Tooltip(tl("恢复已删除的默认分组"))
-						rstBtn.Children(func() {
-							ui.Text(c, tl("恢复默认分组")).FontSize(10.5).TextColor(pal.muted).SingleLine()
-						})
-						if rstBtn.Clicked() {
-							a.liveRestoreDefaultGroups()
-						}
-					}
-				}
-			})
+			a.liveGroupBar(c, l)
 
 			// Live status count + Only-Live toggle + Sort toggle + Refresh button
 			liveNow, total := l.liveCounts()
@@ -2089,43 +2006,7 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 			a.liveHotShelf(c, l)
 		} else {
 			a.liveAccountNotices(c, l)
-			channels := l.filteredChannels()
-			if len(channels) == 0 {
-				ui.Column(c.Key("live-chan-empty")).Grow(1).Center().Padding(20).Gap(8).Children(func() {
-					activeFilterKw := strings.TrimSpace(l.searchQuery)
-					if activeFilterKw == "" && !livepkg.IsDirectLinkOrCommand(l.rawInput) {
-						activeFilterKw = strings.TrimSpace(l.rawInput)
-					}
-					emptyTitle, emptySub := a.liveEmptyFollowsText(l)
-					if title, sub, ok := a.liveYouTubeEmptyFollowsText(l, activeFilterKw); ok {
-						emptyTitle, emptySub = title, sub
-					} else if l.onlyLive {
-						emptyTitle = "暂无正在开播的主播"
-						emptySub = "点击上方「仅看开播」可查看全部已关注主播"
-					} else if activeFilterKw != "" || l.platformFilter != "" || (l.groupFilter != "" && l.groupFilter != "全部") {
-						emptyTitle = "没有匹配的订阅直播间"
-						emptySub = "按回车搜索直播，或粘贴频道链接"
-					}
-					ui.Text(c, tl(emptyTitle)).FontSize(13.5).FontWeight(boldWeight(600)).TextColor(pal.muted).TextAlign(ui.Center)
-					ui.Text(c, tl(emptySub)).FontSize(12).TextColor(pal.faint).TextAlign(ui.Center).MaxLines(3)
-					if activeFilterKw != "" {
-						if ui.Button(c.Key("live-empty-search-all"), tl("搜索全网直播")).Clicked() {
-							a.liveRunSearch(activeFilterKw)
-						}
-					}
-				})
-			} else {
-				l.channelList.KeepOffset = true
-				l.channelList.Key = func(row int) any {
-					if row >= 0 && row < len(channels) {
-						return channels[row].ID
-					}
-					return row
-				}
-				ui.List(c.Key("live-chan-list"), &l.channelList, len(channels), func(row int) {
-					a.liveChannelRow(c, l, channels[row])
-				}).Grow(1).Padding(6, 8)
-			}
+			a.liveGroupedChannels(c, l)
 		}
 
 		ui.Box(c).Height(1).Background(pal.hairline)
@@ -2171,14 +2052,24 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 	})
 }
 
-func livePlatformIconTile(c *ui.Context, p livepkg.Platform, isLive bool) {
-	ui.Box(c).Size(28, 28).Shrink(0).Tooltip(tl(livePlatformLabel(p))).Children(func() {
-		ui.Image(c, livePlatformLogo(p)).Size(28, 28).Fit(ui.Contain).Opacity(onOff(isLive, float32(1), 0.72))
-		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(6.3).
-			Border(1, ui.RGBA(255, 255, 255, 0.14)).PassThrough()
-		if isLive {
-			ui.Box(c).Absolute().Right(-2).Bottom(-2).Size(8, 8).Radius(4).
-				Background(ui.Hex("#10b981")).Border(1.5, pal.raised)
+// liveAnchorFace is a streamer's round avatar with the platform in its corner,
+// or the platform's logo until the avatar is known; the dot says on air.
+func liveAnchorFace(c *ui.Context, l *liveApp, p livepkg.Platform, avatar string, size float32, bright, onAir bool) {
+	opacity := onOff(bright, float32(1), 0.55)
+	ui.Box(c).Size(size, size).Shrink(0).Tooltip(tl(livePlatformLabel(p))).Children(func() {
+		var face *ui.Bitmap
+		if avatar != "" && l.img != nil {
+			face = l.img.getSized(avatar, avatarEdge)
+		}
+		if face != nil {
+			ui.Image(c, face).Size(size, size).Radius(size / 2).Fit(ui.Cover).Opacity(opacity)
+			livePlatformBadge(c, p, 14).Absolute().Left(-2).Bottom(-2)
+		} else {
+			ui.Image(c, livePlatformLogo(p)).Size(size, size).Radius(size / 2).Fit(ui.Cover).Opacity(opacity)
+		}
+		if onAir {
+			ui.Box(c).Absolute().Right(-1).Bottom(-1).Size(10, 10).Radius(5).
+				Background(ui.Hex("#10b981")).Border(2, pal.raised)
 		}
 	})
 }
@@ -2314,7 +2205,7 @@ func (a *app) liveDiscoverRow(c *ui.Context, l *liveApp, rm livepkg.SearchRoom) 
 			if l.hot.open && !l.discoverOpen {
 				liveRoomThumb(c, l, rm)
 			} else {
-				livePlatformIconTile(c, rm.Platform, isLive)
+				liveAnchorFace(c, l, rm.Platform, rm.Avatar, 34, isLive, isLive)
 			}
 
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
@@ -2341,23 +2232,27 @@ func (a *app) liveDiscoverRow(c *ui.Context, l *liveApp, rm livepkg.SearchRoom) 
 			a.liveOpenVideoInSlot(l.targetPlaySlot(), dragPayload)
 		}
 
-		subBtn := ui.ButtonBase(c.Key(key+":sub")).Size(26, 26).Radius(7).Center().Shrink(0).
-			FocusRing(false).
-			Background(onOff(subbed, pal.accent.Alpha(0.16), pal.pillBg)).
-			Border(1, onOff(subbed, pal.accent.Alpha(0.45), pal.pillBorder)).
-			Label(tl(onOff(subbed, "已订阅", "订阅主播"))).
-			Tooltip(tl(onOff(subbed, "已在订阅列表", "加入订阅列表")))
-		if !subbed && subBtn.Hovered() {
-			subBtn.Background(pal.pillHoverBg)
-		}
-		subBtn.Children(func() {
-			ui.Icon(c, onOff(subbed, iconLiveCheck, iconPlus)).Size(12, 12).
-				TextColor(onOff(subbed, pal.accent, pal.text))
-		})
-		if subBtn.Clicked() && !subbed {
-			a.liveSubscribeSearchRoom(rm)
-		}
+		a.liveSubscribeButton(c, key, rm, subbed)
 	})
+}
+
+func (a *app) liveSubscribeButton(c *ui.Context, key string, rm livepkg.SearchRoom, subbed bool) {
+	subBtn := ui.ButtonBase(c.Key(key+":sub")).Size(26, 26).Radius(7).Center().Shrink(0).
+		FocusRing(false).
+		Background(onOff(subbed, pal.accent.Alpha(0.16), pal.pillBg)).
+		Border(1, onOff(subbed, pal.accent.Alpha(0.45), pal.pillBorder)).
+		Label(tl(onOff(subbed, "已订阅", "订阅主播"))).
+		Tooltip(tl(onOff(subbed, "已在订阅列表", "加入订阅列表")))
+	if !subbed && subBtn.Hovered() {
+		subBtn.Background(pal.pillHoverBg)
+	}
+	subBtn.Children(func() {
+		ui.Icon(c, onOff(subbed, iconLiveCheck, iconPlus)).Size(12, 12).
+			TextColor(onOff(subbed, pal.accent, pal.text))
+	})
+	if subBtn.Clicked() && !subbed {
+		a.liveSubscribeSearchRoom(rm)
+	}
 }
 
 func (a *app) liveChannelRow(c *ui.Context, l *liveApp, ch livepkg.Channel) {
@@ -2444,7 +2339,7 @@ func (a *app) liveChannelRow(c *ui.Context, l *liveApp, ch livepkg.Channel) {
 			Drag(dragPayload).ContextMenu(a.liveRoomMenu(dragPayload))
 		a.browserCardInput(mainBtn, openInTab)
 		mainBtn.Children(func() {
-			livePlatformIconTile(c, ch.Platform, isLive)
+			liveAnchorFace(c, l, ch.Platform, st.Avatar, 36, st.State != livepkg.StateOffline || playing, isLive)
 
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -2462,9 +2357,6 @@ func (a *app) liveChannelRow(c *ui.Context, l *liveApp, ch livepkg.Channel) {
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					if ch.FromAccount {
 						ui.Text(c, tl("账号关注")).FontSize(10.5).FontWeight(boldWeight(600)).TextColor(pal.accent).SingleLine().Shrink(0)
-						ui.Text(c, "·").FontSize(10.5).TextColor(pal.faint)
-					} else if ch.Group != "" && ch.Group != "全部" {
-						ui.Text(c, tl(ch.Group)).FontSize(10.5).TextColor(pal.faint).SingleLine()
 						ui.Text(c, "·").FontSize(10.5).TextColor(pal.faint)
 					}
 					rawText(c, sub).FontSize(11).TextColor(pal.muted).SingleLine().Grow(1).Shrink(1).MinWidth(0)
@@ -2503,8 +2395,6 @@ func (a *app) liveChannelRow(c *ui.Context, l *liveApp, ch livepkg.Channel) {
 			switch {
 			case playing:
 				ui.Text(c, tl("播放中")).FontSize(10.5).FontWeight(boldWeight(600)).TextColor(pal.accent).SingleLine().Shrink(0)
-			case isLive:
-				ui.Text(c, tl("直播中")).FontSize(10.5).FontWeight(500).TextColor(ui.Hex("#10b981")).SingleLine().Shrink(0)
 			case isReplay:
 				ui.Text(c, tl("轮播")).FontSize(10.5).FontWeight(500).TextColor(ui.Hex("#f59e0b")).SingleLine().Shrink(0)
 			case st.State == livepkg.StateOffline:

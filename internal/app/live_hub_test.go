@@ -126,6 +126,16 @@ type stubLiveBackend struct {
 	follows       []livepkg.AccountFollows
 	followsFn     func(context.Context) []livepkg.AccountFollows
 	hotFn         func(livepkg.Platform) dy.Pager[livepkg.SearchRoom]
+	areas         []livepkg.Area
+	areaFn        func(livepkg.Platform, string) dy.Pager[livepkg.SearchRoom]
+}
+
+func (s *stubLiveBackend) Areas(context.Context, livepkg.Platform) ([]livepkg.Area, error) {
+	return s.areas, nil
+}
+
+func (s *stubLiveBackend) AreaRooms(_ context.Context, p livepkg.Platform, area string) dy.Pager[livepkg.SearchRoom] {
+	return s.areaFn(p, area)
 }
 
 func (s *stubLiveBackend) Hot(_ context.Context, p livepkg.Platform) dy.Pager[livepkg.SearchRoom] {

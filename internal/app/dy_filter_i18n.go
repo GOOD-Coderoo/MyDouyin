@@ -59,8 +59,12 @@ func init() {
 		"连续过滤暂停上限条数":                  "Videos filtered in a row before pausing",
 		"连续过滤暂停上限为 10–100 条，已设为 %d 条": "The pause after filtering in a row is 10–100 videos, so it is set to %d",
 		"最短时长不能长于最长时长":                "The shortest length can't be longer than the longest",
+		// #1681: photo posts.
+		"过滤图文":   "Hide photo posts",
+		"过滤图文开关": "Hide photo posts toggle",
+		"推荐和 App 推荐只看视频，跳过图文作品": "Videos only in For You and App For You",
 		// #1037: which shape 推荐 and 精选 leave out.
-		"按画幅、点赞、时长、关键词与作者过滤推荐，仅保存在本机": "Filter For You by shape, likes, length, keywords and creators. Kept on this computer only",
+		"按图文、画幅、点赞、时长、关键词与作者过滤推荐，仅保存在本机": "Filter For You by photo posts, shape, likes, length, keywords and creators. Kept on this computer only",
 		"全部（默认）":     "All (default)",
 		"过滤横屏（仅看竖屏）": "Hide landscape (portrait only)",
 		"过滤竖屏（仅看横屏）": "Hide portrait (landscape only)",

@@ -257,3 +257,53 @@ func TestFinishPreloadedMP4KeepsItsConnection(t *testing.T) {
 		t.Fatalf("asked the CDN again: %q", ranges)
 	}
 }
+
+// A sound the file starts 1.4 s late, by an empty edit, is heard then: from the
+// start, from a seek into the silence and from one past it (#1634).
+func TestMP4SplitSoundStartsLate(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg required to generate a late sound")
+	}
+	clip := filepath.Join(t.TempDir(), "late.mp4")
+	if out, err := exec.CommandContext(t.Context(), ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=10",
+		"-itsoffset", "1.4", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=8", "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "3M",
+		"-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", clip).CombinedOutput(); err != nil {
+		t.Fatalf("ffmpeg: %v: %s", err, out)
+	}
+	data, err := os.ReadFile(clip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, route := openMP4SplitTestRoute(t, pacedCDN(t, data, nil))
+	d := openMP4Sound("", route.mp4)
+	if d == nil {
+		t.Fatal("the late sound does not open")
+	}
+	defer d.Close()
+	for _, at := range []time.Duration{0, 500 * time.Millisecond, 3 * time.Second, 0} {
+		if at > 0 || d.frame > 0 {
+			if err := d.SetPosition(int64(at.Seconds() * sampleRate)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		heard := time.Duration(-1)
+		pcm := make([]float32, 2*480)
+		for read := 0; read < 2*2*sampleRate && heard < 0; {
+			n, err := d.Read(pcm)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, v := range pcm[:n] {
+				if v > 0.02 || v < -0.02 {
+					heard = at + time.Duration(read+i)*time.Second/(2*sampleRate)
+					break
+				}
+			}
+			read += n
+		}
+		if want := max(at, 1400*time.Millisecond); heard < want-30*time.Millisecond || heard > want+30*time.Millisecond {
+			t.Errorf("from %v the sound is heard at %v, want %v", at, heard, want)
+		}
+	}
+}

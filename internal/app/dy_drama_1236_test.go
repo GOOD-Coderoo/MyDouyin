@@ -36,7 +36,7 @@ func TestDyCreatorDramaTabAndEpisodePlayback(t *testing.T) {
 	client := newDyDramaAppClient(t, func(r *http.Request) string {
 		switch r.URL.Path {
 		case "/aweme/v1/web/series/list/":
-			if r.URL.Query().Get("sec_user_id") == "sec_empty" {
+			if q := r.URL.Query(); q.Get("sec_user_id") == "sec_empty" || q.Get("read_new_mix") == "true" {
 				return `{"status_code":0,"cursor":0,"has_more":0,"series_infos":[]}`
 			}
 			return `{"status_code":0,"cursor":0,"has_more":0,"series_infos":[{"series_id":"s99","series_name":"总裁重生记","cover_url":{"url_list":["https://img/s99.jpg"]},"author":{"nickname":"剧场号","sec_uid":"sec_drama"},"stats":{"updated_to_episode":60,"total_episode":60,"play_vv":120000},"status":{"status_desc":"已完结","is_finished":1}}]}`

@@ -108,9 +108,10 @@ func isLoopbackPluginMediaURL(rawURL string) bool {
 	return false
 }
 
-func openPluginCoreStream(ctx context.Context, scope *PlayScope, rawURL string, headers map[string]string, base *http.Client, seekable bool) (string, error) {
+func openPluginCoreStream(ctx context.Context, scope *PlayScope, rawURL string, headers map[string]string, transform *media.ResponseTransform, base *http.Client, seekable bool) (string, error) {
+	opts := media.StreamOptions{Headers: headers, ResponseTransform: transform, Client: base}
 	if seekable || isLoopbackPluginMediaURL(rawURL) {
-		return scope.Stream(ctx, rawURL, media.StreamOptions{Headers: headers, Client: base}, seekable)
+		return scope.Stream(ctx, rawURL, opts, seekable)
 	}
 	direct := pluginCoreDirectClient()
 	var clients []*http.Client
@@ -131,7 +132,8 @@ func openPluginCoreStream(ctx context.Context, scope *PlayScope, rawURL string, 
 			return "", ctx.Err()
 		}
 		attemptCtx, cancel := context.WithTimeout(ctx, pluginCoreLiveOpenTimeout)
-		su, err := scope.Stream(attemptCtx, rawURL, media.StreamOptions{Headers: headers, Client: cl}, false)
+		opts.Client = cl
+		su, err := scope.Stream(attemptCtx, rawURL, opts, false)
 		cancel()
 		if err == nil {
 			return su, nil
@@ -1741,6 +1743,7 @@ func (p *pluginMode) resolveStream(ctx context.Context, token, preferredProvider
 					Label:            dl.Label,
 					EpisodeID:        epRes.EpisodeID,
 					EpisodeToken:     adaptFirst(epRes.EpisodeToken, token),
+					MediaTransform:   dl.MediaTransform,
 					DisplayName:      epRes.DisplayName,
 					NextEpisodeToken: epRes.NextEpisodeToken,
 					Lines:            epRes.Lines,
@@ -2050,7 +2053,7 @@ func (p *pluginMode) resolveAndOpenStream(ctx context.Context, scope *PlayScope,
 	}
 	mc := p.inst.MediaClient()
 	seekable := !res.IsLiveStream()
-	streamURL, err := openPluginCoreStream(ctx, scope, res.StreamURL, res.Headers, mc, seekable)
+	streamURL, err := openPluginCoreStream(ctx, scope, res.StreamURL, res.Headers, res.EffectiveMediaTransform(), mc, seekable)
 	if err == nil || preferredProvider != "" || audioTrack != "" || ctx.Err() != nil {
 		return res, streamURL, err
 	}
@@ -2089,6 +2092,7 @@ func (p *pluginMode) resolveAndOpenStream(ctx context.Context, scope *PlayScope,
 			if resolved.Label == "" {
 				resolved.Label = ln.Label
 			}
+			resolved.MediaTransform = cmp.Or(resolved.MediaTransform, ln.MediaTransform)
 			cand = resolved
 		} else {
 			if strings.TrimSpace(cand.URL) == "" || strings.TrimSpace(cand.URL) == triedURL {
@@ -2097,7 +2101,8 @@ func (p *pluginMode) resolveAndOpenStream(ctx context.Context, scope *PlayScope,
 			attempts++
 		}
 		candSeekable := seekable && !cand.IsLiveStream()
-		su, serr := openPluginCoreStream(ctx, scope, cand.URL, res.Headers, mc, candSeekable)
+		transform := cmp.Or(cand.MediaTransform, res.MediaTransform)
+		su, serr := openPluginCoreStream(ctx, scope, cand.URL, res.Headers, transform, mc, candSeekable)
 		if serr == nil {
 			res.StreamURL = cand.URL
 			if cand.URLKind != "" {
@@ -2111,6 +2116,9 @@ func (p *pluginMode) resolveAndOpenStream(ctx context.Context, scope *PlayScope,
 			}
 			if cand.Label != "" {
 				res.Label = cand.Label
+			}
+			if cand.MediaTransform != nil {
+				res.MediaTransform = cand.MediaTransform
 			}
 			return res, su, nil
 		}
@@ -2183,7 +2191,7 @@ func (p *pluginMode) resumePosition(variantID, episodeID, token string, epIdx in
 }
 
 func (p *pluginMode) emitPlayProgressAsync(ev plugin.PlayProgressEvent) {
-	if p.e != nil && p.e.hub != nil && p.e.hub.Paused() {
+	if p.e != nil && p.e.hub != nil && p.e.hub.Pause().For(hubSource(p.mode)) {
 		return
 	}
 	if !p.manifest().HasCapability(plugin.CapPlayProgress) {
@@ -3661,7 +3669,7 @@ func (p *pluginMode) Chapter(ctx context.Context, bookID, itemID string) (ReadCh
 func (p *pluginMode) privatePlace(bookID string) (ReadProgress, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.e.hub.Paused() {
+	if !p.e.hub.Pause().For(hubSource(p.mode)) {
 		p.private = nil
 	}
 	rp, ok := p.private[bookID]
@@ -3675,7 +3683,7 @@ func (p *pluginMode) SaveProgress(ctx context.Context, rp ReadProgress) error {
 	if err != nil {
 		return err
 	}
-	if p.e.hub.Paused() {
+	if p.e.hub.Pause().For(hubSource(p.mode)) {
 		if _, epID := decodePluginEpisodeID(rp.ItemID); epID != "" {
 			rp.ItemID = epID
 		}

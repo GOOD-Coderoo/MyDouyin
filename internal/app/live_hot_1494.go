@@ -48,12 +48,16 @@ func (a *app) liveReloadHot(l *liveApp) {
 	if svc == nil {
 		return
 	}
-	*h = liveHot{open: h.open, platform: l.platformFilter, gen: h.gen + 1, next: svc.Hot(l.session, l.platformFilter)}
-	a.liveMoreHot(l)
+	a.liveListRooms(h, l.platformFilter, svc.Hot(l.session, l.platformFilter))
 }
 
-func (a *app) liveMoreHot(l *liveApp) {
-	h := &l.hot
+// liveListRooms starts h over with the rooms next pages through.
+func (a *app) liveListRooms(h *liveHot, p livepkg.Platform, next dy.Pager[livepkg.SearchRoom]) {
+	*h = liveHot{open: h.open, platform: p, gen: h.gen + 1, next: next}
+	a.liveMoreHot(h)
+}
+
+func (a *app) liveMoreHot(h *liveHot) {
 	if h.busy || h.done || h.next == nil {
 		return
 	}
@@ -136,7 +140,7 @@ func liveHotError(p livepkg.Platform, err error) string {
 		return "登录抖音账号后可查看抖音热门直播"
 	case errors.Is(err, dy.ErrVerify):
 		return "抖音需要安全验证，请先在抖音模式打开一次直播"
-	case p == livepkg.PlatformTwitch || p == livepkg.PlatformYouTube:
+	case livepkg.Overseas(p) || p == livepkg.PlatformYouTube:
 		return "连不上该平台，请检查设置里的海外代理"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "请求超时，请重试"
@@ -144,35 +148,59 @@ func liveHotError(p livepkg.Platform, err error) string {
 	return "请检查网络后重试"
 }
 
+func (a *app) liveHotRetry(c *ui.Context, h *liveHot, key string) {
+	ui.Row(c).Gap(8).Children(func() {
+		if ui.Button(c.Key(key), tl("重试")).Clicked() {
+			a.liveMoreHot(h)
+		}
+		if errors.Is(h.err, dy.ErrNeedLogin) && !a.liveAnonymous && ui.Button(c.Key(key+"-login"), tl("扫码登录")).Clicked() {
+			a.liveOpenAuthDialog(livepkg.PlatformDouyin)
+		}
+	})
+}
+
+// liveHotState stands in for h's rooms while there are none.
+func (a *app) liveHotState(c *ui.Context, h *liveHot, key, none string, reload func()) {
+	ui.Column(c.Key(key + "-state")).Grow(1).Center().Padding(20).Gap(8).Children(func() {
+		switch {
+		case h.err != nil:
+			ui.Text(c, tl("热门直播加载失败")).FontSize(13.5).FontWeight(boldWeight(600)).TextColor(pal.muted)
+			ui.Text(c, tl(liveHotError(h.platform, h.err))).FontSize(12).TextColor(pal.faint).TextAlign(ui.Center).MaxLines(3)
+			a.liveHotRetry(c, h, key+"-retry")
+		case h.done:
+			ui.Text(c, tl(none)).FontSize(13.5).FontWeight(boldWeight(600)).TextColor(pal.muted)
+			if ui.Button(c.Key(key+"-reload"), tl("刷新")).Clicked() {
+				reload()
+			}
+		default:
+			ui.Spinner(c).Size(22, 22).TextColor(pal.accent).Label(tl("正在加载热门直播"))
+			ui.Text(c, tl("正在加载热门直播…")).FontSize(12).TextColor(pal.muted)
+		}
+	})
+}
+
+// liveHotFoot ends h's list, bringing the next page once it is in sight.
+func (a *app) liveHotFoot(c *ui.Context, h *liveHot, key string) {
+	if h.err == nil {
+		a.liveMoreHot(h)
+	}
+	ui.Column(c.Key(key + "-foot")).Height(60).Center().Gap(4).Children(func() {
+		switch {
+		case h.err != nil:
+			ui.Text(c, tl(liveHotError(h.platform, h.err))).FontSize(11.5).TextColor(pal.muted).SingleLine()
+			a.liveHotRetry(c, h, key+"-more-retry")
+		case h.done:
+			ui.Text(c, tl("没有更多了")).FontSize(11.5).TextColor(pal.faint)
+		default:
+			ui.Spinner(c).Size(16, 16).TextColor(pal.accent).Label(tl("正在加载热门直播"))
+		}
+	})
+}
+
 func (a *app) liveHotShelf(c *ui.Context, l *liveApp) {
 	h := &l.hot
-	retry := func(key string) {
-		ui.Row(c).Gap(8).Children(func() {
-			if ui.Button(c.Key(key), tl("重试")).Clicked() {
-				a.liveMoreHot(l)
-			}
-			if errors.Is(h.err, dy.ErrNeedLogin) && !a.liveAnonymous && ui.Button(c.Key(key+"-login"), tl("扫码登录")).Clicked() {
-				a.liveOpenAuthDialog(livepkg.PlatformDouyin)
-			}
-		})
-	}
 	if len(h.rooms) == 0 {
-		ui.Column(c.Key("live-hot-state")).Grow(1).Center().Padding(20).Gap(8).Children(func() {
-			switch {
-			case h.err != nil:
-				ui.Text(c, tl("热门直播加载失败")).FontSize(13.5).FontWeight(boldWeight(600)).TextColor(pal.muted)
-				ui.Text(c, tl(liveHotError(h.platform, h.err))).FontSize(12).TextColor(pal.faint).TextAlign(ui.Center).MaxLines(3)
-				retry("live-hot-retry")
-			case h.done:
-				ui.Text(c, tl("暂时没有热门直播")).FontSize(13.5).FontWeight(boldWeight(600)).TextColor(pal.muted)
-				if ui.Button(c.Key("live-hot-reload"), tl("刷新")).Clicked() {
-					a.liveReloadHot(l)
-				}
-			default:
-				ui.Spinner(c).Size(22, 22).TextColor(pal.accent).Label(tl("正在加载热门直播"))
-				ui.Text(c, tl("正在加载热门直播…")).FontSize(12).TextColor(pal.muted)
-			}
-		})
+		a.liveHotState(c, h, "live-hot", "暂时没有热门直播", func() { a.liveReloadHot(l) })
 		return
 	}
 	rooms := h.rooms
@@ -188,20 +216,7 @@ func (a *app) liveHotShelf(c *ui.Context, l *liveApp) {
 			a.liveDiscoverRow(c, l, rooms[row])
 			return
 		}
-		if h.err == nil {
-			a.liveMoreHot(l)
-		}
-		ui.Column(c.Key("live-hot-foot")).Height(60).Center().Gap(4).Children(func() {
-			switch {
-			case h.err != nil:
-				ui.Text(c, tl(liveHotError(h.platform, h.err))).FontSize(11.5).TextColor(pal.muted).SingleLine()
-				retry("live-hot-more-retry")
-			case h.done:
-				ui.Text(c, tl("没有更多了")).FontSize(11.5).TextColor(pal.faint)
-			default:
-				ui.Spinner(c).Size(16, 16).TextColor(pal.accent).Label(tl("正在加载热门直播"))
-			}
-		})
+		a.liveHotFoot(c, h, "live-hot")
 	}).Grow(1).Padding(6, 8)
 }
 

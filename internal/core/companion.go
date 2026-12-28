@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,7 +26,6 @@ import (
 	"douyin/internal/davsync"
 	"douyin/internal/dy"
 	"douyin/internal/fq"
-	"douyin/internal/hub"
 	"douyin/internal/live"
 	"douyin/internal/plugin"
 	"douyin/internal/tvbox"
@@ -169,14 +169,13 @@ func (s *companionState) historyChanged() {
 
 // syncHistory sends the TV's timeline and records the desktop's merged one:
 // both sides keep each item's latest play (hub.Log.Record is LWW by
-// WatchedAt), so repeating a sync changes nothing.
+// WatchedAt) and drop what either deleted, so repeating a sync changes nothing.
 func (s *companionState) syncHistory(ctx context.Context) (int, error) {
-	merged, err := s.client.SyncHistory(ctx, s.c.env.hub.Recent(0))
+	merged, err := s.client.SyncHistory(ctx, companion.HistoryOf(s.c.env.hub))
 	if err != nil {
 		return 0, err
 	}
-	items := slices.DeleteFunc(merged, func(it hub.Item) bool { return it.WatchedAt.IsZero() })
-	s.c.env.hub.RecordBatch(items)
+	merged.MergeInto(s.c.env.hub)
 	s.c.profileMu.RLock()
 	if l := s.c.lazyModeOf(ModeHongguo); l != nil {
 		if h, ok := l.loaded().(*hongguoMode); ok {
@@ -184,7 +183,7 @@ func (s *companionState) syncHistory(ctx context.Context) (int, error) {
 		}
 	}
 	s.c.profileMu.RUnlock()
-	return len(merged), nil
+	return len(merged.Items), nil
 }
 
 // offloadClient is the companion client as the modes' offloader.
@@ -953,11 +952,15 @@ func (c *Core) douyinLoginFrom(peerID string) bool {
 }
 
 func (c *Core) importFiles(files []companion.File) (int, error) {
-	n, _, _, _, err := c.importFilesWithCleanup(files, companionDesktopSettings{}, nil, false, false)
+	n, _, _, _, err := c.importFilesForPlatform(runtime.GOOS, false, files, companionDesktopSettings{}, nil, false, false)
 	return n, err
 }
 
 func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDesktopSettings, staleManaged []string, clearManagedProxy, clearManagedTTS bool) (int, []string, bool, bool, error) {
+	return c.importFilesForPlatform(runtime.GOOS, true, files, ds, staleManaged, clearManagedProxy, clearManagedTTS)
+}
+
+func (c *Core) importFilesForPlatform(platform string, companionOrigin bool, files []companion.File, ds companionDesktopSettings, staleManaged []string, clearManagedProxy, clearManagedTTS bool) (int, []string, bool, bool, error) {
 	root := filepath.Dir(c.env.profileDir) // the TV's os.UserConfigDir()
 	valid := make([]companion.File, 0, len(files))
 	for _, f := range files {
@@ -989,9 +992,11 @@ func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDeskto
 		return b
 	})
 
+	// Keep a local iPhone Douyin login while importing other companion data.
+	keepPhoneLogin := companionOrigin && hasLocalIPhoneDouyinLogin(root, platform)
 	for _, rel := range staleManaged {
 		clean, ok := importPath(rel)
-		if !ok || isAdditiveOrSettingsPath(clean) {
+		if !ok || isAdditiveOrSettingsPath(clean) || (keepPhoneLogin && clean == "Douyin/cookies.json") {
 			continue
 		}
 		_ = os.Remove(filepath.Join(root, filepath.FromSlash(clean)))
@@ -1048,6 +1053,9 @@ func (c *Core) importFilesWithCleanup(files []companion.File, ds companionDeskto
 			continue
 		}
 		if rel == "Douyin/cookies.json" {
+			if keepPhoneLogin {
+				continue
+			}
 			// The login in use here stays one tap away once another replaces it.
 			if err := keepDouyinLogin(root, f.Data); err != nil {
 				return n, managed, setProxy, setTTS, err
@@ -1146,6 +1154,24 @@ func importTVBoxState(file string, synced []byte) error {
 		}
 	}
 	return writeFileAtomic(file, synced)
+}
+
+func hasLocalIPhoneDouyinLogin(root, platform string) bool {
+	if platform != "ios" {
+		return false
+	}
+	b, err := os.ReadFile(filepath.Join(root, "Douyin", "cookies.json"))
+	if err != nil {
+		return false
+	}
+	var cookies []dy.Cookie
+	if json.Unmarshal(b, &cookies) != nil || !dy.LoggedIn(cookies) {
+		return false
+	}
+	now := time.Now().Unix()
+	return slices.ContainsFunc(cookies, func(c dy.Cookie) bool {
+		return c.Name == "sessionid" && c.Value != "" && c.LocalWeb && (c.Expires <= 0 || c.Expires > now)
+	})
 }
 
 // keepDouyinLogin keeps the login cookies.json holds among the accounts

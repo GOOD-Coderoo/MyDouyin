@@ -244,7 +244,7 @@ object ApkInstall {
             runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(true)
         }
 
-    /** Whether the app's activity is off screen; set by [MainActivity] (#1065). */
+    /** Whether the app's activity is off screen; set by [AppActivity] (#1065). */
     @Volatile
     private var inBackground = false
 

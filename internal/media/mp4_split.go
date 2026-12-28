@@ -273,24 +273,40 @@ func mp4AACEntry(stsd []byte) bool {
 	return false
 }
 
-// A single media edit can trim AAC priming. Other edit lists need a
-// decoder that follows timestamps across leading silence or timeline gaps.
+// mp4SimpleAudioEdit tells that the sound is one stretch of its track. Its
+// media edit can trim AAC priming, and an empty edit before it start the sound
+// late, which mp4Sound plays as silence (#1634). Media Foundation's timestamps
+// follow both. Several stretches would need a decoder that joins them.
 func mp4SimpleAudioEdit(head []byte, track mp4Box) bool {
 	edts := mp4Child(head, track, fourCC("edts"))
 	if edts.size == 0 {
 		return true
 	}
 	elst := mp4Child(head, edts, fourCC("elst")).payload(head, 0)
-	if len(elst) < 8 || binary.BigEndian.Uint32(elst[4:8]) != 1 {
+	if len(elst) < 8 || elst[0] > 1 {
 		return false
 	}
-	switch elst[0] {
-	case 0:
-		return len(elst) == 20 && int32(binary.BigEndian.Uint32(elst[12:16])) >= 0 && binary.BigEndian.Uint32(elst[16:]) == 1<<16
-	case 1:
-		return len(elst) == 28 && int64(binary.BigEndian.Uint64(elst[16:24])) >= 0 && binary.BigEndian.Uint32(elst[24:]) == 1<<16
+	edits, size := elst[8:], 12
+	if elst[0] == 1 {
+		size = 20
 	}
-	return false
+	n := binary.BigEndian.Uint32(elst[4:8])
+	if n != 1 && n != 2 || len(edits) != int(n)*size {
+		return false
+	}
+	mediaTime := func(edit []byte) int64 {
+		if size == 20 {
+			return int64(binary.BigEndian.Uint64(edit[8:]))
+		}
+		return int64(int32(binary.BigEndian.Uint32(edit[4:])))
+	}
+	if n == 2 {
+		if mediaTime(edits) != -1 {
+			return false
+		}
+		edits = edits[size:]
+	}
+	return mediaTime(edits) >= 0 && binary.BigEndian.Uint32(edits[size-4:]) == 1<<16
 }
 
 // disable stops split-track serving and cancels in-flight split reads so

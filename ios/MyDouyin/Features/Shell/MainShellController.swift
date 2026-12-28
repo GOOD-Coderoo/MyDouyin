@@ -165,7 +165,7 @@ final class MainShellController: UIViewController {
     override var keyCommands: [UIKeyCommand]? {
         var commands: [UIKeyCommand] = [
             makeKeyCommand(title: "短视频", input: "1", action: #selector(handleModeGroup1)),
-            makeKeyCommand(title: "红果短剧", input: "2", action: #selector(handleModeGroup2)),
+            makeKeyCommand(title: "红果", input: "2", action: #selector(handleModeGroup2)),
             makeKeyCommand(title: "视频社区", input: "3", action: #selector(handleModeGroup3)),
             makeKeyCommand(title: "影视剧集", input: "4", action: #selector(handleModeGroup4)),
             makeKeyCommand(title: "聚合直播", input: "5", action: #selector(handleModeGroup5)),

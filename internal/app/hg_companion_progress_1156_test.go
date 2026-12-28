@@ -57,7 +57,7 @@ func TestHGCompanionSyncedProgressPlaysFromThere1156(t *testing.T) {
 			}
 			played := hub.Item{Source: hub.Hongguo, ID: tc.series, Episode: 40, TotalEpisodes: 60,
 				Title: "凡人百世书", Duration: time.Minute, Progress: 25 * time.Second, WatchedAt: time.Now().Add(time.Minute)}
-			if _, err := phone.SyncHistory(ctx, []hub.Item{played}); err != nil {
+			if _, err := phone.SyncHistory(ctx, companion.HistorySync{Items: []hub.Item{played}}); err != nil {
 				t.Fatal(err)
 			}
 			card, ok := a.hub.Get(hub.Hongguo, tc.series)

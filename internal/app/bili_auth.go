@@ -378,6 +378,9 @@ func (a *app) biliRefreshActiveAccountAsync(b *biliApp) {
 				log.Print("bili: nav rejected login, signed out")
 			}
 			b.signedIn, b.account = ok, acc
+			if ok {
+				a.biliPullBlocked(b)
+			}
 		})
 		return err == nil && ok
 	}
@@ -1077,6 +1080,7 @@ func (a *app) biliOnLoginSuccess(acc bili.Account) {
 	}
 	a.toast = "已登录 B 站：" + name
 	a.biliResetAccountViews(b)
+	a.biliPullBlocked(b)
 }
 
 func (a *app) biliOnAppAuthSuccess(acc bili.Account) {

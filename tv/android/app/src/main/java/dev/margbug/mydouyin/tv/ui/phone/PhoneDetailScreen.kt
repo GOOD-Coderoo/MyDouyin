@@ -89,6 +89,7 @@ import dev.margbug.mydouyin.tv.core.authorToken
 import dev.margbug.mydouyin.tv.core.creatorAuthorId
 import dev.margbug.mydouyin.tv.core.episodeLabel
 import dev.margbug.mydouyin.tv.core.hasSeason
+import dev.margbug.mydouyin.tv.core.producer
 import dev.margbug.mydouyin.tv.core.shortTitle
 import dev.margbug.mydouyin.tv.image.downloadCover
 import dev.margbug.mydouyin.tv.player.shareIntent
@@ -181,6 +182,12 @@ internal fun seasonNumberOf(text: String): Int? {
 
 internal fun MediaCard.isSeasonAdaptation(): Boolean =
     extra.text("adaptationKind") == "season" || (badge.contains("季") && subtitle.contains("同系列"))
+
+/** A work of the same IP, as 红果 lists them: 同 IP 系列 holds it, and 相关推荐 the rest (#1626). */
+internal fun MediaCard.isSameIP(): Boolean = extra.text("adaptationKind") == "same_ip"
+
+internal fun relatedShelfBadge(card: MediaCard): String =
+    card.badge.ifEmpty { card.score.takeIf { it.isNotEmpty() }?.let { "${it}分" }.orEmpty() }
 
 internal fun parseDetailSeasons(card: MediaCard, related: List<MediaCard>, currentEpisodes: Int = 0): List<DetailSeason> {
     val raw = card.extra["seasons"] as? JsonArray
@@ -415,11 +422,13 @@ internal fun PhoneDetailScreen(
     val relatedCards = related.filter { rel ->
         rel !== novel && !(seasons.size > 1 && (rel.isSeasonAdaptation() || seasons.any { it.id == rel.id }))
     }
-    val studio = baseCard.author.ifEmpty { vm.modeInfo(source).label }
+    val producer = baseCard.producer
+    val studio = producer?.title ?: baseCard.author.ifEmpty { vm.modeInfo(source).label }
     val yearArea = listOf(baseDet?.year.orEmpty(), baseDet?.area.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ")
     val commentLabel = if (book) "书评" else "剧评"
-    val canDownload = !activeCard.isLive && source != Mode.LIVE && source != Mode.FANQIE && !comic
-    val canBatch = canDownload && !upcoming && source.supportsBatchDownload() && episodes.size > 1
+    val canDownload = !activeCard.isLive && source != Mode.LIVE && source != Mode.FANQIE &&
+        (!comic || "comic_sources" in vm.modeInfo(source).capabilities)
+    val canBatch = canDownload && !upcoming && (comic || vm.supportsBatchDownload(source)) && episodes.size > 1
     var batchOpen by remember(activeCard.id, route?.id) { mutableStateOf(false) }
 
     val theme = detailMoodTheme(ArtworkMood.of("${source.id}/${activeCard.id}"))
@@ -538,6 +547,7 @@ internal fun PhoneDetailScreen(
     val followLabel = when {
         baseDet == null || !baseDet.canFollow -> null
         source == Mode.LIVE -> if (baseDet.followed) "已关注" else "关注主播"
+        producer != null -> if (baseDet.followed) "已关注" else "关注"
         else -> if (baseDet.followed) "已追剧" else "追剧"
     }
     val toggleCollect = {
@@ -607,8 +617,8 @@ internal fun PhoneDetailScreen(
                         seed = "${source.id}/${activeCard.id}",
                         height = HeroStageHeight + with(density) { stretchPx.toDp() },
                         canvas = canvas,
-                        eyebrow = listOfNotNull(studio, seasons.size.takeIf { it > 1 }?.let { "更新至 $it 季" }).joinToString(" · "),
-                        onStudio = if (baseCard.creatorAuthorId.isNotEmpty()) ({ vm.openCreator(baseCard) }) else null,
+                        eyebrow = listOfNotNull(if (producer != null) "出品方 $studio" else studio, seasons.size.takeIf { it > 1 }?.let { "更新至 $it 季" }).joinToString(" · "),
+                        onStudio = (producer ?: baseCard.takeIf { it.creatorAuthorId.isNotEmpty() })?.let { { vm.openCreator(it) } },
                         followLabel = followLabel,
                         followed = baseDet?.followed == true,
                         onFollow = toggleFollow,
@@ -795,22 +805,28 @@ internal fun PhoneDetailScreen(
                     )
                 }
 
-                val shelf = buildList {
+                val (sameIP, recommended) = relatedCards.partition { it.isSameIP() }
+                val family = buildList {
                     novel?.let { add(ShelfItem.Novel(it)) }
                     seasons.filter { it.id != activeSeason?.id }.forEach { add(ShelfItem.Season(it)) }
-                    relatedCards.forEach { add(ShelfItem.Related(it)) }
+                    sameIP.forEach { add(ShelfItem.Related(it)) }
                 }
-                if (shelf.isNotEmpty()) item("related") {
-                    RelatedShelf(
-                        title = if (source == Mode.HONGGUO || seasons.size > 1) "相关作品" else "相关推荐",
-                        items = shelf,
-                        unit = unit,
-                        arcOf = { seasonArcHeadline(it, baseCard.title, yearArea.ifEmpty { studio }) },
-                        onNovel = { vm.openReader(it) },
-                        onSeason = { selectSeason(it, scrollToTop = true) },
-                        onRelated = { vm.openCard(it, relatedCards) },
-                        onRelatedLong = { card, i -> vm.openCardMenu(card, "related/${card.id}/$i", relatedCards, null) },
-                    )
+                listOf(
+                    Triple("family", "同 IP 系列", family),
+                    Triple("related", "相关推荐", recommended.map { ShelfItem.Related(it) }),
+                ).forEach { (key, title, shelf) ->
+                    if (shelf.isNotEmpty()) item(key) {
+                        RelatedShelf(
+                            title = title,
+                            items = shelf,
+                            unit = unit,
+                            arcOf = { seasonArcHeadline(it, baseCard.title, yearArea.ifEmpty { studio }) },
+                            onNovel = { vm.openReader(it) },
+                            onSeason = { selectSeason(it, scrollToTop = true) },
+                            onRelated = { vm.openCard(it, relatedCards) },
+                            onRelatedLong = { card, i -> vm.openCardMenu(card, "$key/${card.id}/$i", relatedCards, null) },
+                        )
+                    }
                 }
 
                 if (baseDet != null) item("comments_row") {
@@ -836,7 +852,7 @@ internal fun PhoneDetailScreen(
             )
 
             if (batchOpen && canBatch) {
-                EpisodeDownloadSheet(vm.downloads, currentDownload(), episodes) { batchOpen = false }
+                EpisodeDownloadSheet(vm.downloads, currentDownload(), episodes, comic = comic) { batchOpen = false }
             }
             if (moreOpen) {
                 val rows = buildList {
@@ -1339,7 +1355,7 @@ private fun RelatedShelf(
                     )
                     is ShelfItem.Related -> RelatedPosterTile(
                         url = coverUrl(item.card), seed = "${item.card.source.id}/${item.card.id}", title = item.card.title,
-                        subtitle = item.card.author.ifEmpty { item.card.subtitle }, badge = item.card.score.takeIf { it.isNotEmpty() }?.let { "${it}分" },
+                        subtitle = item.card.author.ifEmpty { item.card.subtitle }, badge = relatedShelfBadge(item.card).ifEmpty { null },
                         badgeFill = Color(0x99000000), badgeInk = Color(0xFFFFD26A), book = item.card.source == Mode.FANQIE,
                         onClick = { onRelated(item.card) }, onLongClick = { onRelatedLong(item.card, i) },
                     )

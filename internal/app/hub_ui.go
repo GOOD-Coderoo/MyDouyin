@@ -96,8 +96,13 @@ func (a *app) recordItem(it hub.Item) {
 	a.hub.Record(it)
 	a.hubRev++
 	a.hubLast = it
-	a.companionClientHistoryChanged()
+	a.companionHistoryChanged()
 	a.syncChanged()
+}
+
+// companionHistoryChanged has the paired devices sync the timeline.
+func (a *app) companionHistoryChanged() {
+	a.companionClientHistoryChanged()
 	if a.comp.srv != nil {
 		a.comp.srv.HistoryChanged()
 	}
@@ -105,12 +110,12 @@ func (a *app) recordItem(it hub.Item) {
 
 // hgTakeSyncedHistory moves each drama on to where a paired device's record
 // on the shared timeline has it, so a 历史 card plays from where it says
-// (#1156).
+// (#1156), and takes out of 最近观看 what the device deleted (#1679).
 func (a *app) hgTakeSyncedHistory() {
 	if a.hg == nil || a.hg.hist == nil || a.hub == nil {
 		return
 	}
-	if a.hg.hist.MergeSynced(a.hub.Recent(0)) > 0 {
+	if a.hg.hist.MergeSynced(a.hub.Recent(0), a.hub.Forgotten()) > 0 {
 		a.hg.trackRev++
 	}
 }
@@ -503,6 +508,7 @@ func (a *app) forgetHubItem(it hub.Item) {
 	if a.hub == nil || !a.hub.Forget(it.Source, it.ID) {
 		return
 	}
+	a.companionHistoryChanged()
 	a.hubRev++
 	a.hubUI.items = a.hub.Visible(a.hubUI.items)
 	a.hubUI.itemsRev++

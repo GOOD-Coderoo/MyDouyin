@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"net/http"
+	"slices"
 	"testing"
 
 	"douyin/internal/dy"
@@ -11,8 +12,10 @@ import (
 
 func (f *fakeYT) TranslateSubtitles(_ context.Context, cues []yt.SubtitleCue, _ string) ([]yt.SubtitleCue, error) {
 	out := append([]yt.SubtitleCue(nil), cues...)
-	if cues[0].Text == "Great breakdown!" {
-		out[0].Translated = "讲得真透彻！"
+	for i := range out {
+		if out[i].Text == "Great breakdown!" {
+			out[i].Translated = "讲得真透彻！"
+		}
 	}
 	return out, nil
 }
@@ -33,10 +36,11 @@ func TestTranslateComment(t *testing.T) {
 	}
 	const path = "/api/v1/modes/youtube/comments/translate"
 	var got CommentTranslation
-	if code := call(t, c, "POST", path, CommentTranslation{Text: "Great breakdown!"}, &got); code != http.StatusOK || got.Text != "讲得真透彻！" {
+	asked := []string{"好看", "Great breakdown!", "no provider answers"}
+	if code := call(t, c, "POST", path, CommentTranslation{Texts: asked}, &got); code != http.StatusOK || !slices.Equal(got.Texts, []string{"", "讲得真透彻！", ""}) {
 		t.Fatalf("translate HTTP %d %+v", code, got)
 	}
-	if code := call(t, c, "POST", path, CommentTranslation{Text: "no provider answers"}, nil); code != http.StatusBadGateway {
+	if code := call(t, c, "POST", path, CommentTranslation{Texts: asked[2:]}, nil); code != http.StatusBadGateway {
 		t.Fatalf("empty translation HTTP %d, want 502", code)
 	}
 }

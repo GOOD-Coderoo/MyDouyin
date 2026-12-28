@@ -524,7 +524,7 @@ private fun LibraryHistoryList(
         }
         if (cards.isEmpty()) {
             item(key = "history-empty") {
-                if (vm.settings.incognito) LibraryEmpty("无痕模式已开启", INCOGNITO_HISTORY_NOTE)
+                if (filter?.let(vm.settings::incognitoFor) ?: vm.settings.hidesHistory) LibraryEmpty("无痕模式已开启", INCOGNITO_HISTORY_NOTE)
                 else if (filter == null) LibraryEmpty("暂无观看记录", "在发现页播放视频、阅读小说或听书后，进度会自动同步到这里")
                 else LibraryEmpty("暂无${vm.modeInfo(filter).label}的观看记录", "在${vm.modeInfo(filter).label}看过的内容会显示在这里，也可以切回「全部」")
             }

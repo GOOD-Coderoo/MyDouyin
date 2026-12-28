@@ -264,8 +264,8 @@ class CoreClient(
     suspend fun likeComment(mode: Mode, id: String, commentId: String, like: Boolean): CommentLikeResult =
         post(v1("modes", mode.id, "comments", "like"), CommentLikeRequest(id, commentId, like))
 
-    suspend fun translateComment(mode: Mode, text: String): String =
-        post<CommentTranslationText, CommentTranslationText>(v1("modes", mode.id, "comments", "translate"), CommentTranslationText(text)).text
+    suspend fun translateTexts(mode: Mode, texts: List<String>): List<String> =
+        post<CommentTranslationTexts, CommentTranslationTexts>(v1("modes", mode.id, "comments", "translate"), CommentTranslationTexts(texts)).texts
 
     suspend fun emotes(mode: Mode): EmotePanel = get(v1("modes", mode.id, "emotes"))
 
@@ -465,6 +465,15 @@ class CoreClient(
     suspend fun saveReadProgress(p: ReadProgress, source: Mode = Mode.FANQIE) {
         post<ReadProgress, Map<String, Boolean>>(v1("modes", source.id, "progress"), p)
     }
+    /** 番茄's 自定义书源 (#1652); each call answers with the list as it is then. */
+    suspend fun fanqieSources(): FanqieSources = get(v1("fanqie", "sources"))
+
+    /** [text] is a source's JSON, a list of them, or a link to either. */
+    suspend fun importFanqieSources(text: String): FanqieSources = post(v1("fanqie", "sources"), FanqieSourceImport(text))
+    suspend fun setFanqieSourceEnabled(id: String, on: Boolean): FanqieSources =
+        send("PUT", v1("fanqie", "sources", id), json(FanqieSourceUpdate(on)))
+    suspend fun deleteFanqieSource(id: String): FanqieSources = send("DELETE", v1("fanqie", "sources", id))
+
     suspend fun fanqieAudioTones(book: String): FanqieAudioTones =
         get(v1("fanqie", "audio", "tones").addQueryParameter("book", book))
     suspend fun fanqieAudioPlay(book: String, item: String, tone: Long = 0L): FanqieAudioPlay =
@@ -571,6 +580,8 @@ class CoreClient(
     }
 
     suspend fun syncHongguo() { post<Map<String, String>, Unit>(v1("hongguo", "sync"), emptyMap()) }
+    suspend fun checkHongguoUpdates(): HongguoUpdatesResult =
+        post<Map<String, String>, HongguoUpdatesResult>(v1("hongguo", "check-updates"), emptyMap())
 
     // --- accounts ---
 

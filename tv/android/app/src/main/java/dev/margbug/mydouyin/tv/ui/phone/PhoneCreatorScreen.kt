@@ -103,6 +103,7 @@ import dev.margbug.mydouyin.tv.core.FilterGroup
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.ModeInfo
+import dev.margbug.mydouyin.tv.core.PRODUCER_AUTHOR_PREFIX
 import dev.margbug.mydouyin.tv.core.isDynamicPostCard
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
@@ -124,6 +125,7 @@ import dev.margbug.mydouyin.tv.ui.worksFooter
 import dev.margbug.mydouyin.tv.ui.designsystem.ArtworkBadge
 import dev.margbug.mydouyin.tv.ui.designsystem.ArtworkMood
 import dev.margbug.mydouyin.tv.ui.designsystem.AvatarBadgeView
+import dev.margbug.mydouyin.tv.ui.designsystem.LocalPhoneSwipeBack
 import dev.margbug.mydouyin.tv.ui.designsystem.MediaArtworkView
 import dev.margbug.mydouyin.tv.ui.designsystem.MyDouyinColors
 import dev.margbug.mydouyin.tv.ui.designsystem.MyDouyinRadius
@@ -153,7 +155,8 @@ internal val CreatorFeedModes: Set<Mode> = setOf(Mode.DOUYIN, Mode.BILI, Mode.YO
 
 /** A cast member tapped on a detail page, or a creator outside [CreatorFeedModes] without an author token, lists works by a name search. */
 internal fun creatorUsesNameSearch(ui: CreatorUi): Boolean =
-    ui.authorId.startsWith(CAST_AUTHOR_PREFIX) || ui.source !in CreatorFeedModes && ui.authorToken.isEmpty()
+    ui.authorId.startsWith(CAST_AUTHOR_PREFIX) ||
+        ui.source !in CreatorFeedModes && ui.authorToken.isEmpty() && !ui.authorId.startsWith(PRODUCER_AUTHOR_PREFIX)
 
 private val DouyinRed = Color(0xFFFE2C55)
 private val Emerald = Color(0xFF10B981)
@@ -255,6 +258,7 @@ internal fun PhoneCreatorScreen(
     blocked: Boolean,
 ) {
     val outerTokens = MyDouyinColors.current
+    val swipeBack = LocalPhoneSwipeBack.current
     val modeInfo = vm.modeInfo(ui.source)
     val accent = accentOf(ui.source, modeInfo, darkTheme = outerTokens.isDark)
     val onAccent = onAccentInkOf(ui.source, darkTheme = outerTokens.isDark)
@@ -312,7 +316,7 @@ internal fun PhoneCreatorScreen(
             retry = if (nameSearch) ({ searchAttempt += 1 }) else vm::reloadCreator,
         )
         val actions = CreatorActions(
-            back = { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) },
+            back = { swipeBack?.leave?.invoke() ?: vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) },
             share = {
                 val handlePart = when {
                     p.info.handle.isEmpty() -> ""
@@ -1107,7 +1111,7 @@ private fun WorkTile(card: MediaCard, ratio: Float, onClick: () -> Unit, onLongC
     val meta = listOfNotNull(likes, published.ifEmpty { null }).joinToString(" · ").ifEmpty { card.subtitle.ifEmpty { card.author } }
     val badge = when {
         card.isLive -> "LIVE"
-        card.badge.isNotEmpty() -> card.badge
+        card.coverBadge.isNotEmpty() -> card.coverBadge
         else -> null
     }
     val cover = LocalCoverUrl.current(card)

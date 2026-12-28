@@ -2,6 +2,9 @@ package dev.margbug.mydouyin.tv.ui
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
@@ -24,6 +27,7 @@ import dev.margbug.mydouyin.tv.core.CoreJson
 import dev.margbug.mydouyin.tv.core.Episode
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlaySession
+import dev.margbug.mydouyin.tv.ui.phone.AutoTranslateSwitch
 import dev.margbug.mydouyin.tv.ui.phone.CommentRow
 import dev.margbug.mydouyin.tv.ui.phone.CommentScope
 import dev.margbug.mydouyin.tv.ui.phone.CommentThread
@@ -97,7 +101,7 @@ class PhoneCommentsTest {
                     "/api/v1/modes/youtube/comments/translate" -> {
                         val text = request.body.readUtf8()
                         if (translateFails) MockResponse().addHeader("Connection", "close").setResponseCode(502).setBody("""{"error":{"code":"upstream","message":"翻译服务暂不可用"}}""")
-                        else MockResponse().addHeader("Connection", "close").setBody("""{"text":"${if ("Agreed" in text) "同意" else "太棒了"}"}""")
+                        else MockResponse().addHeader("Connection", "close").setBody("""{"texts":["${if ("Agreed" in text) "同意" else "太棒了"}"]}""")
                     }
                     "/api/v1/modes/tiktok/comments" ->
                         if (heldBack) MockResponse().addHeader("Connection", "close").setResponseCode(503).setBody(
@@ -222,6 +226,27 @@ class PhoneCommentsTest {
         compose.onNodeWithText("翻译").performClick()
         waitFor { shown("同意") == 1 }
         assertEquals(2, shown("查看原文"))
+    }
+
+    /** #1651: with 自动翻译 on, the foreign comments, and replies once open, are Chinese without a tap, and back when it goes off. */
+    @Test fun autoTranslateShowsForeignCommentsInChinese() {
+        val core = CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString(), token = "t"))
+        val auto = object : AutoTranslateSwitch { override var on by mutableStateOf(false) }
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            val controller = androidx.compose.runtime.remember {
+                CommentsController(core, scope, commentTargetFor(PlaySession("s", Mode.YOUTUBE, "v1", streamUrl = "")), autoTranslate = auto)
+            }
+            PhoneCommentsSheet(controller, core) {}
+        }
+        fun shown(text: String) = compose.onAllNodes(hasText(text)).fetchSemanticsNodes().size
+        waitFor { shown("So good") == 1 }
+        compose.onNodeWithText("自动翻译").performClick()
+        waitFor { shown("太棒了") == 1 && shown("So good") == 0 }
+        compose.onNodeWithText("展开 1 条回复").performClick()
+        waitFor { shown("同意") == 1 }
+        compose.onNodeWithText("自动翻译").performClick()
+        waitFor { shown("So good") == 1 && shown("Agreed") == 1 }
     }
 
     /** #1616: TikTok holding back the comments themselves is passed on the phone, which then loads them. */

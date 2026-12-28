@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"douyin/internal/comic"
 	"douyin/internal/hg"
 )
 
@@ -28,7 +29,8 @@ import (
 // saves what the loopback proxy serves. A progressive stream or a one-init
 // fMP4 playlist becomes <jobId>.mp4 (.m4a/.mp3 for sound); any other HLS
 // is mirrored to <jobId>/hls/ with relative playlists. A Hongguo episode's
-// danmaku are saved beside it as <jobId>.danmaku.json.
+// danmaku are saved beside it as <jobId>.danmaku.json. A comic's chapter is
+// saved by its comic.Manager, whose reader then finds it (#1652).
 const (
 	downloadSlots        = 2
 	downloadEmitStep     = 0.02
@@ -212,20 +214,32 @@ func (d *downloads) add(req DownloadRequest) (DownloadItem, error) {
 	if _, ok := d.c.parseMode(string(req.Source)); !ok || req.ID == "" {
 		return DownloadItem{}, errBadRequest("缺少 source 或 id")
 	}
+	media := "video"
+	switch {
+	case req.Source == ModeXimalaya:
+		media = "audio"
+	case d.c.comicManager(req.Source) != nil:
+		media = downloadComic
+		req.EpisodeID = unwrapComicChapterID(req.EpisodeID)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, j := range d.jobs {
 		r := j.Req
-		if r.Source == req.Source && r.ID == req.ID && r.EpisodeID == req.EpisodeID && r.EpisodeIndex == req.EpisodeIndex &&
-			(j.Item.Status == DownloadQueued || j.Item.Status == DownloadDownloading || j.Item.Status == DownloadCompleted) {
+		if r.Source != req.Source || r.ID != req.ID || r.EpisodeID != req.EpisodeID || r.EpisodeIndex != req.EpisodeIndex {
+			continue
+		}
+		if j.Item.Status == DownloadQueued || j.Item.Status == DownloadDownloading || j.Item.Status == DownloadCompleted {
 			return d.viewLocked(j), nil
+		}
+		if media == downloadComic { // its files are the chapter's, so it has one job
+			d.mu.Unlock()
+			it, err := d.retry(j.Item.JobID)
+			d.mu.Lock()
+			return it, err
 		}
 	}
 	now := nowRFC3339()
-	media := "video"
-	if req.Source == ModeXimalaya {
-		media = "audio"
-	}
 	j := &dlJob{Req: req, Item: DownloadItem{
 		JobID: "dl-" + randHex(8), Source: req.Source, ID: req.ID, Title: req.Title, Subtitle: req.Subtitle,
 		Author: req.Author, Cover: req.Cover, Aspect: req.Aspect, EpisodeIndex: req.EpisodeIndex,
@@ -307,6 +321,13 @@ func (d *downloads) remove(id string) error {
 }
 
 func (d *downloads) removeFiles(j *dlJob) {
+	if j.Item.MediaType == downloadComic {
+		if mgr := d.c.comicManager(j.Req.Source); mgr != nil {
+			sourceKey, comicID, _ := comic.DecodeComicID(j.Req.ID)
+			_ = mgr.RemoveSavedChapter(sourceKey, comicID, j.Req.EpisodeID)
+		}
+		return
+	}
 	_ = os.RemoveAll(filepath.Join(d.dir, j.Item.JobID))
 	_ = os.Remove(filepath.Join(d.dir, j.Item.JobID+".part"))
 	_ = os.Remove(d.danmakuPath(j.Item.JobID))
@@ -358,6 +379,11 @@ func (d *downloads) finish(j *dlJob, res dlResult, err error) {
 	if d.jobLocked(j.Item.JobID) == nil {
 		return // deleted: remove cleans up once this worker is done
 	}
+	if j.Item.MediaType == downloadComic && (err != nil || j.Item.Status == DownloadCanceled) {
+		d.mu.Unlock() // finding the comic's library takes other locks
+		d.removeFiles(j)
+		d.mu.Lock()
+	}
 	switch {
 	case j.Item.Status == DownloadCanceled: // the client was told so; a run that just finished goes too
 		if err == nil {
@@ -375,7 +401,9 @@ func (d *downloads) finish(j *dlJob, res dlResult, err error) {
 		j.Item.Status, j.Item.Error = DownloadFailed, asError(err).Message
 	}
 	if err != nil {
-		d.removeFiles(j)
+		if j.Item.MediaType != downloadComic {
+			d.removeFiles(j)
+		}
 		j.File, j.Danmaku = "", false
 	}
 	d.changedLocked(j)
@@ -400,6 +428,9 @@ func (d *downloads) progress(j *dlJob, done, total int64, share float64) {
 // run plays j's item in a scope of its own and saves its stream.
 func (d *downloads) run(ctx context.Context, j *dlJob) (dlResult, error) {
 	r := j.Req
+	if j.Item.MediaType == downloadComic {
+		return d.saveComic(ctx, j)
+	}
 	scope := newScope(d.c.env)
 	scope.muxed = true
 	defer scope.release()
@@ -450,6 +481,25 @@ func (d *downloads) run(ctx context.Context, j *dlJob) (dlResult, error) {
 		res.danmaku = d.saveDanmaku(ctx, j, s)
 	}
 	return res, err
+}
+
+// downloadComic is the media type of a comic's chapter, which has no file to
+// play: the reader opens it.
+const downloadComic = "comic"
+
+func (d *downloads) saveComic(ctx context.Context, j *dlJob) (dlResult, error) {
+	mgr := d.c.comicManager(j.Req.Source)
+	sourceKey, comicID, ok := comic.DecodeComicID(j.Req.ID)
+	if mgr == nil || !ok || j.Req.EpisodeID == "" {
+		return dlResult{}, errBadRequest("没有找到这一话")
+	}
+	err := mgr.SaveChapter(ctx, sourceKey, comicID, j.Req.EpisodeID, func(done, total int, bytes int64) {
+		d.progress(j, bytes, 0, float64(done)/float64(total))
+	})
+	if err != nil && ctx.Err() == nil {
+		err = comicError(err)
+	}
+	return dlResult{mediaType: downloadComic}, err
 }
 
 func (d *downloads) danmakuPath(id string) string {

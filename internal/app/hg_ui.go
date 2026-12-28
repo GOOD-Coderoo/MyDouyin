@@ -166,7 +166,7 @@ func (a *app) hgTopBar(c *ui.Context, h *hgApp) {
 				}
 			}
 			ui.Box(c).Width(1).Height(16).Background(pal.hairline)
-			if searchButton(c, "hg-go", fieldW).Clicked() {
+			if searchButton(c, "hg-go", fieldW, pal.text, pal.hover).Clicked() {
 				a.hgSearch(a.query)
 			}
 		})
@@ -1101,22 +1101,11 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 			hgReleaseTag(c, h.groupRelease(g))
 			hgUpdateBadge(c, e)
 		}
-		a.hgListCard(c, h, "track", s, s.Title, beside, func() { a.hgOpenTrackCard(tab, e) }, meta, e.UpdatedAt, actions)
+		a.hgListCard(c, h, "track", s, s.Title, beside, func() { a.hgOpenDetail(s) }, meta, e.UpdatedAt, actions, func() hgCardMenu { return a.hgTrackCardMenu(tab, g) })
 	}).Grow(1).Padding(4, 0, 12, 0)
 }
 
-func (a *app) hgOpenTrackCard(tab int, e hgTrackEntry) {
-	if tab == 0 {
-		e = e.resumeEntry()
-	}
-	if tab == 0 && e.EpisodeIndex > 0 {
-		a.hgOpenPlayer(e.series(), nil, 0)
-		return
-	}
-	a.hgOpenDetail(e.series())
-}
-
-func (a *app) hgListCard(c *ui.Context, h *hgApp, key string, s hg.Series, title string, beside, open, meta func(), when time.Time, actions func()) {
+func (a *app) hgListCard(c *ui.Context, h *hgApp, key string, s hg.Series, title string, beside, open, meta func(), when time.Time, actions func(), menu func() hgCardMenu) {
 	openable := open != nil
 	ui.Box(c).Padding(5, 24+barGutter, 5, 24).Children(func() {
 		ui.Row(c.Key(key+"-item:"+s.ID)).FillWidth().Padding(12, 14).Gap(14).Radius(12).
@@ -1128,7 +1117,7 @@ func (a *app) hgListCard(c *ui.Context, h *hgApp, key string, s hg.Series, title
 			if a.browser.on && openable && s.ID != "" {
 				openInTab = func(bg bool) { a.browserOpenHGSeriesTab(s, bg) }
 			}
-			a.browserCardWithCoverMenu(openBtn, h.img, s.CoverURL, platformHongguo, title, s.ID, openInTab)
+			a.hgCardContextMenu(openBtn, openInTab, menu)
 			openBtn.Children(func() {
 				ui.Box(c).Size(56, 76).Radius(8).Clip().Background(pal.well).Children(func() {
 					if bmp := h.img.getSized(s.CoverURL, thumbEdge); bmp != nil {

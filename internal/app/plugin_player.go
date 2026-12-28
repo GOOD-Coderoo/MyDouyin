@@ -151,6 +151,7 @@ type pluginPlayer struct {
 	detailGen     int
 
 	stream           plugin.ResolvedStream
+	activeTransform  *media.ResponseTransform
 	lines            []plugin.LineOption
 	linesExpanded    bool
 	switchingLineKey string
@@ -351,6 +352,7 @@ func (a *app) openPluginResolvedStream(
 // Retry mirrors of this quality before switching to another menu entry.
 func (a *app) openPluginLine(ctx context.Context, line plugin.LineOption, live, audio bool, opts media.StreamOptions, native bool) (players, string, error) {
 	opts.OneReader = line.Transcoded
+	opts.ResponseTransform = cmp.Or(line.MediaTransform, opts.ResponseTransform)
 	pl, err := a.openPluginResolvedStream(ctx, line.URL, line.URLKind, live, audio, opts, native)
 	if err == nil {
 		return pl, line.URL, nil
@@ -1695,23 +1697,27 @@ func (a *app) pluginResolveAndPlay(p *pluginApp, pl *pluginPlayer, episodeToken,
 		rcancel()
 
 		var mediaPlayers players
+		var activeTransform *media.ResponseTransform
 		if err == nil {
 			if strings.TrimSpace(stream.StreamURL) == "" {
 				err = errors.New("未解析到有效视频流地址")
 			} else {
 				mc := inst.MediaClient()
 				opts := media.StreamOptions{
-					Headers:   stream.Headers,
-					Client:    mc,
-					FilterAds: !stream.IsLiveStream() && !isAudioCard,
+					Headers:           stream.Headers,
+					ResponseTransform: stream.MediaTransform,
+					Client:            mc,
+					FilterAds:         !stream.IsLiveStream() && !isAudioCard,
 				}
 				primary := plugin.LineOption{URL: stream.StreamURL, URLKind: stream.URLKind, Transcoded: stream.Transcoded}
 				for _, line := range stream.Lines {
 					if line.URL == primary.URL {
 						primary.BackupURLs = line.BackupURLs
+						primary.MediaTransform = line.MediaTransform
 						break
 					}
 				}
+				activeTransform = cmp.Or(primary.MediaTransform, stream.MediaTransform)
 				mediaPlayers, stream.StreamURL, err = a.openPluginLine(ctx, primary, stream.IsLiveStream(), isAudioCard, opts, native)
 				// A live or audio stream tries its other lines as before; a
 				// 影视 one each of them once, while 自动换线路 is on (#1064).
@@ -1762,6 +1768,7 @@ func (a *app) pluginResolveAndPlay(p *pluginApp, pl *pluginPlayer, episodeToken,
 								resolved.Label = ln.Label
 							}
 							resolved.Transcoded = resolved.Transcoded || ln.Transcoded
+							resolved.MediaTransform = cmp.Or(resolved.MediaTransform, ln.MediaTransform)
 							cand = resolved
 						} else {
 							if strings.TrimSpace(cand.URL) == triedURL {
@@ -1785,6 +1792,7 @@ func (a *app) pluginResolveAndPlay(p *pluginApp, pl *pluginPlayer, episodeToken,
 							mediaPlayers = candPl
 							err = nil
 							stream.StreamURL, stream.Transcoded = openedURL, cand.Transcoded
+							activeTransform = cmp.Or(cand.MediaTransform, opts.ResponseTransform)
 							if cand.URLKind != "" {
 								stream.URLKind = cand.URLKind
 							}
@@ -1829,6 +1837,7 @@ func (a *app) pluginResolveAndPlay(p *pluginApp, pl *pluginPlayer, episodeToken,
 			pl.watch = pictureWatch{}
 
 			pl.stream = stream
+			pl.activeTransform = activeTransform
 			if len(pl.lines) > 0 {
 				pl.stream.Lines = pl.lines
 			}
@@ -2037,6 +2046,7 @@ func (a *app) pluginSwitchLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 		mc = inst.MediaClient()
 	}
 	headers := pl.stream.Headers
+	transform := pl.activeTransform
 	cachedOpt, hasCached := pl.lookupCachedLine(lineKey)
 
 	pref := pl.linePreference(line)
@@ -2072,6 +2082,7 @@ func (a *app) pluginSwitchLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 						ProviderID:     pluginFirstNonEmpty(stream.ProviderID, line.ProviderID),
 						Label:          pluginFirstNonEmpty(stream.Label, lbl),
 						URL:            stream.StreamURL,
+						MediaTransform: stream.EffectiveMediaTransform(),
 						URLKind:        stream.URLKind,
 						Transcoded:     stream.Transcoded,
 						PreviewSprites: stream.EffectivePreviewSprites(),
@@ -2124,6 +2135,7 @@ func (a *app) pluginSwitchLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 					ProviderID:     pluginFirstNonEmpty(stream.ProviderID, line.ProviderID),
 					Label:          pluginFirstNonEmpty(stream.Label, lbl),
 					URL:            stream.StreamURL,
+					MediaTransform: stream.EffectiveMediaTransform(),
 					URLKind:        stream.URLKind,
 					Transcoded:     stream.Transcoded,
 					PreviewSprites: stream.EffectivePreviewSprites(),
@@ -2146,6 +2158,7 @@ func (a *app) pluginSwitchLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 				err = errors.New("未解析到有效视频流地址")
 			} else {
 				targetLine.URL = rawURL
+				targetLine.MediaTransform = cmp.Or(targetLine.MediaTransform, line.MediaTransform, transform)
 				mediaPlayers, rawURL, err = a.openPluginLine(ctx, targetLine, targetLive, isAudioCard, media.StreamOptions{Headers: headers, Client: mc, FilterAds: !targetLive && !isAudioCard}, native)
 			}
 		}
@@ -2218,6 +2231,7 @@ func (a *app) pluginSwitchLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 			pl.watch = pictureWatch{}
 
 			pl.stream.StreamURL, pl.stream.Transcoded = rawURL, targetLine.Transcoded
+			pl.activeTransform = targetLine.MediaTransform
 			if targetLine.URLKind != "" {
 				pl.stream.URLKind = targetLine.URLKind
 			}
@@ -2597,7 +2611,7 @@ func (a *app) pluginHandoffFor(p *pluginApp) {
 	}
 	a.extHandoff(extStream{
 		url:   streamURL,
-		opts:  media.StreamOptions{Headers: headers, Client: mc, FilterAds: !pl.isLive()},
+		opts:  media.StreamOptions{Headers: headers, Client: mc, FilterAds: !pl.isLive(), ResponseTransform: pl.activeTransform},
 		title: title,
 		at:    pl.at(),
 	}, func() {
@@ -4067,7 +4081,7 @@ func (a *app) pluginVolumeButton(c *ui.Context, p *pluginApp, pl *pluginPlayer) 
 	btn := iconButton(c.Key(prefix+"-volume"), icon, 17, white, "音量").HandleInput(a.volumeWheel(a.nudgeVolume))
 	a.volumeMenu(c, prefix+"-volume-menu", btn, &pl.volumeOpen, a.nudgeVolume, func() {
 		if v, ok := a.volumeControl(c, prefix+"-volume", "音量大小", a.loudness(), &a.bar().held); ok {
-			a.setVolume(v, false)
+			a.setVolumeManually(v, false)
 		}
 	})
 }

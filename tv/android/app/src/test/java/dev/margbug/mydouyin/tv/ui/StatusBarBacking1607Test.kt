@@ -3,7 +3,7 @@ package dev.margbug.mydouyin.tv.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.view.WindowCompat
-import dev.margbug.mydouyin.tv.MainActivity
+import dev.margbug.mydouyin.tv.AppActivity
 import dev.margbug.mydouyin.tv.core.Aspect
 import dev.margbug.mydouyin.tv.core.CoreJson
 import dev.margbug.mydouyin.tv.core.FeedPage
@@ -45,9 +45,9 @@ class StatusBarBacking1607Test {
 
     @Test fun iconsFollowWhatIsBehindTheStatusBar() {
         compose.setContent {} // drives the frames of the activity under test too
-        val main = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val main = Robolectric.buildActivity(AppActivity::class.java).setup()
         val window = main.get().window
-        val vm = MainActivity::class.java.getDeclaredMethod("getVm").apply { isAccessible = true }.invoke(main.get()) as AppViewModel
+        val vm = AppActivity::class.java.getDeclaredMethod("getVm").apply { isAccessible = true }.invoke(main.get()) as AppViewModel
         fun lightIcons() = !WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars
         try {
             compose.runMain { vm.chooseThemeMode(AppThemeMode.LIGHT) }

@@ -356,6 +356,7 @@ type ytPlayer struct {
 	laterBusy bool
 
 	// Comments & related
+	details     ytDetailLoad
 	comments    *ytCommentFeed
 	relatedList ui.ListState
 	playlist    yt.Playlist
@@ -368,6 +369,7 @@ type ytPlayer struct {
 
 	sponsor biliSponsor // YouTube's 空降助手, by video ID (yt_sponsor.go)
 	reload  midplayReload
+	stall   ytStall
 	// pictured is whether the stream open got as far as a picture, or in a
 	// background tab, which shows none, played on.
 	pictured bool
@@ -569,6 +571,7 @@ func (a *app) ytStopPlayer() {
 	a.ytCheckpoint()
 	if a.yt != nil && a.yt.player != nil {
 		a.yt.player.releasePlayer()
+		a.yt.player.details.cancel()
 		a.yt.player = nil
 	}
 	a.dropPicture(modeYouTube)
@@ -959,8 +962,12 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 			if retrySession != nil || a.yt != y || y.player != yp || yp.loadGen != gen {
 				return
 			}
+			known, again := yp.detail, yp.session != nil
 			yp.session = ws
 			yp.detail = ws.Detail
+			if again && ws.DetailPending { // keep what the page said until it answers anew
+				mergeYTWatchDetail(yp, known, ws.AccountPending)
+			}
 			if ws.Detail.Title != "" {
 				yp.video.Title = ws.Detail.Title
 				if top := y.top(); top != nil && top.kind == ytPagePlayer {
@@ -984,53 +991,17 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 			yp.audioTracks = yt.AvailableAudioTracks(ws.Formats)
 			yp.subtitles = ws.Subtitles
 			yp.status = "正在准备原生播放流…"
-			if ws.Detail.CommentsToken != "" {
-				yp.comments.token = ws.Detail.CommentsToken
-				a.ytLoadComments(yp, true)
+			a.ytStartComments(yp)
+			if ws.DetailPending || ws.AccountPending || playlistID != "" {
+				a.ytLoadDetail(yp, ws.DetailPending || playlistID != "", ws.AccountPending)
 			}
 			if !a.ytSubtitlesOff && len(ws.Subtitles) > 0 && yp.activeSubIdx < 0 {
-				idx := pickYTSubtitleTrack(ws.Subtitles)
+				idx := yt.PickSubtitleTrack(ws.Subtitles, ws.Formats)
 				if idx >= 0 {
 					a.ytSelectSubtitle(yp, idx)
 				}
 			}
 		})
-
-		if (retrySession == nil && (ws.DetailPending || ws.AccountPending)) || playlistID != "" {
-			needPage := ws.DetailPending || playlistID != ""
-			needAccount := ws.AccountPending
-			chID := ws.Detail.ChannelID
-			go func() {
-				dctx, dcancel := context.WithTimeout(ctx, ytRequestTimeout)
-				var det yt.VideoDetail
-				var derr error
-				if lists, ok := svc.(yt.PlaylistDetailer); ok && playlistID != "" {
-					det, derr = lists.WatchDetailInPlaylist(dctx, videoID, chID, playlistID)
-				} else {
-					det, derr = svc.WatchDetail(dctx, videoID, chID, needPage)
-				}
-				dcancel()
-				if derr != nil {
-					return
-				}
-				a.postTab(y, func() {
-					if a.yt != y || y.player != yp || yp.loadGen != gen {
-						return
-					}
-					mergeYTWatchDetail(yp, det, needAccount)
-					if playlistID != "" {
-						yp.mergePlaylist(det.Playlist)
-					}
-					if yp.finished && a.ytAutoAdvance(yp) {
-						return
-					}
-					if yp.detail.CommentsToken != "" && yp.comments.token == "" {
-						yp.comments.token = yp.detail.CommentsToken
-						a.ytLoadComments(yp, true)
-					}
-				})
-			}()
-		}
 
 		if ws.PlayabilityErr != "" {
 			a.postTab(y, func() {
@@ -1138,7 +1109,6 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 			}
 			yp.loading = false
 			yp.adWait, yp.adWaitFrom = 0, time.Time{}
-			// /next can outlive stream startup. releasePlayer cancels it on a track change.
 			if err != nil {
 				yp.cancel = nil
 				cancel()
@@ -1212,9 +1182,9 @@ func (a *app) ytSABRSource(svc yt.Service, ws *yt.WatchSession, vFmt, aFmt *yt.F
 			}
 			return a.ytWeb.SolveN(sctx, svc, jsURL, origN)
 		},
-		OnReload: func(rctx context.Context, _ string) (media.SABRReloadResult, error) {
+		OnReload: func(rctx context.Context, rejected bool) (media.SABRReloadResult, error) {
 			old := current()
-			nws, rerr := yt.Renew(rctx, svc, old)
+			nws, rerr := yt.Renew(rctx, svc, old, rejected)
 			if rerr != nil {
 				return media.SABRReloadResult{}, rerr
 			}
@@ -1331,32 +1301,6 @@ func ytFormatToSABR(f yt.Format) media.SABRTrack {
 	}
 }
 
-func pickYTSubtitleTrack(tracks []yt.SubtitleTrack) int {
-	if len(tracks) == 0 {
-		return -1
-	}
-	// 1. Prefer official Chinese human captions.
-	for i, tr := range tracks {
-		if !tr.Auto && isChineseSubtitleLang(tr.Lang) {
-			return i
-		}
-	}
-	// 2. Prefer English human captions (cleanest to auto-translate).
-	for i, tr := range tracks {
-		if !tr.Auto && strings.HasPrefix(strings.ToLower(tr.Lang), "en") {
-			return i
-		}
-	}
-	// 3. Any human caption track.
-	for i, tr := range tracks {
-		if !tr.Auto {
-			return i
-		}
-	}
-	// 4. First auto-generated track.
-	return 0
-}
-
 func (a *app) ytSelectSubtitle(yp *ytPlayer, idx int) {
 	y := a.yt
 	if y == nil || y.svc == nil || yp == nil {
@@ -1471,11 +1415,12 @@ func (a *app) ytLoadComments(yp *ytPlayer, reset bool) {
 		cf.seen = map[string]bool{}
 		cf.cont = ""
 		cf.hasMore = true
-		cf.err = ""
+		cf.loading = false // the load under way is for the gen before
 	}
 	if tok == "" || cf.loading {
 		return
 	}
+	cf.err = ""
 	cf.loading = true
 	gen := cf.gen
 	svc := y.svc
@@ -1491,6 +1436,7 @@ func (a *app) ytLoadComments(yp *ytPlayer, reset bool) {
 			cf.loading = false
 			cf.loaded = true
 			if err != nil {
+				log.Printf("youtube: comments of %s: %v", yp.video.ID, err)
 				cf.err = err.Error()
 				return
 			}
@@ -1794,8 +1740,12 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 		}
 
 		// Loading / Error overlay.
-		if yp.seekWait.spinning(c, yp.pl.vp != nil && !yp.paused && !yp.finished, at) {
+		stalled := yp.stalledFor(c, at)
+		if yp.seekWait.spinning(c, yp.pl.vp != nil && !yp.paused && !yp.finished, at) && stalled < ytStallSpinner {
 			seekSpinner(c, "yt-seek-wait")
+		}
+		if stalled >= ytStallSpinner && !yp.loading {
+			a.ytStallOverlay(c, yp, stalled)
 		}
 		yp.pl.logShown("youtube", yp.video.ID, yp.errMsg)
 		if yp.loading {
@@ -1807,6 +1757,9 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 				left := yp.adWait - now.Sub(yp.adWaitFrom)
 				if yp.adWait <= 0 || left <= 0 {
 					ui.Text(c, tl(ytFirstNonEmpty(yp.status, "正在载入…"))).FontSize(13.5).FontWeight(500).TextColor(white)
+					if stalled >= ytLoadOffer {
+						a.ytReloadButton(c, yp)
+					}
 					return
 				}
 				secs := int(math.Ceil(left.Seconds()))
@@ -2021,7 +1974,7 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 			vol := iconButton(c.Key("yt-vol-btn"), volIcon, 17, white, "音量").HandleInput(a.volumeWheel(a.nudgeVolume))
 			a.volumeMenu(c, "yt-vol-menu", vol, &yp.volumeOpen, a.nudgeVolume, func() {
 				if v, ok := a.volumeControl(c, "yt-volume", "音量大小", a.loudness(), &a.bar().held); ok {
-					a.setVolume(v, false)
+					a.setVolumeManually(v, false)
 				}
 				m := iconButton(c.Key("yt-mute"), onOff(a.muted, iconMuted, iconVolume), 15, vid.text, onOff(a.muted, "取消静音", "静音")).AlignSelf(ui.Center)
 				if m.Clicked() {
@@ -2317,7 +2270,9 @@ func (a *app) ytDrawerVideos(c *ui.Context, y *ytApp, yp *ytPlayer, width float3
 	}
 	if len(items) == 0 {
 		ui.Column(c.Key("yt-rel-empty")).Grow(1).Center().Padding(20).Children(func() {
-			ui.Text(c, tl("暂无相关推荐")).FontSize(12.5).TextColor(pal.faint)
+			a.ytDrawerEmpty(c, yp, false, "正在加载相关推荐…", "暂无相关推荐", yp.details.err, func() {
+				a.ytLoadDetail(yp, true, y.signedIn)
+			})
 		})
 		return
 	}
@@ -2397,12 +2352,21 @@ func (a *app) ytDrawerComments(c *ui.Context, y *ytApp, yp *ytPlayer) {
 		if i == n {
 			ui.Column(c.Key("yt-cm-foot")).Padding(12, 14, 20, 14).AlignItems(ui.Center).Gap(6).Children(func() {
 				switch {
+				case n == 0:
+					a.ytDrawerEmpty(c, yp, cf.loading, "正在加载评论…", "暂无评论", ytFirstNonEmpty(cf.err, yp.details.err), func() {
+						if cf.err != "" {
+							a.ytLoadComments(yp, true)
+						} else {
+							a.ytLoadDetail(yp, true, y.signedIn)
+						}
+					})
 				case cf.err != "":
 					ui.Text(c, tl(cf.err)).FontSize(12).TextColor(pal.faint).TextAlign(ui.Center)
+					if biliTextButton(c, "yt-cm-retry", "重试") {
+						a.ytLoadComments(yp, false)
+					}
 				case cf.loading:
 					ui.Text(c, tl("正在加载评论…")).FontSize(12).TextColor(pal.faint)
-				case n == 0:
-					ui.Text(c, tl("暂无评论")).FontSize(12).TextColor(pal.faint)
 				case !cf.hasMore:
 					ui.Text(c, tl("没有更多评论了")).FontSize(11.5).TextColor(pal.faint)
 				}

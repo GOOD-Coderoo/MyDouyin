@@ -75,7 +75,7 @@ class RelatedSearch1491Test {
     }
 
     @Test fun anEmptySearchLooksForTheFirstWordAndAChipForItsOwn() {
-        compose.onNodeWithContentDescription("搜索").performClick()
+        compose.onNodeWithText("搜索").performClick()
         core.await { vm.page == Page.SEARCH && vm.search.suggest.hot.isNotEmpty() }
         compose.onNodeWithText("当前视频相关").assertIsDisplayed()
         assertEquals("nothing is typed for the user", "", vm.search.text)
@@ -93,7 +93,7 @@ class RelatedSearch1491Test {
     }
 
     @Test fun typedWordsAndOtherPlatformsLeaveTheVideoOut() {
-        compose.onNodeWithContentDescription("搜索").performClick()
+        compose.onNodeWithText("搜索").performClick()
         core.await { vm.page == Page.SEARCH }
         compose.onNode(hasSetTextAction()).performTextInput("猫")
         compose.idleMain()
@@ -114,7 +114,7 @@ class RelatedSearch1491Test {
     @Test fun theNextVideoBringsItsOwnWordsAndASearchFromElsewhereNone() {
         compose.runMain { vm.stepShortFeed(1) }
         core.await { vm.playback.session?.id == "d1" }
-        compose.onNodeWithContentDescription("搜索").performClick()
+        compose.onNodeWithText("搜索").performClick()
         compose.idleMain()
         assertEquals(related[1], vm.search.related)
         compose.runMain {

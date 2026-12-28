@@ -11,7 +11,7 @@ import (
 )
 
 // The browser's tab keys bind in 快捷键 as the others do, their defaults
-// the fixed keys of before; ⌘1–9 and ⌘[ ⌘] stay fixed (#1209).
+// the fixed keys of before; ⌘[ ⌘] stay fixed (#1209).
 func TestBrowserTabKeysDefaultsAndRebind1209(t *testing.T) {
 	t.Parallel()
 	want := map[keyActionID][]keyCombo{

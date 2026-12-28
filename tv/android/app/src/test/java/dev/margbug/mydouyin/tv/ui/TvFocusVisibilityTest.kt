@@ -20,7 +20,7 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
-import dev.margbug.mydouyin.tv.MainActivity
+import dev.margbug.mydouyin.tv.AppActivity
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.ui.theme.MyDouyinTvTheme
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
@@ -160,7 +160,7 @@ class TvFocusVisibilityTest {
         @Suppress("DEPRECATION")
         pm.setSystemFeature(PackageManager.FEATURE_TELEVISION, false)
 
-        val controller = Robolectric.buildActivity(MainActivity::class.java).create()
+        val controller = Robolectric.buildActivity(AppActivity::class.java).create()
         val activity = controller.get()
         try {
             val model = androidx.lifecycle.ViewModelProvider(activity)[AppViewModel::class.java]

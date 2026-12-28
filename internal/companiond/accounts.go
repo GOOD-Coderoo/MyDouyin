@@ -176,7 +176,7 @@ var allPlatforms = []platformSpec{
 	{id: "tiktok", label: "TikTok", supportsQR: false, supportsCookie: true, relSessionPath: "TikTok/cookies.json"},
 	{id: "fanqie", label: "番茄小说", supportsQR: false, supportsCookie: true, relSessionPath: "Douyin/fanqie/fanqie-session.json"},
 	{id: "youtube", label: "YouTube", supportsQR: true, supportsCookie: true, relSessionPath: "Douyin/youtube-session.json"},
-	{id: "hongguo", label: "红果短剧", supportsQR: true, supportsCookie: true, relSessionPath: "Douyin/hongguo-session.json"},
+	{id: "hongguo", label: "红果", supportsQR: true, supportsCookie: true, relSessionPath: "Douyin/hongguo-session.json"},
 	{id: "renren", label: "人人视频", supportsQR: true, supportsCookie: true, relSessionPath: "Douyin/renren-session.json"},
 }
 

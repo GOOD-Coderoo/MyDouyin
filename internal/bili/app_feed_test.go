@@ -454,6 +454,28 @@ func TestDeviceFingerprintPersistence(t *testing.T) {
 	}
 }
 
+// The blacklist comes 50 to a page (#1678).
+func TestBlockedAuthorsReadsEveryPage(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path != "/x/relation/blacks":
+			http.NotFound(w, r)
+		case r.URL.Query().Get("pn") == "1":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"list":[{"mid":1,"uname":"甲"},{"mid":2,"uname":"乙"}],"total":3}}`))
+		default:
+			_, _ = w.Write([]byte(`{"code":0,"data":{"list":[{"mid":3546000000000001,"uname":"丙"}],"total":3}}`))
+		}
+	}))
+	defer srv.Close()
+	c := New(Config{BaseURL: srv.URL, HTTPClient: srv.Client()})
+	c.SetSession(Session{SESSDATA: "SESS", BiliJCT: "CSRF_TOK", DedeUserID: "1"})
+	got, err := c.BlockedAuthors(context.Background())
+	if err != nil || len(got) != 3 || got[2] != (Author{MID: 3546000000000001, Name: "丙"}) {
+		t.Fatalf("blacklist %+v, %v", got, err)
+	}
+}
+
 func TestSetAuthorBlockedAndUnblocked(t *testing.T) {
 	t.Parallel()
 	var acts []string

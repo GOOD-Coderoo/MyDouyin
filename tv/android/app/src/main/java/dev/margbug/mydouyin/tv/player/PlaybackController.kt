@@ -290,7 +290,7 @@ class PlaybackController(
     private var endedFired = false
     /** True while paused by the sleep timer, so [suspend] tears down instead of keeping audio alive. */
     private var pausedForSleep = false
-    /** True while [MainActivity.onStop] left pure-audio Ximalaya playback running in the background. */
+    /** True while [AppActivity.onStop] left pure-audio Ximalaya playback running in the background. */
     private var suspendedInBackground = false
     private var audioServiceRunning = false
     private var lastAudioNotifTitle = ""
@@ -1834,7 +1834,7 @@ internal fun buildMediaSource(core: CoreClient, s: PlaySession): MediaSource {
     val video = when (s.streamKind) {
         StreamType.HLS -> HlsMediaSource.Factory(http).setAllowChunklessPreparation(true).createMediaSource(item)
         StreamType.DASH -> DashMediaSource.Factory(http).createMediaSource(item)
-        StreamType.PROGRESSIVE -> ProgressiveMediaSource.Factory(http).createMediaSource(item)
+        StreamType.PROGRESSIVE -> SubtitlesWaitOutLoadErrors(ProgressiveMediaSource.Factory(http).createMediaSource(item))
     }
     if (s.audioUrl.isEmpty()) return video
     val audio = ProgressiveMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(s.audioUrl))

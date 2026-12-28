@@ -63,6 +63,7 @@ type backupFile struct {
 	Platform   string          `json:"platform"` // GOOS/GOARCH of the computer it came from
 	AppVersion string          `json:"appVersion"`
 	Settings   json.RawMessage `json:"settings"`
+	BiliFilter json.RawMessage `json:"biliFilter,omitempty"` // B 站's 屏蔽管理, kept in a file of its own (#1678)
 }
 
 // keepLocal puts into s from's fields that belong to one computer: secrets,
@@ -129,6 +130,7 @@ func (a *app) settingsBackupJSON(now time.Time) ([]byte, error) {
 		Platform:   runtime.GOOS + "/" + runtime.GOARCH,
 		AppVersion: appVersion(),
 		Settings:   raw,
+		BiliFilter: a.biliFilterBackup(),
 	}, "", "  ")
 }
 
@@ -170,6 +172,9 @@ func (a *app) restoreSettings(b []byte) (backupFile, error) {
 	page := a.backup // the WebDAV fields as typed, not as last saved
 	a.loadSettings(a.settingsFile)
 	a.backup = page
+	if len(bk.BiliFilter) > 0 {
+		return bk, a.restoreBiliFilter(bk.BiliFilter)
+	}
 	return bk, nil
 }
 

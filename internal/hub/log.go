@@ -218,7 +218,9 @@ func (l *Log) Record(it Item) {
 }
 
 // RecordBatch merges another device's timeline and trims it once. Unlike a
-// play here, a drama's record there does not take it back (#1026).
+// play here, a drama's record there does not take it back (#1026), and a
+// record from before its item was forgotten or its source cleared here does
+// not bring it back (#1679).
 func (l *Log) RecordBatch(items []Item) {
 	l.record(items, true)
 }
@@ -246,7 +248,11 @@ func (l *Log) recordLocked(it Item, synced bool) bool {
 		it.WatchedAt = l.now()
 	}
 	key := it.Key()
-	if _, hidden := l.hidden[key]; hidden {
+	at, hidden := l.hidden[key]
+	if synced && (hidden && !it.WatchedAt.After(at) || !it.WatchedAt.After(l.cleared[it.Source])) {
+		return false
+	}
+	if hidden {
 		if fp, ok := l.forgottenAt[key]; ok &&
 			it.Episode == fp.episode &&
 			(it.Progress-fp.progress).Abs() < time.Second {
@@ -283,9 +289,6 @@ func (l *Log) Get(source Source, id string) (Item, bool) {
 
 // SetPaused turns 无痕模式 on or off for every source (#1151).
 func (l *Log) SetPaused(on bool) { l.SetPause(Pause{All: on}) }
-
-// Paused is whether 无痕模式 is on for the sources not set on their own.
-func (l *Log) Paused() bool { return l.Pause().All }
 
 // SetPause sets where 无痕模式 is on (#1603).
 func (l *Log) SetPause(p Pause) {
@@ -490,18 +493,56 @@ func (l *Log) Forget(src Source, id string) bool {
 	if l == nil || id == "" {
 		return false
 	}
-	key := Item{Source: src, ID: id}.Key()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.forgetLocked(Item{Source: src, ID: id}.Key(), l.now())
+	return true
+}
+
+func (l *Log) forgetLocked(key string, at time.Time) {
 	if old, ok := l.watched[key]; ok && old.Progress > 0 {
 		l.forgottenAt[key] = forgottenPos{episode: old.Episode, progress: old.Progress}
 	} else {
 		delete(l.forgottenAt, key)
 	}
 	delete(l.watched, key)
-	l.hidden[key] = l.now()
+	l.hidden[key] = at
 	l.scheduleLocked()
-	return true
+}
+
+// Forgotten is when each item, by Item.Key, was deleted and not watched since,
+// for a paired device to delete it too. The paused sources' stay here.
+func (l *Log) Forgotten() map[string]time.Time {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := maps.Clone(l.hidden)
+	maps.DeleteFunc(out, func(key string, _ time.Time) bool { return l.paused.For(keySource(key)) })
+	return out
+}
+
+// MergeForgotten deletes what another device's Forgotten has, but for the
+// items watched since (#1679).
+func (l *Log) MergeForgotten(forgotten map[string]time.Time) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for key, at := range forgotten {
+		if l.paused.For(keySource(key)) || l.watched[key].WatchedAt.After(at) || !at.After(l.hidden[key]) {
+			continue
+		}
+		l.forgetLocked(key, at)
+	}
+}
+
+// keySource is the source of an Item.Key.
+func keySource(key string) Source {
+	src, _, _ := strings.Cut(key, ":")
+	return Source(src)
 }
 
 // Visible drops from items what was watched before its source was cleared or

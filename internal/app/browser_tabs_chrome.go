@@ -187,16 +187,20 @@ func (a *app) browserWindowKeys(c *ui.Context, modalOpen, textFocused bool) {
 	})
 	inputFocused := textFocused || c.Focused(a.browser.switcherBox) || c.Focused(a.browser.groupRenameBox)
 	if !inputFocused {
-		c.OnWindowShortcut(ui.Cmd, ui.KeyBracketLeft, func() {
-			if !c.ShortcutRepeated() {
-				a.browserTabGoBack()
-			}
-		})
-		c.OnWindowShortcut(ui.Cmd, ui.KeyBracketRight, func() {
-			if !c.ShortcutRepeated() {
-				a.browserTabGoForward()
-			}
-		})
+		if !a.customKey(keyCombo{ui.Cmd, ui.KeyBracketLeft}) {
+			c.OnWindowShortcut(ui.Cmd, ui.KeyBracketLeft, func() {
+				if !c.ShortcutRepeated() {
+					a.browserTabGoBack()
+				}
+			})
+		}
+		if !a.customKey(keyCombo{ui.Cmd, ui.KeyBracketRight}) {
+			c.OnWindowShortcut(ui.Cmd, ui.KeyBracketRight, func() {
+				if !c.ShortcutRepeated() {
+					a.browserTabGoForward()
+				}
+			})
+		}
 		if a.sideNavigationEnabled() {
 			c.OnWindowShortcut(0, ui.KeyForward, func() {
 				if !c.ShortcutRepeated() {
@@ -212,25 +216,33 @@ func (a *app) browserTabKeys(c *ui.Context, textFocused bool) {
 	if !a.browser.on || a.browser.groupRenameID != 0 {
 		return
 	}
-	for idx := range 9 {
-		i := idx
-		c.OnShortcut(ui.Cmd, ui.Key1+ui.Key(i), func() {
-			if !c.ShortcutRepeated() {
-				a.jumpBrowserTabIndex(i)
+	for i := range 9 {
+		for _, k := range a.bound(actBrowserTab1 + keyActionID(i)).combos {
+			if textFocused && k.mods&(ui.Ctrl|ui.Alt|ui.Super) == 0 {
+				continue
 			}
-		})
+			c.OnShortcut(k.mods, k.key, func() {
+				if !c.ShortcutRepeated() {
+					a.jumpBrowserTabIndex(i)
+				}
+			})
+		}
 	}
 	if !textFocused && !c.Focused(a.browser.switcherBox) && !c.Focused(a.browser.groupRenameBox) {
-		c.OnShortcut(ui.Cmd, ui.KeyBracketLeft, func() {
-			if !c.ShortcutRepeated() {
-				a.browserTabGoBack()
-			}
-		})
-		c.OnShortcut(ui.Cmd, ui.KeyBracketRight, func() {
-			if !c.ShortcutRepeated() {
-				a.browserTabGoForward()
-			}
-		})
+		if !a.customKey(keyCombo{ui.Cmd, ui.KeyBracketLeft}) {
+			c.OnShortcut(ui.Cmd, ui.KeyBracketLeft, func() {
+				if !c.ShortcutRepeated() {
+					a.browserTabGoBack()
+				}
+			})
+		}
+		if !a.customKey(keyCombo{ui.Cmd, ui.KeyBracketRight}) {
+			c.OnShortcut(ui.Cmd, ui.KeyBracketRight, func() {
+				if !c.ShortcutRepeated() {
+					a.browserTabGoForward()
+				}
+			})
+		}
 		if a.sideNavigationEnabled() {
 			c.OnShortcut(0, ui.KeyForward, func() {
 				if !c.ShortcutRepeated() {

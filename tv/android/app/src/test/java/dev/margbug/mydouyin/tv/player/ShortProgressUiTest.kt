@@ -870,6 +870,33 @@ class ShortProgressUiTest {
         composeRule.onNode(hasText("快退 10s") and hasClickAction()).assertDoesNotExist()
     }
 
+    /** #1673: 设置 › 外观 › 隐藏短视频作者与标题 leaves the info panel its key hints. */
+    @Test
+    fun tvInfoPanelLeavesOutTheAuthorAndTitleWhenHidden() {
+        val vm = createReadyVm()
+        val dy = douyinSession(id = "dy-1673").copy(aiNotice = "作者声明：内容由 AI 生成")
+        composeRule.setContent {
+            CompositionLocalProvider(LocalIsTv provides true) {
+                Box(Modifier.size(960.dp, 540.dp)) { AppRoot(vm) }
+            }
+        }
+        composeRule.runOnIdle {
+            attachPlayer(vm.playback, FakePlayerState(positionMs = 0L, durationMs = 180_000L).asExoPlayer())
+            vm.intent(UiIntent.PlayShort)
+            vm.playback.applyOpenedState(dy, PlayRequest(Mode.DOUYIN, dy.id), startAtSec = 0)
+        }
+        composeRule.onNodeWithText("@${dy.author}").assertExists()
+        composeRule.onNodeWithText(dy.title).assertExists()
+        composeRule.onNodeWithText(dy.aiNotice).assertExists()
+
+        composeRule.runOnIdle { vm.toggleTvShortCaptionHidden() }
+        composeRule.onNodeWithText("@${dy.author}").assertDoesNotExist()
+        composeRule.onNodeWithText(dy.aiNotice).assertDoesNotExist()
+        composeRule.onNodeWithText(dy.title).assertDoesNotExist()
+        composeRule.onNodeWithText("上下条", substring = true).assertExists()
+        composeRule.runOnIdle { vm.toggleTvShortCaptionHidden() }
+    }
+
     /** #1157: 清屏 on the TV short feed hides the bottom progress line with the rest; 显示信息 brings it back. */
     @Test
     fun tvCleanScreenHidesTheBottomProgressLine() {

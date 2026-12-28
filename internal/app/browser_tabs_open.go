@@ -804,7 +804,7 @@ func browserMatchClipboardURL(raw string) (candidate string, platformLabel strin
 		case hostMatchesDomain(host, "fanqienovel.com"):
 			return cand, "番茄小说", true
 		case strings.Contains(host, "hongguo"):
-			return cand, "红果短剧", true
+			return cand, "红果", true
 		case hostMatchesDomain(host, "xiaohongshu.com") || hostMatchesDomain(host, "xhslink.com"):
 			return cand, "小红书", true
 		case hostMatchesDomain(host, "instagram.com") || host == "instagr.am":
@@ -1354,7 +1354,7 @@ func (a *app) browserOpenOmnibox(raw string, background bool) bool {
 					})
 					return true
 				}
-				t := a.browserTargetTab(modeHongguo, "红果短剧", background)
+				t := a.browserTargetTab(modeHongguo, "红果", background)
 				a.browserRunBackgroundSafe(t, background, func() {
 					a.hgSearch(candidate)
 				})

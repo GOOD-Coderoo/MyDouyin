@@ -1185,11 +1185,16 @@ final class SearchViewController: UIViewController, SystemNavigationBarHiding {
         }
     }
 
-    /// Programmatically triggers a search (e.g. from `mydouyin://search?q=...` deep link).
-    func openSearch(query: String) {
+    /// Programmatically triggers a search (e.g. from `mydouyin://search?q=...` deep link), on `source` if one is given.
+    func openSearch(query: String, on source: ModeID? = nil) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         loadViewIfNeeded()
+        if let source {
+            usesAISearch = false
+            selectTarget(.platform(source), search: false)
+            updateTargetControls()
+        }
         applyQuery(trimmed, commitRecent: true)
     }
 

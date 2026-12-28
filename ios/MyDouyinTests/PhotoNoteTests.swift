@@ -301,8 +301,9 @@ final class PhotoNoteTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: "PhotoNoteBrowseSize") }
         let store = try coreStore(defaults: defaults)
         MockURLProtocol.route("/api/v1/modes/xhs/channels", 200, Data(#"{"channels":[{"id":"home","title":"发现","kind":"grid"}]}"#.utf8))
+        let longTitle = String(repeating: "小红书发现页的长标题", count: 8)
         let notes = (0..<40).map {
-            #"{"source":"xhs","id":"n\#($0)","title":"笔记\#($0)","author":"作者\#($0)","aspect":"3:4","extra":{"contentKind":"gallery","likeCount":\#(100 + $0)}}"#
+            #"{"source":"xhs","id":"n\#($0)","title":"笔记\#($0)\#($0 == 1 ? longTitle : "")","author":"作者\#($0)","aspect":"3:4","extra":{"contentKind":"gallery","likeCount":\#(100 + $0)}}"#
         }
         MockURLProtocol.route("/api/v1/modes/xhs/feed", 200, Data(#"{"items":[\#(notes.joined(separator: ","))]}"#.utf8))
         store.selectMode(xhs)
@@ -323,6 +324,8 @@ final class PhotoNoteTests: XCTestCase {
             try ["笔记0", "作者0", "100"].map { try XCTUnwrap(label($0, in: browse.view), $0).font.pointSize }
         }
         XCTAssertEqual(try columns(), 3)
+        let longLabel = try XCTUnwrap(label("笔记1" + longTitle, in: browse.view))
+        XCTAssertGreaterThan(longLabel.bounds.height, longLabel.font.lineHeight * 2)
         let usual = try sizes()
 
         let settings = PluginSettingsViewController(store: store, mode: xhs)

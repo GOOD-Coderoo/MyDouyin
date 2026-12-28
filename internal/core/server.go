@@ -150,6 +150,10 @@ func (c *Core) routes() http.Handler {
 	mode("POST /api/v1/modes/{mode}/comic/prompts/{id}", c.comicRespondPrompt)
 	mode("POST /api/v1/fanqie/progress", c.fqProgress)
 	h("POST /api/v1/fanqie/books", c.fqImportBook) // takes the lock itself, once the file is in
+	mode("GET /api/v1/fanqie/sources", c.fqSources)
+	mode("POST /api/v1/fanqie/sources", c.fqImportSources)
+	mode("PUT /api/v1/fanqie/sources/{id}", c.fqUpdateSource)
+	mode("DELETE /api/v1/fanqie/sources/{id}", c.fqDeleteSource)
 	mode("GET /api/v1/fanqie/audio/tones", c.fqAudioTones)
 	mode("GET /api/v1/fanqie/audio/play", c.fqAudioPlay)
 	mode("POST /api/v1/fanqie/audio/stream", c.fqAudioStream)
@@ -351,7 +355,7 @@ func (c *Core) feed(r *http.Request) (any, error) {
 	q := r.URL.Query()
 	filter, _ := url.ParseQuery(q.Get("filter"))
 	fq := FeedQuery{Channel: q.Get("channel"), Cursor: q.Get("cursor"), Filter: filter}
-	incognito := c.env.hub.Paused()
+	incognito := c.env.hub.Pause().For(hubSource(m))
 	isHistory := historyChannels[string(m)+"/"+fq.Channel] || m == ModeHongguo && fq.Channel == "track" && filter.Get("track") == "recent"
 	if incognito && isHistory {
 		return FeedPage{Items: []MediaCard{}}, nil
@@ -589,14 +593,28 @@ func (c *Core) translateComment(r *http.Request) (any, error) {
 	if err := decodeBody(r, &req); err != nil {
 		return nil, err
 	}
-	text, err := tr.TranslateComment(r.Context(), req.Text)
+	out := CommentTranslation{Texts: make([]string, len(req.Texts))}
+	var at []int
+	var foreign []string
+	for i, text := range req.Texts {
+		if needsTranslation(text) {
+			at, foreign = append(at, i), append(foreign, text)
+		}
+	}
+	if len(foreign) == 0 {
+		return out, nil
+	}
+	translated, err := tr.TranslateTexts(r.Context(), foreign)
 	if err != nil {
 		return nil, err
 	}
-	if text == "" {
+	if strings.Join(translated, "") == "" {
 		return nil, ErrUpstream(errors.New("翻译服务暂不可用"))
 	}
-	return CommentTranslation{Text: text}, nil
+	for i, text := range translated {
+		out.Texts[at[i]] = text
+	}
+	return out, nil
 }
 
 func (c *Core) emotes(r *http.Request) (any, error) {
@@ -896,7 +914,7 @@ func (c *Core) progress(r *http.Request) (any, error) {
 	if _, ok := c.parseMode(string(p.Source)); !ok || p.ID == "" {
 		return nil, errBadRequest("缺少 source 或 id")
 	}
-	if c.env.hub.Paused() { // 无痕模式: neither the hub nor the site hears of the play (#1151)
+	if c.env.hub.Pause().For(hubSource(p.Source)) { // 无痕模式: neither the hub nor the site hears of the play (#1151)
 		return map[string]bool{"ok": true}, nil
 	}
 	c.downloads.watched(p)
@@ -1307,6 +1325,8 @@ func (c *Core) deleteHistory(r *http.Request) (any, error) {
 	default:
 		key := hub.Item{Source: hub.Source(src), ID: id}.Key()
 		c.hidden.hide(key)
+		c.env.hub.Forget(hub.Source(src), id)
+		c.comp.historyChanged()
 		if m, ok := c.parseMode(src); ok {
 			var a adapter
 			if l := c.lazyModeOf(m); l != nil {
@@ -1529,7 +1549,7 @@ func (c *Core) applySettings(patch []byte) (Settings, error) {
 	if err != nil {
 		return cur, err
 	}
-	c.env.hub.SetPaused(cur.Incognito)
+	c.env.hub.SetPause(cur.incognitoPause())
 	netproxy.SetReleaseSource(cur.ReleaseSource)
 	if old.ProxyURL != cur.ProxyURL {
 		c.syncWebProxy(cur.ProxyURL, true, true)

@@ -73,6 +73,7 @@ final class LongPlayerViewController: UIViewController {
         }
         return translations
     }()
+    private var titleTranslation: (original: String, chinese: String, showsOriginal: Bool)?
     private var expandedReplyParents: Set<String> = []
     private var fetchedRepliesParents: Set<String> = []
     private var replyCursorByParent: [String: String] = [:]
@@ -2775,6 +2776,18 @@ final class LongPlayerViewController: UIViewController {
         return 0
     }
 
+    /// The title in Chinese, once 自动翻译 has it (#1651).
+    private func translateTitle() {
+        let title = card.title
+        guard titleTranslation?.original != title else { return }
+        Task { [weak self] in
+            guard let self, let chinese = await self.store.autoTranslation(of: title, source: self.card.source),
+                  self.card.title == title, self.titleTranslation?.original != title else { return }
+            self.titleTranslation = (title, chinese, false)
+            self.rebuildInfoTab()
+        }
+    }
+
     private func buildOverviewTab() {
         // 1. Official Bilibili-style Top Header Row (Creator Bar for Bili/YouTube/Live; Cinema Bar for Renren/Dongpian/TVBox)
         if isCinemaVODMode {
@@ -2811,7 +2824,7 @@ final class LongPlayerViewController: UIViewController {
             titleAttr.append(NSAttributedString(string: " "))
         }
         titleAttr.append(NSAttributedString(
-            string: card.title,
+            string: titleTranslation.flatMap { $0.original == card.title && !$0.showsOriginal && store.settings.autoTranslates(card.source) ? $0.chinese : nil } ?? card.title,
             attributes: [
                 .font: UIFont.systemFont(ofSize: 16.5 * textScale, weight: .semibold),
                 .foregroundColor: Theme.textPrimary,
@@ -2847,6 +2860,18 @@ final class LongPlayerViewController: UIViewController {
         ])
 
         titleBlock.addArrangedSubview(titleTrigger)
+        translateTitle()
+        if let shown = titleTranslation, shown.original == card.title, store.settings.autoTranslates(card.source) {
+            let link = CommentTranslateButton()
+            link.setTitle(shown.showsOriginal ? "查看译文" : "已自动翻译 · 查看原文", for: .normal)
+            link.contentHorizontalAlignment = .leading
+            link.contentEdgeInsets = .zero
+            link.addAction(UIAction { [weak self] _ in
+                self?.titleTranslation?.showsOriginal.toggle()
+                self?.rebuildInfoTab()
+            }, for: .touchUpInside)
+            titleBlock.addArrangedSubview(link)
+        }
 
         // Compact stats line directly below title (★ score · ▶ views · 💬 danmaku · year/area/publish time)
         let resolvedScore = detail.card.score.isEmpty ? card.score : detail.card.score
@@ -3892,6 +3917,12 @@ final class LongPlayerViewController: UIViewController {
 
         headerRow.addArrangedSubview(heading)
         headerRow.addArrangedSubview(UIView())
+        if AppSettings.translatedModes.contains(card.source) {
+            let auto = AutoTranslateButton()
+            auto.show(on: store.settings.autoTranslate, accent: accentColor)
+            auto.addAction(UIAction { [weak self] _ in self?.toggleAutoTranslate() }, for: .touchUpInside)
+            headerRow.addArrangedSubview(auto)
+        }
         headerRow.addArrangedSubview(sortBtn)
         commentsContentStack.addArrangedSubview(headerRow)
         commentsContentStack.setCustomSpacing(2, after: headerRow)
@@ -3953,6 +3984,7 @@ final class LongPlayerViewController: UIViewController {
             }
         }
         row.onLike = { [weak self] in self?.toggleCommentLike(item.id) }
+        autoTranslate(item.id, item.text, translatable: item.translatable)
         row.translation = commentTranslations.byId[item.id]
         row.onTranslate = { [weak self] in self?.toggleTranslation(item.id, text: item.text) }
         row.onOpenImage = { [weak self] index in self?.openCommentImages(item.imageURLs, at: index) }
@@ -4002,6 +4034,7 @@ final class LongPlayerViewController: UIViewController {
                 replyRow.onLike = { [weak self] in
                     self?.toggleReplyLike(parentId: item.id, replyId: reply.id)
                 }
+                autoTranslate(reply.id, reply.text, translatable: reply.translatable)
                 replyRow.translation = commentTranslations.byId[reply.id]
                 replyRow.onTranslate = { [weak self] in self?.toggleTranslation(reply.id, text: reply.text) }
                 replyRow.onOpenImage = { [weak self] index in
@@ -4207,6 +4240,18 @@ final class LongPlayerViewController: UIViewController {
                 self.rebuildCommentsTab(preservingScroll: true)
             }
         }
+    }
+
+    private func autoTranslate(_ id: String, _ text: String, translatable: Bool) {
+        guard translatable, store.settings.autoTranslates(card.source) else { return }
+        commentTranslations.want(id, text: text, source: card.source, repository: store.coreRepository)
+    }
+
+    private func toggleAutoTranslate() {
+        store.settings.autoTranslate.toggle()
+        commentTranslations.showAll(store.settings.autoTranslate)
+        rebuildCommentsTab(preservingScroll: true)
+        rebuildInfoTab()
     }
 
     private func toggleTranslation(_ id: String, text: String) {
@@ -5774,6 +5819,12 @@ final class LongPlayerViewController: UIViewController {
                 self?.playEpisode(epIdx)
             }
         )
+        if !isLiveMode, offlineDownload == nil, !store.usesMockData, card.source.supportsEpisodeDownloads, currentEpisodes.count > 1 {
+            let routeId = session?.routes.first(where: \.active)?.id ?? routeOptions.enumerated().first { $0.offset == selectedRouteIndex }?.element.id ?? ""
+            sheetVC.batchDownload = EpisodeBatchDownloadSheetController(
+                card: card, store: store, routeId: routeId, quality: qualities.first(where: \.active)?.id ?? "", episodes: currentEpisodes
+            )
+        }
         if let sheet = sheetVC.sheetPresentationController {
             sheet.applyCompatCustomDetent(identifier: "longPlayerPicker", fraction: 0.65)
             sheet.prefersGrabberVisible = false
@@ -6362,6 +6413,8 @@ final class LongPlayerPickerSheetController: UIViewController {
     private var selectedEpisodeIndex: Int
     private let accent: UIColor
     private let interfaceStyle: UIUserInterfaceStyle
+    var batchDownload: EpisodeBatchDownloadSheetController?
+    private let batchButton = UIButton(type: .system)
     private weak var currentEpisodeButton: UIButton?
     /// The sheet settles on its height while it comes up, so the playing episode is centred until it has.
     private var hasAppeared = false
@@ -6453,6 +6506,13 @@ final class LongPlayerPickerSheetController: UIViewController {
         view.addSubview(headerHairline)
 
         segmented.translatesAutoresizingMaskIntoConstraints = false
+        batchButton.setTitle("多选下载", for: .normal)
+        batchButton.translatesAutoresizingMaskIntoConstraints = false
+        batchButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.batchDownload?.show(from: self)
+        }, for: .touchUpInside)
+        view.addSubview(batchButton)
         segmented.isHidden = episodes.count <= 1
         segmented.addTarget(self, action: #selector(didChangeSegment), for: .valueChanged)
         view.addSubview(segmented)
@@ -6469,7 +6529,9 @@ final class LongPlayerPickerSheetController: UIViewController {
         NSLayoutConstraint.activate([
             headerTitleLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
             headerTitleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
-            headerTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: closeButton.leadingAnchor, constant: -12),
+            headerTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: batchButton.leadingAnchor, constant: -8),
+            batchButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -12),
+            batchButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
 
             closeButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
             closeButton.centerYAnchor.constraint(equalTo: headerTitleLabel.centerYAnchor),
@@ -6505,6 +6567,7 @@ final class LongPlayerPickerSheetController: UIViewController {
 
     private func rebuild() {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        batchButton.isHidden = batchDownload == nil || segmented.selectedSegmentIndex != 1
         if segmented.selectedSegmentIndex == 0 {
             let qTitle = UILabel()
             qTitle.text = "清晰度"

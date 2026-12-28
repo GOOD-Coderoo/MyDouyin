@@ -65,6 +65,8 @@ func TestWebDAVSyncBetweenComputers(t *testing.T) {
 	if _, err := follows.ImportBackup([]byte(`{"channels":[{"platform":"huya","roomId":"660000","url":"https://www.huya.com/660000","createdAt":1000}]}`)); err != nil {
 		t.Fatal(err)
 	}
+	first.biliBlockAuthor(3546000000000001, "吵闹UP", false)
+	first.biliMuteTopic("单机游戏", "BV1game")
 	sync(first)
 
 	home()
@@ -79,13 +81,21 @@ func TestWebDAVSyncBetweenComputers(t *testing.T) {
 	if b, _ := os.ReadFile(second.liveFollowsPath()); !strings.Contains(string(b), "660000") {
 		t.Errorf("follows %s", b)
 	}
+	second.biliEnsurePrefsLoaded(second.ensureBili())
+	if f := second.bili.filter; !f.blockedMIDs[3546000000000001] || !slices.Equal(f.MutedTopics, []string{"单机游戏"}) {
+		t.Errorf("B 站's blacklist (#1678): %+v", f)
+	}
 	if s := second.current(); s.Danmaku || s.Volume != 0.7 || !slices.Equal(s.DanmakuBlock, []string{"剧透"}) {
 		t.Errorf("settings: danmaku %v, volume %v, blocked %v", s.Danmaku, s.Volume, s.DanmakuBlock)
 	}
 
 	second.applySettings(func() settings { s := second.current(); s.DanmakuBlock = nil; return s }(), false, "")
+	second.biliUnblockAuthor(3546000000000001, "吵闹UP")
 	sync(second)
 	sync(first)
+	if f := first.bili.filter; len(f.BlockedAuthors) != 0 || len(f.MutedTopics) != 1 {
+		t.Errorf("unblocked on the second computer, the first has %+v", f)
+	}
 	if got := first.current().DanmakuBlock; len(got) != 0 {
 		t.Errorf("words unblocked on the second computer stay on the first: %v", got)
 	}

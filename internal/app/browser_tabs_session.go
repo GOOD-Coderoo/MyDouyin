@@ -289,13 +289,7 @@ func (a *app) browserCaptureStage(t *browserTab) {
 	if t == nil || t.kind != browserTabMode || a.split.on {
 		return
 	}
-	var m modeMemory
-	switch {
-	case a.videoFull():
-		m.stage, m.theaterPrev = modeStageFullScreen, a.theaterPrev
-	case a.theater && !a.autoTheater:
-		m.stage = modeStageTheater
-	}
+	m := a.playerStage()
 	if m.stage != modeStageNormal && a.canRestoreModeStage() {
 		t.stage = m
 	} else {
@@ -2677,7 +2671,6 @@ func (a *app) browserCloneTabContext(src, dst *browserTab) {
 		}
 		dl.layout = sl.layout
 		dl.platformFilter = sl.platformFilter
-		dl.groupFilter = sl.groupFilter
 		dl.onlyLive = sl.onlyLive
 
 	case modeXimalaya:

@@ -179,21 +179,21 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
 
     /// One group holding every card of a waterfall: each goes under the shortest column, as tall
     /// as its cover's shape at the column's width plus its text.
-    static func waterfallGroup(ratios: [CGFloat], columns: Int, width: CGFloat, gutter: CGFloat, scale: CGFloat) -> NSCollectionLayoutGroup {
-        let frames = waterfallFrames(ratios: ratios, columns: columns, width: width, gutter: gutter, scale: scale)
+    static func waterfallGroup(ratios: [CGFloat], columns: Int, width: CGFloat, gutter: CGFloat, scale: CGFloat, textHeight: CGFloat = waterfallTextHeight) -> NSCollectionLayoutGroup {
+        let frames = waterfallFrames(ratios: ratios, columns: columns, width: width, gutter: gutter, scale: scale, textHeight: textHeight)
         let height = max(frames.map(\.maxY).max() ?? 1, 1)
         return NSCollectionLayoutGroup.custom(
             layoutSize: NSCollectionLayoutSize(widthDimension: .absolute(width), heightDimension: .absolute(height))
         ) { _ in frames.map { NSCollectionLayoutGroupCustomItem(frame: $0) } }
     }
 
-    static func waterfallFrames(ratios: [CGFloat], columns: Int, width: CGFloat, gutter: CGFloat, scale: CGFloat = 1) -> [CGRect] {
+    static func waterfallFrames(ratios: [CGFloat], columns: Int, width: CGFloat, gutter: CGFloat, scale: CGFloat = 1, textHeight: CGFloat = waterfallTextHeight) -> [CGRect] {
         let count = max(columns, 1)
         let columnWidth = max((width - gutter * CGFloat(count - 1)) / CGFloat(count), 1)
         var heights = Array(repeating: CGFloat(0), count: count)
         return ratios.map { ratio in
             let column = heights.indices.min { heights[$0] < heights[$1] } ?? 0
-            let itemHeight = columnWidth / max(ratio, 0.01) + waterfallTextHeight * scale
+            let itemHeight = columnWidth / max(ratio, 0.01) + textHeight * scale
             let frame = CGRect(x: CGFloat(column) * (columnWidth + gutter), y: heights[column], width: columnWidth, height: itemHeight)
             heights[column] += itemHeight + gutter * 1.5
             return frame
@@ -538,6 +538,12 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             name: .myDouyinPluginSettingsDidChange,
             object: store
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleIncognitoDidChange),
+            name: .myDouyinIncognitoDidChange,
+            object: store
+        )
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -843,6 +849,10 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             browseQuickActionButton.isHidden = false
             browseQuickActionButton.configure(symbolName: "square.and.arrow.down", title: "导入本地书")
             browseQuickActionButton.accessibilityLabel = "导入本地书"
+        case .fanqie:
+            browseQuickActionButton.isHidden = false
+            browseQuickActionButton.configure(symbolName: "books.vertical", title: "书源管理")
+            browseQuickActionButton.accessibilityLabel = "书源管理"
         default:
             if store.activeMode.capabilities.contains(.comicSources) {
                 browseQuickActionButton.isHidden = false
@@ -1247,7 +1257,8 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             let gutter: CGFloat = 8
             let group = Self.waterfallGroup(
                 ratios: items.map(\.coverRatio), columns: Self.waterfallColumns(width: width, scale: scale),
-                width: width - (gutter + 2) * 2, gutter: gutter, scale: scale
+                width: width - (gutter + 2) * 2, gutter: gutter, scale: scale,
+                textHeight: Self.waterfallTextHeight + (store.activeMode == .xhs ? ceil(Theme.Font.cardTitleCompact().lineHeight) : 0)
             )
             let layoutSection = NSCollectionLayoutSection(group: group)
             layoutSection.contentInsets = NSDirectionalEdgeInsets(
@@ -2089,7 +2100,8 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                     empty = .noPluginSettings("尚未配置「\(mode.label)」或暂无内容\n点击下方「插件设置」配置服务器地址与连接信息")
                 }
             } else {
-                empty = .empty("这里还没有内容")
+                empty = .empty(mode == .hongguo && selectedFilter["track"] == "producers"
+                    ? "还没有关注的出品方\n在剧集详情页点出品方旁的「关注」" : "这里还没有内容")
             }
             result.append(.status(state.isLoading ? .loading : empty))
         } else if state.isLoading || state.hasMore {
@@ -2270,7 +2282,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                 let gridTitle: String
                 switch channelId {
                 case "rank": gridTitle = "完整榜单"
-                case "track": gridTitle = "我的追剧单"
+                case "track": gridTitle = items.first?.destination == .creator ? "关注的出品方" : "我的追剧单"
                 default: gridTitle = "全部剧场"
                 }
                 if store.hongguoCompactList {
@@ -2537,6 +2549,8 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         switch store.activeMode {
         case .live:
             presentLiveActions()
+        case .fanqie where activeChannel?.id != "shelf":
+            router.openFanqieSources(from: self)
         case .fanqie:
             guard let client = store.coreClient else { return }
             LocalBookImporter.present(client: client, from: self) { [weak self] in self?.reloadFanqieShelf() }
@@ -2665,7 +2679,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
     private func presentAddLiveRoom() {
         let alert = UIAlertController(
             title: "添加主播",
-            message: "粘贴虎牙、斗鱼、B 站、抖音、Twitch 的直播间链接、分享口令或房间号（如 hy:660000）",
+            message: "粘贴虎牙、斗鱼、B 站、抖音、Twitch、Kick、SOOP 的直播间链接、分享口令或房间号（如 hy:660000、kick:xqc、soop:bj_id）",
             preferredStyle: .alert
         )
         alert.addTextField { field in
@@ -2916,6 +2930,23 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         }
     }
 
+    /// The feeds, as mode/channel, with a list of what was watched, which the core hides in 无痕模式.
+    private static let historyFeeds: Set<String> = [
+        "tvbox/discover", "bili/mine", "renren/mine", "ximalaya/mine", "youtube/library", "douyin/history", "fanqie/recent",
+        "hongguo/track", "emby/home", "jellyfin/home", "webdav/home", "radio/mine",
+    ]
+
+    @objc private func handleIncognitoDidChange() {
+        func listsHistory(_ key: FeedKey) -> Bool { Self.historyFeeds.contains("\(key.mode.rawValue)/\(key.channelId)") }
+        for key in feedStates.keys where listsHistory(key) {
+            feedTasks.removeValue(forKey: key)?.cancel()
+            feedStates[key] = nil
+        }
+        if let key = currentFeedKey, listsHistory(key) {
+            reloadFeedContent(scrollToTop: false)
+        }
+    }
+
     /// Imported follows: MyLive's followed tabs and its groups are stale.
     @objc private func handleLiveFollowsDidChange() {
         for key in feedStates.keys where key.mode == .live {
@@ -2967,6 +2998,21 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                 reloadFeedContent(scrollToTop: false)
             } catch {
                 ToastPresenter.show(PlaybackEngine.message(for: error), in: self)
+            }
+        }
+    }
+
+    /// Takes a drama out of 红果's 最近观看 (#1679).
+    private func deleteHongguoRecord(_ card: MediaCard, from key: FeedKey) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await store.deleteHistory(card)
+                feedStates[key]?.items.removeAll { $0.id == card.id }
+                reloadFeedContent(scrollToTop: false)
+                ToastPresenter.show("已删除「\(card.title)」的观看记录", in: self)
+            } catch {
+                ToastPresenter.show("删除观看记录失败：\(PlaybackEngine.message(for: error))", in: self)
             }
         }
     }
@@ -3369,7 +3415,8 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
                 for: indexPath
             ) as? ShortVideoCardCell else { return UICollectionViewCell() }
             let card = items[indexPath.item]
-            cell.configure(with: card, coverRatio: card.coverRatio, scale: store.settings.browseScale(for: store.activeMode))
+            cell.configure(with: card, coverRatio: card.coverRatio, scale: store.settings.browseScale(for: store.activeMode),
+                           titleLines: store.activeMode == .xhs ? 3 : 2)
             return cell
 
         case .feedList(let items, let showRanks):
@@ -3677,6 +3724,15 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
                     image: UIImage(systemName: "trash"), attributes: .destructive
                 ) { [weak self] _ in
                     self?.removeFanqieRecent(card, from: key)
+                })
+            }
+            if let key = self.currentFeedKey, Self.isHongguoTrack(key), key.filter["track"] == "recent" {
+                let seasons = HongguoSeasonGrouper.trackedSeasons(from: card).count
+                children.append(UIAction(
+                    title: seasons > 1 ? "删除观看记录（共 \(seasons) 季）" : "删除观看记录",
+                    image: UIImage(systemName: "trash"), attributes: .destructive
+                ) { [weak self] _ in
+                    self?.deleteHongguoRecord(card, from: key)
                 })
             }
             if card.source == .hongguo, card.extra["isReservation"]?.boolValue == true {
@@ -4792,7 +4848,7 @@ private final class BrowseStatusView: UIView {
         case .noLiveRooms:
             (spinning, message, actionTitle) = (
                 false,
-                "还没有开播的关注主播\n粘贴虎牙、斗鱼、B 站、抖音、Twitch 的直播间链接或房间号来关注，或到「虎牙热门」「Twitch热门」等频道逛逛",
+                "还没有开播的关注主播\n粘贴虎牙、斗鱼、B 站、抖音、Twitch、Kick、SOOP 的直播间链接或房间号来关注，或到「虎牙热门」「Twitch热门」「Kick热门」「SOOP热门」等频道逛逛",
                 "粘贴链接添加主播"
             )
         case .noComicSources(let text):

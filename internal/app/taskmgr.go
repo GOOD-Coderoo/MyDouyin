@@ -206,6 +206,7 @@ func (a *app) syncAllWindows() {
 			}
 		}
 	}
+	h.syncDockIcon()
 	h.refreshTrayMenu()
 }
 

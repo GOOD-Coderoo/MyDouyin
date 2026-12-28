@@ -20,7 +20,7 @@ final class PhoneParity1583To1605Tests: XCTestCase {
         let comments = #"{"items":[{"id":"c1","author":"a","text":"So good","translatable":true,"replyCount":1,"replies":[{"id":"r1","author":"b","text":"Agreed","translatable":true}]},{"id":"c2","author":"c","text":"好看"}],"total":2}"#
         for mode in ["tiktok", "youtube"] {
             MockURLProtocol.route("/api/v1/modes/\(mode)/comments", 200, Data(comments.utf8))
-            MockURLProtocol.route("/api/v1/modes/\(mode)/comments/translate", 200, Data(#"{"text":"太棒了"}"#.utf8))
+            MockURLProtocol.route("/api/v1/modes/\(mode)/comments/translate", 200, Data(#"{"texts":["太棒了"]}"#.utf8))
         }
         func card(_ source: ModeID) -> MediaCard { harness.repository.card(CoreMediaCard(source: source, id: "v1", title: "作品")) }
 
@@ -31,7 +31,7 @@ final class PhoneParity1583To1605Tests: XCTestCase {
         try XCTUnwrap(sheet.view.button(titled: "翻译")).sendActions(for: .touchUpInside)
         await waitFor("the Chinese", in: window) { sheet.view.shows("太棒了") && !sheet.view.shows("So good") && sheet.view.shows("Agreed") }
         let asked = try XCTUnwrap(MockURLProtocol.captured(path: "/api/v1/modes/tiktok/comments/translate").last)
-        XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: asked.body), ["text": "So good"])
+        XCTAssertEqual(try JSONDecoder().decode([String: [String]].self, from: asked.body), ["texts": ["So good"]])
         try XCTUnwrap(sheet.view.button(titled: "查看原文")).sendActions(for: .touchUpInside)
         await waitFor("the original", in: window) { sheet.view.shows("So good") && !sheet.view.shows("太棒了") }
 

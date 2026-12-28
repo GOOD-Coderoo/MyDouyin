@@ -18,7 +18,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -508,12 +507,11 @@ func (s *Server) historySync(_ *http.Request, _ Device, body []byte) (any, error
 	if err := json.Unmarshal(body, &in); err != nil {
 		return nil, err
 	}
-	items := slices.DeleteFunc(in.Items, func(it hub.Item) bool { return it.WatchedAt.IsZero() })
-	s.h.History.RecordBatch(items)
+	in.MergeInto(s.h.History)
 	if s.h.HistorySynced != nil {
 		s.h.HistorySynced()
 	}
-	return HistorySync{Items: s.h.History.Recent(0)}, nil
+	return HistoryOf(s.h.History), nil
 }
 
 func (s *Server) ytPrepare(r *http.Request, _ Device, body []byte) (any, error) {

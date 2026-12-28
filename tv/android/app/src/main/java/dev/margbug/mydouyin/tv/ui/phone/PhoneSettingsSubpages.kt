@@ -77,6 +77,8 @@ import dev.margbug.mydouyin.tv.player.MOBILE_DATA_MAX_HEIGHTS
 import dev.margbug.mydouyin.tv.player.mobileDataQualityLabel
 import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.player.danmakuLinesLabel
+import dev.margbug.mydouyin.tv.ui.AppIcon
+import dev.margbug.mydouyin.tv.ui.AppIconTile
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.DOUYIN_FILTERED_RUN_CAP
 import dev.margbug.mydouyin.tv.ui.DouyinRecommendOrient
@@ -129,11 +131,12 @@ internal enum class SettingsSubpage(val title: String) {
     OVERLAY("界面显隐与防烧屏"),
     GESTURES("四象限自定义手势"),
     LOCKS("平台密码锁"),
+    INCOGNITO("按平台设置无痕模式"),
 }
 
 // ------------------------------------------------------------------ option pickers
 
-internal data class PickerOption(val key: String, val label: String, val description: String? = null)
+internal data class PickerOption(val key: String, val label: String, val description: String? = null, val icon: AppIcon? = null)
 
 /** One option sheet: every choice with its description, the current one checked; picking applies it. */
 internal class SettingsPicker(
@@ -188,7 +191,7 @@ internal fun modeTagline(mode: Mode, info: ModeInfo): String = when (mode) {
     Mode.RENREN -> "美剧、韩剧、日剧、电影与动漫"
     Mode.TVBOX -> "订阅源、网盘与 M3U 直播"
     Mode.DONGPIAN -> "插件运行时 · 秒开切线与全量弹幕"
-    Mode.LIVE -> "虎牙、斗鱼、B 站、抖音、Twitch 直播"
+    Mode.LIVE -> "虎牙、斗鱼、B 站、抖音、Twitch、Kick、SOOP 直播"
     Mode.FANQIE -> "免登录直读免费章节与听书"
     Mode.XIMALAYA -> "有声书与播客 · 后台常驻续播"
     else -> info.name
@@ -245,6 +248,14 @@ internal fun interfaceModePicker(vm: AppViewModel): SettingsPicker = SettingsPic
     options = InterfaceMode.entries.map { PickerOption(it.id, it.label, it.hint) },
     selected = vm.interfaceMode.id,
     onSelect = { vm.chooseInterfaceMode(InterfaceMode.fromId(it)) },
+)
+
+internal fun appIconPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
+    title = "应用图标",
+    message = "桌面稍后更新；有的桌面会把图标移到最后，或需要重新拖回原来的位置",
+    options = AppIcon.entries.map { PickerOption(it.name, it.label, icon = it) },
+    selected = vm.appIcon.name,
+    onSelect = { vm.chooseAppIcon(AppIcon.valueOf(it)) },
 )
 
 internal fun videoScalePicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
@@ -331,6 +342,17 @@ internal fun douyinRecommendOrientPicker(vm: AppViewModel): SettingsPicker = Set
     options = DouyinRecommendOrient.entries.map { PickerOption(it.key, it.label) },
     selected = vm.douyinRecommendOrient.key,
     onSelect = { key -> vm.updateDouyinRecommendOrient(DouyinRecommendOrient.of(key)) },
+)
+
+internal fun danmakuPositionLabel(belowHeader: Boolean) = if (belowHeader) "顶栏下方" else "顶部"
+
+/** 弹幕位置 (#1639). */
+internal fun danmakuPositionPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
+    title = "弹幕位置",
+    message = "推荐等带顶栏的滑动页，弹幕从屏幕顶部还是顶栏下方开始；全屏播放始终从顶部开始",
+    options = listOf(false, true).map { PickerOption(it.toString(), danmakuPositionLabel(it)) },
+    selected = vm.settings.danmakuBelowHeader.toString(),
+    onSelect = { key -> vm.updateSettings { it.copy(danmakuBelowHeader = key.toBoolean()) } },
 )
 
 internal fun danmakuLinesPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(
@@ -454,6 +476,7 @@ internal fun PhoneOptionPickerSheet(picker: SettingsPicker, onDismiss: () -> Uni
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        option.icon?.let { AppIconTile(it, 40.dp) }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             PhoneText(
                                 option.label,
@@ -667,6 +690,8 @@ internal fun PhoneDanmakuSettingsPage(vm: AppViewModel, onBack: () -> Unit, open
                 PhoneHairlineDivider()
                 SettingsValueRow(PhoneIcons.Maximize, "显示区域", danmakuAreaLabel(s.danmakuArea)) { openPicker(danmakuAreaPicker(vm)) }
                 PhoneHairlineDivider()
+                SettingsValueRow(PhoneIcons.ChevronUp, "弹幕位置", danmakuPositionLabel(s.danmakuBelowHeader)) { openPicker(danmakuPositionPicker(vm)) }
+                PhoneHairlineDivider()
                 SettingsValueRow(PhoneIcons.ListIcon, "最多行数", danmakuLinesLabel(s.danmakuLines)) { openPicker(danmakuLinesPicker(vm)) }
             }
         }
@@ -874,6 +899,32 @@ private fun TagPill(text: String, ink: Color) {
     )
 }
 
+// ------------------------------------------------------------------ 按平台设置无痕模式
+
+/** 无痕模式 for one platform apart from the main switch (#1645). */
+@Composable
+internal fun PhoneIncognitoSourcesPage(vm: AppViewModel, onBack: () -> Unit) {
+    val s = vm.settings
+    SubpageScaffold(SettingsSubpage.INCOGNITO.title, onBack) {
+        item(key = "hint") { SectionFooter("只给某个平台开启或关闭无痕模式，其余跟随「无痕模式」总开关。") }
+        ModeGroup.entries.forEach { group ->
+            val modes = group.modes(vm.modes)
+            if (modes.isEmpty()) return@forEach
+            item(key = "group-${group.groupId}") {
+                PhoneSectionGroup(title = group.title) {
+                    modes.forEachIndexed { i, m ->
+                        if (i > 0) PhoneHairlineDivider()
+                        SettingsSwitchRow(
+                            PhoneIcons.EyeOff, vm.modeInfo(m).label, s.incognitoFor(m),
+                            subtitle = if (m in s.incognitoSources) "已单独设置，不随总开关变化" else null,
+                        ) { on -> vm.updateSettings { it.withIncognito(m, on) } }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------------ 平台账号与代理
 
 @Composable
@@ -964,6 +1015,14 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                     ) { on -> set { it.copy(biliSponsor = on) } }
                 }
                 if (Mode.BILI !in hidden && s.biliSponsor) add { BiliSponsorEditor(vm) }
+                if (TranslatedModes.any { it !in hidden }) add {
+                    SettingsSwitchRow(
+                        PhoneIcons.Comment,
+                        "自动翻译",
+                        s.autoTranslate,
+                        subtitle = if (s.autoTranslate) "TikTok 和 YouTube 的标题与评论自动显示中文，可随时看原文" else "TikTok 和 YouTube 的评论需逐条点「翻译」",
+                    ) { on -> set { it.copy(autoTranslate = on) } }
+                }
                 if (Mode.YOUTUBE !in hidden) {
                     add {
                         SettingsValueRow(
@@ -1058,6 +1117,22 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                             vm.commentSwipeGestures,
                             subtitle = "右滑退出评论区，左滑进入作者主页",
                         ) { on -> vm.updateCommentSwipeGestures(on) }
+                    }
+                    add {
+                        SettingsSwitchRow(
+                            PhoneIcons.User,
+                            "左滑进入作者主页",
+                            vm.leftSwipeOpensAuthor,
+                            subtitle = "关闭后在画面中间左右滑动调节播放进度，点头像仍可进入主页",
+                        ) { on -> vm.updateLeftSwipeOpensAuthor(on) }
+                    }
+                    add {
+                        SettingsSwitchRow(
+                            PhoneIcons.SkipForward,
+                            stringResource(R.string.dy_skip_photos),
+                            s.douyinFilter.skipPhotos,
+                            subtitle = stringResource(R.string.dy_skip_photos_hint),
+                        ) { on -> set { it.copy(douyinFilter = it.douyinFilter.copy(skipPhotos = on)) } }
                     }
                     add {
                         SettingsSwitchRow(

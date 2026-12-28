@@ -711,7 +711,6 @@ type sabrParsedResponse struct {
 	backoffMs          int
 	sendInitialReq     bool
 	protectionState    int
-	protectionMaxRetry int
 	sabrError          string
 	reloadToken        string
 	contextUpdates     []sabrContextUpdate
@@ -853,11 +852,8 @@ func decodeSABRStream(r io.Reader, expectVideoID string, onSegment func(sabrSegm
 		case umpPartStreamProtectionStatus:
 			fields, _ := parsePBFields(p.data)
 			for _, f := range fields {
-				switch f.field {
-				case 1:
+				if f.field == 1 {
 					res.protectionState = int(f.varint)
-				case 2:
-					res.protectionMaxRetry = int(f.varint)
 				}
 			}
 		case umpPartSabrContextUpdate:

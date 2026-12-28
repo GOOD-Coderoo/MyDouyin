@@ -605,6 +605,13 @@ func (s *scriptInstance) hostGlobals(w *runtimeWorker) map[string]any {
 			sum := md5.Sum([]byte(msg))
 			return moejs.String(hex.EncodeToString(sum[:])), nil
 		}),
+		"toSimplifiedChinese": moejs.NativeFunc(func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+			text, err := jsArgToString(r, args, 0)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			return moejs.String(toSimplifiedChinese(text)), nil
+		}),
 		"randomHex": moejs.NativeFunc(func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 			n := int32(16)
 			if arg := moejs.Arg(args, 0); !arg.IsNullish() {

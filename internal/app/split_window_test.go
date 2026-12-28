@@ -70,6 +70,14 @@ func (s *splitWinTestLiveService) SendDanmaku(context.Context, livepkg.Platform,
 	return livepkg.DanmakuMsg{}, nil
 }
 
+func (s *splitWinTestLiveService) Areas(context.Context, livepkg.Platform) ([]livepkg.Area, error) {
+	return nil, nil
+}
+
+func (s *splitWinTestLiveService) AreaRooms(ctx context.Context, p livepkg.Platform, _ string) dy.Pager[livepkg.SearchRoom] {
+	return s.Hot(ctx, p)
+}
+
 func (s *splitWinTestLiveService) Hot(context.Context, livepkg.Platform) dy.Pager[livepkg.SearchRoom] {
 	return func() ([]livepkg.SearchRoom, error) { return nil, nil }
 }

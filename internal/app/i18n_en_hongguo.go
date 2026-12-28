@@ -5,7 +5,7 @@ var enTextHongguo = map[string]string{
 	// hg_auth.go
 	"红果账号":       "Hongguo account",
 	"登录":         "Sign in",
-	"登录红果短剧":     "Sign in to Hongguo Dramas",
+	"登录红果":       "Sign in to Hongguo",
 	"扫码登录":       "Scan to sign in",
 	"手机号 / 网页登录": "Phone / web sign-in",
 	"支持手机号短信验证码（含 +60 / +852 等海外区号）与滑块验证，登录成功后自动关闭": "Supports SMS codes (including overseas codes like +60 / +852) and slider verification; closes automatically after signing in",
@@ -269,6 +269,9 @@ var enTextHongguo = map[string]string{
 	"查看剧集":         "View drama",
 	"同步到账号":        "Sync to account",
 	"取消追剧":         "Remove from My shows",
+	"加入追剧":         "Add to My shows",
+	"立即播放":         "Play now",
+	"查看详情":         "View details",
 	"删除记录":         "Delete record",
 	"没有找到相关短剧或漫剧":  "No matching dramas or animated dramas",
 	"主演":           "Starring",

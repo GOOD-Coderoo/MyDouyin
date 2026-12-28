@@ -78,7 +78,7 @@ var enTextSettings = map[string]string{
 	"快速打开 B 站":          "Quickly open Bilibili",
 	"快速打开 YouTube":      "Quickly open YouTube",
 	"快速打开 TikTok":       "Quickly open TikTok",
-	"快速打开红果短剧":          "Quickly open Hongguo Dramas",
+	"快速打开红果":            "Quickly open Hongguo",
 	"快速打开聚合直播":          "Quickly open Live Hub",
 	"快速打开影视 / MyTV":     "Quickly open Movies / MyTV",
 	"快速打开番茄小说":          "Quickly open Fanqie Novel",
@@ -170,6 +170,9 @@ var enTextSettings = map[string]string{
 	"固定启动音量":  "Fixed startup volume",
 	"启动音量百分比": "Startup volume percentage",
 	"默认记住上次音量，MyLive 各格单独记忆。指定后，下次启动和新建直播画面使用固定音量": "Remember the last volume for the player and each MyLive slot separately, or set a fixed volume for startup and new MyLive players",
+	"分平台记忆音量": "Remember volume by platform",
+	"分平台记忆音量开关": "Remember volume by platform toggle",
+	"开启后分别记住抖音、B 站、红果、YouTube、TikTok 及 MyLive 各直播平台最后一次手动调节的音量，临时静音不会覆盖它": "When enabled, remember the last manually adjusted volume separately for Douyin, Bilibili, Hongguo, YouTube, TikTok, and each MyLive platform. Temporary mute does not overwrite it",
 	"不改变当前播放音量。开启启动时静音后，取消静音时生效":                   "Current playback is unchanged. If you mute on startup, this volume takes effect when you unmute",
 	"启动时静音": "Mute on startup",
 	"每次启动时静音所有播放器，取消静音后恢复各自的音量": "Mute all players on launch. Unmute to restore their previous volumes.",
@@ -662,7 +665,7 @@ var enTextSettings = map[string]string{
 	"搜索框下不再展示按你的观看与搜索推荐的搜索词，也不再请求；与「隐藏抖音热搜」互不影响": "No search terms picked from what you watch and search under the search box, and none requested; Hide Douyin trending stays as it is",
 	"隐藏抖音猜你想搜开关":         "Hide Douyin \"You might search\" toggle",
 	"前往网络设置":             "Network settings",
-	"红果短剧 · 播放与浏览":       "Hongguo · Playback & Browse",
+	"红果 · 播放与浏览":         "Hongguo · Playback & Browse",
 	"紧凑海报网格":             "Compact poster grid",
 	"发现与分类页同屏展示更多短剧封面卡片": "Fit more drama cover cards on Discover and Category grids",
 	"紧凑海报网格开关":           "Compact poster grid switch",
@@ -849,12 +852,14 @@ var enTextSettings = map[string]string{
 
 	// 播放画面鼠标滚轮 (#972)
 	"播放画面鼠标滚轮": "Mouse wheel on the video",
-	"抖音与 TikTok 播放画面上滚动滚轮的作用，左右分控以画面中线为界；按住 Alt 滚动临时改为另一种操作，评论区等画面外的区域照常滚动": "What turning the wheel over a Douyin or TikTok video does; the split choices divide the picture at its middle. Hold Alt while turning to do the other action for the moment. The comments and everything else outside the picture scroll as usual",
+	"抖音与 TikTok 播放画面上滚动滚轮的作用，左右或上下分控以画面中线为界；按住 Alt 滚动临时改为另一种操作，评论区等画面外的区域照常滚动": "What turning the wheel over a Douyin or TikTok video does; split choices divide the picture horizontally or vertically at its middle. Hold Alt while turning to do the other action for the moment. The comments and everything else outside the picture scroll as usual",
 	"播放画面鼠标滚轮选择":  "Mouse wheel action on the video",
 	"切换视频":        "Switch videos",
 	"调节音量":        "Change volume",
 	"左切视频 / 右调音量": "Left switches videos, right changes volume",
 	"左调音量 / 右切视频": "Left changes volume, right switches videos",
+	"上切视频 / 下调音量": "Top switches videos, bottom changes volume",
+	"上调音量 / 下切视频": "Top changes volume, bottom switches videos",
 
 	// 竖屏宽屏三栏布局 (#982)
 	"竖屏宽屏三栏布局": "Three columns for portrait videos",
@@ -934,4 +939,12 @@ var enTextSettings = map[string]string{
 	"已恢复默认图标": "Restored the default icon",
 	"更换图标失败：%s": "Couldn't change the icon: %s",
 	"这个程序里没有图标": "This program has no icon",
+	"可选图片、.ico 或从 .exe 提取，Dock 和菜单栏图标立即更换": "Pick a picture or an .ico, or take it from an .exe. The Dock and menu bar icons change at once",
+	"已更换 Dock 和菜单栏图标": "Changed the Dock and menu bar icons",
+	// 应用图标 (#1650)
+	"应用图标": "App icon",
+	"使用内置模式的图标。窗口、任务栏和托盘立即更换，任务管理器在重启应用后更换": "Use a built-in mode's icon. Windows, the taskbar and the tray change at once; Task Manager changes after a restart",
+	"使用内置模式的图标，Dock 和菜单栏图标立即更换": "Use a built-in mode's icon. The Dock and menu bar icons change at once",
+	"%s图标（当前）": "%s icon (current)",
+	"%s图标": "%s icon",
 }

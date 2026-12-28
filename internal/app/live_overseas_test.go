@@ -214,6 +214,11 @@ func TestLiveOverseasCoverDomains(t *testing.T) {
 			t.Errorf("overseas image routed domestically: %s", host)
 		}
 	}
+	for _, host := range []string{"files.kick.com", "liveimg.sooplive.com", "profile.img.sooplive.com"} {
+		if !livepkg.OverseasImageHost(host) {
+			t.Errorf("live overseas image routed domestically: %s", host)
+		}
+	}
 	for _, host := range []string{"ytimg.com.evil.test", "evilggpht.com", "www.huya.com", "i0.hdslb.com", ""} {
 		if liveOverseasImage(host) {
 			t.Errorf("unrelated image routed overseas: %s", host)

@@ -87,10 +87,11 @@ type commentLiker interface {
 	LikeComment(ctx context.Context, req CommentLikeRequest) error
 }
 
-// commentTranslator puts a comment's text into Chinese (POST
-// /modes/{mode}/comments/translate); its comments say which are Translatable.
+// commentTranslator puts texts into Chinese (POST
+// /modes/{mode}/comments/translate), "" where it could not; none of those it
+// gets is Chinese already. Its comments say which are Translatable.
 type commentTranslator interface {
-	TranslateComment(ctx context.Context, text string) (string, error)
+	TranslateTexts(ctx context.Context, texts []string) ([]string, error)
 }
 
 // accountSwitcher keeps several logins of a mode (/auth/{mode}/accounts);
@@ -211,7 +212,7 @@ func (base) Close()                                     {}
 var modeMeta = map[Mode]ModeInfo{
 	ModeTVBox:    {ID: ModeTVBox, Name: "MyTV", Label: "影视", Group: plugin.GroupVODDrama, AccentColor: "#0EA5E9"},
 	ModeBili:     {ID: ModeBili, Name: "MyBili", Label: "B站", Group: plugin.GroupVideoCommunity, AccentColor: "#FB7299"},
-	ModeHongguo:  {ID: ModeHongguo, Name: "MyHongguo", Label: "红果短剧", Group: plugin.GroupHongguo, AccentColor: "#FF4D4F", IsVertical: true},
+	ModeHongguo:  {ID: ModeHongguo, Name: "MyHongguo", Label: "红果", Group: plugin.GroupHongguo, AccentColor: "#FF4D4F", IsVertical: true},
 	ModeRenren:   {ID: ModeRenren, Name: "MyRenren", Label: "人人视频", Group: plugin.GroupVODDrama, AccentColor: "#00B2FF"},
 	ModeYouTube:  {ID: ModeYouTube, Name: "MyYouTube", Label: "YouTube", Group: plugin.GroupVideoCommunity, AccentColor: "#FF0033"},
 	ModeDouyin:   {ID: ModeDouyin, Name: "MyDouyin", Label: "抖音", Group: plugin.GroupShortVideo, AccentColor: "#FE2C55", IsVertical: true},

@@ -543,6 +543,49 @@ func AvailableAudioTracks(formats []Format) []AudioTrack {
 	return out
 }
 
+// PickSubtitleTrack is the caption track to show, translated when it is not
+// Chinese: a human Chinese one, a human English one, then the captions of the
+// language spoken, human before auto-generated, then any human one. An
+// auto-dubbed video lists auto-generated captions for every dub, in no useful
+// order (#1669). It is -1 without tracks.
+func PickSubtitleTrack(tracks []SubtitleTrack, formats []Format) int {
+	if len(tracks) == 0 {
+		return -1
+	}
+	spoken := spokenLang(tracks, formats)
+	for _, want := range []func(SubtitleTrack) bool{
+		func(t SubtitleTrack) bool { return !t.Auto && baseLang(t.Lang) == "zh" },
+		func(t SubtitleTrack) bool { return !t.Auto && baseLang(t.Lang) == "en" },
+		func(t SubtitleTrack) bool { return !t.Auto && baseLang(t.Lang) == spoken },
+		func(t SubtitleTrack) bool { return t.Auto && baseLang(t.Lang) == spoken },
+		func(t SubtitleTrack) bool { return !t.Auto },
+	} {
+		if i := slices.IndexFunc(tracks, want); i >= 0 {
+			return i
+		}
+	}
+	return 0
+}
+
+// spokenLang is the language of the original audio, whose track IDs read
+// "en-US.4". A video with one audio track names none, and its auto-generated
+// captions are in the language spoken.
+func spokenLang(tracks []SubtitleTrack, formats []Format) string {
+	if audio := AvailableAudioTracks(formats); len(audio) > 0 {
+		return baseLang(fallbackAudioTrackName(audio[0].ID))
+	}
+	if i := slices.IndexFunc(tracks, func(t SubtitleTrack) bool { return t.Auto }); i >= 0 {
+		return baseLang(tracks[i].Lang)
+	}
+	return ""
+}
+
+// baseLang is "en" for "en-US".
+func baseLang(lang string) string {
+	base, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(lang)), "-")
+	return base
+}
+
 func fallbackAudioTrackName(id string) string {
 	if dot := strings.LastIndexByte(id, '.'); dot > 0 {
 		return id[:dot]

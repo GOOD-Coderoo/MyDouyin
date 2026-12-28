@@ -41,7 +41,7 @@ internal val LocalCompactTouch = staticCompositionLocalOf { false }
 
 /**
  * Set to true by a layer that wants the touch window to hide the status and navigation bars
- * without rotating (portrait full-screen vertical video). [dev.margbug.mydouyin.tv.MainActivity] owns it.
+ * without rotating (portrait full-screen vertical video). [dev.margbug.mydouyin.tv.AppActivity] owns it.
  */
 val LocalFillsScreen = staticCompositionLocalOf<MutableState<Boolean>> { mutableStateOf(false) }
 
@@ -50,7 +50,7 @@ class StatusBarBacking(val dark: Boolean)
 
 /**
  * The layers with a [StatusBarBacking], the top one last: the status bar icons contrast with it, and with the
- * theme while there is none (#1607). [dev.margbug.mydouyin.tv.MainActivity] owns it.
+ * theme while there is none (#1607). [dev.margbug.mydouyin.tv.AppActivity] owns it.
  */
 val LocalStatusBarBackings = staticCompositionLocalOf<MutableList<StatusBarBacking>> { mutableStateListOf() }
 
@@ -68,6 +68,6 @@ internal fun StatusBarBackingEffect(dark: Boolean) {
 /**
  * True while the window shares the screen: split screen or a floating 小窗. Its shape is then the system's and
  * the user's, so the app holds its base orientation and players never rotate it (#969).
- * [dev.margbug.mydouyin.tv.MainActivity] owns it.
+ * [dev.margbug.mydouyin.tv.AppActivity] owns it.
  */
 val LocalInMultiWindow = compositionLocalOf { false }

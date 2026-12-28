@@ -311,7 +311,7 @@ func TestHGQRLoginModalSignsIn(t *testing.T) {
 		t.Fatalf("登录 pill: %v; texts=%q", err, tt.Texts())
 	}
 	tt.Frame()
-	if !a.hg.auth.loginOpen || !tt.HasText("登录红果短剧") {
+	if !a.hg.auth.loginOpen || !tt.HasText("登录红果") {
 		t.Fatalf("login dialog not open: %q", tt.Texts())
 	}
 	waitUntil(t, a, tt, "signed in", func() bool { return a.hg.auth.signedIn })

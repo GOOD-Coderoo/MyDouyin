@@ -17,6 +17,8 @@
     <string name="dy_playing_work">正在看</string>
     <string name="dy_photo_position">第 %1$d 张，共 %2$d 张</string>
     <string name="dy_photo_failed">这张图片没有加载出来</string>
+    <string name="dy_skip_photos">抖音过滤图文</string>
+    <string name="dy_skip_photos_hint">「推荐」和「App 推荐」只看视频，跳过图文作品</string>
     <string name="dy_skip_ads">抖音跳过广告带货</string>
     <string name="dy_skip_ads_hint">「推荐」和「App 推荐」自动跳过抖音标为广告的视频，作者主页和搜索不受影响</string>
     <string name="dy_skip_commerce">抖音广告增强过滤</string>

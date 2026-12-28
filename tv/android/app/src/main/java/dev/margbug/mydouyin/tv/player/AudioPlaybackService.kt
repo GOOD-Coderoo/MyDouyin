@@ -17,12 +17,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaStyleNotificationHelper
-import dev.margbug.mydouyin.tv.MainActivity
+import dev.margbug.mydouyin.tv.AppActivity
 import java.lang.ref.WeakReference
 
 /**
  * Foreground service keeping pure-audio Ximalaya playback (#463), or a phone video under
- * 后台播放 (#752), alive when the screen turns off or the user switches away from [MainActivity].
+ * 后台播放 (#752), alive when the screen turns off or the user switches away from [AppActivity].
  * When the phone hands it a [Player] ([sessionPlayer]: the audio lane, or Ximalaya on the video
  * player) it also hosts a media3 [MediaSession] on it, so the lock screen, the media notification
  * and headset / Bluetooth buttons reach play/pause, seek, ±15/30s and previous/next with the
@@ -115,7 +115,7 @@ class AudioPlaybackService : Service() {
     }
 
     private fun contentIntent(): PendingIntent {
-        val intent = Intent(this, MainActivity::class.java).apply {
+        val intent = Intent(this, AppActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         return PendingIntent.getActivity(this, REQ_CONTENT, intent, pendingFlags())
