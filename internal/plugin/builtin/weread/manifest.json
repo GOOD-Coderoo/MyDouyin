@@ -1,6 +1,6 @@
 {
   "id": "weread",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "name": "MyWXRead",
   "label": "微信读书",
   "aliases": ["mywxread", "weread", "wxread", "wr", "微信读书", "wechatread"],
@@ -29,6 +29,7 @@
     "search",
     "suggest",
     "reader",
+    "chapter_notes",
     "comments",
     "cookie_auth",
     "qr_login"

@@ -140,6 +140,10 @@ final class AppStore {
         }
     }
 
+    var videoOrientation: VideoOrientation {
+        VideoOrientation(rotation: settings.videoRotation, mirror: settings.videoMirror)
+    }
+
     /// How the swipe feed shows `source`'s videos: 短视频画面缩放, or for a plugin that asks for a fit
     /// of its own, that one until the user picks another for it (#1449).
     func videoScale(for source: ModeID) -> VideoScaleOption {
@@ -858,6 +862,8 @@ final class AppStore {
         static let readerAutoScrollWPM = "MyDouyin.local.readerAutoScrollWPM"
         static let defaultQuality = "MyDouyin.local.defaultQuality"
         static let douyinOrient = "MyDouyin.local.douyinOrient"
+        static let videoRotation = "MyDouyin.local.videoRotation"
+        static let videoMirror = "MyDouyin.local.videoMirror"
         static let hidesShortCaption = "MyDouyin.local.hidesShortCaption"
         static let hidesHongguoProgress = "MyDouyin.local.hidesHongguoProgress"
         static let leftSwipeOpensAuthor = "MyDouyin.local.leftSwipeOpensAuthor"
@@ -894,6 +900,12 @@ final class AppStore {
         if let raw = defaults.string(forKey: LocalSettingsKey.douyinOrient), let value = DouyinOrient(rawValue: raw) {
             settings.douyinOrient = value
         }
+        if let raw = defaults.string(forKey: LocalSettingsKey.videoRotation), let value = VideoRotation(rawValue: raw) {
+            settings.videoRotation = value
+        }
+        if let raw = defaults.string(forKey: LocalSettingsKey.videoMirror), let value = VideoMirror(rawValue: raw) {
+            settings.videoMirror = value
+        }
         settings.hidesShortCaption = defaults.bool(forKey: LocalSettingsKey.hidesShortCaption)
         settings.hidesHongguoProgress = defaults.bool(forKey: LocalSettingsKey.hidesHongguoProgress)
         settings.leftSwipeOpensAuthor = defaults.object(forKey: LocalSettingsKey.leftSwipeOpensAuthor) as? Bool ?? true
@@ -915,6 +927,8 @@ final class AppStore {
         defaults.set(settings.readerAutoScrollWPM, forKey: LocalSettingsKey.readerAutoScrollWPM)
         defaults.set(settings.defaultQuality.rawValue, forKey: LocalSettingsKey.defaultQuality)
         defaults.set(settings.douyinOrient.rawValue, forKey: LocalSettingsKey.douyinOrient)
+        defaults.set(settings.videoRotation.rawValue, forKey: LocalSettingsKey.videoRotation)
+        defaults.set(settings.videoMirror.rawValue, forKey: LocalSettingsKey.videoMirror)
         defaults.set(settings.hidesShortCaption, forKey: LocalSettingsKey.hidesShortCaption)
         defaults.set(settings.hidesHongguoProgress, forKey: LocalSettingsKey.hidesHongguoProgress)
         defaults.set(settings.leftSwipeOpensAuthor, forKey: LocalSettingsKey.leftSwipeOpensAuthor)

@@ -1336,7 +1336,9 @@ func TestMyLiveCrossModeSplitCookieAuthAndCompanion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2. Companion export includes Douyin/live-follows.json (PartConfig) and huya/douyu cookies (PartSessions).
+	// 2. Companion exports local follows and all four standalone live sessions.
+	env.a.liveImportCookieText(livepkg.PlatformTwitch, "auth-token=test")
+	env.a.liveImportCookieText(livepkg.PlatformSOOP, "AuthTicket=test")
 	exp, err := companionExport(context.Background(), []string{companion.PartConfig, companion.PartSessions})
 	if err != nil {
 		t.Fatal(err)
@@ -1345,7 +1347,7 @@ func TestMyLiveCrossModeSplitCookieAuthAndCompanion(t *testing.T) {
 	for _, f := range exp.Files {
 		gotPaths = append(gotPaths, f.Path)
 	}
-	for _, want := range []string{"Douyin/live-follows.json", "Douyin/huya-cookies.json", "Douyin/douyu-cookies.json"} {
+	for _, want := range []string{"Douyin/live-follows.json", "Douyin/huya-cookies.json", "Douyin/douyu-cookies.json", "Douyin/twitch-cookies.json", "Douyin/soop-cookies.json"} {
 		if !slices.Contains(gotPaths, want) {
 			t.Fatalf("companionExport missing %q; got %v", want, gotPaths)
 		}

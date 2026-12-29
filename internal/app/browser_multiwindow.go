@@ -355,10 +355,7 @@ func (a *app) giveTab(t *browserTab, dst *app, pos int) {
 		return
 	}
 	active := t.id == a.browser.activeID
-	var next *browserTab
-	if rest := len(a.browser.tabs) - 1; rest > 0 {
-		next = a.browser.tabs[onOff(idx < rest, idx+1, idx-1)]
-	}
+	next := a.browserTabAfter(t)
 	if t.id == a.browser.autoPipTabID {
 		a.setPip(false)
 		a.browser.autoPipTabID = 0
@@ -620,8 +617,8 @@ func (a *app) browserDropMark(c *ui.Context) {
 	if n := min(a.browser.dropMark-1, len(a.browser.tabs)); n > 0 {
 		b := a.browser.dragBounds[a.browser.tabs[n-1].id]
 		at = onOff(side, b.Y+b.H, b.X+b.W)
-	} else if len(a.browser.tabs) > 0 {
-		b := a.browser.dragBounds[a.browser.tabs[0].id]
+	} else if shown := a.browserShownTabs(); len(shown) > 0 {
+		b := a.browser.dragBounds[shown[0].id]
 		at = onOff(side, b.Y, b.X)
 	}
 	line := ui.Box(c.Key("browser-drop-mark")).Absolute().ZIndex(90).Radius(2).Background(pal.accent)

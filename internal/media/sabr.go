@@ -368,6 +368,8 @@ type sabrPlan struct {
 	reloadCount      int
 	nextBackoffUntil time.Time
 	liveHeadSeq      int // newest segment the broadcast reported (live)
+	lastTrace        string
+	lastInfo         string
 	// adSkips are the server-stitched ad slots announced so far, each sent back
 	// as declined so the server goes on with the video: ads are never played.
 	adSkips map[string]sabrAdBreak
@@ -617,9 +619,9 @@ func (p *sabrPlan) bootstrapLocked(ctx context.Context, playerTimeMs int64) erro
 		}
 	}
 	if len(p.video.initData) == 0 {
-		return errors.New("media: SABR bootstrap did not return video init segment")
+		return fmt.Errorf("media: SABR bootstrap did not return video init segment (%s; trace=%s)", p.lastInfo, p.lastTrace)
 	}
-	return errors.New("media: SABR bootstrap did not return audio init segment")
+	return fmt.Errorf("media: SABR bootstrap did not return audio init segment (%s; trace=%s)", p.lastInfo, p.lastTrace)
 }
 
 func (p *sabrPlan) finalizeTrackInit(ts *sabrTrackState, initMeta sabrFormatInitMeta, parseInit bool) error {
@@ -1097,6 +1099,7 @@ func (p *sabrPlan) executeSABRRequestLocked(ctx context.Context, playerTimeMs in
 			if parsed.backoffMs > 0 && !heldForAd {
 				p.nextBackoffUntil = time.Now().Add(min(time.Duration(parsed.backoffMs)*time.Millisecond, 5*time.Second))
 			}
+			p.recordLastSummaryLocked(parsed, trace)
 			return parsed, nil
 		}
 
@@ -1218,9 +1221,21 @@ func (p *sabrPlan) executeSABRRequestLocked(ctx context.Context, playerTimeMs in
 				continue
 			}
 		}
+		p.recordLastSummaryLocked(parsed, trace)
 		return parsed, nil
 	}
 	return nil, fmt.Errorf("media: SABR exceeded redirect/retry limit (%s)", strings.Join(trace, " -> "))
+}
+
+func (p *sabrPlan) recordLastSummaryLocked(parsed *sabrParsedResponse, trace []string) {
+	vInit := p.video != nil && len(p.video.initData) > 0
+	aInit := p.audio == nil || len(p.audio.initData) > 0
+	p.lastInfo = fmt.Sprintf("segs=%d sps=%d vInit=%v aInit=%v backoff=%dms ctxUpd=%d cookie=%v adNew=%v",
+		len(parsed.segments), parsed.protectionState, vInit, aInit, parsed.backoffMs, len(parsed.contextUpdates), len(parsed.playbackCookie) > 0, len(parsed.adBreaks) > 0)
+	p.lastTrace = strings.Join(trace, "->")
+	if p.lastTrace == "" {
+		p.lastTrace = "(none)"
+	}
 }
 
 // renewPoLocked mints a fresh poToken behind the playback. Status 2 is YouTube

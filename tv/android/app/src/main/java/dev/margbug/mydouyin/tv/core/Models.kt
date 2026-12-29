@@ -718,6 +718,8 @@ data class Comment(
     val images: List<String> = emptyList(),
     val location: String = "",
     val replyTo: String = "",
+    /** The comment or reply this comment answers, when the site reports it. */
+    val replyToReplyId: String = "",
     val score: String = "",
     val liked: Boolean = false,
     val pinned: Boolean = false,
@@ -742,6 +744,7 @@ data class CommentReply(
     val id: String = "",
     val avatar: String = "",
     val replyTo: String = "",
+    val replyToReplyId: String = "",
     val timeText: String = "",
     val location: String = "",
     val likeCount: Long = 0,

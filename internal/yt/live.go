@@ -6,14 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"slices"
 	"strings"
 )
 
 var errLiveData = errors.New("无法读取 YouTube 直播信息")
-
-// ErrLivePlayerRequest distinguishes a failed account lookup from a player
-// response that explicitly requests further verification.
-var ErrLivePlayerRequest = errors.New("yt: live account player request failed")
 
 // LiveChannel uses the public Streams tab, which accepts both /@handle and
 // /channel/UC... and carries the stable channel ID even when nobody is live.
@@ -214,26 +211,12 @@ func (c *Client) LiveWatch(ctx context.Context, id string) (*WatchSession, error
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	// Device OAuth authorizes the TV client; it does not sign the browser's
-	// anonymous watch page in. Try that same authenticated TV client when the
-	// page is incomplete or still asks for sign-in after its web-cookie retry.
-	// An OK public page needs no additional account request.
-	account := false
-	if (err != nil || playability(wp.player) == "" || wantsSignIn(wp.player)) && c.hasOAuth() {
-		player, authErr := c.accountPlayer(ctx, id, asInt(wp.ytCfg["STS"]))
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if errors.Is(authErr, ErrNeedLogin) {
-			return nil, authErr
-		}
-		if authErr == nil && playability(player) != "" {
-			wp.player, err = player, nil
-			account = true
-		} else if err == nil {
-			// An anonymous login prompt does not describe the result of a
-			// failed authenticated request. Never display its raw transport error.
-			return nil, ErrLivePlayerRequest
+	// From a flagged proxy exit the page wants a sign-in that MWEB does not
+	// (2026-12-29), and a members' broadcast plays only signed in: play it as
+	// Watch does, with the web sign-in or without one.
+	if err != nil || !slices.Contains([]string{"OK", "LIVE_STREAM_OFFLINE"}, playability(wp.player)) {
+		if sess, err := c.watchPureWeb(ctx, id); err == nil && sess.playable() && sess.Detail.ChannelID != "" {
+			return sess, nil
 		}
 	}
 	if err != nil {
@@ -241,8 +224,8 @@ func (c *Client) LiveWatch(ctx context.Context, id string) (*WatchSession, error
 			return nil, ctx.Err()
 		}
 		// Channel pages can work while /watch is rate limited or serves an
-		// incomplete shell. The player API can still provide playback data,
-		// or an explicit sign-in/restriction instead of a false offline state.
+		// incomplete shell. The player API can still tell an explicit
+		// sign-in or restriction instead of a false offline state.
 		player, apiErr := c.postInnerTube(ctx, "player", map[string]any{"videoId": id})
 		if apiErr != nil || playability(player) == "" {
 			return nil, err
@@ -256,22 +239,8 @@ func (c *Client) LiveWatch(ctx context.Context, id string) (*WatchSession, error
 	if status == "" {
 		return nil, errLiveData
 	}
-	sess := &WatchSession{VideoID: id, TVClient: account}
+	sess := &WatchSession{VideoID: id}
 	populateWatchFromPlayer(sess, wp.player)
-	// TV player responses omit presentation fields such as title and author.
-	// The same video's watch page supplies them; never replace the player ID
-	// or channel binding with a recommendation from the page.
-	if account && sess.Detail.Title == "" {
-		var initial map[string]any
-		if raw := extractJSONObject(wp.html, "var ytInitialData = "); raw != nil && json.Unmarshal(raw, &initial) == nil {
-			detail := VideoDetail{}
-			parseWatchInitialData(initial, &detail)
-			sess.Detail.Title, sess.Detail.Author = detail.Title, detail.Author
-		}
-		if sess.Detail.Title == "" {
-			sess.Detail.Title = id
-		}
-	}
 	if status != "OK" {
 		sess.PlayabilityErr = status
 	}
@@ -292,13 +261,9 @@ func (c *Client) LiveWatch(ctx context.Context, id string) (*WatchSession, error
 	if sess.IsLive && sess.ServerABRURL != "" {
 		signing := c.pageSigning(wp.html, wp.ytCfg, wp.ytCfgRaw)
 		sess.PlayerJSURL = signing.PlayerJSURL
-		if account {
-			sess.ClientVersion = asString(getPath(c.tvContext(), "client", "clientVersion"))
-		} else {
-			sess.ClientVersion = cmp.Or(asString(wp.ytCfg["INNERTUBE_CLIENT_VERSION"]), defaultClientVersion)
-			sess.VisitorData = asString(wp.ytCfg["VISITOR_DATA"])
-			sess.YTCfgRaw, sess.BgChallenge = signing.YTCfgRaw, signing.BgChallenge
-		}
+		sess.ClientVersion = cmp.Or(asString(wp.ytCfg["INNERTUBE_CLIENT_VERSION"]), defaultClientVersion)
+		sess.VisitorData = asString(wp.ytCfg["VISITOR_DATA"])
+		sess.YTCfgRaw, sess.BgChallenge = signing.YTCfgRaw, signing.BgChallenge
 	}
 	return sess, nil
 }

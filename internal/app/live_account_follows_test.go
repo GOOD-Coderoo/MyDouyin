@@ -30,7 +30,7 @@ func TestMyLiveListsSignedInAccountsFollowedRooms(t *testing.T) {
 	l := env.a.ml
 
 	env.backend.follows = []livepkg.AccountFollows{
-		{Platform: livepkg.PlatformHuya, Sync: livepkg.FollowUnsupported},
+		{Platform: livepkg.PlatformHuya, Sync: livepkg.FollowFailed, Err: errors.New("虎牙登录已过期")},
 		{Platform: livepkg.PlatformDouyu, Sync: livepkg.FollowFailed, Err: &url.Error{Op: "Get", URL: "https://www.douyu.com/wgapi/livenc/liveweb/follow/list",
 			Err: errors.New("proxyconnect tcp: dial tcp 127.0.0.1:7890: connect: connection refused")}},
 		{Platform: livepkg.PlatformBili, Sync: livepkg.FollowSynced, Rooms: []livepkg.RoomStatus{
@@ -53,7 +53,7 @@ func TestMyLiveListsSignedInAccountsFollowedRooms(t *testing.T) {
 	}
 	for _, want := range []string{"英雄联盟赛事", "账号关注", "开播 2/2",
 		"斗鱼关注读取失败：网络请求失败，如开着系统代理，请检查代理是否可用后点刷新",
-		"虎牙账号的关注暂不能自动读取，请搜索主播或粘贴直播间链接添加订阅"} {
+		"虎牙关注读取失败：登录已失效，请点「账号」重新登录"} {
 		if !env.tt.HasText(want) {
 			t.Fatalf("sidebar lacks %q", want)
 		}

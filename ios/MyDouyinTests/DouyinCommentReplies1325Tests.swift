@@ -472,4 +472,26 @@ final class DouyinCommentReplies1325Tests: XCTestCase {
         }
         return total
     }
+
+    func testOrderReplyRowsNestsByReplyToReplyId() {
+        func reply(_ id: String, parent: String = "") -> CommentReplyItem {
+            CommentReplyItem(id: id, author: id, text: id, timeText: "", replyToReplyId: parent)
+        }
+        let flat = [
+            reply("a"),
+            reply("b", parent: "a"),
+            reply("c", parent: "b"),
+            reply("d", parent: "a"),
+            reply("e", parent: "missing"),
+            reply("f", parent: "b"),
+        ]
+        let ordered = orderReplyRows(flat)
+        XCTAssertEqual(ordered.map(\.reply.id), ["a", "b", "c", "f", "d", "e"])
+        XCTAssertEqual(ordered.map(\.depth), [0, 1, 2, 2, 1, 0])
+        XCTAssertTrue(orderReplyRows([]).isEmpty)
+
+        let cyclic = orderReplyRows([reply("x", parent: "y"), reply("y", parent: "x"), reply("z", parent: "z")])
+        XCTAssertEqual(cyclic.count, 3, "no reply is dropped on a malformed cycle")
+        XCTAssertEqual(cyclic.first { $0.reply.id == "z" }?.depth, 0)
+    }
 }

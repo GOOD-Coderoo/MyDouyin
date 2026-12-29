@@ -317,6 +317,7 @@
             "author": "作者",
             "avatar": "https://example.com/avatar.jpg",
             "replyTo": "观众",
+            "replyToReplyId": "c1",
             "text": "谢谢",
             "timeText": "刚刚",
             "location": "浙江",
@@ -348,7 +349,8 @@
             "size": 2
           }
         ],
-        "translatable": true
+        "translatable": true,
+        "replyToReplyId": "c0"
       }
     ],
     "nextCursor": "p2",

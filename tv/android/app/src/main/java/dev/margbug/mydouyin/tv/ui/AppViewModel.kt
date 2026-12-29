@@ -230,7 +230,7 @@ sealed interface CoreUi {
     data object Ready : CoreUi
     data class Missing(val reason: String) : CoreUi
     data class Failed(val message: String) : CoreUi
-    /** The last start killed the process (#224); [report] is CoreRuntime.previousCrash's. */
+    /** Starting keeps killing the process (#224); [report] is CoreRuntime.crashReport's. */
     data class Crashed(val report: String) : CoreUi
 }
 
@@ -486,6 +486,7 @@ internal const val PREF_TV_LONG_VIDEO_SCALE = "tvLongVideoScale"
 private const val PREF_PLUGIN_VIDEO_SCALE = "pluginVideoScale."
 internal const val PREF_TV_SHORT_PROGRESS_HIDDEN = "tvShortProgressHidden"
 internal const val PREF_TV_SHORT_CAPTION_HIDDEN = "tvShortCaptionHidden"
+internal const val PREF_TV_SEEK_STEP_SEC = "tvSeekStepSec"
 internal const val PREF_INTERFACE_MODE = "interfaceMode"
 
 /** Which interface shows: the detected one, or the one 设置 › 界面模式 forces (#898). */
@@ -1680,6 +1681,15 @@ class AppViewModel internal constructor(
 
     fun cycleTvUpDownKeyBehavior() = chooseTvUpDownKeyBehavior(TvUpDownKeyBehavior.next(tvUpDownKeyBehavior))
 
+    /** How far one press of ←/→ seeks in the TV players (#736, #1796). */
+    var tvSeekStepSec by mutableIntStateOf(modePreferences.getInt(PREF_TV_SEEK_STEP_SEC, RemoteMachine.SEEK_STEPS_SEC.first()))
+        private set
+
+    fun chooseTvSeekStep(seconds: Int) {
+        tvSeekStepSec = seconds
+        modePreferences.edit().putInt(PREF_TV_SEEK_STEP_SEC, seconds).apply()
+    }
+
     var interfaceMode by mutableStateOf(InterfaceMode.fromId(modePreferences.getString(PREF_INTERFACE_MODE, null)))
         private set
 
@@ -1708,6 +1718,7 @@ class AppViewModel internal constructor(
     /** The mode's tabs as the core lists them. */
     private var coreChannels by mutableStateOf<Load<List<ChannelTab>>>(Load.Loading)
     internal val tabLayouts = TabLayouts(modePreferences)
+    internal val modeOrder = ModeOrder(modePreferences)
 
     /** The top bar's tabs, arranged as the user left them (#1494). */
     val channels: Load<List<ChannelTab>>
@@ -1984,23 +1995,25 @@ class AppViewModel internal constructor(
     private var lastHongguoCloudSyncMs: Long = Long.MIN_VALUE
     private var hongguoCloudSyncJob: Job? = null
     private var hongguoUpdatePlayJob: Job? = null
+    private var hongguoUpdateCheckJob: Job? = null
     private var lastHongguoUpdateCheckMs = Long.MIN_VALUE
     private var forceHongguoAutoplay = false
 
     init {
         viewModelScope.launch { ApkInstall.events.collect(::onInstallEvent) }
         val app = getApplication<Application>()
-        // Starting again would only crash again: show why, and start on 重试.
-        val dataDir = CoreRuntime.dataDir(app)
-        val device = CoreRuntime.deviceLine(app)
-        val crash = CoreRuntime.previousCrash(dataDir, device, nativeLines = null)
-        if (crash == null) {
+        val phase = CoreRuntime.takeCrash(app)
+        if (phase == null) {
             startCore()
         } else {
-            core = CoreUi.Crashed(crash)
+            // Starting again would likely crash again: show why, and start on 重试 or the next launch.
+            fun report(nativeLines: List<String>?) = CoreUi.Crashed(
+                CoreRuntime.crashReport(CoreRuntime.dataDir(app), phase, CoreRuntime.deviceLine(app), CoreRuntime.lastExit(app), nativeLines),
+            )
+            core = report(nativeLines = null)
             viewModelScope.launch {
                 val native = NativeCrash.readCrashBuffer()
-                if (core is CoreUi.Crashed) CoreRuntime.previousCrash(dataDir, device, native)?.let { core = CoreUi.Crashed(it) }
+                if (core is CoreUi.Crashed) core = report(native)
             }
         }
     }
@@ -2179,7 +2192,9 @@ class AppViewModel internal constructor(
             return true
         }
         if (remote is RemoteState.LongPlayer || remote is RemoteState.ShortFeed) showPlayerChrome()
-        return apply(RemoteMachine.onKey(remote, input, tvUpDownKeyBehavior))
+        // In the vertical stage 上下键行为 is for a drama's episodes: a feed of videos always steps on ↑/↓.
+        val upDown = if (remote is RemoteState.ShortFeed && (touchRouting || !swipeStepsEpisodes)) TvUpDownKeyBehavior.SWITCH_EPISODE else tvUpDownKeyBehavior
+        return apply(RemoteMachine.onKey(remote, input, upDown, tvSeekStepSec))
     }
 
     /** Back inside a pane with its own depth (disk folders, the pairing pad, the T9 letter picker, single-mode search, 批量删除) steps back there first. */
@@ -2270,6 +2285,8 @@ class AppViewModel internal constructor(
                         refreshHistory()
                     }
                 }
+                // A room watched, or tried, may have gone off the air since the list was read (#1774).
+                if (mode == Mode.DOUYIN && channelId == "follow_live") refreshFeed(mode, "follow_live")
                 playbackQueue = null
                 liveList = null
                 livePreferredQualityBySource.clear()
@@ -2428,7 +2445,12 @@ class AppViewModel internal constructor(
 
     private suspend fun loadModes() {
         val c = client ?: return
-        runCatching { c.modes() }.onSuccess { list -> if (list.isNotEmpty()) modes = list }
+        runCatching { c.modes() }.onSuccess { list ->
+            if (list.isNotEmpty()) {
+                modes = list
+                modeOrder.add(list)
+            }
+        }
     }
 
     /**
@@ -2548,6 +2570,11 @@ class AppViewModel internal constructor(
         }
     }
 
+    /** OK on a channel of the TV rail or tab row: the one showing already loads again (#1795). */
+    internal fun pressChannel(tab: ChannelTab) {
+        if (page == Page.FEED && channelId == tab.id) refreshCurrentBrowseList() else selectChannel(tab)
+    }
+
     private var companionReturnPage: Page = Page.SETTINGS
 
     internal fun leaveCompanion() {
@@ -2619,15 +2646,17 @@ class AppViewModel internal constructor(
         if (st?.load is Load.Ready) refreshFeed(mode, ch) else loadFeed(mode, ch, st?.filter ?: initialFilter(mode, ch))
     }
 
-    private suspend fun feedPage(c: CoreClient, m: Mode, channel: String, filter: Map<String, String>): Result<FeedPage> {
-        if (m == Mode.HONGGUO && channel == "track" && filter["track"] != "reservations") {
-            val now = SystemClock.elapsedRealtime()
-            if (lastHongguoUpdateCheckMs == Long.MIN_VALUE || now - lastHongguoUpdateCheckMs >= HONGGUO_UPDATE_CHECK_DEBOUNCE_MS) {
-                lastHongguoUpdateCheckMs = now
-                runCatching { c.checkHongguoUpdates() }
-            }
+    /** Once 追剧 is on screen, looks for what is new of the dramas followed and reads the list again for the badges (#1790). */
+    private fun checkHongguoUpdates(c: CoreClient, key: String, filter: Map<String, String>) {
+        if (key != feedKey(Mode.HONGGUO, "track") || filter["track"] == "reservations") return
+        if (hongguoUpdateCheckJob?.isActive == true) return
+        val last = lastHongguoUpdateCheckMs
+        if (last != Long.MIN_VALUE && SystemClock.elapsedRealtime() - last < HONGGUO_UPDATE_CHECK_DEBOUNCE_MS) return
+        hongguoUpdateCheckJob = viewModelScope.launch {
+            val checked = runCatching { c.checkHongguoUpdates() }.isSuccess
+            lastHongguoUpdateCheckMs = SystemClock.elapsedRealtime()
+            if (checked && feeds[key]?.load is Load.Ready) refreshFeed(Mode.HONGGUO, "track")
         }
-        return runCatching { c.feed(m, channel, "", filter) }
     }
 
     /** Re-fetches the first page while the current one stays up, so a refresh never blanks the list. */
@@ -2640,7 +2669,7 @@ class AppViewModel internal constructor(
         // Dropping loadingMore makes an append still in flight stand down instead of landing on the new page.
         feeds[key] = st.copy(refreshing = true, loadingMore = false)
         viewModelScope.launch {
-            val r = feedPage(c, m, channel, st.filter)
+            val r = runCatching { c.feed(m, channel, "", st.filter) }
             val now = feeds[key]?.takeIf { it.refreshing } ?: return@launch
             feeds[key] = r.fold(
                 {
@@ -2648,6 +2677,10 @@ class AppViewModel internal constructor(
                         mergeBiliHomeRefresh(previous, it)
                     } else {
                         it
+                    }
+                    // The card a remote stood on goes with the old page, and the focus with it (#1795).
+                    if (!touchRouting && remote == RemoteState.BrowseContent && (focusedTarget as? FocusedTarget.Card)?.feedKey == key) {
+                        restoreFocusKey = FOCUS_FIRST
                     }
                     now.ready(key, page)
                 },
@@ -2659,6 +2692,7 @@ class AppViewModel internal constructor(
             r.getOrNull()?.let {
                 filteredRun.remove(key)
                 fetchPastFilteredPage(key, it.items)
+                checkHongguoUpdates(c, key, st.filter)
             }
         }
     }
@@ -2750,12 +2784,13 @@ class AppViewModel internal constructor(
         if (feeds[key] == pending) return
         feeds[key] = pending
         viewModelScope.launch {
-            val r = feedPage(c, m, channel, filter)
+            val r = runCatching { c.feed(m, channel, "", filter) }
             if (feeds[key] === pending) {
                 feeds[key] = r.fold({ pending.ready(key, it) }, { pending.copy(load = Load.Failed(errorOf(it))) })
                 r.getOrNull()?.let {
                     filteredRun.remove(key)
                     fetchPastFilteredPage(key, it.items)
+                    checkHongguoUpdates(c, key, filter)
                 }
             }
         }
@@ -5243,11 +5278,9 @@ class AppViewModel internal constructor(
     }
 
     fun openShortDrawer(tab: ShortDrawerTab) {
-        val st = remote as? RemoteState.ShortFeed ?: return
+        if (remote !is RemoteState.ShortFeed) return
         selectShortDrawerTab(tab)
-        if (st.phase == ShortPhase.SIDE_DRAWER) return
-        if (st.phase != ShortPhase.FEED_PLAYING) intent(UiIntent.PickedFromList)
-        onKey(KeyInput(RemoteKey.RIGHT, KeyPhase.UP))
+        intent(UiIntent.OpenSideDrawer)
     }
 
     fun openRelatedWorksDrawer() = openShortDrawer(ShortDrawerTab.RELATED)

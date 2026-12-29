@@ -151,7 +151,7 @@ func (a *app) rotationVideo() (rotationTarget, videoPlayer) {
 	case a.pluginPlaying():
 		if p := a.activePlugin(); p != nil && p.player != nil {
 			pl := p.player
-			if pl.isAudioStage() {
+			if pl.isAudioStage() || a.pipOn {
 				return rotationTarget{}, nil
 			}
 			return rotationTarget{pl, pl.epIdx}, pl.pl.vp

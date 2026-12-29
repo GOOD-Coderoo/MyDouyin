@@ -102,6 +102,7 @@ func (r RelatedWorks) Clone() RelatedWorks {
 		ComicRecs:   cloneSeriesSlice(r.ComicRecs),
 		Recommends:  cloneSeriesSlice(r.Recommends),
 		Producer:    r.Producer,
+		ProducerID:  r.ProducerID,
 	}
 	for i, a := range r.Adaptations {
 		a.Series = cloneSeries(a.Series)
@@ -678,6 +679,11 @@ func resolveComicRecs(
 		add(item, true)
 	}
 	// Priority 2: Comic entries already present in SeriesRecommend.
+	// Live note (2026-12-29): official video_recommend_book also answers for
+	// 漫剧 seriesID (code=0, 10 cards), and its book_id items hydrate through
+	// multi_video_detail into real series cards, but many are related
+	// content_type=1 dramas rather than 1004 motion comics. So comic filtering
+	// here and the discover/search fallbacks below remain necessary.
 	for _, rec := range recommends {
 		if IsMotionComic(rec) || cachedIDs[rec.ID] {
 			add(rec, true)

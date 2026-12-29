@@ -1301,6 +1301,7 @@ class PlaybackController(
     }
 
     fun seekBy(seconds: Int) {
+        if (session?.isLive == true) return
         clearPendingTailSeek()
         val p = player ?: return
         val dur = p.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE

@@ -350,6 +350,9 @@ type Person struct {
 	Intro      string
 	WorksCount int
 	Followers  int64
+	// EncryptedID is 红果's encrypted_celebrity_id (e.g. "#c8662_...") when the
+	// celebrity endpoints supplied one; empty for plain UGC accounts.
+	EncryptedID string
 }
 
 type Page[T any] struct {

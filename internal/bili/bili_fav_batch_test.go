@@ -2,6 +2,7 @@ package bili
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -171,5 +172,27 @@ func TestFavBatchOperationsFormParamsCSRFAndErrors(t *testing.T) {
 	}
 	if err := c.CleanInvalidFavResources(ctx, 501); err == nil || !strings.Contains(err.Error(), "-111") {
 		t.Fatalf("expected -111 API error, got %v", err)
+	}
+}
+
+// #1794: 仅自己可见 (attr bit 7) plays from the folder under its own title;
+// the same bit on a video the server has blanked out stays invalid.
+func TestFavPageSelfViewIsPlayable1794(t *testing.T) {
+	var p favPage
+	if err := json.Unmarshal([]byte(`{"medias":[
+		{"id":1,"bvid":"BV1self00001","title":"我的私密视频","attr":128},
+		{"id":2,"bvid":"BV1self00002","title":"已失效视频","attr":128},
+		{"id":3,"bvid":"BV1gone00001","title":"UP删除","attr":9},
+		{"id":4,"bvid":"BV1gone00002","title":"已失效视频","attr":137}]}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	vs := p.videos()
+	if len(vs) != 4 || vs[0].Invalid || vs[0].Title != "我的私密视频" || vs[0].BVID != "BV1self00001" {
+		t.Fatalf("self-view = %+v", vs)
+	}
+	for _, v := range vs[1:] {
+		if !v.Invalid {
+			t.Errorf("%s should be invalid", v.BVID)
+		}
 	}
 }

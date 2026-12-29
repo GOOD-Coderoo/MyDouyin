@@ -48,6 +48,8 @@ type Config struct {
 	FollowsPath           string
 	HuyaCookies           func() string
 	DouyuCookies          func() string
+	TwitchToken           func() string
+	SOOPCookies           func() string
 	DouyuCookiesUpdated   func([]*http.Cookie)
 	DouyuCookiesUpdatedAt func() time.Time
 	Bili                  bili.Service
@@ -61,7 +63,6 @@ type Hub struct {
 	httpClient   *http.Client
 	follows      *live.FollowStore
 	huya         *huya.Provider
-	huyaCookies  func() string
 	douyu        *douyu.Client
 	twitch       *twitch.Client
 	kick         *kick.Client
@@ -107,7 +108,6 @@ func New(cfg Config) (*Hub, error) {
 		httpClient:   hc,
 		follows:      follows,
 		huya:         hyProv,
-		huyaCookies:  cfg.HuyaCookies,
 		douyu:        dyuCli,
 		twitch:       twitch.NewClient(overseas),
 		kick:         kick.NewClient(overseas),
@@ -120,6 +120,8 @@ func New(cfg Config) (*Hub, error) {
 		biliFaces:    map[int64]string{},
 		downUntil:    map[live.Platform]time.Time{},
 	}
+	h.twitch.AuthToken = cfg.TwitchToken
+	h.soop.Cookies = cfg.SOOPCookies
 	h.providers = map[live.Platform]live.Provider{
 		live.PlatformHuya:   hyProv,
 		live.PlatformDouyu:  &douyuProvider{c: dyuCli},
@@ -189,6 +191,44 @@ func (h *Hub) CheckStatus(ctx context.Context, platform live.Platform, roomID st
 		return live.RoomStatus{}, fmt.Errorf("livehub: unsupported platform %q", platform)
 	}
 	return pr.CheckStatus(ctx, roomID)
+}
+
+// OverseasLogin keeps only the site's login cookies and returns the credential
+// its API accepts. A device ID or a saved username alone is a guest session.
+func OverseasLogin(p live.Platform, cookies []dy.Cookie) ([]dy.Cookie, string) {
+	now := time.Now().Unix()
+	var tickets []dy.Cookie
+	var pairs []string
+	var authenticated bool
+	for _, ck := range cookies {
+		domain := strings.TrimPrefix(strings.ToLower(ck.Domain), ".")
+		if ck.Value == "" || ck.Expires > 0 && ck.Expires <= now || strings.ContainsAny(ck.Value, ";\r\n") {
+			continue
+		}
+		switch p {
+		case live.PlatformTwitch:
+			if ck.Name == "auth-token" && (domain == "" || domain == "twitch.tv" || domain == "www.twitch.tv") {
+				return []dy.Cookie{ck}, ck.Value
+			}
+		case live.PlatformSOOP:
+			if domain != "" && domain != "sooplive.com" && domain != "api-live.sooplive.com" {
+				continue
+			}
+			switch ck.Name {
+			case "AuthTicket":
+				authenticated = true
+			case "UserTicket", "BbsTicket":
+			default:
+				continue
+			}
+			tickets = append(tickets, ck)
+			pairs = append(pairs, ck.Name+"="+ck.Value)
+		}
+	}
+	if !authenticated {
+		return nil, ""
+	}
+	return tickets, strings.Join(pairs, "; ")
 }
 
 // MergeDYCookies merges valid Set-Cookie updates into a persisted []dy.Cookie

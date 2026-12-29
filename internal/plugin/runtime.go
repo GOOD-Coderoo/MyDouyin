@@ -1441,6 +1441,22 @@ func (s *scriptInstance) Comments(ctx context.Context, workID, cursor, rootComme
 	return cloneCommentsPage(out), nil
 }
 
+// Transcript implements Transcriber when the plugin exports a transcript hook.
+func (s *scriptInstance) Transcript(ctx context.Context, episodeToken string) (Transcript, error) {
+	if !s.compiled.hooks.transcript.ok {
+		return Transcript{}, ErrUnsupported
+	}
+	var out Transcript
+	err := s.callHook(ctx, s.compiled.hooks.transcript, func(*moejs.Runtime) ([]moejs.Value, error) {
+		return []moejs.Value{moejs.String(episodeToken)}, nil
+	}, &out)
+	if err != nil {
+		return Transcript{}, err
+	}
+	out.Segments = slices.Clone(out.Segments)
+	return out, nil
+}
+
 // PostComment implements CommentPoster when the plugin exports a postComment hook.
 func (s *scriptInstance) PostComment(ctx context.Context, in CommentPostInput) (CommentItem, error) {
 	if !s.compiled.hooks.postComment.ok {
@@ -1581,6 +1597,27 @@ func (s *scriptInstance) SaveChapterProgress(ctx context.Context, p ChapterProgr
 	}
 	return s.callHook(ctx, s.compiled.hooks.saveProgress, func(*moejs.Runtime) ([]moejs.Value, error) {
 		return []moejs.Value{moejs.String(p.BookID), moejs.String(p.ItemID), moejs.Number(float64(p.Paragraph)), moejs.Number(float64(p.Offset))}, nil
+	}, nil)
+}
+
+// ChapterNotes, AddChapterNote and RemoveChapterNote implement ChapterNoter.
+func (s *scriptInstance) ChapterNotes(ctx context.Context, bookID, itemID string) ([]ChapterNote, error) {
+	var out []ChapterNote
+	err := s.callHook(ctx, s.compiled.hooks.chapterNotes, func(*moejs.Runtime) ([]moejs.Value, error) {
+		return []moejs.Value{moejs.String(bookID), moejs.String(itemID)}, nil
+	}, &out)
+	return out, err
+}
+
+func (s *scriptInstance) AddChapterNote(ctx context.Context, bookID, itemID string, paragraph int, note string) error {
+	return s.callHook(ctx, s.compiled.hooks.addChapterNote, func(*moejs.Runtime) ([]moejs.Value, error) {
+		return []moejs.Value{moejs.String(bookID), moejs.String(itemID), moejs.Number(float64(paragraph)), moejs.String(note)}, nil
+	}, nil)
+}
+
+func (s *scriptInstance) RemoveChapterNote(ctx context.Context, n ChapterNote) error {
+	return s.callHook(ctx, s.compiled.hooks.removeChapterNote, func(*moejs.Runtime) ([]moejs.Value, error) {
+		return []moejs.Value{moejs.String(n.ID), moejs.Bool(n.Thought)}, nil
 	}, nil)
 }
 

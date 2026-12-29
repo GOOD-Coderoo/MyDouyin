@@ -390,7 +390,7 @@ func (c *Client) resolveOwnerAvatar(ctx context.Context, channelID, videoID stri
 // Uses the persistent avatar cache first, falling back to concurrent TV/WEB
 // watch-next lookups for uncached creators.
 func (c *Client) FillOwners(ctx context.Context, items []Video) {
-	if !c.hasOAuth() {
+	if !c.hasOAuth() || c.cfg.PureWeb {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)

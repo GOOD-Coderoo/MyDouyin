@@ -86,7 +86,6 @@ var enTextLive = map[string]string{
 	"立即刷新全部关注主播开播状态 (F5)": "Refresh all followed streamers' live statuses (F5)",
 	"还没有关注主播":             "No followed streamers yet",
 	"%s关注读取失败：%s":         "Couldn't load %s follows: %s",
-	"%s账号的关注暂不能自动读取，请搜索主播或粘贴直播间链接添加订阅":                         "%s follows can't be read automatically yet. Search for streamers or paste a room link to subscribe",
 	"抖音要求先完成安全验证，请在抖音里刷一下再试":                                   "Douyin wants a security check first. Browse Douyin for a moment, then try again",
 	"登录已失效，请点「账号」重新登录":                                         "Sign-in expired. Click \"Accounts\" to sign in again",
 	"网络请求失败，如开着系统代理，请检查代理是否可用后点刷新":                             "Network request failed. If a system proxy is on, check that it works, then refresh",

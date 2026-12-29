@@ -162,10 +162,9 @@ type RoomStatus struct {
 type FollowSync int
 
 const (
-	FollowSignedOut   FollowSync = iota // no account signed in: nothing asked
-	FollowSynced                        // Rooms are the followed rooms on air now
-	FollowUnsupported                   // signed in, but the follow list can't be read
-	FollowFailed                        // the request failed: Err says why
+	FollowSignedOut FollowSync = iota // no account signed in: nothing asked
+	FollowSynced                      // Rooms are the followed rooms on air now
+	FollowFailed                      // the request failed: Err says why
 )
 
 // AccountFollows is one platform's answer to which followed rooms are live.

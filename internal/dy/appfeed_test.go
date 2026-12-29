@@ -212,6 +212,16 @@ func TestAppRecommendErrorsReadInChinese(t *testing.T) {
 	}
 }
 
+// Pages with nothing to show are Douyin holding App 推荐 back, not its end:
+// an empty list read as 这个频道还没有视频 (#1777).
+func TestAppRecommendWithNothingToShowSaysSo1777(t *testing.T) {
+	t.Parallel()
+	c := appClient(t, func(*http.Request, int) (int, []byte) { return 200, appField(5, appField(1, []byte("7"))) })
+	if vs, err := c.AppRecommend()(); err == nil || len(vs) != 0 || !strings.Contains(err.Error(), "App 推荐") {
+		t.Fatalf("%d videos, %v; want the reason", len(vs), err)
+	}
+}
+
 // big_thumbs in an App entry gives the frames over the progress bar, as the
 // web's does: the numbers of a real entry of 2026-12-23.
 func TestAppRecommendCarriesSeekPreview(t *testing.T) {

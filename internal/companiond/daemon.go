@@ -66,6 +66,8 @@ var exportFilesByPart = map[string][]string{
 		"Douyin/ximalaya-session.json",
 		"Douyin/huya-cookies.json",
 		"Douyin/douyu-cookies.json",
+		"Douyin/twitch-cookies.json",
+		"Douyin/soop-cookies.json",
 		"Douyin/cookies.json",
 		"Douyin/" + dy.LoginsFile,
 		"Douyin/fanqie/fanqie-session.json",

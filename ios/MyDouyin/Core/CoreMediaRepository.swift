@@ -893,6 +893,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
                     avatarURL: client.imageURL(for: reply.avatar, source: source.rawValue),
                     avatarMood: Self.mood(seed: reply.author),
                     replyTo: reply.replyTo,
+                    replyToReplyId: reply.replyToReplyId,
                     location: reply.location,
                     likeCount: Int(clamping: reply.likeCount),
                     liked: reply.liked,
@@ -909,6 +910,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
             isVIP: comment.vip,
             isAuthor: comment.isAuthor,
             replyTo: comment.replyTo,
+            replyToReplyId: comment.replyToReplyId,
             score: comment.score,
             segments: commentSegments(comment.segments, source: source),
             translatable: comment.translatable

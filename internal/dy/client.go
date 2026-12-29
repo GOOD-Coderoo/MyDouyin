@@ -2946,6 +2946,7 @@ type Comment struct {
 	Avatar                  string // the author's picture
 	ReplyTo                 string // in a reply to a reply, whom it answers
 	ReplyToID               string // the answered user's sec_uid, when Douyin includes it
+	ReplyToReplyID          string // the comment/reply this reply answers (reply_to_reply_id), for nesting
 	Likes, Replies          int
 	Time                    time.Time
 	Liked                   bool         // the user logged in has liked it
@@ -2967,14 +2968,15 @@ type comment struct {
 		SecUID   string `json:"sec_uid"`
 		Avatar   addr   `json:"avatar_thumb"`
 	}
-	Likes         int    `json:"digg_count"`
-	Replies       int    `json:"reply_comment_total"`
-	Time          int64  `json:"create_time"`
-	Place         string `json:"ip_label"`
-	ReplyTo       string `json:"reply_to_username"`
-	ReplyToSecUID string `json:"reply_to_user_sec_id"`
-	Digged        int    `json:"user_digged"`
-	Images        []struct {
+	Likes          int    `json:"digg_count"`
+	Replies        int    `json:"reply_comment_total"`
+	Time           int64  `json:"create_time"`
+	Place          string `json:"ip_label"`
+	ReplyTo        string `json:"reply_to_username"`
+	ReplyToSecUID  string `json:"reply_to_user_sec_id"`
+	ReplyToReplyID flexID `json:"reply_to_reply_id"`
+	Digged         int    `json:"user_digged"`
+	Images         []struct {
 		Medium addr `json:"medium_url"`
 		Thumb  addr `json:"thumb_url"`
 		Origin addr `json:"origin_url"`
@@ -2984,8 +2986,11 @@ type comment struct {
 }
 
 func (x comment) comment() Comment {
+	if x.ReplyToReplyID == "0" { // a reply to the thread's own comment
+		x.ReplyToReplyID = ""
+	}
 	cm := Comment{ID: string(x.CID), Author: x.User.Nickname, AuthorID: x.User.SecUID, Avatar: x.User.Avatar.first(), Text: x.Text, Place: x.Place,
-		ReplyTo: x.ReplyTo, ReplyToID: x.ReplyToSecUID,
+		ReplyTo: x.ReplyTo, ReplyToID: x.ReplyToSecUID, ReplyToReplyID: string(x.ReplyToReplyID),
 		Likes: x.Likes, Replies: x.Replies, Time: time.Unix(x.Time, 0), Liked: x.Digged != 0, Links: x.links()}
 	for _, r := range x.Shown {
 		cm.Shown = append(cm.Shown, string(r.CID))

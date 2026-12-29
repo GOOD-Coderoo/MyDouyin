@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -739,13 +740,15 @@ func (a *app) browserTabContextMenu(m *ui.Menu, t *browserTab) {
 		}
 	}
 	m.Separator()
-	canMoveLeft := idx > 0 && idx < len(a.browser.tabs) && a.browser.tabs[idx-1] != nil && a.browser.tabs[idx-1].pinned == t.pinned
-	canMoveRight := idx >= 0 && idx+1 < len(a.browser.tabs) && a.browser.tabs[idx+1] != nil && a.browser.tabs[idx+1].pinned == t.pinned
+	beside := a.browserTabsBeside(t)
+	at := slices.Index(beside, t)
+	canMoveLeft := at > 0 && beside[at-1].pinned == t.pinned
+	canMoveRight := at+1 < len(beside) && beside[at+1].pinned == t.pinned
 	if m.Item(tl("向左移动")).Disabled(!canMoveLeft).Chosen() {
-		a.moveBrowserTab(idx, idx-1)
+		a.moveBrowserTab(idx, a.browserTabIndex(beside[at-1].id))
 	}
 	if m.Item(tl("向右移动")).Disabled(!canMoveRight).Chosen() {
-		a.moveBrowserTab(idx, idx+1)
+		a.moveBrowserTab(idx, a.browserTabIndex(beside[at+1].id))
 	}
 	m.Separator()
 	if m.Item(tl("关闭标签页")).Disabled(t.pinned).Shortcut(ui.Cmd, ui.KeyW).Chosen() {
@@ -753,7 +756,7 @@ func (a *app) browserTabContextMenu(m *ui.Menu, t *browserTab) {
 	}
 	hasOther, hasRight := false, false
 	seen := false
-	for _, other := range a.browser.tabs {
+	for _, other := range beside {
 		if other == nil {
 			continue
 		}
@@ -1141,7 +1144,7 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 	cs := a.browserChromeStripColors(floating)
 
 	var pinnedTabs, unpinnedTabs []*browserTab
-	for _, tab := range a.browser.tabs {
+	for _, tab := range a.browserShownTabs() {
 		if tab == nil {
 			continue
 		}
@@ -1540,7 +1543,7 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 	topPad := onOff(runtime.GOOS == "darwin", float32(38), 10)
 
 	var pinnedTabs, unpinnedTabs []*browserTab
-	for _, tab := range a.browser.tabs {
+	for _, tab := range a.browserShownTabs() {
 		if tab == nil {
 			continue
 		}
@@ -1565,7 +1568,7 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 		ui.Row(c.Key("browser-side-header")).Height(28).AlignItems(ui.Center).Gap(6).DragWindow().Children(func() {
 			ui.Text(c, tl("标签页")).FontSize(12.5).FontWeight(boldWeight(600)).TextColor(pal.strong)
 			ui.Box(c).Padding(1, 6).Radius(999).Background(pal.hover).Center().Children(func() {
-				ui.Text(c, fmt.Sprintf("%d", len(a.browser.tabs))).FontSize(11).FontWeight(boldWeight(600)).TextColor(pal.muted)
+				ui.Text(c, fmt.Sprintf("%d", len(pinnedTabs)+len(unpinnedTabs))).FontSize(11).FontWeight(boldWeight(600)).TextColor(pal.muted)
 			})
 			ui.Box(c).Grow(1)
 			collapseLabel := onOff(a.browser.sideCollapsed, "展开侧边标签栏", "收起侧边标签栏")

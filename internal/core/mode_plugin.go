@@ -441,6 +441,25 @@ func (p *pluginMode) cardAspect(contentKind string) string {
 	if kind == "tv_live" {
 		return Aspect16x9
 	}
+	// A manifest-declared cover ratio overrides the layout's default shape.
+	if raw := strings.TrimSpace(p.manifest().CardAspect); raw != "" {
+		switch strings.ToLower(raw) {
+		case "16:9", "landscape", "horizontal", "横屏", "横版":
+			return Aspect16x9
+		case "3:4", "portrait", "vertical", "竖屏", "竖版":
+			return Aspect3x4
+		case "9:16":
+			return Aspect9x16
+		case "2:3":
+			return Aspect2x3
+		case "1:1", "square":
+			return "1:1"
+		default:
+			if _, ok := plugin.ParseAspectRatio(raw); ok && strings.Contains(raw, ":") {
+				return raw
+			}
+		}
+	}
 	// A note community's covers are portrait; each card's own shape rides in posterAspect.
 	if p.manifest().Layout == plugin.LayoutWaterfall {
 		return Aspect3x4

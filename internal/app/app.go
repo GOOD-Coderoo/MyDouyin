@@ -636,6 +636,7 @@ type app struct {
 	clearDanmaku    bool // 清屏时保留弹幕: Douyin's bullet comments keep flying in 清屏 (#902)
 	keepOverlay     bool // 沉浸播放 off: Douyin's bar, caption and rail stay while it plays (#143)
 	revealOnSwitch  bool // 切换视频时显示文案: in 沉浸播放 a switch shows the caption and bar until they idle out again (#765)
+	hideMusic       bool // 音乐标签 off: the caption names no music (#1804)
 	keepIdleCaption bool // 空闲时保留标题: in 沉浸播放 keep a single unshaded author + title line after controls hide (#795)
 	fsHideProgress  bool // 全屏隐藏进度条: no miniProgress in 全屏 (#1513)
 	turnToastsOff   bool // 点赞 / 收藏操作提示 off: a like or a save turns its icon without the toast saying so (#976)
@@ -701,6 +702,7 @@ type app struct {
 	pipWins        []pipWindow      // every 小窗 window opened that has not reported closed (#977)
 	newPip         func() pipWindow // a test's 小窗 window; nil opens a real one
 	pipPress       pipPress
+	pipComments    pipComments
 	pipUnpinned    bool       // false keeps 小窗 pinned over other windows by default (#531)
 	pipRatio       float64    // the width/height 小窗 was last shaped to (fitPip), 0 for none yet
 	pipShape       string     // 小窗方向, a pipShapes value: "" follows the picture (#371)
@@ -999,6 +1001,7 @@ type app struct {
 	hg                    *hgApp
 	bili                  *biliApp
 	biliCDN               biliCDNSettings
+	biliQuality           int // 默认画质 (#1769): the qn each video starts at, at most; 0 for 自动
 	biliAudioQuality      string
 	pgcQuery              bili.PGCIndexQuery
 	pgcFilterOpen         bool
@@ -2639,6 +2642,7 @@ func (a *app) setPip(on bool) {
 	w.OnClosed(func() {
 		a.pipWins = slices.DeleteFunc(a.pipWins, func(x pipWindow) bool { return x == w })
 		if a.pipOn && gen == a.pipGen { // closed from its own window
+			a.setPipComments(false)
 			a.pipGen++
 			a.pipVideo.hide()
 			a.pip, a.pipOn = nil, false
@@ -2654,6 +2658,12 @@ func (a *app) setPip(on bool) {
 	}
 	if mw, ok := w.(*mygo.Window); ok {
 		a.pip = mw
+		// Before its size is kept for the next one (StateKey).
+		mw.OnClose(func(*mygo.CloseEvent) {
+			if a.pip == mw {
+				a.setPipComments(false)
+			}
+		})
 		mw.SetAlwaysOnTop(!a.pipUnpinned)
 		mw.SetOpacity(1 - a.pipSeeThrough)
 	}
@@ -2663,6 +2673,7 @@ func (a *app) setPip(on bool) {
 }
 
 func (a *app) dismissPip() {
+	a.setPipComments(false)
 	a.pipOn = false
 	a.pipGen++
 	a.pipPress = pipPress{}
@@ -2729,6 +2740,12 @@ func (a *app) fitPip(w, h int) {
 		return
 	}
 	cw, ch := a.pip.ContentSize()
+	if a.pipComments.wide {
+		b := a.pip.ContentBounds()
+		b.Width, b.Height = pipWithComments(pipFit(cw-pipCommentsW, ch, w, h))
+		a.pip.SetContentBounds(insideWork(b, mygo.Screen.DisplayMatching(b).WorkArea))
+		return
+	}
 	nw, nh := pipFit(cw, ch, w, h)
 	a.pip.SetMinimumSize(onOff(w >= h, pipMinSide*16/9, pipMinSide), onOff(w >= h, pipMinSide, pipMinSide*16/9))
 	a.pip.SetAspectRatio(r)
@@ -3144,9 +3161,10 @@ const (
 )
 
 type commentRow struct {
-	kind commentRowKind
-	ci   int
-	ri   int
+	kind  commentRowKind
+	ci    int
+	ri    int
+	depth int // nesting depth of a rowReply within its root's replies
 }
 
 // sheet is the comments of the current video, loaded a page at a time.
@@ -3379,6 +3397,10 @@ func (a *app) toggleVideoSheet(s *slot, tab sheetTab) {
 		return
 	}
 	a.threeColOpened = false // the user's now (#1039)
+	if a.pipComments.on { // back from 小窗 to the main window
+		a.setPipComments(false)
+		a.sheet = nil
+	}
 	switch {
 	case a.sheet == nil:
 		a.notes, a.dms = nil, nil
@@ -4654,7 +4676,7 @@ func (a *app) more(p *page) {
 	next, gen := p.next, p.gen
 	go func() {
 		vs, err := next()
-		a.post(func() {
+		a.postTab(p, func() {
 			if gen != p.gen {
 				return
 			}
@@ -5495,7 +5517,7 @@ func (a *app) prepare(s *slot) {
 				pl, err = a.build(ctx, v, vod, quality, resume, from, nil)
 			}
 		}
-		a.post(func() {
+		a.postTab(s, func() {
 			if gen != s.loadGen || s.gone {
 				pl.close()
 				cancel()
@@ -6534,25 +6556,35 @@ func (a *app) followVideo() {
 	case a.mode == modeXimalaya && a.xmPlaying():
 		a.xmTick()
 	case a.isShortVideo() && !a.paused && len(a.pages) > 0:
-		p := a.cur()
-		if !p.plays() || p.idx >= len(p.list) {
-			return
+		a.followShort()
+	}
+}
+
+// followShort is followVideo for the short video playing, also of a tab
+// behind the one shown (#1773).
+func (a *app) followShort() {
+	p := a.cur()
+	if !p.plays() || p.idx >= len(p.list) {
+		return
+	}
+	s := p.list[p.idx]
+	switch {
+	case s.albumOpen():
+		a.tickAlbum(s, a.clockNow())
+	case s.vp == nil:
+	case s.v.Live != nil:
+		if sp, ok := s.vp.(*streamPlayer); ok {
+			sp.update()
 		}
-		s := p.list[p.idx]
-		if s.vp == nil || s.albumOpen() {
-			return
-		}
-		if s.v.Live != nil {
-			a.tickLiveSkip(p, s, a.clockNow())
-		} else if a.watch(s, s.at()) {
-			a.advanceAfterFrame(p, s)
-		}
+		a.tickLiveSkip(p, s, a.clockNow())
+	case a.watch(s, s.at()):
+		a.advanceAfterFrame(p, s)
 	}
 }
 
 // advanceAfterFrame lets a manual selection made after this frame take precedence.
 func (a *app) advanceAfterFrame(p *page, s *slot) {
-	a.post(func() {
+	a.postTab(s, func() {
 		if !a.autoNext || a.paused || !a.isShortVideo() || a.cur() != p || !p.plays() || p.idx >= len(p.list) || p.list[p.idx] != s {
 			return
 		}
@@ -7274,6 +7306,9 @@ func (a *app) shutdown(source string) {
 	a.ytWeb.destroy()
 	a.destroyGuestLiveSigner()
 	cctvH5E.close()
+	cctvYSP.close()
+	cctvGDTv.close()
+	plugin.SetCCTVLiveBridgeHandler(nil)
 	log.Print("douyin: exit webviews-destroyed")
 	if a.hostApp().overseas.bridge != nil {
 		a.hostApp().overseas.bridge.close()
@@ -7501,6 +7536,9 @@ func Run() error {
 		// Install the CCTV H5E decryptor; its hidden WebView is created on
 		// the first encrypted CCTV segment, never unless one is played.
 		a.installCCTVH5E()
+		// Extended TV live sources (央视频 / 卫视 / 荔枝网广东台) also create
+		// their hidden WebViews lazily on first use.
+		a.installCCTVLiveSources()
 		// loadSettings ran before the window, when applyThemeSource could not
 		// reach the native parts: without this, Windows' caption buttons are
 		// drawn for the system's appearance, black on a dark page (#57, #59).

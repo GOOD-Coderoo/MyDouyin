@@ -8,11 +8,14 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.lifecycle.viewModelScope
 import dev.margbug.mydouyin.tv.core.CoreClient
+import dev.margbug.mydouyin.tv.core.DownloadItem
 import dev.margbug.mydouyin.tv.core.Mode
+import dev.margbug.mydouyin.tv.core.ModeInfo
 import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.core.SessionPhoto
 import dev.margbug.mydouyin.tv.core.StreamType
 import dev.margbug.mydouyin.tv.core.ToastLevel
+import dev.margbug.mydouyin.tv.player.videoFileName
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import java.io.File
 import java.io.OutputStream
@@ -46,6 +49,9 @@ internal fun AppViewModel.downloadCover(url: String) {
         showToast("已保存封面：$location")
     }
 }
+
+/** The button that saves all of a post's pictures. */
+internal fun saveImagesLabel(count: Int): String = if (count > 1) "保存全部 $count 张图片" else "保存图片"
 
 /** What a batch save tells the user: everything, part, or none of [total] pictures landed. */
 internal fun imageSaveSummary(saved: Int, total: Int): Pair<String, ToastLevel> = when {
@@ -116,13 +122,19 @@ internal fun saveImage(context: Context, core: CoreClient, url: String, name: St
     }
 }
 
-/** Saves the MP4 the core serves at [url]; where it went is returned. */
+/** Saves the video file the core serves at [url]; where it went is returned. */
 internal fun saveVideo(context: Context, core: CoreClient, url: String, name: String): String =
     core.http.newCall(Request.Builder().url(url).build()).execute().use { response ->
-        check(response.isSuccessful)
+        if (!response.isSuccessful) core.textOrThrow(response)
         val source = checkNotNull(response.body).source()
-        check(source.rangeEquals(4, "66747970".decodeHex())) { "not an MP4" } // ftyp
-        saveToAlbum(context, name, "mp4", "video/mp4") { source.inputStream().copyTo(it) }
+        val (ext, mime) = when {
+            source.rangeEquals(4, "66747970".decodeHex()) -> "mp4" to "video/mp4" // ftyp
+            source.rangeEquals(0, "47".decodeHex()) -> "ts" to "video/mp2t"
+            source.rangeEquals(0, "1a45dfa3".decodeHex()) -> "mkv" to "video/x-matroska"
+            source.rangeEquals(0, "464c56".decodeHex()) -> "flv" to "video/x-flv"
+            else -> error("这个视频的格式不支持")
+        }
+        saveToAlbum(context, name, ext, mime) { source.inputStream().copyTo(it) }
     }
 
 /** Has [write] fill a new picture or video of the album, or, before Android 10, of the app's own folder; whole or not at all. */
@@ -161,12 +173,12 @@ private fun saveToAlbum(context: Context, name: String, ext: String, mime: Strin
     return "$folder/$name.$ext"
 }
 
-/** Whether [savePost] takes [session]: a 抖音 video, or a 图文 post. */
-internal fun canSavePost(session: PlaySession): Boolean =
-    session.source == Mode.DOUYIN && !session.isLive && (session.photos.isNotEmpty() || session.streamKind == StreamType.PROGRESSIVE)
+/** Whether [savePost] takes [session]: a 抖音 video or 图文 post, or the video of a plugin of posts, as 小红书 and 推特 are (#1776). */
+internal fun canSavePost(session: PlaySession, info: ModeInfo = ModeInfo(session.source)): Boolean =
+    (session.source == Mode.DOUYIN || info.isSocialLayout || info.isFeedLayout) && !session.isLive && (session.photos.isNotEmpty() || session.streamKind == StreamType.PROGRESSIVE)
 
 /**
- * Saves the 抖音 post playing to the album, without Douyin's watermark (#1761): a video as the MP4 it plays, in the
+ * Saves the post playing to the album, a 抖音 one without its watermark (#1761): a video as the MP4 it plays, in the
  * quality on screen; a 图文 post as its pictures, and beside each 实况 one its clip as an MP4 of the same name. It
  * plays the post anew for that, as [session]'s addresses go once the user swipes on.
  */
@@ -220,5 +232,39 @@ private suspend fun savePhotos(context: Context, core: CoreClient, photos: List<
         saved + clips == 0 -> imageSaveSummary(0, photos.size)
         failed == 0 -> "已保存 $saved 张图片和 $clips 段实况视频到相册" to ToastLevel.INFO
         else -> "已保存 $saved 张图片和 $clips 段实况视频，$failed 个失败" to ToastLevel.WARN
+    }
+}
+
+/** Where [saveDownloads] puts its copies, as a file manager shows it. */
+internal fun savedVideosFolder(context: Context): String =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "${Environment.DIRECTORY_MOVIES}/MyDouyin"
+    else "Android/data/${context.packageName}/files/${Environment.DIRECTORY_MOVIES}"
+
+/**
+ * Copies finished downloads to [savedVideosFolder], where the album and file managers find them (#1781). The app keeps
+ * its own to play offline.
+ */
+internal fun AppViewModel.saveDownloads(items: List<DownloadItem>) {
+    val core = client ?: return showToast("离线下载暂不可用", ToastLevel.ERROR)
+    val app = getApplication<Application>()
+    showToast("正在存到手机…")
+    viewModelScope.launch {
+        var failed = 0
+        var reason = ""
+        for (item in items) {
+            val episode = item.subtitle.ifBlank { if (item.totalEpisodes > 1) "第${item.episodeIndex + 1}集" else "" }
+            val name = videoFileName("${item.title} $episode", item.jobId)
+            try {
+                withContext(Dispatchers.IO) { saveVideo(app, core, core.downloadExportUrl(item.jobId), name) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed++
+                reason = e.message.orEmpty()
+            }
+        }
+        val saved = items.size - failed
+        if (failed == 0) showToast("已存 $saved 个视频到 ${savedVideosFolder(app)}")
+        else showToast("已存 $saved 个视频，$failed 个失败：$reason", if (saved == 0) ToastLevel.ERROR else ToastLevel.WARN)
     }
 }

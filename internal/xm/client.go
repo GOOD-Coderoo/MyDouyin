@@ -146,6 +146,7 @@ type Client struct {
 	history     []HistoryEntry
 	recordDesc  map[string]bool
 	pageCatID   map[int]int
+	pageTabs    map[int][]HomeTab
 	qrMu        sync.Mutex
 	qrSessions  map[string]qrAttempt
 	nowFn       func() time.Time
@@ -212,6 +213,7 @@ func New(cfg Config) *Client {
 		cloudSubIDs: map[string]bool{},
 		recordDesc:  map[string]bool{},
 		pageCatID:   map[int]int{},
+		pageTabs:    map[int][]HomeTab{},
 		qrSessions:  map[string]qrAttempt{},
 		nowFn:       time.Now,
 	}

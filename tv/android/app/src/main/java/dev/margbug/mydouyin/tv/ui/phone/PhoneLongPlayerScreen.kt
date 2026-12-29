@@ -70,6 +70,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -119,8 +120,6 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import dev.margbug.mydouyin.tv.LocalPipController
 import dev.margbug.mydouyin.tv.core.CoreClient
 import dev.margbug.mydouyin.tv.core.DanmakuItem
@@ -132,7 +131,9 @@ import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.core.SeekPreview
 import dev.margbug.mydouyin.tv.core.SkipSegment
 import dev.margbug.mydouyin.tv.core.TapToPause
+import dev.margbug.mydouyin.tv.image.canSavePost
 import dev.margbug.mydouyin.tv.image.downloadCover
+import dev.margbug.mydouyin.tv.image.savePost
 import dev.margbug.mydouyin.tv.player.DanmakuLayer
 import dev.margbug.mydouyin.tv.player.LiveGridMode
 import dev.margbug.mydouyin.tv.player.LiveTile
@@ -145,6 +146,10 @@ import dev.margbug.mydouyin.tv.player.SubtitleLayer
 import dev.margbug.mydouyin.tv.player.TouchLock
 import dev.margbug.mydouyin.tv.player.TouchPlayerOrientation
 import dev.margbug.mydouyin.tv.player.TouchPlayerSurface
+import dev.margbug.mydouyin.tv.player.VideoOrientationChoices
+import dev.margbug.mydouyin.tv.player.VideoOrientationStore
+import dev.margbug.mydouyin.tv.player.touchPlayerView
+import dev.margbug.mydouyin.tv.player.videoOrientation
 import dev.margbug.mydouyin.tv.player.activeChapterIndex
 import dev.margbug.mydouyin.tv.player.drawChapterMarks
 import dev.margbug.mydouyin.tv.player.longStageTap
@@ -1362,18 +1367,16 @@ private fun BoxScope.TileContent(pool: MultiLivePlayerPool, tile: LiveTile) {
 @OptIn(UnstableApi::class)
 @Composable
 private fun TilePlayerSurface(player: Player?, modifier: Modifier) {
-    AndroidView(
-        factory = { ctx ->
-            PlayerView(ctx).apply {
-                useController = false
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-            }
-        },
-        modifier = modifier,
-        onRelease = { it.player = null },
-        update = { if (it.player !== player) it.player = player },
-    )
+    val orientation by VideoOrientationStore.remember()
+    val texture = !orientation.isDefault
+    key(texture) {
+        AndroidView(
+            factory = { touchPlayerView(it, texture) },
+            modifier = modifier.videoOrientation(orientation),
+            onRelease = { it.player = null },
+            update = { if (it.player !== player) it.player = player },
+        )
+    }
 }
 
 // ---------------------------------------------------------------- lower panel
@@ -1657,6 +1660,12 @@ private fun MoreSheet(vm: AppViewModel, s: PlaySession, card: MediaCard?, grid: 
                 SwitchRow("只听声音", "关闭视频画面，继续播放音频", vm.playback.biliAudioOnly) { vm.playback.toggleBiliAudioOnly() }
             }
             if (!s.isLive) SpeedSection(vm)
+            if (s.source.id != "radio" && !vm.playback.biliAudioOnly) {
+                SectionLabel("画面方向")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    VideoOrientationChoices { label, selected, pick -> PhoneChip(label, selected, pick) }
+                }
+            }
             if (s.subtitles.isNotEmpty()) SubtitleSection(vm, s)
             if (s.danmaku.supported) DanmakuSection(vm)
             if (!s.isLive) SwitchRow("自动连播", if (s.source == Mode.BILI || s.source == Mode.YOUTUBE) "播完接着播下一集或列表里的下一个视频" else "播完自动播放下一集", vm.settings.autoplayNext) { on -> vm.updateSettings { it.copy(autoplayNext = on) } }
@@ -1673,6 +1682,7 @@ private fun MoreSheet(vm: AppViewModel, s: PlaySession, card: MediaCard?, grid: 
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!s.isLive) PhoneSecondaryButton("离线下载", { enqueueLongDownload(vm, s, card); close() }, leadingIcon = PhoneIcons.Download)
+                if (canSavePost(s, vm.modeInfo(s.source))) PhoneSecondaryButton("保存视频", { vm.savePost(s); close() }, leadingIcon = PhoneIcons.Download)
                 PhoneSecondaryButton("分享", { shareSession(context, s, card); close() }, leadingIcon = PhoneIcons.Share)
                 if (s.cover.isNotBlank()) PhoneSecondaryButton("下载封面", { vm.downloadCover(vm.sessionCoverUrl(s)); close() }, leadingIcon = PhoneIcons.Download)
             }

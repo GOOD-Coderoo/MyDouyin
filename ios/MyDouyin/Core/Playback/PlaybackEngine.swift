@@ -53,20 +53,54 @@ extension Notification.Name {
     static let myDouyinPlaybackWillStart = Notification.Name("MyDouyin.PlaybackWillStart")
 }
 
-/// A view whose layer is the player's `AVPlayerLayer`.
+/// Shows the player's picture, turned and mirrored as 画面方向 says.
 final class PlayerVideoView: UIView {
-    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    /// The picture is a view of its own: turning a view's own layer would move and resize the view with it.
+    private final class PictureView: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+    }
 
-    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    private let picture = PictureView()
+
+    var playerLayer: AVPlayerLayer { picture.layer as! AVPlayerLayer }
+
+    /// Where the video shows in this view, turned as it is.
+    var videoRect: CGRect { convert(playerLayer.videoRect, from: picture) }
+
+    var orientation: VideoOrientation = .default {
+        didSet {
+            guard oldValue != orientation else { return }
+            layoutPicture()
+        }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
         isUserInteractionEnabled = false
+        addSubview(picture)
+        followSettings()
+        NotificationCenter.default.addObserver(self, selector: #selector(followSettings), name: .myDouyinSettingsDidChange, object: nil)
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    @objc private func followSettings() {
+        orientation = AppStore.shared.videoOrientation
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layoutPicture()
+    }
+
+    private func layoutPicture() {
+        let size = orientation.rotation.swapsDimensions ? CGSize(width: bounds.height, height: bounds.width) : bounds.size
+        picture.bounds = CGRect(origin: .zero, size: size)
+        picture.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        picture.transform = orientation.transform
     }
 }
 

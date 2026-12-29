@@ -162,23 +162,21 @@ func TestLiveWatchCurrentStateAndPlayability(t *testing.T) {
 func TestLiveWatchRecoversFromIncompleteOrRateLimitedPage(t *testing.T) {
 	for _, status := range []string{"OK", "LOGIN_REQUIRED"} {
 		t.Run(status, func(t *testing.T) {
-			requests := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				requests++
-				if r.URL.Path == "/watch" {
+				if r.URL.Path != "/youtubei/v1/player" {
 					http.Error(w, "rate limited", http.StatusTooManyRequests)
 					return
 				}
 				var body map[string]any
-				if json.NewDecoder(r.Body).Decode(&body) != nil || r.URL.Path != "/youtubei/v1/player" || r.Method != http.MethodPost || body["videoId"] != "live0000001" {
+				if json.NewDecoder(r.Body).Decode(&body) != nil || r.Method != http.MethodPost || body["videoId"] != "live0000001" {
 					t.Errorf("unexpected player fallback request")
 				}
 				fmt.Fprintf(w, `{"playabilityStatus":{"status":%q},"videoDetails":{"title":"Live","channelId":"UC1234567890123456789012","isLive":true},"streamingData":{"hlsManifestUrl":"https://manifest.googlevideo.com/live/index.m3u8"}}`, status)
 			}))
 			defer srv.Close()
 			sess, err := New(Config{BaseURL: srv.URL, HTTPClient: srv.Client()}).LiveWatch(t.Context(), "live0000001")
-			if err != nil || requests != 2 || sess.NeedSignIn != (status == "LOGIN_REQUIRED") || sess.IsLive != (status == "OK") {
-				t.Fatalf("fallback: session=%+v error=%v requests=%d", sess, err, requests)
+			if err != nil || sess.NeedSignIn != (status == "LOGIN_REQUIRED") || sess.IsLive != (status == "OK") {
+				t.Fatalf("fallback: session=%+v error=%v", sess, err)
 			}
 		})
 	}

@@ -610,7 +610,7 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 		}
 		yp := a.yt.player
 		i := yp.trackIndex() // in its playlist, whose 上一首 and 下一首 step goes to
-		return sidePlay{
+		sp := sidePlay{
 			target: rotationTarget{yp, 0},
 			vp:     yp.pl.vp, title: yp.video.Title, artist: yp.video.Author, err: errText(yp.pl.vp, yp.errMsg, ""), paused: yp.paused, loading: yp.loading,
 			at: yp.at(), dur: yp.duration(), toggle: a.ytTogglePlay,
@@ -629,7 +629,13 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 				}
 				return a.yt.img, yp.session.Frames
 			},
-		}, true
+		}
+		if yp.isLive() {
+			sp.dmFly = func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
+				return a.liveChatFly(&yp.chat, w, h, late, pt)
+			}
+		}
+		return sp, true
 	case modeRenren:
 		if a.rr == nil || a.rr.player == nil {
 			break

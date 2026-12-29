@@ -292,7 +292,9 @@ internal fun PhoneBrowseScreen(
     val tablet = LocalTouchLayout.current == TouchLayout.Tablet
     val channels = vm.channels
     val tab = vm.currentChannel()
-    val immersive = embeddedShortFeed != null && tab?.isImmersiveSwipe(vm.mode) == true && !vm.showsDouyinRecommendGrid(tab.id)
+    // A swipe feed that failed to load says why, with its button, as the other channels do (#1777).
+    val immersive = embeddedShortFeed != null && tab?.isImmersiveSwipe(vm.mode) == true && !vm.showsDouyinRecommendGrid(tab.id) &&
+        vm.feeds[vm.feedKey(vm.mode, tab.id)]?.load !is Load.Failed
     DisposableEffect(immersive) {
         vm.immersiveBrowseChrome = immersive
         onDispose { vm.immersiveBrowseChrome = false }

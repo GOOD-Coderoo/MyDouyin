@@ -119,6 +119,7 @@ import dev.margbug.mydouyin.tv.player.SponsorCategory
 import dev.margbug.mydouyin.tv.player.SponsorPolicy
 import dev.margbug.mydouyin.tv.player.danmakuLinesLabel
 import dev.margbug.mydouyin.tv.player.sponsorPolicy
+import dev.margbug.mydouyin.tv.remote.RemoteMachine
 import dev.margbug.mydouyin.tv.ui.phone.PhoneCompanionScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneLibraryScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneSearchScreen
@@ -1325,6 +1326,11 @@ private fun LazyListScope.generalSettingsItems(
     if (isTv) item {
         SettingRow("遥控器上下键行为", vm.tvUpDownKeyBehavior.label) {
             vm.cycleTvUpDownKeyBehavior()
+        }
+    }
+    if (isTv) item {
+        SettingRow("遥控器左右键快进 / 快退", "${vm.tvSeekStepSec} 秒") {
+            vm.chooseTvSeekStep(cycle(RemoteMachine.SEEK_STEPS_SEC, vm.tvSeekStepSec))
         }
     }
     item { SettingsHeader("外观") }

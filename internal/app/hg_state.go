@@ -217,6 +217,7 @@ type hgPage struct {
 	person        hg.Person
 	personLoading bool
 	personErr     hg.ErrorInfo
+	isProducer    bool // a 出品方's page (#1815)
 	works         *hgSeriesList
 
 	// hgPagePlayer (PR-5 hook)
@@ -283,7 +284,7 @@ type hgApp struct {
 	newFilter hgNewFilterState
 
 	// Track (favorites, watch history & reservations)
-	trackTab            int  // 0 = 我的追剧, 1 = 最近观看, 2 = 我的预约
+	trackTab            int  // 0 = 我的追剧, 1 = 最近观看, 2 = 我的预约, hgTabProducers
 	trackPicked         bool // the user tapped a tab; until then an empty 我的追剧 yields to 最近观看
 	trackFilter         int  // the pill of hgWatchPills picked over 我的追剧 and 最近观看
 	trackSourceFilter   int  // the pill of hgFavSourcePills picked over 我的追剧
@@ -307,6 +308,12 @@ type hgApp struct {
 	resErr           string
 	resList          ui.ListState
 	resWaterfallList ui.ListState
+
+	// The 出品方 followed, and when to look for their new dramas (#1815).
+	producers     *hg.ProducerStore
+	producersBusy bool
+	producersNext time.Time
+	producersList ui.ListState
 
 	// Search & suggest (the box's text is the app's one a.query)
 	searchBox    ui.Handle
@@ -640,6 +647,7 @@ func (a *app) hgRefreshRoot() {
 		h.trackWaterfallList = ui.ListState{}
 		h.resWaterfallList = ui.ListState{}
 		a.hgRefreshCloud()
+		a.hgCheckProducers(time.Now(), h.trackTab == hgTabProducers)
 		if a.fq != nil && a.fq.authStatus.Authenticated && !a.fq.authStatus.Expired {
 			a.fqSyncCloudShelf(true)
 		}
@@ -1805,6 +1813,9 @@ func mergeHGSeries(base, detail hg.Series) hg.Series {
 	if len(detail.Actors) > 0 {
 		out.Actors = detail.Actors
 	}
+	if detail.ProducerID != "" {
+		out.Producer, out.ProducerID = detail.Producer, detail.ProducerID
+	}
 	if len(detail.Tags) > 0 {
 		out.Tags = detail.Tags
 	}
@@ -1935,7 +1946,7 @@ func (a *app) hgLoadPerson(p *hgPage) {
 	}
 	p.gen++
 	p.personErr = hg.ErrorInfo{}
-	if p.userID != "" {
+	if p.userID != "" && !p.isProducer { // a 出品方 comes with its works
 		p.personLoading = true
 		gen, uid, svc := p.gen, p.userID, h.svc
 		go func() {
@@ -1991,10 +2002,13 @@ func (a *app) hgLoadPersonWorks(p *hgPage, reset bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
 		var (
+			who  hg.Person
 			page hg.Page[hg.Series]
 			err  error
 		)
-		if uid != "" {
+		if p.isProducer {
+			who, page, err = svc.ProducerWorks(ctx, uid, name, cursor)
+		} else if uid != "" {
 			page, err = svc.PersonWorks(ctx, uid, cursor)
 		} else {
 			page, err = svc.Search(ctx, name, cursor, hg.SearchAll)
@@ -2011,6 +2025,9 @@ func (a *app) hgLoadPersonWorks(p *hgPage, reset bool) {
 			}
 			l.loaded = true
 			l.err = hg.ErrorInfo{}
+			if p.isProducer && cursor == "" {
+				h.hgShowProducer(p, who, page.Items)
+			}
 			added := l.appendUnique(page.Items)
 			nextCursor := page.Cursor
 			l.hasMore = page.HasMore && nextCursor != "" && nextCursor != cursor && added > 0 // as hgLoadSearch

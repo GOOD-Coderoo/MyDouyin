@@ -365,7 +365,8 @@ func (a *app) leaveAs(action string) {
 			a.blurResume = a.pausePlayback()
 		}
 	case blurPip:
-		pip := a.isShortVideo() && a.cur().plays() || a.hgPlaying() || a.biliPlaying() || a.biliLivePlaying() // what 小窗 plays
+		pip := a.isShortVideo() && a.cur().plays() || a.hgPlaying() || a.biliPlaying() || a.biliLivePlaying() ||
+			a.pluginPlaying() && !a.activePlugin().player.isAudioStage() // what 小窗 plays
 		if pip && a.playToggle() != nil {
 			a.setPip(true)
 			a.blurPip = a.pipOn

@@ -375,6 +375,7 @@ type fqReaderState struct {
 	bmNote          string
 	bmNoteBox       ui.Handle
 	bmScroll        ui.ScrollState
+	notes           readerNotes
 
 	// Dynamic unmapped WOFF->TTF font fallback
 	fontFamily    string
@@ -3811,7 +3812,8 @@ func (a *app) fqReaderBookmarksDrawer(c *ui.Context, f *fqApp, rd *fqReaderState
 
 		ui.Box(c).Height(1).Background(rp.hairline)
 
-		if len(rd.bookmarks) == 0 {
+		noter := a.readerNoter(rd)
+		if len(rd.bookmarks) == 0 && noter == nil {
 			ui.Column(c.Key("fq-rd-bm-empty")).Grow(1).Center().Gap(8).Padding(24).Children(func() {
 				ui.Icon(c, fqIconBM).Size(24, 24).TextColor(rp.faint)
 				ui.Text(c, tl("还没有书签")).FontSize(13.5).FontWeight(boldWeight(600)).TextColor(rp.muted)
@@ -3821,6 +3823,9 @@ func (a *app) fqReaderBookmarksDrawer(c *ui.Context, f *fqApp, rd *fqReaderState
 		}
 
 		ui.Scroll(c.Key("fq-rd-bm-list")).Grow(1).TrackScroll(&rd.bmScroll).Padding(10, 12, 20, 12).Gap(8).Children(func() {
+			if noter != nil {
+				a.readerNotesSection(c, rd, rp, noter, curPara)
+			}
 			for _, bm := range rd.bookmarks {
 				bm := bm
 				isHere := bm.ItemID == rd.itemID

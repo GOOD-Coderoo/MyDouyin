@@ -115,6 +115,14 @@ func pluginDockCatalog(p *pluginApp) *dockCatalog {
 		for _, ch := range p.waterfallChannels() {
 			add(pluginDockChannel+ch.ID, pluginWaterfallChannelIcon(p, ch.ID), pluginFirstNonEmpty(ch.Title, ch.ID), pluginRootWaterfall)
 		}
+	case pluginIsVideo(p):
+		for _, ch := range pluginVideoChannels(p) {
+			lbl := pluginFirstNonEmpty(ch.Title, ch.ID)
+			if ch.ID == "home" {
+				lbl = "首页"
+			}
+			add(pluginDockChannel+ch.ID, pluginVideoChannelIcon(p, ch), lbl, pluginRootHome)
+		}
 	default:
 		for _, root := range p.availableRoots() {
 			switch root {
@@ -434,6 +442,8 @@ func (a *app) landInstance(inst any) {
 		if ch, ok := strings.CutPrefix(first, pluginDockChannel); ok {
 			if pluginIsFeed(x) {
 				x.feed.chanID = ch
+			} else if pluginIsVideo(x) {
+				x.video.chanID = ch
 			} else {
 				x.wf.chanID = ch
 			}
@@ -505,6 +515,9 @@ func (a *app) startInstance(inst any) {
 		if ch, ok := strings.CutPrefix(id, pluginDockChannel); ok {
 			if pluginIsFeed(x) {
 				x.feed.chanID = ch
+			} else if pluginIsVideo(x) {
+				x.video.chanID = ch
+				x.root = pluginRootHome
 			} else {
 				x.wf.chanID = ch
 			}

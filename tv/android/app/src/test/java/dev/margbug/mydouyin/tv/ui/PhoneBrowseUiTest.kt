@@ -464,4 +464,26 @@ class PhoneBrowseUiTest {
         assertFalse(vm.immersiveBrowseChrome)
         compose.onNodeWithText("抖音短片3").assertIsDisplayed()
     }
+
+    /** #1777: a swipe channel that failed to load read as one without videos, with nothing to press. */
+    @Test
+    fun swipeChannelThatFailsToLoadSaysWhyAndOffersTheLogin() {
+        core.route = { req, _ ->
+            when (req.requestUrl!!.encodedPath) {
+                "/api/v1/modes/douyin/channels" -> PhoneTestCore.json("""{"channels":[{"id":"app","title":"App 推荐","kind":"short_feed"}]}""")
+                "/api/v1/modes/douyin/feed" -> PhoneTestCore.json("""{"error":{"code":"need_login","message":"抖音说没登录","action":"login"}}""", 401)
+                else -> null
+            }
+        }
+        val vm = core.readyVm(Mode.DOUYIN)
+        compose.setContent {
+            CompositionLocalProvider(LocalIsTv provides false) {
+                PhoneBrowseScreen(vm, embeddedShortFeed = { _, items -> androidx.tv.material3.Text("嵌入刷视频 ${items.size}") })
+            }
+        }
+        core.await { vm.feeds[vm.feedKey(Mode.DOUYIN, "app")]?.load is Load.Failed }
+        compose.onNodeWithText("抖音说没登录").assertIsDisplayed()
+        compose.onNodeWithText("网页登录").assertIsDisplayed()
+        compose.onNodeWithText("嵌入刷视频 0").assertDoesNotExist()
+    }
 }

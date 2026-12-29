@@ -337,3 +337,104 @@ func TestLiveWindowSizeAndCascade(t *testing.T) {
 		t.Fatalf("cascade %v %v %v", r, next, third)
 	}
 }
+
+// A window outlives the tab it was opened from showing another mode, or
+// nothing at all: 收回主窗口 goes back to its own MyLive tab (#1810).
+func TestLiveWindowDocksIntoItsOwnTab(t *testing.T) {
+	open := func(t *testing.T) (*myLiveTestEnv, *browserTab, *browserTab, *liveWindow) {
+		env := newMyLiveTestEnv(t)
+		a := env.a
+		a.setBrowserMode(true)
+		liveTab := a.openModeBrowserTab(modeLive, false)
+		if _, _, err := a.ml.follows.Add(livepkg.Channel{Platform: livepkg.PlatformHuya, RoomID: "1810", Name: "主播"}); err != nil {
+			t.Fatal(err)
+		}
+		lw := a.liveOpenRoomInWindow(livepkg.PlatformHuya, "1810", "", "", "", "")
+		env.settle()
+		return env, liveTab, a.openModeBrowserTab(modeHongguo, false), lw
+	}
+	check := func(t *testing.T, env *myLiveTestEnv, l *liveApp, lw *liveWindow, cell *liveCell) {
+		t.Helper()
+		a, vp := env.a, cell.pl.vp
+		if err := ui.NewTester(lw.view, 1080, 680).Click("收回主窗口"); err != nil {
+			t.Fatal(err)
+		}
+		env.settle()
+		if a.mode != modeLive || a.ml != l || a.browserActiveTab().ml != l || len(l.windows) != 0 || l.cells[0] != cell || cell.pl.vp != vp || !vp.Playing() {
+			t.Fatalf("docked into mode %v, same hub %v, windows %d", a.mode, a.ml == l, len(l.windows))
+		}
+		env.tt.Frame() // the sidebar asks each window for its room
+	}
+	t.Run("another tab shows", func(t *testing.T) {
+		env, liveTab, hg, lw := open(t)
+		l, cell := liveTab.ml, lw.cell
+		check(t, env, l, lw, cell)
+		if len(env.a.browser.tabs) != 3 || hg.mode != modeHongguo || hg.hg == nil {
+			t.Fatal("docking took over the tab that showed")
+		}
+	})
+	t.Run("its tab closed", func(t *testing.T) {
+		env, liveTab, _, lw := open(t)
+		l, cell := liveTab.ml, lw.cell
+		env.a.closeBrowserTab(liveTab.id)
+		check(t, env, l, lw, cell)
+		if len(env.a.browser.closed) != 0 {
+			t.Fatal("the closed tab could be reopened over the docked one")
+		}
+	})
+	t.Run("its tab turned to another mode", func(t *testing.T) {
+		env, liveTab, _, lw := open(t)
+		l, cell := liveTab.ml, lw.cell
+		env.a.activateBrowserTab(liveTab.id)
+		env.a.switchMode(modeHongguo)
+		check(t, env, l, lw, cell)
+	})
+	t.Run("each mode with its own tabs", func(t *testing.T) { // #1731
+		env, liveTab, hg, lw := open(t)
+		env.a.browser.byMode = true
+		l, cell := liveTab.ml, lw.cell
+		env.a.closeBrowserTab(liveTab.id)
+		check(t, env, l, lw, cell)
+		if shown := env.a.browserShownTabs(); len(shown) != 1 || shown[0].ml != l || env.a.browserTabByID(hg.id) == nil {
+			t.Fatalf("the bar shows %d tabs", len(shown))
+		}
+	})
+	t.Run("tabs turned off", func(t *testing.T) {
+		env, _, _, lw := open(t)
+		a, cell := env.a, lw.cell
+		a.openModeBrowserTab(modeLive, false)
+		a.setBrowserMode(false)
+		lw.dockToMain()
+		env.settle()
+		if a.mode != modeLive || a.ml.cells[0] != cell || !cell.pl.vp.Playing() {
+			t.Fatal("the room plays on in a hub nothing shows")
+		}
+	})
+}
+
+// A window belongs to the tab it was opened from, whichever shows.
+func TestWindowKeepsItsOwnTab(t *testing.T) {
+	env := newMyLiveTestEnv(t)
+	a := env.a
+	a.setBrowserMode(true)
+	first := a.openModeBrowserTab(modeLive, false)
+	lw := a.liveOpenRoomInWindow(livepkg.PlatformHuya, "1810", "", "", "", "")
+	env.settle()
+	a.openModeBrowserTab(modeLive, false)
+	lw.close()
+	if len(first.ml.windows) != 0 {
+		t.Fatal("the closed live window is still listed")
+	}
+	bili := a.openModeBrowserTab(modeBili, false)
+	bw := a.biliNewWindow()
+	hongguo := a.openModeBrowserTab(modeHongguo, false)
+	biliSwitchToBili(a) // a page opened from the window
+	if a.browserActiveTab() != bili || hongguo.mode != modeHongguo {
+		t.Fatal("browsing from the video window took over the tab that showed")
+	}
+	a.openModeBrowserTab(modeBili, false)
+	bw.close()
+	if len(bili.bili.windows) != 0 {
+		t.Fatal("the closed video window is still listed")
+	}
+}

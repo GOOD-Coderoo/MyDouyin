@@ -19,6 +19,7 @@ import dev.margbug.mydouyin.tv.core.CoreEndpoint
 import dev.margbug.mydouyin.tv.core.FeedPage
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
+import dev.margbug.mydouyin.tv.core.ModeInfo
 import dev.margbug.mydouyin.tv.core.CoreJson
 import dev.margbug.mydouyin.tv.core.PlayRequest
 import dev.margbug.mydouyin.tv.core.PlaySession
@@ -238,6 +239,10 @@ class CoverDownloadTest {
         assertEquals("已保存 3 张图片和 1 段实况视频，1 个失败", toast)
         assertFalse("a live room is not a post", canSavePost(playing.copy(isLive = true)))
         assertFalse("other platforms have 离线下载", canSavePost(playing.copy(source = Mode.BILI)))
+        val note = PlaySession("s", Mode.of("xhs"), "v1", streamUrl = "http://127.0.0.1:1/v.mp4")
+        assertTrue("a plugin's post (#1776)", canSavePost(note, ModeInfo(note.source, isPlugin = true, layout = "waterfall")))
+        assertFalse("one in pieces is no single file", canSavePost(note.copy(streamType = "hls"), ModeInfo(note.source, isPlugin = true, layout = "waterfall")))
+        assertFalse("a film plugin", canSavePost(note, ModeInfo(note.source, isPlugin = true)))
     }
 
     @Test

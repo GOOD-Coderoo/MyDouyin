@@ -1919,6 +1919,7 @@ final class LongPlayerViewController: UIViewController {
                             avatarURL: posted.avatarURL,
                             avatarMood: posted.avatarMood,
                             replyTo: posted.replyTo,
+                            replyToReplyId: posted.replyToReplyId,
                             location: posted.location,
                             likeCount: posted.likeCount,
                             liked: posted.liked,
@@ -2589,6 +2590,10 @@ final class LongPlayerViewController: UIViewController {
             image: UIImage(systemName: "sparkles.tv")
         ) { [weak self] _ in
             self?.didTapQualitySheet()
+        })
+
+        actions.append(VideoOrientation.menu(store: store) { [weak self] in
+            self?.rebuildMoreMenu()
         })
 
         if !isLiveMode {
@@ -4140,14 +4145,15 @@ final class LongPlayerViewController: UIViewController {
         wrapper.alignment = .fill
         wrapper.spacing = 10
 
-        let visibleReplies = isExpanded ? item.replies : []
+        let visibleReplies = isExpanded ? orderReplyRows(item.replies) : []
         if !visibleReplies.isEmpty {
             let repliesStack = UIStackView()
             repliesStack.axis = .vertical
             repliesStack.alignment = .fill
             repliesStack.spacing = 12
             let accentInk = Theme.accentOnFillInk(for: card.source)
-            for reply in visibleReplies {
+            for row in visibleReplies {
+                let reply = row.reply
                 let replyRow = CommentRowView(
                     content: CommentContent(reply),
                     accent: accentColor,
@@ -4155,7 +4161,8 @@ final class LongPlayerViewController: UIViewController {
                     avatarSize: 22,
                     canReply: canReply,
                     compact: true,
-                    textScale: textScale
+                    textScale: textScale,
+                    indent: CGFloat(min(max(row.depth, 0), 4)) * 12
                 )
                 if canReply {
                     replyRow.onReply = { [weak self] in

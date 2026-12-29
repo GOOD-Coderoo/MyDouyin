@@ -95,7 +95,7 @@ func (a *app) prepareAlbum(ctx context.Context, s *slot) {
 				music = quieterMusic{music, g}
 			}
 		}
-		a.post(func() {
+		a.postTab(s, func() {
 			if gen != s.loadGen || s.gone {
 				if music != nil {
 					music.Close()

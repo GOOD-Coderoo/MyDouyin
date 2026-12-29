@@ -135,16 +135,21 @@ type ytApp struct {
 	root  ytRootKind
 	stack []*ytPage
 
-	home        *ytVideoList
-	exploreIdx  int
-	exploreList map[int]*ytVideoList
-	subs        *ytVideoList
-	subsFilter  ytSubsFilter
-	prefs       ytPrefs
-	live        *ytVideoList
-	mineTab     int                     // an index into mineTabs
-	mineLists   map[string]*ytVideoList // by browse ID
-	playlists   ytPlaylistsState
+	home                             *ytVideoList
+	homeLive                         *ytVideoList
+	homeLiveTried                    bool
+	homeFillPages, homeLiveFillPages int
+	exploreIdx                       int
+	exploreList                      map[int]*ytVideoList
+	subs                             *ytVideoList
+	subsGroupFillPages               int
+	subsFilter                       ytSubsFilter
+	stripWheels                      map[string]*ytStripWheelState
+	prefs                            ytPrefs
+	live                             *ytVideoList
+	mineTab                          int                     // an index into mineTabs
+	mineLists                        map[string]*ytVideoList // by browse ID
+	playlists                        ytPlaylistsState
 
 	searchBox     ui.Handle
 	searchFieldEl ui.Element
@@ -160,26 +165,20 @@ type ytApp struct {
 	downloadOptions     *ytDownloadOptions
 	downloadOptionsOpen bool
 
-	authChecked       bool
-	accountGen        int
-	signedIn          bool
-	account           yt.Account
-	loginOpen         bool
-	accountOpen       bool
-	authLoading       bool
-	authDeviceCode    string
-	authUserCode      string
-	authActivateURL   string
-	authQRBmp         *ui.Bitmap
-	authStatus        yt.DeviceAuthStatus
-	authMsg           string
-	authErr           string
-	authGen           int
-	authCancel        context.CancelFunc
-	verify            *mygo.WebView // Google's sign-in, while YouTube wants one (ytOpenVerify)
-	authPollInterval  time.Duration
-	authBrowserOpened bool
-	logoutBusy        bool
+	authChecked   bool
+	accountGen    int
+	signedIn      bool
+	account       yt.Account
+	loginOpen     bool
+	accountOpen   bool
+	verify        *mygo.WebView // Google's sign-in, while YouTube wants one (ytOpenVerify)
+	webLoginView  *mygo.WebView // Google web sign-in for PureWeb cookie login
+	webLoginBusy  bool
+	webPasteOpen  bool
+	webPasteDraft string
+	webPasteBox   ui.Handle
+	webLoginErr   string
+	logoutBusy    bool
 
 	refreshBack    []ytRefreshSnapshot
 	refreshForward []ytRefreshSnapshot
@@ -190,6 +189,7 @@ func newYTApp(cfg yt.Config) *ytApp {
 		cfg:          cfg,
 		root:         ytRootHome,
 		home:         newYTVideoList(),
+		homeLive:     newYTVideoList(),
 		exploreList:  map[int]*ytVideoList{},
 		subs:         newYTVideoList(),
 		live:         newYTVideoList(),
@@ -413,7 +413,7 @@ func (a *app) ytModalOpen() bool {
 	if a.mode != modeYouTube || a.yt == nil {
 		return false
 	}
-	return a.yt.loginOpen || a.yt.accountOpen || a.yt.verify != nil
+	return a.yt.loginOpen || a.yt.accountOpen || a.yt.verify != nil || a.yt.webLoginView != nil
 }
 
 func (a *app) ytSelectRoot(root ytRootKind) {
@@ -552,6 +552,11 @@ func (a *app) ytEnsureActiveLoaded() {
 		if !y.home.loaded && !y.home.loading && y.home.err == "" {
 			a.ytLoadHome(true)
 		}
+		if y.homeLive != nil && !y.homeLive.loaded && !y.homeLive.loading && y.homeLive.err == "" {
+			if !y.homeLiveTried {
+				a.ytLoadHomeLive(true)
+			}
+		}
 	case ytRootExplore:
 		l := y.exploreFeed(y.exploreIdx)
 		if !l.loaded && !l.loading && l.err == "" {
@@ -619,6 +624,9 @@ func (a *app) ytLoadFeed(l *ytVideoList, reset bool, fetchFn func(ctx context.Co
 		}
 		// The page shows first: the avatars come after, when the feed lacks them.
 		owned := slices.Clone(page.Items)
+		if len(owned) == 0 {
+			return
+		}
 		svc.FillOwners(context.Background(), owned)
 		a.post(func() {
 			if !a.ownsYT(y) || l.gen != gen {
@@ -643,8 +651,38 @@ func (a *app) ytLoadHome(reset bool) {
 	if y == nil || y.svc == nil {
 		return
 	}
-	svc := y.svc
-	a.ytLoadFeed(y.home, reset, svc.Home)
+	if reset {
+		y.homeFillPages = 0
+	}
+	a.ytLoadFeed(y.home, reset, y.svc.Home)
+}
+
+// ytLoadHomeLive loads the Live topic channel's wall for the home page's
+// 直播 horizontal shelf, where the mixed home feed may carry only a few live
+// cards of its own.
+type ytHomeLiveShelf interface {
+	HomeLiveShelf(context.Context, string) (yt.FeedPage, error)
+}
+
+func (a *app) ytLoadHomeLive(reset bool) {
+	y := a.yt
+	if y == nil || y.svc == nil {
+		return
+	}
+	y.homeLiveTried = true
+	feeder, ok := y.svc.(ytHomeLiveShelf)
+	if !ok {
+		return
+	}
+	if y.homeLive == nil {
+		y.homeLive = newYTVideoList()
+	}
+	if reset {
+		y.homeLiveFillPages = 0
+	}
+	a.ytLoadFeed(y.homeLive, reset, func(ctx context.Context, cont string) (yt.FeedPage, error) {
+		return feeder.HomeLiveShelf(ctx, cont)
+	})
 }
 
 func (a *app) ytLoadExplore(idx int, reset bool) {
@@ -667,6 +705,9 @@ func (a *app) ytLoadSubs(reset bool) {
 	y := a.yt
 	if y == nil || y.svc == nil {
 		return
+	}
+	if reset {
+		y.subsGroupFillPages = 0
 	}
 	svc, hide, channel, kind := y.svc, y.prefs.HideShorts, y.subsFilter.channel, y.subsFilter.shownKind()
 	keep := kind.keep
@@ -973,6 +1014,11 @@ func (a *app) ytSyncSession() {
 	}
 	y.accountOpen = false
 	y.subs.reset()
+	if y.homeLive != nil {
+		y.homeLive.reset()
+	}
+	y.homeLiveTried = false
+	y.homeFillPages, y.homeLiveFillPages = 0, 0
 	y.subsFilter = ytSubsFilter{}
 	for _, ml := range y.mineLists {
 		ml.reset()

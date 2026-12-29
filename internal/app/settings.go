@@ -24,7 +24,6 @@ import (
 	"douyin/internal/dy"
 	"douyin/internal/fq"
 	"douyin/internal/hub"
-	livepkg "douyin/internal/live"
 	"douyin/internal/netproxy"
 	"douyin/internal/plugin"
 	"douyin/internal/yt"
@@ -86,6 +85,7 @@ type settings struct {
 	DouyinDoubleClick     dyDoubleClick `json:"douyinDoubleClick,omitempty"`
 	DoubleSpaceLike       *bool         `json:"doubleSpaceLike,omitempty"`    // nil or true keeps double-tapping Space as like (#1179)
 	DouyinDefaultSpeed    float64       `json:"douyinDefaultSpeed,omitempty"` // 抖音全局默认倍速 (#576); 0 = 记住上次
+	BiliQuality           int           `json:"biliQuality,omitempty"` // B 站默认画质 (#1769), a qn; 0 = 自动
 	BiliAudioQuality      string        `json:"biliAudioQuality,omitempty"`
 	BiliDefaultSpeed      float64       `json:"biliDefaultSpeed,omitempty"` // B 站全局默认倍速 (#576); 0 = 记住上次
 	VolumeStepPercent     int           `json:"volumeStepPercent,omitempty"`
@@ -167,6 +167,7 @@ type settings struct {
 	BlurKeepLive          bool          `json:"blurKeepLive,omitempty"`          // 直播时不自动暂停 (#1448)
 	BookOverlap           bool          `json:"bookOverlap,omitempty"`           // 听书时允许其他平台同时出声 (#1469)
 	BlurAction            string        `json:"blurAction,omitempty"`            // 切走窗口时: "", "pause" or "pip" (#220)
+	HideMusic             bool          `json:"hideMusic,omitempty"`             // 音乐标签 off (#1804)
 	KeepOverlays          bool          `json:"keepOverlays,omitempty"`          // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
 	RevealOnSwitch        bool          `json:"revealOnSwitch,omitempty"`        // 切换视频时显示文案 in 沉浸播放 (#765)
 	SlideAlways           bool          `json:"slideAlways,omitempty"`           // 系统关闭动画时保留上下滑动 (#1555)
@@ -324,6 +325,8 @@ type settings struct {
 	BrowserWheelReverse    bool                `json:"browserWheelSwitchReverse,omitempty"`
 	BrowserSideCollapsed   bool                `json:"browserSideCollapsed,omitempty"`
 	BrowserRestoreSession  *bool               `json:"browserRestoreSession,omitempty"`
+	BrowserTabsByMode      bool                `json:"browserTabsByMode,omitempty"` // the tab bar shows one mode's tabs (#1731)
+	BrowserVideoTabs       bool                `json:"browserVideoTabs,omitempty"`  // a click on a video opens a tab (#1731)
 	BrowserAutoPip         bool                `json:"browserAutoPip,omitempty"`
 	BrowserTabOwnVolume    bool                `json:"browserTabOwnVolume,omitempty"` // each tab its own volume; Volume is a new tab's (#1574)
 	BrowserSleepMinutes    int                 `json:"browserSleepMinutes,omitempty"`
@@ -445,6 +448,7 @@ func (s settings) equal(other settings) bool {
 		eqBoolPtr(s.DoubleSpaceLike, other.DoubleSpaceLike, true) &&
 		s.DouyinDefaultSpeed == other.DouyinDefaultSpeed &&
 		s.BiliDefaultSpeed == other.BiliDefaultSpeed &&
+		s.BiliQuality == other.BiliQuality &&
 		s.BiliAudioQuality == other.BiliAudioQuality &&
 		maps.Equal(s.ModeSpeeds, other.ModeSpeeds) &&
 		slices.Equal(s.PluginMarketURLs, other.PluginMarketURLs) &&
@@ -530,6 +534,7 @@ func (s settings) equal(other settings) bool {
 		s.BookOverlap == other.BookOverlap &&
 		s.BiliRightClick == other.BiliRightClick &&
 		s.BiliRightDouble == other.BiliRightDouble &&
+		s.HideMusic == other.HideMusic &&
 		s.KeepOverlays == other.KeepOverlays &&
 		s.RevealOnSwitch == other.RevealOnSwitch &&
 		s.SlideAlways == other.SlideAlways &&
@@ -644,6 +649,8 @@ func (s settings) equal(other settings) bool {
 		s.BrowserWheelReverse == other.BrowserWheelReverse &&
 		s.BrowserSideCollapsed == other.BrowserSideCollapsed &&
 		eqBoolPtr(s.BrowserRestoreSession, other.BrowserRestoreSession, true) &&
+		s.BrowserTabsByMode == other.BrowserTabsByMode &&
+		s.BrowserVideoTabs == other.BrowserVideoTabs &&
 		s.BrowserAutoPip == other.BrowserAutoPip &&
 		s.BrowserTabOwnVolume == other.BrowserTabOwnVolume &&
 		normalizeBrowserSleepMinutes(s.BrowserSleepMinutes) == normalizeBrowserSleepMinutes(other.BrowserSleepMinutes) &&
@@ -957,6 +964,8 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.browser.wheelReverse = s.BrowserWheelReverse
 	a.browser.sideCollapsed = s.BrowserSideCollapsed
 	a.browser.restoreSession = s.BrowserRestoreSession == nil || *s.BrowserRestoreSession
+	a.browser.byMode = s.BrowserTabsByMode
+	a.browser.videoTabs = s.BrowserVideoTabs
 	a.browser.autoPip = s.BrowserAutoPip
 	a.browser.ownVolume = s.BrowserTabOwnVolume
 	if load && a.settingsFile == "" { // first load only, not a backup restore
@@ -1132,6 +1141,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 			a.speeds[modeDouyin] = a.defaultSpeeds[modeDouyin]
 		}
 	}
+	a.biliQuality = onOff(slices.Contains(biliQualityTiers, s.BiliQuality), s.BiliQuality, 0)
 	a.biliAudioQuality = bili.NormalizeAudioTier(s.BiliAudioQuality)
 	if s.BiliDefaultSpeed > 0 && !math.IsNaN(s.BiliDefaultSpeed) && !math.IsInf(s.BiliDefaultSpeed, 0) {
 		a.defaultSpeeds[modeBili] = clampSpeed(s.BiliDefaultSpeed)
@@ -1179,6 +1189,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 		a.blurAction = s.BlurAction
 	}
 	a.biliRight = [2]biliRightAction{parseBiliRightAction(s.BiliRightClick), parseBiliRightAction(s.BiliRightDouble)}
+	a.hideMusic = s.HideMusic
 	a.keepOverlay = s.KeepOverlays
 	a.revealOnSwitch = s.RevealOnSwitch
 	a.slideAlways = s.SlideAlways
@@ -1434,6 +1445,7 @@ func (a *app) current() settings {
 		DoubleSpaceLike:       onOff(a.doubleSpaceLikeEnabled(), (*bool)(nil), new(false)),
 		DouyinDefaultSpeed:    a.defaultSpeedOf(modeDouyin),
 		BiliDefaultSpeed:      a.defaultSpeedOf(modeBili),
+		BiliQuality:           a.biliQuality,
 		BiliAudioQuality:      bili.NormalizeAudioTier(a.biliAudioQuality),
 		ModeSpeeds:            a.modeSpeeds(),
 		VolumeStepPercent:     a.volumeStep(),
@@ -1523,6 +1535,7 @@ func (a *app) current() settings {
 		BookOverlap:           a.bookOverlap,
 		BiliRightClick:        string(a.biliRight[0]),
 		BiliRightDouble:       string(a.biliRight[1]),
+		HideMusic:             a.hideMusic,
 		KeepOverlays:          a.keepOverlay,
 		RevealOnSwitch:        a.revealOnSwitch,
 		SlideAlways:           a.slideAlways,
@@ -1650,6 +1663,8 @@ func (a *app) current() settings {
 		BrowserWheelReverse:    a.browser.wheelReverse,
 		BrowserSideCollapsed:   a.browser.sideCollapsed,
 		BrowserRestoreSession:  onOff(a.browser.restoreSession, (*bool)(nil), new(false)),
+		BrowserTabsByMode:      a.browser.byMode,
+		BrowserVideoTabs:       a.browser.videoTabs,
 		BrowserAutoPip:         a.browser.autoPip,
 		BrowserTabOwnVolume:    a.browser.ownVolume,
 		BrowserSleepMinutes:    normalizeBrowserSleepMinutes(a.browser.sleepMinutes),
@@ -2288,7 +2303,7 @@ func (a *app) settingsDialog(c *ui.Context) {
 						starBtn.Background(starBg).Border(1, starColor.Alpha(0.42))
 						starBtn.Children(func() {
 							ui.Icon(c, iconGitHub).Size(14, 14).TextColor(pal.strong)
-							ui.Text(c, "Star").FontSize(12.5).FontWeight(600).TextColor(pal.strong).SingleLine()
+							ui.Text(c, "Star").FontSize(12.5).FontWeight(boldWeight(600)).TextColor(pal.strong).SingleLine()
 							ui.Icon(c, iconStar).Size(13, 13).TextColor(starColor)
 						})
 						if starBtn.Clicked() {
@@ -3077,6 +3092,16 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 				})
 			}
 			a.defaultSpeedRow(s, modeBili, "biliDefaultSpeed", "B 站全局倍速选择", "每条视频、分 P 与剧集起播时的默认倍速，临时调速仅对当前视频生效，直播保持原速")
+			s.row("默认画质", "起播时不高于所选画质，视频没有这一档或账号无权限时用最接近的较低档；播放中切换的画质用到退出应用", func() {
+				labels := make([]string, len(biliQualityTiers))
+				for i, qn := range biliQualityTiers {
+					labels[i] = bili.QualityLabel(qn)
+				}
+				cur := bili.QualityLabel(a.biliQuality)
+				if trSelect(c.Key("biliQuality"), &cur, labels).Width(108).Label(tl("B 站默认画质选择")).Changed() {
+					a.setBiliQuality(biliQualityTiers[slices.Index(labels, cur)])
+				}
+			})
 			s.row("默认最高音质", "不支持杜比解码的设备可选「无损」或「192K」，也可在每个视频播放栏单独切换音质", func() {
 				labels := []string{"最高（含杜比）", "无损", "192K", "132K", "64K"}
 				tiers := []string{bili.AudioTierHighest, bili.AudioTierFLAC, bili.AudioTier192K, bili.AudioTier132K, bili.AudioTier64K}
@@ -3246,7 +3271,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 				}
 			})
 			if !a.liveAnonymous {
-				s.row("五平台直播状态", a.liveAccountsSummary(), func() {
+				s.row("七平台直播状态", a.liveAccountsSummary(), func() {
 					if ui.Button(c.Key("live-manage-auth"), tl("管理直播登录")).Clicked() {
 						a.settingsOpen = false
 						a.switchMode(modeLive)
@@ -3900,7 +3925,7 @@ func (a *app) settingsLookBody(s *settingsUI) {
 	a.sidebarSettings(s)
 
 	s.group("窗口行为", func() {
-		s.row("切走窗口时", "切到其他程序或最小化窗口时的播放行为（小窗仅抖音、TikTok、红果与 B 站支持）", func() {
+		s.row("切走窗口时", "切到其他程序或最小化窗口时的播放行为（小窗仅抖音、TikTok、红果、B 站与插件视频支持）", func() {
 			labels, cur := make([]string, len(blurActions)), ""
 			for i, b := range blurActions {
 				labels[i] = b.label
@@ -4002,6 +4027,7 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				a.setBrowserTabOpenPosition(onOff(v == "标签栏末尾", browserTabsEnd, browserTabsAfterActive))
 			})
 		})
+		a.browserModeTabRows(s)
 		a.browserWheelSwitchRows(s)
 		s.row("收起左侧竖向标签栏", "将左侧标签栏收起以获得更宽画面，可点击左上角展开按钮、按快捷键或移至左边缘呼出", func() {
 			collapsed := a.browser.sideCollapsed
@@ -4602,15 +4628,18 @@ func (a *app) biliAccountRow(c *ui.Context, row func(string, string, func())) {
 func (a *app) ytAccountRow(c *ui.Context, row func(string, string, func())) {
 	ytWho := "没登录"
 	ytSignedIn := false
-	if a.yt != nil && a.yt.signedIn {
+	if a.yt != nil && a.yt.svc.HasSession() {
 		ytSignedIn = true
-		ytWho = ytFirstNonEmpty(a.yt.account.Name, a.yt.account.Handle, "已登录")
+		acc := a.yt.svc.CurrentAccount()
+		ytWho = ytFirstNonEmpty(acc.Name, acc.Handle, "已登录")
 	}
 	row("YouTube 账号", ytWho, func() {
 		if !ytSignedIn {
 			if ui.Button(c.Key("yt-settings-login"), tl("登录 YouTube")).Clicked() {
 				a.settingsOpen = false
-				a.ensureYT()
+				if a.mode != modeLive { // the sign-in shows in these two modes alone
+					a.switchMode(modeYouTube)
+				}
 				a.ytOpenLogin()
 			}
 		} else if ui.Button(c.Key("yt-settings-logout"), tl("退出登录")).Clicked() {
@@ -4698,18 +4727,11 @@ func (a *app) xmAccountRow(c *ui.Context, row func(string, string, func())) {
 }
 
 func (a *app) liveAccountsSummary() string {
-	huyaIn := a.ml != nil && a.livePlatformLoggedIn(a.ml, livepkg.PlatformHuya)
-	douyuIn := a.ml != nil && a.livePlatformLoggedIn(a.ml, livepkg.PlatformDouyu)
-	biliIn := a.bili != nil && (a.bili.signedIn || (a.bili.svc != nil && a.bili.svc.LoggedIn()))
-	dyIn, _ := a.douyinAccountState()
-	ytIn := a.yt != nil && a.yt.svc != nil && a.yt.svc.HasSession()
-	n := 0
-	for _, ok := range []bool{huyaIn, douyuIn, biliIn, dyIn, ytIn} {
-		if ok {
-			n++
-		}
+	l := a.ml
+	if l == nil {
+		l = a.browser.sharedML
 	}
-	return fmt.Sprintf("虎牙 / 斗鱼 / B站 / 抖音 / YouTube · 已登录 %d / 5 平台", n)
+	return fmt.Sprintf("虎牙 / 斗鱼 / B站 / 抖音 / YouTube / Twitch / SOOP · 已登录 %d / %d 平台", a.liveLoggedInCount(l), len(liveAccountPlatforms))
 }
 
 // allAccountsRows lists all platform accounts in one place under 频道与账号.

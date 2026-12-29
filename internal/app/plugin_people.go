@@ -68,6 +68,10 @@ func (a *app) pluginLoadUserProfile(p *pluginApp, up *pluginUserPage) {
 }
 
 func (a *app) pluginUserView(c *ui.Context, p *pluginApp, pg *pluginPage) {
+	if pluginIsVideo(p) {
+		a.pluginVideoUserView(c, p, pg)
+		return
+	}
 	if pluginIsTimeline(p) {
 		a.pluginTimelineUserView(c, p, pg)
 		return

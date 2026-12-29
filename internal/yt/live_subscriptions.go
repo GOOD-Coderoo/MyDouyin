@@ -18,7 +18,7 @@ var ErrLiveSubscriptionsLimit = errors.New("YouTube 订阅列表分页未完成�
 type LiveSubscriptionBatch struct {
 	svc       Service
 	client    *Client
-	gen       uint64
+	cookie    string // the web sign-in the batch began with
 	remaining int
 	seen      map[string]bool
 }
@@ -26,8 +26,7 @@ type LiveSubscriptionBatch struct {
 func NewLiveSubscriptionBatch(svc Service) *LiveSubscriptionBatch {
 	b := &LiveSubscriptionBatch{svc: svc, remaining: LiveSubscriptionPages, seen: make(map[string]bool)}
 	if c, ok := svc.(*Client); ok {
-		b.client = c
-		_, b.gen = c.oauthSession()
+		b.client, b.cookie = c, c.webCookie()
 	}
 	return b
 }
@@ -36,8 +35,7 @@ func (b *LiveSubscriptionBatch) Current() bool {
 	if b.client == nil {
 		return b.svc.HasSession()
 	}
-	tok, gen := b.client.oauthSession()
-	return b.gen == gen && hasOAuthSession(tok)
+	return hasAuthCookie(b.cookie) && b.client.webCookie() == b.cookie
 }
 
 func (b *LiveSubscriptionBatch) Reserve(ctx context.Context) error {
@@ -83,7 +81,7 @@ func (b *LiveSubscriptionBatch) Next(ctx context.Context, continuation string) (
 		return FeedPage{}, err
 	}
 	cont := subscriptionFeedContinuation(root)
-	page := FeedPage{Items: items, Continuation: cont, HasMore: cont != "", Channels: parseSubChannels(asMap(doc["contents"]))}
+	page := FeedPage{Items: items, Continuation: cont, HasMore: cont != ""}
 	// A live carousel's pagination is separate from the chronological feed.
 	// Finish only shelves whose first page contains actual on-air cards.
 	queue := liveSubscriptionShelfContinuations(root)
@@ -130,25 +128,19 @@ func (b *LiveSubscriptionBatch) browse(ctx context.Context, continuation string)
 		return nil, ErrLiveSubscriptionsData
 	}
 	b.seen[continuation] = true
-	access := func(ctx context.Context, force bool) (string, error) {
-		if err := b.Reserve(ctx); err != nil {
-			return "", err
-		}
-		tok, gen := b.client.oauthSession()
-		if gen != b.gen {
-			return "", ErrNeedLogin
-		}
-		return b.client.accessTokenForSession(ctx, force, tok, gen)
+	if err := b.Reserve(ctx); err != nil {
+		return nil, err
 	}
 	body := map[string]any{"browseId": BrowseSubs}
 	if continuation != "" {
 		body = map[string]any{"continuation": continuation}
 	}
-	doc, err := b.client.postTVWithToken(ctx, "browse", body, access)
+	doc, err := b.client.postWebAs(ctx, "browse", body, b.cookie)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if !b.Current() {
+	// An expired cookie answers 200 with the signed-out page.
+	if !b.Current() || getPath(doc, "responseContext", "mainAppWebResponseContext", "loggedOut") == true {
 		return nil, ErrNeedLogin
 	}
 	return doc, err
@@ -253,18 +245,9 @@ func subscriptionFeedRoot(node any) any {
 				return subscriptionFeedRoot(r["content"])
 			}
 		}
-		// TVHTML5's aggregate tab comes first and may omit selected entirely.
-		if len(tabs) > 0 {
-			return subscriptionFeedRoot(getPath(tabs[0], "tabRenderer", "content"))
-		}
 	}
-	for _, key := range []string{"twoColumnBrowseResultsRenderer", "singleColumnBrowseResultsRenderer", "tvBrowseRenderer", "tvSecondaryNavRenderer", "tvSecondaryNavSectionRenderer", "tvSurfaceContentRenderer", "content"} {
+	for _, key := range []string{"twoColumnBrowseResultsRenderer", "singleColumnBrowseResultsRenderer"} {
 		if root := subscriptionFeedRoot(m[key]); root != nil {
-			return root
-		}
-	}
-	for _, section := range asSlice(m["sections"]) {
-		if root := subscriptionFeedRoot(section); root != nil {
 			return root
 		}
 	}

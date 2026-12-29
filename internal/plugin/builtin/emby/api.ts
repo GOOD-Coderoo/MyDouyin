@@ -18,7 +18,7 @@ declare const host: {
   nowMillis(): number;
 };
 
-export const PLUGIN_VERSION = "0.1.6";
+export const PLUGIN_VERSION = "0.1.7";
 export const CLIENT_NAME = "MyDouyin";
 export const COMPAT_CLIENT_NAME = "Emby for Android";
 export const TICKS_PER_SECOND = 10_000_000;
@@ -475,6 +475,9 @@ export async function embyFetchJson<T>(
     method,
     headers: buildEmbyHeaders(opts?.token, extraHeaders),
     body: bodyStr,
+  }).catch((e: Error) => {
+    // "fetch failed" alone does not tell a wrong address from a refused certificate.
+    throw new Error(`${e.message}：${(e.cause as Error | undefined)?.message || "网络不可达"}`);
   });
   const rawText = await resp.text();
   if (resp.status === 403 && rawText.includes("CLIENT_BLOCKED")) {

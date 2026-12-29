@@ -31,7 +31,8 @@ type appFeed struct {
 }
 
 // appFeedEmptyPages is how many pages in a row may bring nothing to show
-// before the list ends: the desktop takes one empty batch for the end.
+// before the list stops: App 推荐 never ends, so it stops with the reason,
+// where 同城 may have run out (#1777).
 const appFeedEmptyPages = 8
 
 // sessionFor is the feed of the login cookies hold. Another login starts its
@@ -68,7 +69,7 @@ func (f *appFeed) page(cookies []Cookie, refresh bool) ([]Video, error) {
 		}
 		next = s.Next
 	}
-	return nil, nil
+	return nil, appFeedError("App 推荐", osdk.ErrEmptyResponse)
 }
 
 // appFeedError is what the user reads for err from the App's list named, whose

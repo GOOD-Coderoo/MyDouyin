@@ -67,6 +67,9 @@ type Client struct {
 	avatarSaveMu    sync.Mutex             // one write of youtube-avatars.json at a time
 	accounts        []SavedAccount         // the logins kept, see accounts.go
 	activeID        string                 // the saved account the session is
+	webCookieSaved  string                 // persisted web sign-in Cookie header (PureWeb login)
+	webAccount      Account                // account of webCookieSaved
+	mwebVer         string                 // MWEB clientVersion observed on m.youtube.com
 	hidden          Hidden                 // see hidden.go
 	recs            homeRecs               // see Home
 	scriptSTS       playerSTS              // see stsOf
@@ -111,6 +114,7 @@ func New(cfg Config) *Client {
 	}
 	c.loadSavedSession()
 	c.loadSavedAccounts()
+	c.loadWebCookie()
 	c.loadHidden()
 	c.loadAvatarCache()
 	return c
@@ -143,13 +147,60 @@ func (c *Client) MediaHeaders() map[string]string {
 	}
 }
 
+// MediaHeadersFor returns the media request headers matching ws's client
+// identity. SABR binds streamer_context.client_info to the client that asked
+// /player, so an MWEB stream is also fetched with the MWEB User-Agent and
+// m.youtube.com Origin/Referer.
+func MediaHeadersFor(ws *WatchSession) map[string]string {
+	if ws != nil && ws.StreamUA != "" {
+		origin := strings.TrimSpace(ws.StreamOrigin)
+		if origin == "" {
+			origin = "https://m.youtube.com"
+		}
+		return map[string]string{
+			"User-Agent": ws.StreamUA,
+			"Origin":     origin,
+			"Referer":    origin + "/",
+		}
+	}
+	return map[string]string{
+		"User-Agent": DefaultUA,
+		"Origin":     defaultBaseURL,
+		"Referer":    defaultBaseURL + "/",
+	}
+}
+
+// hasAuth reports whether background network calls have a live credential
+// (including WebCookies fallback from the verify WebView); HasSession stays
+// non-blocking for UI-thread callers.
+func (c *Client) hasAuth() bool {
+	if c.cfg.PureWeb {
+		return c.hasWebCookie()
+	}
+	if c.hasWebCookie() {
+		return true
+	}
+	return c.hasOAuth()
+}
+
 func (c *Client) HasSession() bool {
+	if c.cfg.PureWeb {
+		return c.hasSavedWebCookie()
+	}
+	if c.hasSavedWebCookie() {
+		return true
+	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return hasOAuthSession(c.session.OAuth)
 }
 
 func (c *Client) CurrentAccount() Account {
+	if c.hasSavedWebCookie() || c.cfg.PureWeb {
+		c.mu.RLock()
+		defer c.mu.RUnlock()
+		return c.webAccount
+	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.session.Account
@@ -161,10 +212,15 @@ func (c *Client) webContext() map[string]any {
 	vis := c.visitorData
 	c.mu.RUnlock()
 	cl := map[string]any{
-		"clientName":    "WEB",
-		"clientVersion": ver,
-		"hl":            "zh-CN",
-		"gl":            "US",
+		"clientName":     "WEB",
+		"clientVersion":  ver,
+		"hl":             "zh-CN",
+		"gl":             "US",
+		"platform":       "DESKTOP",
+		"browserName":    "Chrome",
+		"browserVersion": browserVersionOf(DefaultUA),
+		"osName":         "Macintosh",
+		"osVersion":      "10_15_7",
 	}
 	if vis != "" {
 		cl["visitorData"] = vis
@@ -388,7 +444,7 @@ func (c *Client) home(ctx context.Context, continuation string) (FeedPage, error
 	if p, ok, err := c.relatedFeed(ctx, continuation); ok {
 		return p, err
 	}
-	if !c.HasSession() && continuation == "" {
+	if !c.hasAuth() && continuation == "" {
 		return c.topicWall(ctx)
 	}
 	body := map[string]any{"browseId": BrowseHome}
@@ -415,6 +471,13 @@ func (c *Client) home(ctx context.Context, continuation string) (FeedPage, error
 // the account hid (Hidden) is left out.
 func (c *Client) TopicFeed(ctx context.Context, browseID, continuation string) (FeedPage, error) {
 	return c.dropHidden(c.topicFeed(ctx, browseID, continuation))
+}
+
+// HomeLiveShelf is the Live topic channel's wall for the home page's 直播
+// shelf. Exposed as an optional interface so fakes implementing Service do
+// not see extra TopicFeed calls on Home unless they opt in.
+func (c *Client) HomeLiveShelf(ctx context.Context, continuation string) (FeedPage, error) {
+	return c.TopicFeed(ctx, LiveChannelID, continuation)
 }
 
 func (c *Client) topicFeed(ctx context.Context, browseID, continuation string) (FeedPage, error) {
@@ -548,12 +611,13 @@ func (c *Client) authBrowseFeed(ctx context.Context, browseID, continuation stri
 	if err != nil {
 		return FeedPage{}, err
 	}
-	if browseID == BrowseSubs {
+	usedTV := !c.cfg.PureWeb && !c.hasWebCookie() && c.hasOAuth()
+	if browseID == BrowseSubs && usedTV {
 		dropRankedShelves(doc)
 	}
 	items, cont := collectVideosAndContinuation(doc)
 	page := FeedPage{Items: items, Continuation: cont, HasMore: cont != ""}
-	if browseID == BrowseSubs {
+	if browseID == BrowseSubs && usedTV {
 		page.Items = slices.DeleteFunc(items, func(v Video) bool { return v.PlaylistID != "" })
 		page.Channels = parseSubChannels(doc)
 	}
@@ -600,14 +664,14 @@ func dropRankedShelves(node any) {
 }
 
 func (c *Client) Subscriptions(ctx context.Context, continuation string) (FeedPage, error) {
-	if !c.HasSession() {
+	if !c.hasAuth() {
 		return FeedPage{}, ErrNeedLogin
 	}
 	return c.authBrowseFeed(ctx, BrowseSubs, continuation)
 }
 
 func (c *Client) LibraryFeed(ctx context.Context, browseID, continuation string) (FeedPage, error) {
-	if !c.HasSession() {
+	if !c.hasAuth() {
 		return FeedPage{}, ErrNeedLogin
 	}
 	return c.authBrowseFeed(ctx, browseID, continuation)
@@ -714,6 +778,37 @@ func (c *Client) fetchPageAs(ctx context.Context, path, cookie string) (string, 
 // playback with.
 func (c *Client) pageSigning(htmlStr string, ytCfg map[string]any, ytCfgRaw string) PageSigning {
 	s := PageSigning{BgChallenge: extractBotGuardChallenge(htmlStr), YTCfgRaw: ytCfgRaw}
+	// BotGuard's WebPO snapshot reads yt.config_.EVENT_ID (page-session bound
+	// since 2026-07). YouTube splits ytcfg across several ytcfg.set() calls;
+	// make sure EVENT_ID and VISITOR_DATA from the same page are present.
+	needEvent, needVis := asString(ytCfg["EVENT_ID"]) == "", asString(ytCfg["VISITOR_DATA"]) == ""
+	if needEvent || needVis {
+		for off := 0; off < len(htmlStr); {
+			idx := strings.Index(htmlStr[off:], "ytcfg.set(")
+			if idx < 0 {
+				break
+			}
+			start := off + idx
+			rawObj := extractJSONObject(htmlStr[start:], "ytcfg.set(")
+			var m map[string]any
+			if len(rawObj) > 0 && json.Unmarshal(rawObj, &m) == nil {
+				if needEvent && asString(m["EVENT_ID"]) != "" {
+					ytCfg["EVENT_ID"] = asString(m["EVENT_ID"])
+					needEvent = false
+				}
+				if needVis && asString(m["VISITOR_DATA"]) != "" {
+					ytCfg["VISITOR_DATA"] = asString(m["VISITOR_DATA"])
+					needVis = false
+				}
+			}
+			off = start + len("ytcfg.set(")
+		}
+		if (needEvent == false || needVis == false) && ytCfg != nil {
+			if b, err := json.Marshal(ytCfg); err == nil {
+				s.YTCfgRaw = string(b)
+			}
+		}
+	}
 	jsPath := asString(ytCfg["PLAYER_JS_URL"])
 	if jsPath == "" {
 		jsPath = asString(getPath(ytCfg, "WEB_PLAYER_CONTEXT_CONFIGS", "WEB_PLAYER_CONTEXT_CONFIG_ID_KEVLAR_WATCH", "jsUrl"))
@@ -931,7 +1026,7 @@ func (c *Client) playerSession(id, jsURL string, player map[string]any) *WatchSe
 		VisitorData:    vis,
 		PlayerJSURL:    jsURL,
 		DetailPending:  true,
-		AccountPending: c.hasOAuth(),
+		AccountPending: (c.hasOAuth() && !c.cfg.PureWeb) || c.hasWebCookie(),
 	}
 	populateWatchFromPlayer(sess, player)
 	sess.Detail.Chapters = parseChapters(nil, sess.Detail.FullDescription)
@@ -979,6 +1074,9 @@ func (c *Client) Watch(ctx context.Context, videoID string) (*WatchSession, erro
 	id := ExtractVideoID(videoID)
 	if id == "" {
 		return nil, fmt.Errorf("yt: 无效视频 ID %q", videoID)
+	}
+	if c.cfg.PureWeb {
+		return c.watchPureWeb(ctx, id)
 	}
 
 	c.mu.RLock()
@@ -1043,7 +1141,7 @@ func (c *Client) pageSession(id string, wp watchPage, signedIn bool) *WatchSessi
 		YTCfgRaw:       signing.YTCfgRaw,
 		BgChallenge:    signing.BgChallenge,
 		PlayerJSURL:    signing.PlayerJSURL,
-		AccountPending: c.hasOAuth(),
+		AccountPending: (c.hasOAuth() && !c.cfg.PureWeb) || c.hasWebCookie(),
 		SignedIn:       signedIn,
 		fetched:        c.now(),
 	}
@@ -1087,8 +1185,9 @@ func (c *Client) watchDetail(ctx context.Context, videoID, channelID, playlistID
 	if id == "" {
 		return VideoDetail{}, fmt.Errorf("yt: 无效视频 ID %q", videoID)
 	}
-	needTV := c.hasOAuth()
-	if !needPage && !needTV {
+	hasWeb := c.hasWebCookie()
+	needTV := c.hasOAuth() && !hasWeb && !c.cfg.PureWeb
+	if !needPage && !needTV && !hasWeb {
 		return VideoDetail{}, nil
 	}
 
@@ -1109,7 +1208,11 @@ func (c *Client) watchDetail(ctx context.Context, videoID, channelID, playlistID
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			pageDoc, pageErr = c.postInnerTube(ctx, "next", nextBody())
+			if hasWeb {
+				pageDoc, pageErr = c.postWebAs(ctx, "next", nextBody(), c.webCookie())
+			} else {
+				pageDoc, pageErr = c.postInnerTube(ctx, "next", nextBody())
+			}
 		}()
 	}
 	if needTV {
@@ -1127,6 +1230,10 @@ func (c *Client) watchDetail(ctx context.Context, videoID, channelID, playlistID
 		detail.Chapters = parseChapters(pageDoc, detail.FullDescription)
 		c.rememberAvatar(detail.ChannelID, detail.Author, detail.AuthorAvatar)
 		c.rememberVideos(detail.Related)
+		if hasWeb {
+			detail.Liked = tvLiked(pageDoc, id)
+			detail.Subscribed = tvSubscribed(pageDoc, detail.ChannelID)
+		}
 	}
 	if tvDoc != nil {
 		if playlistID != "" {
@@ -1150,7 +1257,13 @@ func (c *Client) Comments(ctx context.Context, token string) (CommentPage, error
 	if strings.TrimSpace(token) == "" {
 		return CommentPage{}, nil
 	}
-	doc, err := c.postInnerTube(ctx, "next", map[string]any{"continuation": token})
+	var doc map[string]any
+	var err error
+	if c.hasWebCookie() {
+		doc, err = c.postWebAs(ctx, "next", map[string]any{"continuation": token}, c.webCookie())
+	} else {
+		doc, err = c.postInnerTube(ctx, "next", map[string]any{"continuation": token})
+	}
 	if err != nil {
 		return CommentPage{}, err
 	}
@@ -1164,7 +1277,7 @@ func (c *Client) Channel(ctx context.Context, channelID, continuation string) (C
 	if err != nil {
 		return ChannelInfo{}, err
 	}
-	if continuation == "" && c.hasOAuth() {
+	if continuation == "" && c.hasOAuth() && !c.hasWebCookie() && !c.cfg.PureWeb {
 		if tv, err := c.postTVInnerTube(ctx, "browse", map[string]any{"browseId": channelID}); err == nil {
 			info.Subscribed = tvSubscribed(tv, channelID)
 		}
@@ -1349,7 +1462,7 @@ func (c *Client) FetchSubtitles(ctx context.Context, track SubtitleTrack) ([]Sub
 }
 
 func (c *Client) SetLiked(ctx context.Context, videoID string, like bool) error {
-	if !c.HasSession() {
+	if !c.hasAuth() {
 		return ErrNeedLogin
 	}
 	ep := "like/like"
@@ -1363,7 +1476,7 @@ func (c *Client) SetLiked(ctx context.Context, videoID string, like bool) error 
 }
 
 func (c *Client) SetSubscribed(ctx context.Context, channelID string, subscribe bool) error {
-	if !c.HasSession() {
+	if !c.hasAuth() {
 		return ErrNeedLogin
 	}
 	ep := "subscription/subscribe"
@@ -1379,6 +1492,10 @@ func (c *Client) SetSubscribed(ctx context.Context, channelID string, subscribe 
 // Logout signs the active account out and forgets it; another saved
 // account, if any, takes its place.
 func (c *Client) Logout() error {
+	if c.cfg.PureWeb {
+		return c.ClearWebCookie()
+	}
+	_ = c.ClearWebCookie()
 	c.mu.RLock()
 	id := c.activeID
 	c.mu.RUnlock()
@@ -1445,6 +1562,24 @@ func parseAccountFromDoc(doc map[string]any) Account {
 }
 
 func (c *Client) Account(ctx context.Context) (Account, error) {
+	if c.cfg.PureWeb || c.hasWebCookie() {
+		cookie := c.webCookie()
+		if !hasAuthCookie(cookie) {
+			return Account{}, ErrNeedLogin
+		}
+		acc, err := c.webAccountForCookie(ctx, cookie)
+		if err != nil {
+			return Account{}, err
+		}
+		c.sessionSaveMu.Lock()
+		c.mu.Lock()
+		c.webAccount = acc
+		s := persistedWebCookie{Cookie: cookie, Account: acc, SavedAt: c.now()}
+		c.mu.Unlock()
+		_ = c.saveWebCookieFile(s)
+		c.sessionSaveMu.Unlock()
+		return acc, nil
+	}
 	tok, gen := c.oauthSession()
 	if !hasOAuthSession(tok) {
 		return Account{}, ErrNeedLogin

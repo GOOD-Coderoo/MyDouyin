@@ -77,6 +77,7 @@ import dev.margbug.mydouyin.tv.core.QualityOption
 import dev.margbug.mydouyin.tv.core.VideoScaleMode
 import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
 import dev.margbug.mydouyin.tv.player.PlaybackController
+import dev.margbug.mydouyin.tv.player.VideoOrientationChoices
 import dev.margbug.mydouyin.tv.ui.ScaledPopup
 import dev.margbug.mydouyin.tv.ui.designsystem.AvatarBadgeView
 import dev.margbug.mydouyin.tv.ui.designsystem.MyDouyinColors
@@ -601,7 +602,7 @@ internal class ShortMoreActions(
     val captionHidden: Boolean,
     val onCaptionHidden: (Boolean) -> Unit,
     val onDownload: (() -> Unit)?,
-    /** Saves a 抖音 post to the album (#1761). */
+    /** Saves the post to the album (#1761, #1776). */
     val onSave: (() -> Unit)?,
     val onDownloadCover: (() -> Unit)?,
     val onShare: () -> Unit,
@@ -689,6 +690,12 @@ internal fun PhoneShortMoreSheet(
             SheetSection("画面缩放")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 VideoScaleMode.entries.forEach { m -> PhoneChip(m.label, m == scale, { sheet.dismiss { actions.onScale(m) } }) }
+            }
+            if (session.photos.isEmpty()) {
+                SheetSection("画面方向")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    VideoOrientationChoices { label, selected, pick -> PhoneChip(label, selected, { sheet.dismiss(pick) }) }
+                }
             }
             PhoneText(
                 listOf(session.title, session.author).filter { it.isNotBlank() }.joinToString(" · "),

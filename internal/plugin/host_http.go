@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -477,6 +478,8 @@ type pluginNetHost struct {
 	tr           *http.Transport
 	h1           *http.Transport // offers only http/1.1 in ALPN
 	h1Hosts      sync.Map        // host -> struct{}: spoke HTTP/2 without announcing it
+	chained      sync.Map        // host -> *http.Transport, see chainTransport
+	roots        *x509.CertPool  // nil means the system's
 	client       *http.Client
 	mediaClient  *http.Client
 	deadProxyTTL time.Duration
@@ -621,6 +624,10 @@ func (h *pluginNetHost) closeIdleConnections() {
 	if h.h1 != nil {
 		h.h1.CloseIdleConnections()
 	}
+	h.chained.Range(func(_, tr any) bool {
+		tr.(*http.Transport).CloseIdleConnections()
+		return true
+	})
 }
 
 func (h *pluginNetHost) close() {
@@ -736,6 +743,13 @@ func (h *pluginNetHost) roundTrip(req *http.Request) (*http.Response, error) {
 // left in the second case; such a connection was HTTP/1.1 already, so
 // dropping h2 from the offer costs nothing.
 func (h *pluginNetHost) roundTripOnce(req *http.Request) (*http.Response, error) {
+	if tr, ok := h.chained.Load(req.URL.Host); ok {
+		resp, err := tr.(*http.Transport).RoundTrip(req)
+		if err != nil {
+			h.chained.Delete(req.URL.Host) // the server may have a new certificate
+		}
+		return resp, err
+	}
 	// "Connection: close" asks for a connection of the request's own, which
 	// HTTP/2 does not give: it puts all requests to a host on one.
 	if _, ok := h.h1Hosts.Load(req.URL.Host); ok || strings.EqualFold(req.Header.Get("Connection"), "close") {
@@ -749,8 +763,20 @@ func (h *pluginNetHost) roundTripOnce(req *http.Request) (*http.Response, error)
 		},
 	}))
 	resp, err := h.tr.RoundTrip(traced)
-	if err == nil || !noALPN.Load() {
-		return resp, err
+	if err == nil {
+		return resp, nil
+	}
+	if tr := h.chainTransport(req.Context(), req.URL, err); tr != nil {
+		h.chained.Store(req.URL.Host, tr)
+		// The handshake failed, so the server has seen nothing of the request.
+		retryReq, rerr := cloneRequestForRetry(req)
+		if rerr != nil {
+			return nil, err
+		}
+		return tr.RoundTrip(retryReq)
+	}
+	if !noALPN.Load() {
+		return nil, err
 	}
 	h.h1Hosts.Store(req.URL.Host, struct{}{})
 	// HTTP/2 frames mean the server dropped the request unread (GOAWAY on
@@ -1074,6 +1100,9 @@ func (h *pluginNetHost) safeDialContext(ctx context.Context, network, addr strin
 }
 
 func (h *pluginNetHost) allowRequest(req *http.Request) error {
+	if isCCTVLiveBridgeRequest(h.manifest, req) {
+		return nil
+	}
 	if !h.manifest.Network.AllowConfiguredOrigins {
 		h.mu.RLock()
 		fn := h.allowFn
@@ -1172,6 +1201,9 @@ type pluginRoundTripper struct {
 }
 
 func (rt *pluginRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if isCCTVLiveBridgeRequest(rt.host.manifest, req) {
+		return serveCCTVLiveBridge(req)
+	}
 	if rt.host.manifest.Network.AllowConfiguredOrigins {
 		if err := rt.host.allowRequest(req); err != nil {
 			if req != nil && req.Body != nil {

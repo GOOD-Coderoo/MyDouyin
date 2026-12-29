@@ -408,6 +408,7 @@ struct CoreCommentReply: Codable, Sendable, Hashable {
     @Lenient var author: String = ""
     @Lenient var avatar: String = ""
     @Lenient var replyTo: String = ""
+    @Lenient var replyToReplyId: String = ""
     @Lenient var text: String = ""
     @Lenient var timeText: String = ""
     @Lenient var location: String = ""
@@ -434,6 +435,7 @@ struct CoreComment: Codable, Sendable, Hashable {
     @Lenient var timeText: String = ""
     @Lenient var location: String = ""
     @Lenient var replyTo: String = ""
+    @Lenient var replyToReplyId: String = ""
     @Lenient var score: String = ""
     @Lenient var likeCount: Int64 = 0
     @Lenient var liked: Bool = false

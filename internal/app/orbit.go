@@ -1813,7 +1813,11 @@ func (a *app) orbitCards(c *ui.Context, w, h float32) {
 				})
 		})
 		if b.Clicked() {
-			a.playFromOrbit(src, slotIdx)
+			if a.browserVideoTabs() {
+				a.browserOpenShortListTab(src.title, src.list, slotIdx)
+			} else {
+				a.playFromOrbit(src, slotIdx)
+			}
 		}
 	}
 	// The next ring's covers load now, so 换一批 shows them at once.

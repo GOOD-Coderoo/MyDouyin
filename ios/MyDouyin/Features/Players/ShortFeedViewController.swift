@@ -1438,6 +1438,27 @@ final class ShortFeedViewController: UIViewController {
         present(sheet, animated: true)
     }
 
+    private func presentOrientationPicker(from anchor: UIView) {
+        let sheet = UIAlertController(title: "画面方向", message: nil, preferredStyle: .actionSheet)
+        let current = store.videoOrientation
+        for option in VideoRotation.allCases {
+            let mark = current.rotation == option ? "（当前）" : ""
+            sheet.addAction(UIAlertAction(title: "旋转 · \(option.rawValue)\(mark)", style: .default) { [weak self] _ in
+                self?.store.settings.videoRotation = option
+            })
+        }
+        for option in VideoMirror.allCases {
+            let mark = current.mirror == option ? "（当前）" : ""
+            sheet.addAction(UIAlertAction(title: "镜像 · \(option.rawValue)\(mark)", style: .default) { [weak self] _ in
+                self?.store.settings.videoMirror = option
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        sheet.popoverPresentationController?.sourceView = anchor
+        sheet.popoverPresentationController?.sourceRect = anchor.bounds
+        present(sheet, animated: true)
+    }
+
     private var currentVideoScale: VideoScaleOption {
         poolEntries.indices.contains(currentIndex)
             ? store.videoScale(for: poolEntries[currentIndex].request.card.source) : store.settings.shortVideoScale
@@ -1647,7 +1668,7 @@ final class ShortFeedViewController: UIViewController {
         let height = view.bounds.height
         // The keyboard may push the sheet further up; the video stays where the open sheet left it.
         let covered = min(max(0, height - stage.convert(shown.bounds, from: shown).minY), height * 0.7)
-        let picture = pool.activeEngine?.videoView.playerLayer.videoRect.height ?? 0
+        let picture = pool.activeEngine?.videoView.videoRect.height ?? 0
         stageLift = showsVideoAboveComments ? Self.stageLift(
             covered: covered, stageHeight: height,
             pictureHeight: picture > 0 && activeCell?.showsPhotos != true ? min(picture, height) : height,
@@ -2311,6 +2332,13 @@ final class ShortFeedViewController: UIViewController {
                 systemImage: "aspectratio"
             ) { [weak self] in
                 self?.presentScalePicker(from: sourceView)
+            })
+            extraActions.append(DouyinShareUtilityAction(
+                id: "orientation",
+                title: store.videoOrientation.isDefault ? "画面方向" : "画面方向 ·",
+                systemImage: "rotate.right"
+            ) { [weak self] in
+                self?.presentOrientationPicker(from: sourceView)
             })
         }
 

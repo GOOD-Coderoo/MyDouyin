@@ -153,7 +153,7 @@ internal fun ModeSearchBar(vm: AppViewModel, info: ModeInfo, tab: ChannelTab, ch
                     PillButton(
                         channel.title,
                         onClick = {
-                            vm.selectChannel(channel)
+                            vm.pressChannel(channel)
                             vm.intent(UiIntent.EnterContent)
                         },
                         modifier = if (current) Modifier.focusRequester(channelFocus) else Modifier,
@@ -174,7 +174,7 @@ internal fun ModeSearchBar(vm: AppViewModel, info: ModeInfo, tab: ChannelTab, ch
         }
         if (vm.mode == Mode.HONGGUO) HongguoLayoutButton(vm, Modifier.padding(end = 8.dp))
         if (vm.mode == Mode.YOUTUBE) YouTubeLayoutButton(vm, Modifier.padding(end = 8.dp))
-        if (isTv && vm.mode == Mode.FANQIE) {
+        if (isTv && (vm.mode == Mode.FANQIE || vm.mode == Mode.DOUYIN || vm.mode == Mode.LIVE)) {
             PillButton(
                 text = if (vm.browseRefreshing) "刷新中…" else "刷新",
                 onClick = vm::refreshCurrentBrowseList,

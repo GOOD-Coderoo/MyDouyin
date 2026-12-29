@@ -316,6 +316,7 @@ func (a *app) ensureHG() *hgApp {
 		res, _ = hg.NewReservationStore("")
 	}
 	h.res = res
+	h.producers = hg.NewProducerStore(a.hgDir())
 	a.hg = h
 	a.hgTakeSyncedHistory() // what a paired device synced before MyHongguo opened
 	// Split view can load Discover before the main window checks cloud data.
@@ -523,6 +524,7 @@ func (a *app) ytConfig() yt.Config {
 		ProxyURL:   strings.TrimSpace(a.proxyURL),
 		AllowAV1:   ytSupportsAV1Hardware(),
 		PreferH264: !ytSupportsAV1Hardware(),
+		PureWeb:    true,
 		WebCookies: a.ytWebSignIn,
 
 		AnonymousFirst: a.ytAnonymous.Load,
@@ -584,6 +586,7 @@ func (a *app) ytSuspend() {
 				yp.resume = yp.at()
 			}
 			yp.releasePlayer()
+			yp.chat.stopDanmaku()
 		}
 		a.yt.img.clear()
 	}
@@ -1051,6 +1054,8 @@ func (a *app) releaseIdleWebViews() {
 	}
 	a.destroyGuestLiveSignerIfIdle()
 	cctvH5E.destroyIfIdle()
+	cctvYSP.destroyIfIdle()
+	cctvGDTv.destroyIfIdle()
 }
 
 // scheduleHeapTrim coalesces an asynchronous FreeOSMemory pass after dropping
@@ -1637,6 +1642,9 @@ func (a *app) suspendMode(m appMode) {
 		a.xmSuspend()
 	default:
 		if m.isPlugin() {
+			if m == a.mode { // as 红果's
+				a.setPip(false)
+			}
 			a.pluginSuspend(a.resolvePluginID(m))
 		}
 	}

@@ -27,6 +27,9 @@ var enTextDouyin = map[string]string{
 	"暂停":              "Pause",
 	"连播":              "Autoplay",
 	"倒序":              "Reverse",
+	"音乐标签":            "Music tag",
+	"显示评论":            "Show comments",
+	"隐藏评论":            "Hide comments",
 	"清屏":              "Clear screen",
 	"查看原图":            "View original",
 	"关闭小窗":            "Close mini player",
@@ -316,6 +319,8 @@ var enTextDouyin = map[string]string{
 	"正在批量下载「%s」：已加入 %d 个，跳过 %d 个已下载的": "Downloading all of %s: %d queued, %d already downloaded skipped",
 	"等待中":    "Waiting",
 	"全部取消":   "Cancel all",
+	"全部重试":   "Retry all",
+	"重新下载所有失败和已中断的任务": "Download every failed or interrupted task again",
 	"批量下载中…": "Downloading all…",
 	"下载全部":   "Download all",
 	// dy_local.go

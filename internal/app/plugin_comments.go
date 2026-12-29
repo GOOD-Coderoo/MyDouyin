@@ -39,11 +39,11 @@ type pluginComments struct {
 }
 
 type pluginReplyState struct {
-	items     []plugin.CommentReplyItem
-	cursor    string
-	hasMore   bool
-	loading   bool
-	err       string
+	items   []plugin.CommentReplyItem
+	cursor  string
+	hasMore bool
+	loading bool
+	err     string
 }
 
 // openReplies returns root's replies unfolded, starting from those the
@@ -332,7 +332,7 @@ func (a *app) pluginCommentRow(c *ui.Context, p *pluginApp, cm *pluginComments, 
 			a.pluginAvatar(c, p, it.Avatar, it.Author, 30)
 			ui.Column(c).Gap(3).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					rawText(c, it.Author).FontSize(12.5).FontWeight(boldWeight(600)).TextColor(pal.muted).SingleLine()
+					a.pluginCommentAuthorLabel(c, p, prefix+"-author:"+it.ID, it.AuthorID, it.Author, 12.5)
 					if it.IsAuthor {
 						ui.Text(c, tl("作者")).FontSize(10.5).FontWeight(boldWeight(600)).TextColor(pal.accent)
 					}
@@ -383,7 +383,7 @@ func (a *app) pluginReplyBlock(c *ui.Context, p *pluginApp, cm *pluginComments, 
 	prefix := "pl-" + p.id + "-cm"
 	if rs == nil {
 		lbl := fmt.Sprintf("展开 %d 条回复", root.ReplyCount)
-		ui.Row(c.Key(prefix+"-exp-row:"+root.ID)).FillWidth().AlignItems(ui.Center).Justify(ui.Start).Children(func() {
+		ui.Row(c.Key(prefix + "-exp-row:" + root.ID)).FillWidth().AlignItems(ui.Center).Justify(ui.Start).Children(func() {
 			btn := ui.ButtonBase(c.Key(prefix+"-exp:"+root.ID)).Row().Gap(6).Padding(2, 0).
 				AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer).FocusRing(false).Label(tl(lbl))
 			btn.Children(func() {
@@ -402,11 +402,20 @@ func (a *app) pluginReplyBlock(c *ui.Context, p *pluginApp, cm *pluginComments, 
 			ui.Row(c.Key(prefix + "-rr:" + rep.ID)).Gap(6).AlignItems(ui.Start).Children(func() {
 				a.pluginAvatar(c, p, rep.Avatar, rep.Author, 22)
 				ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-					name := rep.Author
-					if rep.ReplyTo != "" {
-						name += " 回复 " + rep.ReplyTo
+					if pluginIsVideo(p) && rep.AuthorID != "" {
+						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+							a.pluginCommentAuthorLabel(c, p, prefix+"-rr-author:"+rep.ID, rep.AuthorID, rep.Author, 11.5)
+							if rep.ReplyTo != "" {
+								rawText(c, " 回复 "+rep.ReplyTo).FontSize(11.5).FontWeight(boldWeight(600)).TextColor(pal.muted).SingleLine()
+							}
+						})
+					} else {
+						name := rep.Author
+						if rep.ReplyTo != "" {
+							name += " 回复 " + rep.ReplyTo
+						}
+						rawText(c, name).FontSize(11.5).FontWeight(boldWeight(600)).TextColor(pal.muted).SingleLine()
 					}
-					rawText(c, name).FontSize(11.5).FontWeight(boldWeight(600)).TextColor(pal.muted).SingleLine()
 					a.pluginRichText(c, p, prefix+"-rr:"+rep.ID+":txt", rep.Text, 12.5, false).LineHeight(1.4).TextColor(pal.text)
 					a.pluginNoteCommentPics(c, p, prefix+"-rr:"+rep.ID, rep.CommentItem)
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -464,6 +473,20 @@ func (a *app) pluginReplyBlock(c *ui.Context, p *pluginApp, cm *pluginComments, 
 			}
 		})
 	})
+}
+
+func (a *app) pluginCommentAuthorLabel(c *ui.Context, p *pluginApp, key, authorID, name string, size float32) {
+	if pluginIsVideo(p) && strings.TrimSpace(authorID) != "" {
+		btn := ui.ButtonBase(c.Key(key)).FocusRing(false).Label(rawStr(name))
+		btn.Children(func() {
+			rawText(c, name).FontSize(size).FontWeight(boldWeight(600)).TextColor(onOff(btn.Hovered(), pal.accent, pal.muted)).SingleLine()
+		})
+		if btn.Clicked() {
+			a.pluginOpenUser(p, plugin.NoteUser{ID: authorID, Name: name})
+		}
+		return
+	}
+	rawText(c, name).FontSize(size).FontWeight(boldWeight(600)).TextColor(pal.muted).SingleLine()
 }
 
 func (a *app) pluginAvatar(c *ui.Context, p *pluginApp, avatarURL, author string, size float32) {

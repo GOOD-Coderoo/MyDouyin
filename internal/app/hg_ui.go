@@ -899,6 +899,8 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 		tab = 1
 	}
 	au := &h.auth
+	producers := h.producers.List()
+	a.hgCheckProducers(c.Now(), false)
 	ui.Row(c.Key("hg-track-tabs")).Height(42).Padding(0, 24+barGutter, 0, 24).Gap(24).AlignItems(ui.Center).Children(func() {
 		ui.Row(c.Key("hg-fav-tab")).Gap(5).AlignItems(ui.Center).Children(func() {
 			if a.hgUnderlineTab(c, "track-fav", label("我的追剧", favTotal), tab == 0) {
@@ -918,6 +920,10 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 		if a.hgUnderlineTab(c, "track-res", resLabel, tab == 2) {
 			tab, h.trackTab, h.trackPicked = 2, 2, true
 			h.resWaterfallList = ui.ListState{}
+		}
+		if a.hgUnderlineTab(c, "track-producers", hgProducersLabel(producers), tab == hgTabProducers) {
+			tab, h.trackTab, h.trackPicked = hgTabProducers, hgTabProducers, true
+			h.producersList = ui.ListState{}
 		}
 		hgSignedIn := au.api != nil && au.signedIn
 		ui.Spacer(c)
@@ -952,6 +958,10 @@ func (a *app) hgTrackView(c *ui.Context, h *hgApp) {
 	})
 	if tab == 2 {
 		a.hgReservationsView(c, h, cache.resv, cache.resvGroups)
+		return
+	}
+	if tab == hgTabProducers {
+		a.hgProducersView(c, h, producers)
 		return
 	}
 
@@ -1281,6 +1291,7 @@ func (a *app) hgDetailView(c *ui.Context, h *hgApp, p *hgPage) {
 			})
 
 			ui.Column(c).Gap(10).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+				a.hgDetailProducerLine(c, p)
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, tl(hgFirstNonEmpty(s.Title, "载入中…"))).FontSize(22).FontWeight(boldWeight(700)).TextColor(pal.strong).MaxLines(2).Shrink(1).MinWidth(0)
 				})
@@ -1574,6 +1585,12 @@ func (a *app) hgPersonView(c *ui.Context, h *hgApp, p *hgPage) {
 					ui.Text(c, tl(hgFirstNonEmpty(p.person.Name, "演员主页"))).FontSize(20).FontWeight(boldWeight(700)).TextColor(pal.strong).SingleLine()
 					if p.person.WorksCount > 0 {
 						ui.Text(c, tl(fmt.Sprintf("%d 部作品", p.person.WorksCount))).FontSize(12.5).TextColor(pal.muted).SingleLine()
+					}
+					if p.isProducer {
+						if meta := hgProducerMeta(p.person); meta != "" {
+							rawText(c, meta).FontSize(12.5).TextColor(pal.muted).SingleLine()
+						}
+						a.hgProducerFollowButton(c, p.producer(), p.person.AvatarURL)
 					}
 				})
 				if p.person.Intro != "" {

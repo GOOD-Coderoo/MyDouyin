@@ -979,7 +979,7 @@ func (a *app) biliWideCardView(c *ui.Context, b *biliApp, wc biliWideCard) bool 
 				a.watchBar(c, cmp.Or(wc.watched, a.watchedOn(hub.Bili, wc.video.BVID, 0)), pal.accent)
 			})
 			if coverBtn.Clicked() {
-				if !a.browserHandleCardClick(coverBtn, openInTab) {
+				if !a.browserHandleVideoClick(coverBtn, openInTab) {
 					open = true
 				}
 			} else {
@@ -1001,7 +1001,7 @@ func (a *app) biliWideCardView(c *ui.Context, b *biliApp, wc biliWideCard) bool 
 					TextColor(onOff(hov || titleBtn.Hovered(), pal.accent, pal.strong)).MaxLines(2)
 			})
 		})
-		if titleBtn.Clicked() && !a.browserHandleCardClick(titleBtn, openInTab) {
+		if titleBtn.Clicked() && !a.browserHandleVideoClick(titleBtn, openInTab) {
 			open = true
 		}
 
@@ -1536,7 +1536,7 @@ func (a *app) biliVideoCardWithOpen(c *ui.Context, b *biliApp, v bili.Video, spe
 				})
 			})
 			if coverBtn.Clicked() {
-				if !a.browserHandleCardClick(coverBtn, openInTab) {
+				if !a.browserHandleVideoClick(coverBtn, openInTab) {
 					open()
 				}
 			} else if !spec.batchMode {
@@ -1595,7 +1595,7 @@ func (a *app) biliVideoCardWithOpen(c *ui.Context, b *biliApp, v bili.Video, spe
 				}
 			})
 		})
-		if titleBtn.Clicked() && !a.browserHandleCardClick(titleBtn, openInTab) {
+		if titleBtn.Clicked() && !a.browserHandleVideoClick(titleBtn, openInTab) {
 			open()
 		}
 

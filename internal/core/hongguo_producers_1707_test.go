@@ -58,7 +58,7 @@ func TestHongguoProducerAccountAndNewDramas(t *testing.T) {
 	id := producer["id"].(string)
 
 	// Followed as 0.4.20 did, by name alone: its page adds the account.
-	if err := h.followProducer(hgProducer{Name: "幻漫剧场"}, true); err != nil {
+	if err := h.producers.Follow(hg.Producer{Name: "幻漫剧场"}, "", true); err != nil {
 		t.Fatal(err)
 	}
 	page, err := h.Feed(ctx, FeedQuery{Channel: "author:" + id})
@@ -90,15 +90,16 @@ func TestHongguoProducerAccountAndNewDramas(t *testing.T) {
 	if label, card := track(); label != "出品方 · 1家上新" || card.Extra["update"] != "上新2部" {
 		t.Fatalf("two new dramas show %q, %v", label, card.Extra["update"])
 	}
-	if h.producers = loadHGProducers(h.e.profileDir); h.producers[0].New != 2 || h.producers[0].UserID != "1611" {
-		t.Fatalf("saved = %+v", h.producers)
+	h.producers = hg.NewProducerStore(h.e.profileDir)
+	if saved := h.producers.List(); saved[0].New != 2 || saved[0].UserID != "1611" {
+		t.Fatalf("saved = %+v", saved)
 	}
 	if _, err := h.Feed(ctx, FeedQuery{Channel: "author:" + id}); err != nil {
 		t.Fatal(err)
 	}
 	check(0)
 
-	if _, err := h.Interact(ctx, Interaction{AuthorID: id, Action: "follow", On: false}); err != nil || h.followsProducer(hgProducer{Name: "幻漫剧场"}) {
-		t.Fatalf("unfollowed = %+v, %v", h.producers, err)
+	if _, err := h.Interact(ctx, Interaction{AuthorID: id, Action: "follow", On: false}); err != nil || h.producers.Follows(hg.Producer{Name: "幻漫剧场"}) {
+		t.Fatalf("unfollowed = %+v, %v", h.producers.List(), err)
 	}
 }

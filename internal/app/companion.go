@@ -260,6 +260,8 @@ var companionFiles = map[string][]string{
 		"Douyin/dongpian-session.json",
 		"Douyin/huya-cookies.json",
 		"Douyin/douyu-cookies.json",
+		"Douyin/twitch-cookies.json",
+		"Douyin/soop-cookies.json",
 		"Douyin/cookies.json",
 	},
 }

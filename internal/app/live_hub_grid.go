@@ -83,7 +83,6 @@ type liveCell struct {
 	loadGen   int
 	cancel    context.CancelFunc
 	errMsg    string
-	startedAt time.Time
 	healthyAt time.Time
 
 	autoReconnects  int
@@ -98,25 +97,16 @@ type liveCell struct {
 	occludedSince     time.Time
 	occludedSuspended bool
 
+	liveChatFeed
 	danmakuOn   bool
-	dm          dmField
-	bullets     []dmBullet
-	sc          livepkg.SuperChatStore
 	scOpen      bool
 	scList      ui.ListState
 	delaySec    int
 	dmDelay     liveDanmakuDelayQueue
-	msgSeq      uint64
-	messages    []liveChatItem
-	chatList    ui.ListState
 	chatDraft   string
 	chatBox     ui.Handle
 	chatSending bool
 	echoed      []string // IDs of sent messages already shown, whose push echo is dropped
-	wsCancel    context.CancelFunc
-	wsGen       int
-	wsOnline    bool
-	wsStatusTxt string
 
 	menuOpen string     // "", "quality", "line", "volume", "dmset", "sub"
 	hud      hgStageHUD // its bar's auto-hide, as the other players' bars
@@ -216,19 +206,6 @@ func (cell *liveCell) releaseStreamOnly() {
 	cell.healthyAt = time.Time{}
 }
 
-func (cell *liveCell) stopDanmaku() {
-	if cell == nil {
-		return
-	}
-	cell.wsGen++
-	if cell.wsCancel != nil {
-		cell.wsCancel()
-		cell.wsCancel = nil
-	}
-	cell.wsOnline = false
-	cell.wsStatusTxt = ""
-}
-
 func (cell *liveCell) suspendForPause() {
 	if cell == nil {
 		return
@@ -268,11 +245,6 @@ func (l *liveApp) focusCell(cell *liveCell) {
 	if cell.owner == nil {
 		l.focusedSlot = cell.idx
 	}
-}
-
-func (cell *liveCell) clearBullets() {
-	cell.dm = dmField{}
-	cell.bullets = nil
 }
 
 func (cell *liveCell) clearRoom() {
@@ -1518,12 +1490,6 @@ func (a *app) liveConnectDanmakuForCell(cell *liveCell) {
 	if !cell.hasRoom() || (cell.owner == nil && (l.modeSuspended || cell.occludedSuspended && !a.liveChatSelected(cell.idx))) {
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cell.wsCancel = cancel
-	cell.wsGen++
-	gen := cell.wsGen
-	cell.wsOnline = false
-	cell.wsStatusTxt = "连接中…"
 	plat, rid := cell.platform, cell.roomID
 	if plat == livepkg.PlatformYouTube {
 		for _, id := range []string{cell.videoID, cell.realRoomID} {
@@ -1533,58 +1499,13 @@ func (a *app) liveConnectDanmakuForCell(cell *liveCell) {
 			}
 		}
 	}
-
-	statusCtx := livepkg.WithDanmakuStatus(ctx, func(online bool, err error) {
-		if err != nil && ctx.Err() == nil && plat != livepkg.PlatformYouTube {
-			log.Printf("live: danmaku %s:%s disconnected: %v", plat, rid, err)
+	a.connectLiveChat(&cell.liveChatFeed, plat, rid, func(ctx context.Context, onMsg func(livepkg.DanmakuMsg)) error {
+		return svc.ConnectDanmaku(ctx, plat, rid, onMsg)
+	}, func(msg livepkg.DanmakuMsg) {
+		if a.ml == l {
+			a.liveHandleDanmakuForCell(cell, msg)
 		}
-		a.post(func() {
-			if a.ml != l || cell.wsGen != gen || ctx.Err() != nil {
-				return
-			}
-			cell.wsOnline = online
-			if online {
-				cell.wsStatusTxt = "弹幕已连接"
-			} else if plat == livepkg.PlatformYouTube && errors.Is(err, livepkg.ErrChatUnavailable) {
-				cell.wsStatusTxt = "此直播未开放聊天"
-			} else if err != nil {
-				cell.wsStatusTxt = "弹幕重连中…"
-			}
-		})
 	})
-
-	go func() {
-		err := svc.ConnectDanmaku(statusCtx, plat, rid, func(msg livepkg.DanmakuMsg) {
-			a.post(func() {
-				if a.ml != l || cell.wsGen != gen || ctx.Err() != nil {
-					return
-				}
-				if !cell.wsOnline {
-					cell.wsOnline = true
-					cell.wsStatusTxt = "弹幕已连接"
-				}
-				a.liveHandleDanmakuForCell(cell, msg)
-			})
-		})
-		if err != nil && ctx.Err() == nil && plat != livepkg.PlatformYouTube {
-			log.Printf("live: danmaku %s:%s failed: %v", plat, rid, err)
-		}
-		a.post(func() {
-			if a.ml == l && cell.wsGen == gen && ctx.Err() == nil {
-				cell.wsOnline = false
-				if plat == livepkg.PlatformYouTube {
-					cell.wsStatusTxt = "YouTube 聊天暂不可用"
-					if errors.Is(err, livepkg.ErrChatUnavailable) {
-						cell.wsStatusTxt = "此直播未开放聊天"
-					}
-				} else if err != nil {
-					cell.wsStatusTxt = "弹幕未连接"
-				} else {
-					cell.wsStatusTxt = ""
-				}
-			}
-		})
-	}()
 }
 
 // liveReconnectDouyin connects the open Douyin rooms of the window's MyLive
@@ -1633,104 +1554,14 @@ func (a *app) liveHandleDanmakuForCell(cell *liveCell, msg livepkg.DanmakuMsg) {
 }
 
 func (a *app) liveDeliverDanmakuForCell(cell *liveCell, msg livepkg.DanmakuMsg) {
-	l := a.ml
-	if cell == nil {
-		return
-	}
-	if msg.SuperChatDelete {
-		cell.sc.Delete(msg.ID)
-		return
-	}
-	txt := strings.TrimSpace(msg.Text)
-	if txt == "" {
-		return
-	}
-	if msg.SuperChat {
-		added := cell.sc.Upsert(msg, a.clockNow())
-		if msg.SuperChatBackfill || !added {
-			return
-		}
-	}
-	cell.msgSeq++
-	kind := liveChatMessage
-	badge := livePlatformLabel(cell.platform)
-	priceCNY := livepkg.NormalizeSuperChatPrice(msg.PriceCNY)
-	if priceCNY <= 0 && msg.Price > 0 {
-		priceCNY = float64(msg.Price)
-	}
-	if msg.SuperChat {
-		kind = liveChatSuperChat
-		badge = "[SC]"
-		if priceCNY > 0 {
-			badge = fmt.Sprintf("[SC %s]", livepkg.FormatSuperChatPrice(priceCNY))
-		}
-		// The Douyu and Bilibili adapters already prepend this tag.
-		txt = strings.TrimSpace(strings.TrimPrefix(txt, badge))
-		txt = strings.TrimSpace(strings.TrimPrefix(txt, "[SC]"))
-	}
-	cell.messages = append(cell.messages, liveChatItem{
-		Key:   cell.msgSeq,
-		Kind:  kind,
-		User:  msg.User,
-		Badge: badge,
-		BadgeColor: uint32(livePlatformColor(cell.platform).R)<<16 |
-			uint32(livePlatformColor(cell.platform).G)<<8 |
-			uint32(livePlatformColor(cell.platform).B),
-		Text:  txt,
-		Color: msg.Color,
-		Price: priceCNY,
-	})
-	if len(cell.messages) > liveMaxCellMessages {
-		cell.messages = cell.messages[len(cell.messages)-liveMaxCellMessages:]
-	}
-	if !l.showsDanmaku(cell) || cell.occludedSuspended {
-		return
-	}
-	if cell.startedAt.IsZero() {
-		cell.startedAt = a.clockNow()
-	}
-	at := max(0, a.clockNow().Sub(cell.startedAt))
-	mode := msg.Mode
-	if mode == 0 {
-		mode = dmModeScroll
-	}
-
-	b := dmBullet{
-		At:    at,
-		Text:  txt,
-		Color: msg.Color,
-		Mode:  mode,
-		Seq:   cell.msgSeq,
-	}
-	if msg.SuperChat {
-		if user := strings.TrimSpace(msg.User); user != "" {
-			b.Text = user + "：" + b.Text
-		}
-		b.Text = badge + " " + b.Text
-		if normalizeDanmakuColor(b.Color) == 0 {
-			b.Color = 0xffd43b
-		}
-	}
-	cell.bullets = append(cell.bullets, b)
-	if drop := len(cell.bullets) - liveMaxCellMessages; drop > 0 {
-		for _, old := range cell.bullets[:drop] {
-			cell.dm.drop(old)
-		}
-		cell.bullets = slices.Delete(cell.bullets, 0, drop)
-		flightDur := cell.dm.flight
-		if flightDur <= 0 {
-			flightDur = a.dmVideoFlight()
-		}
-		cell.dm.prune(at, flightDur)
-	}
+	a.deliverLiveChat(&cell.liveChatFeed, cell.platform, msg, a.ml.showsDanmaku(cell) && !cell.occludedSuspended)
 }
 
 func (a *app) liveCellFly(cell *liveCell, w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
-	if cell == nil || cell.startedAt.IsZero() || a.ml == nil || !a.ml.showsDanmaku(cell) {
+	if cell == nil || a.ml == nil || !a.ml.showsDanmaku(cell) {
 		return nil, -1
 	}
-	t := max(0, a.clockNow().Sub(cell.startedAt)-late)
-	return flyDanmakuBullets(a, &cell.dm, cell.bullets, t, w, h, pt)
+	return a.liveChatFly(&cell.liveChatFeed, w, h, late, pt)
 }
 
 func (a *app) liveSendCellDanmaku(slotIdx int) {

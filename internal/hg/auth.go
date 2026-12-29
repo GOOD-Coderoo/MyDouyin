@@ -123,6 +123,7 @@ type deviceIdentity struct {
 // anonymous catalog transport.
 type AccountService struct {
 	mu          sync.Mutex
+	client      *Client
 	cfg         Config
 	sessionPath string
 	apiBase     string
@@ -147,6 +148,7 @@ func NewAccountService(c *Client) *AccountService {
 	cfg, profilePath := c.cfg, c.profilePath
 	c.mu.RUnlock()
 	s := &AccountService{
+		client:         c,
 		cfg:            cfg,
 		apiBase:        accountAPIBase,
 		passport:       passportBase,

@@ -261,7 +261,8 @@ export async function openItem(root, item, signal, modeInfo = null) {
     if (session.description) summary.lastChild.textContent = session.description
     const target = { ...session, authorId: session.authorId || card.authorId }
     // For a collection, actions and comments belong to the video being shown.
-    if ((source === 'douyin' && ep?.id) || (source === 'bili' && /^(BV|ep)/.test(ep?.id))) target.id = ep.id
+    if (source === 'hongguo' && ep?.id) target.id = `${card.id}:${ep.id}`
+    else if ((source === 'douyin' && ep?.id) || (source === 'bili' && /^(BV|ep)/.test(ep?.id))) target.id = ep.id
     actions.append(el('span', { class: 'muted' }, [session.author, session.subtitle].filter(Boolean).join(' · ')),
       ...interactionButtons(target, session.actions || {}, signal))
     showChoices(session.routes || [], episodes, episodeIndex, sameTime)

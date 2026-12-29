@@ -585,7 +585,7 @@ var enTextSettings = map[string]string{
 	"文字与按钮整体缩放，也可按 %s": "Scale text and controls together (shortcut: %s)",
 	"左侧栏图标下方常驻名称，宽度不变": "Keep labels visible under sidebar icons without widening it",
 	"窗口行为": "Window",
-	"切到其他程序或最小化窗口时的播放行为（小窗仅抖音、TikTok、红果与 B 站支持）": "Playback behavior when switching to another app or minimizing (PiP for Douyin, TikTok, Hongguo & Bilibili)",
+	"切到其他程序或最小化窗口时的播放行为（小窗仅抖音、TikTok、红果、B 站与插件视频支持）": "Playback behavior when switching to another app or minimizing (PiP for Douyin, TikTok, Hongguo, Bilibili & plugin videos)",
 	"关窗后应用留在托盘，默认暂停播放。点击托盘图标恢复窗口，右键可退出。小窗开着时，关窗总会缩到托盘，小窗接着播": "Closing the window keeps the app in the tray and pauses playback by default. Click the tray icon to reopen or right-click to quit. With the mini player open, closing the window always goes to the tray and the mini player keeps playing",
 	"最小化窗口时缩到托盘": "Minimize to tray",
 	"最小化时可按设置暂停或打开小窗。缩到托盘后，任务栏图标会隐藏，第三方 Dock 也可能不再显示窗口": "Minimizing can pause playback or open the mini player, depending on your settings. Moving to the tray hides the taskbar icon and may also hide the window in third-party docks.",

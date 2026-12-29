@@ -69,6 +69,25 @@ func setBiliPreferredQN(b *biliApp, qn int) {
 	biliPreferredQNMu.Unlock()
 }
 
+// biliQualityTiers are 默认画质's choices (#1769); 0 is 自动, the highest SDR
+// tier up to 4K.
+var biliQualityTiers = []int{0, 127, 126, 125, 120, 116, 112, 80, 64, 32, 16}
+
+// biliStartQN is the qn a video starts at: the one picked in the player since
+// the app started, or else 默认画质.
+func (a *app) biliStartQN(b *biliApp) int {
+	return cmp.Or(biliPreferredQN(b), a.biliQuality)
+}
+
+// setBiliQuality takes qn as 默认画质, over what was picked in the player.
+func (a *app) setBiliQuality(qn int) {
+	a.biliQuality = qn
+	setBiliPreferredQN(a.bili, 0)
+	for _, t := range a.browser.tabs {
+		setBiliPreferredQN(t.bili, 0)
+	}
+}
+
 // biliNextLowerQN returns the highest accessible quality strictly below
 // belowQN advertised in accept, or 0 if none is available (#408).
 func biliNextLowerQN(accept []bili.QualityOption, belowQN int) int {
@@ -317,6 +336,9 @@ type biliPlayer struct {
 	finished    bool
 	dragging    bool
 	dragAt      float32
+
+	endStallAt    time.Duration
+	endStallSince time.Time
 
 	hud            hgStageHUD
 	immTopAt       time.Time
@@ -617,6 +639,10 @@ func (bp *biliPlayer) duration() time.Duration {
 }
 
 func (bp *biliPlayer) ended(at, dur time.Duration) bool {
+	return bp.endedAt(at, dur, time.Now())
+}
+
+func (bp *biliPlayer) endedAt(at, dur time.Duration, now time.Time) bool {
 	if bp == nil || bp.pl.vp == nil || bp.paused || bp.finished {
 		return false
 	}
@@ -629,16 +655,26 @@ func (bp *biliPlayer) ended(at, dur time.Duration) bool {
 	if p, ok := bp.pl.vp.(hgEndReporter); ok && p.Ended() {
 		return true
 	}
-	if sp, ok := bp.pl.vp.(*streamPlayer); ok && sp.engine != nil && sp.engine.Ended() {
-		return true
-	}
-	if dur > 2*time.Second && at >= dur-300*time.Millisecond {
+	if p, ok := any(bp.pl.live).(hgEndReporter); ok && bp.pl.live != nil { // waits for the split sound's tail (#398)
+		if p.Ended() {
+			return true
+		}
+	} else if sp, ok := bp.pl.vp.(*streamPlayer); ok && sp.engine != nil && sp.engine.Ended() {
 		return true
 	}
 	if dur > 5*time.Second && at+time.Second < bp.lastAt && bp.lastAt > dur-5*time.Second {
 		return true
 	}
-	return false
+	// Only a picture standing still near the end counts as over: one still
+	// moving has its last frames to show (#1763).
+	if dur <= 2*time.Second || at < dur-hgEndStallWindow {
+		return false
+	}
+	if bp.endStallSince.IsZero() || at != bp.endStallAt {
+		bp.endStallAt, bp.endStallSince = at, now
+		return false
+	}
+	return now.Sub(bp.endStallSince) >= hgEndStallTimeout
 }
 
 func (bp *biliPlayer) applyVolume(gain float64, muted bool) {
@@ -673,6 +709,7 @@ func (bp *biliPlayer) playMedia(gain float64, muted bool) {
 	if bp == nil || bp.pl.vp == nil {
 		return
 	}
+	bp.endStallSince = time.Time{}
 	bp.pl.vp.Play()
 	bp.applyVolume(gain, muted)
 	if bp.pl.live != nil {
@@ -828,7 +865,7 @@ func (a *app) biliNewVideoPlayer(b *biliApp, owner *biliWindow, v bili.Video, re
 		video:        v,
 		detail:       bili.VideoDetail{Video: v},
 		playlist:     pl,
-		wantQN:       biliPreferredQN(b),
+		wantQN:       a.biliStartQN(b),
 		drawerTab:    biliDrawerTabComments,
 		autoTab:      keepDrawerFrom == nil,
 		activeSubIdx: -1,
@@ -1197,7 +1234,7 @@ func (a *app) biliLoadStreamMode(bp *biliPlayer, cid int64, resume time.Duration
 	fastRates := bp.fastRates
 	bvid := bp.video.BVID
 	if bp.wantQN == 0 {
-		bp.wantQN = biliPreferredQN(b)
+		bp.wantQN = a.biliStartQN(b)
 	}
 	qn := bp.wantQN
 	wantAudioQN, audioTier := bp.wantAudioQN, a.biliAudioQuality
@@ -2171,7 +2208,7 @@ func (a *app) biliPlayerView(c *ui.Context, b *biliApp, p *biliPage) {
 		bp = &biliPlayer{
 			video:        p.video,
 			detail:       bili.VideoDetail{Video: p.video},
-			wantQN:       biliPreferredQN(b),
+			wantQN:       a.biliStartQN(b),
 			drawerTab:    biliDrawerTabComments,
 			activeSubIdx: -1,
 			comments:     newBiliCommentFeed(p.video.AID),

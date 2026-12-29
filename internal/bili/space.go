@@ -700,6 +700,10 @@ func (c *Client) FavResources(ctx context.Context, folderID int64, page int) ([]
 	return p.videos(), p.more((page-1)*20 + len(p.Medias)), nil
 }
 
+// favAttrSelfView is the attr bit bilibili's own favorites page reads as
+// 仅自己可见: the owner still sees and plays the video (#1794).
+const favAttrSelfView = 128
+
 type favPage struct {
 	Info    rawCollection `json:"info"`
 	HasMore *flexBool     `json:"has_more"`
@@ -713,7 +717,7 @@ type favPage struct {
 		Intro    string    `json:"intro"`
 		Duration flexInt64 `json:"duration"`
 		PubTime  flexInt64 `json:"pubtime"`
-		Attr     flexInt64 `json:"attr"` // non-zero bit 0/9 indicates invalid/deleted video
+		Attr     flexInt64 `json:"attr"` // 0 plays, favAttrSelfView is 仅自己可见, others (1, 5, 9) are gone
 		Upper    struct {
 			MID  flexInt64 `json:"mid"`
 			Name string    `json:"name"`
@@ -735,7 +739,7 @@ func (payload favPage) videos() []Video {
 			continue
 		}
 		title := cleanHTMLText(m.Title)
-		invalid := int64(m.Attr) != 0 || title == "已失效视频" || bvid == ""
+		invalid := int64(m.Attr)&^favAttrSelfView != 0 || title == "已失效视频" || bvid == ""
 		if title == "" && invalid {
 			title = "已失效视频"
 		}

@@ -18,6 +18,7 @@ type liveWindow struct {
 	menus                   barMenus // its bar menus (#1296)
 	id                      uint64
 	app                     *app
+	home                    *liveApp // lists it; another tab's may be app.ml (#1810)
 	win                     *mygo.Window
 	cell                    *liveCell
 	pinned, winFS, chatOpen bool
@@ -60,7 +61,7 @@ func (cell *liveCell) detachSurface() {
 func (a *app) liveNewWindow(cell *liveCell) *liveWindow {
 	l := a.ml
 	l.nextWinID++
-	lw := &liveWindow{id: l.nextWinID, app: a, cell: cell}
+	lw := &liveWindow{id: l.nextWinID, app: a, home: l, cell: cell}
 	cell.owner, cell.idx = lw, -1
 	l.windows = append(l.windows, lw)
 	return lw
@@ -127,6 +128,7 @@ func (lw *liveWindow) dockToMain() {
 		return
 	}
 	a, cell := lw.app, lw.cell
+	a.showSession(&browserTab{mode: modeLive, ml: lw.home})
 	l := a.ml
 	i := slices.IndexFunc(l.cells[:], func(c *liveCell) bool { return !c.hasRoom() })
 	if i < 0 {
@@ -136,9 +138,6 @@ func (lw *liveWindow) dockToMain() {
 		a.liveClosePip()
 	}
 	l.cells[i].clearRoom()
-	if a.mode != modeLive {
-		a.switchMainMode(modeLive)
-	}
 	cell.detachSurface()
 	lw.cell = nil
 	cell.owner, cell.idx = nil, i
@@ -156,11 +155,7 @@ func (lw *liveWindow) close() {
 	}
 	lw.closed = true
 	a := lw.app
-	if l := a.ml; l != nil {
-		if i := slices.Index(l.windows, lw); i >= 0 {
-			l.windows = slices.Delete(l.windows, i, i+1)
-		}
-	}
+	lw.home.windows = slices.DeleteFunc(lw.home.windows, func(w *liveWindow) bool { return w == lw })
 	if cell := lw.cell; cell != nil {
 		cell.detachSurface()
 		cell.clearRoom()

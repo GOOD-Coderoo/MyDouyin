@@ -412,6 +412,9 @@ class CoreClient(
     fun downloadFileUrl(id: String): String =
         v1("downloads", id, "file").addQueryParameter("token", endpoint.token).build().toString()
 
+    /** A completed video as one file, to keep outside the app (#1781). */
+    fun downloadExportUrl(id: String): String = v1("downloads", id, "export").build().toString()
+
     suspend fun localBookmarks(): List<MediaCard> = get(v1("hub", "bookmarks"))
 
     suspend fun setLocalBookmark(card: MediaCard, saved: Boolean) {
@@ -761,7 +764,7 @@ class CoreClient(
         }
     }
 
-    private fun textOrThrow(response: Response): String {
+    internal fun textOrThrow(response: Response): String {
         val text = response.body?.string().orEmpty()
         if (!response.isSuccessful) {
             val detail = runCatching { CoreJson.decodeFromString(ErrorBody.serializer(), text).error }

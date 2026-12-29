@@ -2777,8 +2777,8 @@ func TestBiliUGCSeasonAutoNextAndStep(t *testing.T) {
 
 		bp1 := a.bili.player
 		dur := 2 * time.Minute
-		bp1.pl = players{vp: &fakeHGVideoPlayer{playing: true, pos: dur - 100*time.Millisecond, dur: dur}}
-		a.biliTick(bp1, dur-100*time.Millisecond, dur)
+		bp1.pl = players{vp: &fakeHGVideoPlayer{playing: true, pos: dur, dur: dur}}
+		a.biliTick(bp1, dur, dur)
 		waitUntil(t, a, tt, "auto-advanced to ep2", func() bool {
 			return a.bili.player != nil && a.bili.player.video.BVID == "BV1mo4y1y7x4" && a.bili.player.detailLoaded && a.bili.player.pl.vp != nil && !a.bili.player.loading
 		})
@@ -2789,8 +2789,8 @@ func TestBiliUGCSeasonAutoNextAndStep(t *testing.T) {
 		// Last episode in the season stops/pauses instead of looping.
 		bp2 := a.bili.player
 		dur2 := 3 * time.Minute
-		bp2.pl = players{vp: &fakeHGVideoPlayer{playing: true, pos: dur2 - 100*time.Millisecond, dur: dur2}}
-		a.biliTick(bp2, dur2-100*time.Millisecond, dur2)
+		bp2.pl = players{vp: &fakeHGVideoPlayer{playing: true, pos: dur2, dur: dur2}}
+		a.biliTick(bp2, dur2, dur2)
 		for len(a.posted) > 0 {
 			(<-a.posted)()
 		}
@@ -2929,8 +2929,8 @@ func TestBiliUGCSeasonAutoNextAndStep(t *testing.T) {
 			return a.bili.player.partIdx == 1 && a.bili.player.pl.vp != nil && !a.bili.player.loading
 		})
 		bpMulti := a.bili.player
-		bpMulti.pl = players{vp: &fakeHGVideoPlayer{playing: true, pos: time.Minute - 100*time.Millisecond, dur: time.Minute}}
-		a.biliTick(bpMulti, time.Minute-100*time.Millisecond, time.Minute)
+		bpMulti.pl = players{vp: &fakeHGVideoPlayer{playing: true, pos: time.Minute, dur: time.Minute}}
+		a.biliTick(bpMulti, time.Minute, time.Minute)
 		waitUntil(t, a, tt, "auto-next from BV1 P2 to BV2", func() bool {
 			return a.bili.player != nil && a.bili.player.video.BVID == "BV1multi0002" && a.bili.player.detailLoaded
 		})

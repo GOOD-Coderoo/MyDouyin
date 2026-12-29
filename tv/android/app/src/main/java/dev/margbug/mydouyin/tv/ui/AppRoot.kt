@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -170,7 +171,7 @@ private fun AppWindow(vm: AppViewModel, onExit: () -> Unit) {
                         vm::startCore,
                     )
                     is CoreUi.Failed -> CoreProblem("内核启动失败", core.message, vm::startCore)
-                    is CoreUi.Crashed -> CoreProblem("内核上次启动时崩溃了", core.report, vm::startCore, log = true)
+                    is CoreUi.Crashed -> CoreProblem("内核连续两次没能启动", core.report, vm::startCore, log = true)
                     CoreUi.Ready -> CompositionLocalProvider(LocalCreatorPush provides if (isTv) null else rememberCreatorPush(vm)) { ReadyRoot(vm) }
                 }
                 vm.tvboxQr?.let { TvboxQrOverlay(it, Modifier.align(Alignment.Center)) }
@@ -206,12 +207,14 @@ private fun CoreProblem(title: String, detail: String, retry: () -> Unit, log: B
         Text(title, style = MaterialTheme.typography.headlineMedium, color = TvColors.text)
         if (log) {
             // The report can outgrow a 540dp-tall TV screen: it scrolls, and 重试 stays on screen.
-            Text(
-                detail,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                color = TvColors.textDim,
-                modifier = Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 20.dp),
-            )
+            SelectionContainer(Modifier.weight(1f, fill = false)) {
+                Text(
+                    detail,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = TvColors.textDim,
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 20.dp),
+                )
+            }
         } else {
             Text(detail, style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 20.dp))
         }

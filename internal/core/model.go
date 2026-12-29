@@ -216,6 +216,9 @@ type Comment struct {
 	// Translatable is whether POST /modes/{mode}/comments/translate has
 	// anything to do for Text: it is not Chinese already.
 	Translatable bool `json:"translatable,omitempty"`
+	// ReplyToReplyID names the reply this comment answers, when known; clients
+	// use it to nest replies under their parent instead of guessing by name.
+	ReplyToReplyID string `json:"replyToReplyId,omitempty"`
 }
 
 // CommentSegment is a run of a comment's text. Kind is "text", "emote"
@@ -259,10 +262,13 @@ type CommentTranslation struct {
 }
 
 type CommentReply struct {
-	ID        string           `json:"id,omitempty"`
-	Author    string           `json:"author"`
-	Avatar    string           `json:"avatar,omitempty"`
-	ReplyTo   string           `json:"replyTo,omitempty"`
+	ID      string `json:"id,omitempty"`
+	Author  string `json:"author"`
+	Avatar  string `json:"avatar,omitempty"`
+	ReplyTo string `json:"replyTo,omitempty"`
+	// ReplyToReplyID names the reply this reply answers, when known.
+	ReplyToReplyID string `json:"replyToReplyId,omitempty"`
+
 	Text      string           `json:"text"`
 	TimeText  string           `json:"timeText,omitempty"`
 	Location  string           `json:"location,omitempty"`

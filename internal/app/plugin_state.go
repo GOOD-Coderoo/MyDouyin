@@ -622,6 +622,7 @@ type pluginApp struct {
 	wf            pluginWaterfall
 	feed          pluginFeed
 	tl            pluginTimeline
+	video         pluginVideoState
 	ui            pluginUIScale
 	noteSegsCache noteSegCache
 
@@ -801,6 +802,9 @@ func (p *pluginApp) availableRoots() []pluginRootKind {
 	}
 	if pluginIsTimeline(p) {
 		return []pluginRootKind{pluginRootTimeline}
+	}
+	if pluginIsVideo(p) {
+		return []pluginRootKind{pluginRootHome}
 	}
 	var out []pluginRootKind
 	for _, entry := range []struct {
@@ -1435,6 +1439,10 @@ func (a *app) pluginRefreshRootFor(p *pluginApp) bool {
 			return true
 		}
 	case pluginRootHome:
+		if pluginIsVideo(p) {
+			a.pluginVideoLoad(p, pluginVideoCurrentChannel(p), false)
+			return true
+		}
 		did := false
 		if p.hasCap(plugin.CapHome) {
 			a.pluginLoadHomeFor(p, false)
@@ -1522,6 +1530,10 @@ func (a *app) pluginEnsureLoadedFor(p *pluginApp) {
 	case pluginRootFeed:
 		a.pluginFeedEnsure(p)
 	case pluginRootHome:
+		if pluginIsVideo(p) {
+			a.pluginVideoEnsure(p)
+			return
+		}
 		if p.hasCap(plugin.CapHome) && !p.homeLoaded && !p.homeLoading && p.homeErr == "" {
 			a.pluginLoadHomeFor(p, false)
 		}
