@@ -18,6 +18,7 @@ import (
 
 	"douyin/internal/core"
 	"douyin/internal/netproxy"
+	"douyin/internal/securestore"
 	"douyin/internal/webclient"
 )
 
@@ -52,6 +53,11 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer ln.Close()
+	sealer, err := securestore.Default()
+	if err != nil {
+		return err
+	}
+	securestore.Use(sealer)
 	engine, err := core.Start(data, filepath.Join(data, "cache"), core.Config{
 		DeviceName: "MyDouyin Web", AppVersion: webclient.Version, SystemProxy: proxy, EnableRemoteWeb: false,
 	})

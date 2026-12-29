@@ -91,6 +91,16 @@ class DouyinReplyVerifyTest {
                         passed.set(true)
                         MockResponse().addHeader("Connection", "close").setBody("""{"ok":true}""")
                     }
+                    url.encodedPath == "/api/v1/auth/tiktok/verified" -> {
+                        passed.set(true)
+                        MockResponse().addHeader("Connection", "close").setBody("""{"ok":true}""")
+                    }
+                    url.encodedPath == "/api/v1/modes/tiktok/feed" -> MockResponse().addHeader("Connection", "close").setBody(
+                        """{"hero":{"source":"tiktok","id":"user:MS4w_bob","title":"Bob"},""" +
+                            if (passed.get()) """"items":[{"source":"tiktok","id":"7","title":"clip"}]}"""
+                            else """"items":[],"itemsError":{"code":"need_verify","message":"TikTok 要求先完成验证","action":"retry",""" +
+                                """"verify":{"pageUrl":"https://www.tiktok.com/explore","probeUrl":"https://www.tiktok.com/api/post/item_list/?secUid=MS4w_bob"}}}""",
+                    )
                     url.encodedPath == "/api/v1/auth/douyin/import" -> {
                         imports.add(request.body.readUtf8())
                         passed.set(true)
@@ -189,6 +199,25 @@ class DouyinReplyVerifyTest {
         assertNull(vm.verification)
         composeRule.onNodeWithText("楼中楼").assertIsDisplayed()
         composeRule.onNodeWithText("去验证").assertDoesNotExist()
+    }
+
+    /** #1748: a TikTok creator's works held back are verified here and load by themselves, not on a paired computer. */
+    @Test
+    fun heldBackTikTokWorksVerifyHereAndLoadOncePassed() {
+        val vm = readyVm()
+        composeRule.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
+        composeRule.runOnIdle { vm.openCreator(Mode.TIKTOK, "MS4w_bob", name = "Bob") }
+        waitFor { runCatching { composeRule.onNodeWithText("去验证").assertIsDisplayed() }.isSuccess }
+        composeRule.onNodeWithText("连接桌面伴侣").assertDoesNotExist()
+        composeRule.onNodeWithText("去验证").performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals(Mode.TIKTOK, vm.verification?.mode)
+            vm.verificationPassed()
+        }
+        val works = { vm.feeds[vm.feedKey(Mode.TIKTOK, "author:MS4w_bob")]?.load?.valueOrNull?.items.orEmpty() }
+        waitFor { works().isNotEmpty() }
+        assertEquals(listOf("7"), works().map { it.id })
+        assertNull(vm.verification)
     }
 
     /**
@@ -292,6 +321,11 @@ class DouyinReplyVerifyTest {
         assertFalse(verifyProbePassed(200, "", """{"status_code":0,"verify_data":{"type":"verify"}}"""))
         assertTrue(verifyProbePassed(200, "", """{"status_code":0,"verify_data":{}}"""))
         assertFalse(verifyProbePassed(200, "", """{"status_code":0,"search_nil_info":{"search_nil_type":"verify_check"}}"""))
+        // TikTok's lists (#1748).
+        assertTrue(verifyProbePassed(200, "", """{"statusCode":0,"itemList":[]}"""))
+        assertFalse(verifyProbePassed(200, "", """{"statusCode":10000}"""))
+        assertFalse(verifyProbePassed(200, "", """{"statusCode":0,"verify_event":"search"}"""))
+        assertFalse(verifyProbePassed(200, "", "{}"))
     }
 
     @Test

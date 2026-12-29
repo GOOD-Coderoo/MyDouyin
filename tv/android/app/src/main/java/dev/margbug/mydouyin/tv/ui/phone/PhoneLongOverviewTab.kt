@@ -176,7 +176,7 @@ internal fun PhoneLongOverviewTab(
                     }
                 }
                 if (session.episodes.size > 1) item("episodes") { EpisodeStrip(vm, session, numbered = session.episodes.none { it.hasSeason }) { host.openPicker(LongPickerTab.EPISODES) } }
-                if (session.hasSkip || session.setsSkip) item("skip") { SkipRow(vm, session, host.openSkip) }
+                if (session.hasSkip || session.canSetSkip) item("skip") { SkipRow(vm, session, host.openSkip) }
             }
             else -> {
                 item("creator") { CreatorRow(vm, session, info, youtube = kind == OverviewKind.YOUTUBE) }
@@ -569,16 +569,13 @@ internal fun TagChips(tags: List<String>) {
 
 internal val PlaySession.hasSkip: Boolean get() = skipIntroSec > 0 || skipOutroSec > 0
 
-/** MyTV's sites do not say where the intro and outro are: the user does, for each title. */
-internal val PlaySession.setsSkip: Boolean get() = source == Mode.TVBOX && !isLive
-
 internal fun skipSummary(introSec: Int, outroSec: Int): String =
     listOfNotNull("片头 ${introSec}s".takeIf { introSec > 0 }, "片尾 ${outroSec}s".takeIf { outroSec > 0 }).joinToString(" · ").ifEmpty { "这部剧还没设置" }
 
 @Composable
 private fun SkipRow(vm: AppViewModel, s: PlaySession, onSet: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().then(if (s.setsSkip) Modifier.clickable(role = Role.Button, onClick = onSet) else Modifier).padding(horizontal = 16.dp),
+        Modifier.fillMaxWidth().then(if (s.canSetSkip) Modifier.clickable(role = Role.Button, onClick = onSet) else Modifier).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {

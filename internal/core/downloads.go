@@ -458,7 +458,8 @@ func (d *downloads) run(ctx context.Context, j *dlJob) (dlResult, error) {
 		return dlResult{}, ErrUpstream(errors.New("没有可下载的地址"))
 	}
 	d.mu.Lock()
-	j.Item.TotalEpisodes, j.Item.SkipIntroSec, j.Item.SkipOutroSec = len(s.Episodes), s.SkipIntroSec, s.SkipOutroSec
+	j.Item.TotalEpisodes = len(s.Episodes)
+	j.Item.SkipIntroSec, j.Item.SkipOutroSec, j.Item.CanSetSkip = s.SkipIntroSec, s.SkipOutroSec, s.CanSetSkip
 	d.mu.Unlock()
 	dl := &dlRun{d: d, j: j, ctx: ctx, headers: s.Headers}
 	resp, err := dl.get(s.StreamURL, 0, 0)

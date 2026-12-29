@@ -1024,7 +1024,7 @@ func (a *app) rrHistoryCard(c *ui.Context, r *rrApp, idx int, it rr.HistoryItem)
 					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFadeFor(bmp))
 				}
 			}
-			watchBar(c, watched, pal.accent)
+			a.watchBar(c, watched, pal.accent)
 		})
 
 		ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
@@ -1214,7 +1214,7 @@ func (a *app) rrDramaCard(c *ui.Context, r *rrApp, d rr.Drama, onRemove func(rr.
 					})
 				}
 				a.rrCoverPreview(c, r, cover, d.ID)
-				watchBar(c, a.watchedOn(hub.Renren, d.ID, d.EpisodeTotal), pal.accent)
+				a.watchBar(c, a.watchedOn(hub.Renren, d.ID, d.EpisodeTotal), pal.accent)
 			})
 
 			ui.Box(c).MinHeight(38).Children(func() {

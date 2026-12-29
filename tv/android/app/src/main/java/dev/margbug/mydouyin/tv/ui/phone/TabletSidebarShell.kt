@@ -158,7 +158,7 @@ private fun TabletSidebar(vm: AppViewModel) {
                     selected = tab == active,
                     onClick = {
                         if (tab != active) haptics.tap()
-                        vm.selectShellTab(tab)
+                        if (tab == ShellTab.DISCOVER && active == ShellTab.DISCOVER) vm.refreshDiscover() else vm.selectShellTab(tab)
                     },
                 )
             }

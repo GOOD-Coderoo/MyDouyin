@@ -610,7 +610,7 @@ type CompanionStatus struct {
 	BaseURL        string // active http://127.0.0.1:<port> or configured external URL
 	Port           int    // bound local port when running
 	Version        string // companion server version from /health
-	PackageVersion string // official engine release parsed from SOURCE.txt (e.g. "1.3.3")
+	PackageVersion string // official engine release parsed from SOURCE.txt (e.g. "1.6.1")
 	HasUnidbg      bool   // lib-unidbg/ present for hardened .dex/.so decryption
 	HasPyShell     bool   // pyshell/ present for Python T3 spiders
 	Err            string // human-readable last detection or startup error

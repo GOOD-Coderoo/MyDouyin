@@ -480,9 +480,12 @@ type app struct {
 	dyPreview    dyCoverPreview // the cover a right click opens large (#917)
 	feedGridPref bool           // 推荐页视图: whether 推荐 shows videos as covers (#907, #1256)
 	feedRatio    string         // 推荐网格卡片比例, a value of feedCardRatios (#964)
+	dyCity       dy.City        // 同城's city, the zero one for the IP address's (#1710)
+	cityMenu     dyCityMenu     // and its menu
 
 	picks, feed  *page                    // the roots: 精选's covers, 推荐's videos one by one
 	appFeed      *page                    // App 推荐: opendy App-端 personalized feed (图文 mixed in)
+	nearby       *page                    // 同城: the App's videos of dyCity (#1710)
 	home         *page                    // 引力场: centered search with orbiting covers
 	launchPage   string                   // the root 抖音 opens on at launch, a value of launchPages (#257)
 	orbitPicks   *page                    // 引力场's own deduplicated, infinitely refreshable 精选 stream
@@ -969,17 +972,22 @@ type app struct {
 	reopeningPaused       bool
 	brandMenuOpen         bool
 	brandMenuDown         bool
-	brandMenuHover        [modeGroupCount]bool
+	brandMenuHover        map[string]bool // by modeGroup.key
 	quitConfirmOpen       bool
 	brandHoverAt          time.Time               // last pointer hover over brand-cluster for quick sibling tab linger
-	groupLast             [modeGroupCount]appMode // last active mode remembered per mode group
-	groupLastSet          [modeGroupCount]bool
-	modes                 modeLayout // their order and the ones hidden from the lists (#197)
+	groupLast             map[string]appMode      // the mode last used of each group, by modeGroup.key
+	modes                 modeLayout              // their order, their groups and the ones hidden from the lists (#197, #1737)
+	groupNaming           string                  // what 频道顺序与显示 takes a group name for: a modeGroup.key
+	groupDraft            string
+	groupBox              ui.Handle
 	dyDock                dockLayout
 	biliSidebar           dockLayout
 	edge                  modeDock            // the mode switcher out of the window's left edge
 	edgeModesOpen         bool                // the other modes listed beside a dock at the edge over a video (#890)
 	dockOff               bool                // 边缘浮窗 off: the left edge brings no dock out
+	watchBarHex           string              // the watch bars' color as #rrggbb, "" for each mode's accent (#1724)
+	watchBarDraft         string
+	watchBarBox           ui.Handle
 	localFavDockOff       bool                // 本地收藏 is left out of the sidebars modeDock draws
 	hiddenDocks           map[string][]string // what modeDock's sidebars hide, by appMode.String (#1540)
 	railFlipped           map[string]bool     // the railButtons not as they are at first (#1570)
@@ -2673,25 +2681,30 @@ func (a *app) closePips() {
 	}
 }
 
-func (a *app) openPipWindow() pipWindow {
+func (a *app) openPipWindow() pipWindow { return a.newWindow(a.pipWindowOptions()) }
+
+func (a *app) pipWindowOptions() mygo.WindowOptions {
 	opts := mygo.WindowOptions{
-		Title:           rawStr(a.osWindowTitle(tl("MyDouyin 小窗"))),
-		Width:           480,
-		Height:          270,
-		MinWidth:        240,
-		MinHeight:       135,
-		StateKey:        "pip",
-		Panel:           runtime.GOOS == "windows", // only the main window belongs in Alt+Tab
-		Frameless:       true,
-		BackgroundColor: "#000000",
-		Content:         ui.View(a.pipView),
+		Title:     rawStr(a.osWindowTitle(tl("MyDouyin 小窗"))),
+		Width:     480,
+		Height:    270,
+		MinWidth:  240,
+		MinHeight: 135,
+		StateKey:  "pip",
+		Panel:     runtime.GOOS == "windows", // only the main window belongs in Alt+Tab
+		Frameless: true,
+		// macOS opens a window that can go full screen in full screen while
+		// the main one is, and StateKey then has it so ever after (#1738).
+		DisableFullScreen: true,
+		BackgroundColor:   "#000000",
+		Content:           ui.View(a.pipView),
 	}
 	if a.fqReaderPip() {
 		opts.StateKey = "fq-pip"
 		opts.MinWidth, opts.MinHeight = 340, 220
 		opts.Height = 420
 	}
-	return a.newWindow(opts)
+	return opts
 }
 
 // pipMinSide is the least 小窗's shorter side can be.
@@ -4382,7 +4395,7 @@ func (a *app) skips(p *page, v dy.Video) bool {
 // 推荐 always leaves out what it showed before (feed_seen.go).
 func (a *app) filters(p *page) bool {
 	return a.skipsLive(p) || a.skipsAds(p) || a.orientIn(p) != dyOrientAny ||
-		len(a.dyf.rules.Keywords) > 0 && a.inPicks(p) ||
+		(len(a.dyf.rules.Keywords) > 0 || a.dyf.rules.AI != dy.AIFilterOff) && a.inPicks(p) ||
 		p != nil && (a.isFeed(p) || p.related != nil && a.dyf.rules.Related != dyRelatedFilter{})
 }
 
@@ -4569,7 +4582,7 @@ func (a *app) pruneSkipped() {
 			prune(p)
 		}
 	}
-	for _, p := range []*page{a.feed, a.appFeed, a.picks, a.orbitPicks, a.follow, a.friends, a.drama, a.ttFeed, a.ttFollow} {
+	for _, p := range []*page{a.feed, a.appFeed, a.nearby, a.picks, a.orbitPicks, a.follow, a.friends, a.drama, a.ttFeed, a.ttFollow} {
 		prune(p)
 	}
 	for _, p := range a.tabPages {
@@ -4695,13 +4708,16 @@ func (a *app) more(p *page) {
 					existing[id] = true
 				}
 			}
-			added, skipped, ruled := 0, 0, false
+			added, skipped, ruled, ai := 0, 0, false, 0
 			var shown []string
 			for _, v := range vs {
 				if skip, why := a.shouldFilterDouyinVideo(p, v); skip {
 					skipped++
 					p.skipRun++
 					ruled = ruled || (why != dySkipLive && why != dySkipAd)
+					if why == dySkipAI {
+						ai++
+					}
 					continue
 				}
 				if v.ID != "" && existing[v.ID] {
@@ -4768,6 +4784,9 @@ func (a *app) more(p *page) {
 					p.msg = "接连几批都是" + what + "，已先停下。再点一次左侧栏可刷新"
 					if ruled {
 						p.msg = "连续过滤条数过多，已暂停自动跳过，请检查推荐流过滤规则"
+						if ai == skipped {
+							p.msg = "接连刷到的都是 AI 作品，已先停下。再点一次左侧栏可刷新，或在设置里调低「不看 AI」"
+						}
 						a.toast = p.msg
 					}
 				}
@@ -7395,6 +7414,7 @@ func Run() error {
 	a.picks = picksPage(c, "精选", 0)
 	a.tabPages[0] = a.picks
 	a.appFeed = appFeedPage(c)
+	a.nearby = a.nearbyPage(c)
 	a.home = &page{title: "引力场", grid: true}
 	a.orbitPicks = a.orbitPicksPage(c)
 	a.orbit = orbitState{source: orbitPicks}

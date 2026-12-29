@@ -17,6 +17,7 @@ import (
 type liveRoomView struct {
 	liveWebPage
 	room      *dy.Live
+	ctx       context.Context
 	cancel    context.CancelFunc
 	started   time.Time
 	signedIn  bool
@@ -134,6 +135,9 @@ func (a *app) syncLiveRoom(p *page) {
 	}
 	private := a.signedIn && a.hub.Pause().For(hub.Douyin)
 	if a.liveChat != nil && a.liveChat.room == room && a.liveChat.signedIn == a.signedIn && a.liveChat.private == private {
+		if chat := a.liveChat; chat != nil && chat.presence == liveOut && (p.isLiveOnly() || p.liveStrip) {
+			a.joinLiveRoom(chat, liveJoinDelay)
+		}
 		return
 	}
 	a.closeLiveRoom()
@@ -142,7 +146,7 @@ func (a *app) syncLiveRoom(p *page) {
 	}
 	p.list[p.idx].clearDanmaku()
 	ctx, cancel := context.WithCancel(context.Background())
-	chat := &liveRoomView{room: room, cancel: cancel, started: time.Now(), signedIn: a.signedIn, private: private, hidden: a.liveChatHidden, status: "正在连接直播消息…"}
+	chat := &liveRoomView{room: room, ctx: ctx, cancel: cancel, started: time.Now(), signedIn: a.signedIn, private: private, hidden: a.liveChatHidden, status: "正在连接直播消息…"}
 	chat.liveWebPage = liveWebPage{webRID: room.WebRID, alive: func() bool { return a.liveChat == chat }}
 	a.liveChat = chat
 	if chat.signedIn {
@@ -185,9 +189,49 @@ func (a *app) syncLiveRoom(p *page) {
 			}
 		}()
 	}
-	if !chat.signedIn || a.c != nil {
-		go a.readLivePush(ctx, chat)
+	if !chat.signedIn || private {
+		go a.readGuestLiveRoom(ctx, chat)
+	} else if a.c != nil {
+		go a.readLiveRoom(ctx, chat, a.c.LivePoll(*room))
 	}
+	if p.isLiveOnly() || p.liveStrip {
+		a.joinLiveRoom(chat, liveJoinDelay)
+	}
+}
+
+// joinLiveRoom has the signed-in account enter chat's room. A room met in a
+// feed is only previewed until the viewer asks, by 进入直播间 or by writing in
+// it; 直播 tabs and 直播中 strips ask for their rooms (#1622).
+func (a *app) joinLiveRoom(chat *liveRoomView, delay time.Duration) {
+	if a.win != nil && chat.signedIn && !chat.private {
+		a.joinLivePage(chat.ctx, &chat.liveWebPage, delay)
+	}
+}
+
+// livePresenceRow tells whether the account is in the room, and offers to
+// enter it.
+func (a *app) livePresenceRow(c *ui.Context, chat *liveRoomView) {
+	if !chat.signedIn {
+		return
+	}
+	text, button := "预览中，主播看不到你", "进入直播间"
+	switch {
+	case chat.private:
+		text, button = "无痕模式，主播看不到你", ""
+	case chat.presence == liveJoining:
+		text, button = "正在进入直播间…", ""
+	case chat.presence == liveJoined:
+		text, button = "已进入直播间", ""
+	case chat.presence == liveJoinFailed:
+		text, button = chat.joinError, "重试"
+	}
+	ui.Row(c.Key("presence")).Padding(0, 14, 8, 14).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, tl(text)).FontSize(12).TextColor(pal.muted).Grow(1).Shrink(1).MinWidth(0)
+		if button != "" && ui.Link(c.Key("join"), tl(button), "").FontSize(12).TextColor(commentLinkColor).Clicked() {
+			a.keepLiveRoom()
+			a.joinLiveRoom(chat, 0)
+		}
+	})
 }
 
 func (a *app) closeLiveRoom() {
@@ -334,6 +378,7 @@ func (a *app) liveMessagePanel(c *ui.Context, chat *liveRoomView) {
 				a.setLiveChatHidden(true)
 			}
 		})
+		a.livePresenceRow(c, chat)
 		shown := chat.messages
 		if a.liveHideGifts {
 			shown = slices.DeleteFunc(slices.Clone(shown), func(m dy.LiveMessage) bool { return m.GiftCount > 0 })
@@ -472,6 +517,7 @@ func (a *app) sendLiveComment(chat *liveRoomView) {
 	if n := utf8.RuneCountInString(text); n == 0 || n > dy.LiveCommentLimit {
 		return
 	}
+	a.joinLiveRoom(chat, 0)
 	chat.sending, chat.sendError = true, ""
 	send := chat.send
 	go func() {

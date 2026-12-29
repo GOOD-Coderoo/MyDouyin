@@ -28,6 +28,7 @@ import (
 	"douyin/internal/live/livehub"
 	"douyin/internal/live/youtube"
 	"douyin/internal/netproxy"
+	"douyin/internal/securestore"
 	"douyin/internal/tiktok"
 	"douyin/internal/yt"
 )
@@ -319,7 +320,7 @@ type liveApp struct {
 	danmakuOn              bool
 	dmSettingsOpen         bool
 	chatOpen               bool
-	dyChat                 *liveWebPage // the signed-in Douyin room page the last send opened
+	dyChat                 *liveWebPage // the signed-in Douyin room page: the focused room's, or the last send's
 	pipSlot                int          // the cell 小窗 plays, -1 for none
 	cells                  [4]*liveCell // Moving a room keeps its player and in-flight callbacks together.
 
@@ -522,7 +523,7 @@ func (l *liveApp) reloadDiskCookies(a *app) {
 	var hyIn, dyuIn bool
 	var dyuAt time.Time
 	if p := a.liveCookiePath(livepkg.PlatformHuya); p != "" {
-		if b, err := os.ReadFile(p); err == nil {
+		if b, err := securestore.ReadFile(p); err == nil {
 			var list []dy.Cookie
 			if json.Unmarshal(b, &list) == nil { // as liveSaveCookies writes it
 				hyStr, hyIn = formatCookiePairs(huyaChatCookies(list, time.Now()))
@@ -532,7 +533,7 @@ func (l *liveApp) reloadDiskCookies(a *app) {
 		}
 	}
 	if p := a.liveCookiePath(livepkg.PlatformDouyu); p != "" {
-		if b, err := os.ReadFile(p); err == nil {
+		if b, err := securestore.ReadFile(p); err == nil {
 			dyuStr, dyuIn = parseCookieHeaderFromBytes(b)
 			if dyuIn {
 				if st, serr := os.Stat(p); serr == nil {
@@ -646,7 +647,7 @@ func (a *app) ensureLive() *liveApp {
 		cfg.DouyuCookiesUpdatedAt = l.douyuCookiesUpdatedAt
 		cfg.Bili = a.ensureBili().svc
 		cfg.Douyin = a.c
-		cfg.DouyinJoins = func() bool { return !a.hub.Pause().For(hub.Live) }
+		cfg.DouyinGuest = func() bool { return a.hub.Pause().For(hub.Live) }
 		cfg.DouyinChat = func(ctx context.Context, webRID, text string) (dy.LiveMessage, error) {
 			return a.liveSendDouyinChat(ctx, l, webRID, text)
 		}
@@ -785,6 +786,9 @@ func (a *app) liveSuspend() {
 		a.liveCloseAuthDialog()
 		a.liveClosePip()
 		l.modeSuspended = true
+		if l.dyChat != nil && !l.dyChat.sending() {
+			a.setMyLiveDouyinPage(l, "") // the account leaves the room with the viewer
+		}
 		l.dmSettingsOpen = false
 		for _, cell := range l.cells {
 			cell.menuOpen = ""

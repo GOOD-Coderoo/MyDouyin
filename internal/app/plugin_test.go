@@ -1244,7 +1244,7 @@ func TestMultiPluginCapabilityDrivenDockIsolationHubAndBackup(t *testing.T) {
 	// 1. Both "dongpian" and "novavod" appear in visibleModeGroups() under 插件,
 	// brand switcher menu, Hub providers, and CLI --mode novavod.
 	pluginGroup, ok := env.a.visibleModeGroupOf(novaMode)
-	if !ok || pluginGroup.id != modeGroupPlugin || !slices.Contains(pluginGroup.modes, dpMode) || !slices.Contains(pluginGroup.modes, novaMode) {
+	if !ok || pluginGroup.key != "plugin" || !slices.Contains(pluginGroup.modes, dpMode) || !slices.Contains(pluginGroup.modes, novaMode) {
 		t.Fatalf("插件 group modes = %+v, want both dongpian (%v) and novavod (%v)", pluginGroup.modes, dpMode, novaMode)
 	}
 	var providerSources []hub.Source

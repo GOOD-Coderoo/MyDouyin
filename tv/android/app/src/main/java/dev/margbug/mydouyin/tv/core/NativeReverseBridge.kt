@@ -391,18 +391,42 @@ class NativeReverseBridge internal constructor(
 
     /**
      * Forgets the Douyin login the app's WebViews hold, so the next web or QR login signs another account in
-     * rather than showing the one in use (#787). The core keeps that one, and seeds it again on the next call.
+     * rather than showing the one in use (#787). Given up, that one comes back on the core's next call ([restoreLogin]).
      */
     internal fun forgetDouyinWebLogin() {
+        val prev = runCatching { CookieManager.getInstance().getCookie(WebLoginSite.DOUYIN.cookieUrl) }.getOrNull()
+            ?.takeIf { WebLoginSite.DOUYIN.sessionKey(it) != null }
+            ?.let { ForgottenLogin(it, agreedLogin.digest) }
         agreedLogin.clear()
         discardDouyinLogin()
+        if (prev != null) forgotten = prev
         if (pageUrl != null && WebLoginSite.DOUYIN.allowsNavigation(pageUrl.orEmpty().removePrefix("blank:"))) pageUrl = null
         if (pageUrl == VERIFIED_DOUYIN) pageUrl = null
         runCatching { clearDouyinCookies(CookieManager.getInstance()) }
     }
 
+    /** The login [forgetDouyinWebLogin] took out of the WebViews, until another is made or the sign-in is given up. */
+    @Volatile private var forgotten: ForgottenLogin? = null
+
+    private class ForgottenLogin(val cookies: String, val agreed: String?)
+
+    /**
+     * Gives the WebViews back the login forgotten for a sign-in that was then given up. The page may have renewed it
+     * since the core saved its own, and that older one, seeded instead, is dead to Douyin: likes, comments and
+     * replies all failed while the app showed signed in (#1762).
+     */
+    private fun restoreLogin(manager: CookieManager) {
+        val login = forgotten ?: return
+        forgotten = null
+        val url = WebLoginSite.DOUYIN.cookieUrl
+        if (WebLoginSite.DOUYIN.sessionKey(manager.getCookie(url)) != null) return // another was made
+        seedWebCookies(manager, url, WebLoginSite.DOUYIN.cookiesForImport(login.cookies).orEmpty().map { SeedCookie(it.name, it.value) })
+        agreedLogin.digest = login.agreed
+    }
+
     /** Notes the session a web login hands the core: the page it came from may renew it before the core asks again (#1455). */
     internal fun importingDouyinLogin(cookies: List<WebAuthCookie>) {
+        forgotten = null
         cookies.firstOrNull { it.name == "sessionid" }?.let { agreedLogin.agree(it.value) }
     }
 
@@ -418,6 +442,7 @@ class NativeReverseBridge internal constructor(
     }
 
     internal fun discardDouyinLogin() {
+        forgotten = null
         verifiedLogin?.destroy()
         verifiedLogin = null
         if (pageUrl == WebLoginSite.DOUYIN.loginUrl || pageUrl == VERIFIED_DOUYIN) pageUrl = null
@@ -439,6 +464,7 @@ class NativeReverseBridge internal constructor(
                     val manager = CookieManager.getInstance()
                     val signingIn = signingInToDouyin()
                     val changedLogin = withContext(Dispatchers.IO) {
+                        if (!signingIn && WebLoginSite.DOUYIN.ownsUrl(params.url)) restoreLogin(manager)
                         val current = if (WebLoginSite.DOUYIN.ownsUrl(params.url)) agreedLogin.current(manager, seeds, signingIn) else seeds
                         seedWebCookies(manager, params.url, current)
                     }
@@ -677,12 +703,19 @@ private val douyinWriteCookies = setOf("sessionid", "sessionid_ss", "sid_tt", "s
  * one signed the user out of both, for good (#1455).
  */
 internal class AgreedLogin(private val prefs: SharedPreferences) {
+    var digest: String?
+        get() = prefs.getString(KEY, null)
+        set(value) {
+            if (value != digest) prefs.edit().putString(KEY, value).apply() // null removes it
+        }
+
     fun agree(session: String) {
-        val digest = digest(session)
-        if (prefs.getString(KEY, null) != digest) prefs.edit().putString(KEY, digest).apply()
+        digest = digest(session)
     }
 
-    fun clear() = prefs.edit().remove(KEY).apply()
+    fun clear() {
+        digest = null
+    }
 
     /**
      * [seeds] with the login the WebViews renewed in place of the one it replaced, or [seeds] as they are. While the
@@ -700,7 +733,7 @@ internal class AgreedLogin(private val prefs: SharedPreferences) {
             check(renewed == saved) { "正在登录抖音，登录完成后再试" }
             return seeds
         }
-        if (renewed.isEmpty() || renewed == saved || prefs.getString(KEY, null) != digest(saved)) {
+        if (renewed.isEmpty() || renewed == saved || digest != digest(saved)) {
             agree(saved)
             return seeds
         }

@@ -76,6 +76,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -138,7 +139,6 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
@@ -175,6 +175,7 @@ import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.BottomScrim
 import dev.margbug.mydouyin.tv.ui.Cover
+import dev.margbug.mydouyin.tv.ui.ScaledDialog
 import dev.margbug.mydouyin.tv.ui.cardMeta
 import dev.margbug.mydouyin.tv.ui.FullscreenImageOverlay
 import dev.margbug.mydouyin.tv.ui.KeyHint
@@ -206,6 +207,9 @@ import dev.margbug.mydouyin.tv.ui.phone.PhoneAudioPlayerScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneLongPlayerScreen
 import dev.margbug.mydouyin.tv.ui.phone.PhoneShortFeedScreen
 import dev.margbug.mydouyin.tv.ui.phone.ShortStageSlots
+import dev.margbug.mydouyin.tv.ui.phone.hasSkip
+import dev.margbug.mydouyin.tv.ui.phone.skipSummary
+import dev.margbug.mydouyin.tv.ui.phone.stepsEpisodes
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
@@ -1218,7 +1222,7 @@ internal fun drawerTabs(
     if (!touch && !s.isLive && s.source != Mode.XIMALAYA && s.source.id != "radio") add(DrawerTab.SCALE)
     if (s.subtitles.isNotEmpty() || embeddedSubtitles) add(DrawerTab.SUBTITLES)
     if (s.danmaku.supported) add(DrawerTab.DANMAKU)
-    if (s.skipIntroSec > 0 || s.skipOutroSec > 0) add(DrawerTab.SKIP)
+    if (s.hasSkip || s.canSetSkip) add(DrawerTab.SKIP)
     if ((touch || s.isLive) && s.description.isNotBlank()) add(DrawerTab.INTRO)
     if (canShowLongComments(s)) add(DrawerTab.COMMENTS)
     if (canBookmark || s.cover.isNotBlank() || s.actions.canLike || s.actions.canCollect || s.actions.canFollow ||
@@ -1226,6 +1230,42 @@ internal fun drawerTabs(
         canOpenPlayerDetail(s, null)
     ) add(DrawerTab.INTERACT)
     add(DrawerTab.SLEEP)
+}
+
+/**
+ * 片头片尾: whether they are skipped and, for a film or drama, how long each is. A row for each takes the place being
+ * played, steps of 5 seconds or a usual length, and holds for the whole title (#1745).
+ */
+@Composable
+private fun SkipPanel(vm: AppViewModel, s: PlaySession) {
+    val on = vm.settings.skipIntroOutro
+    PillButton(
+        (if (s.hasSkip) "跳过片头片尾（${skipSummary(s.skipIntroSec, s.skipOutroSec)}）：" else "跳过片头片尾：") + if (on) "开" else "关",
+        { vm.updateSettings { it.copy(skipIntroOutro = !it.skipIntroOutro) } },
+        Modifier.padding(start = 4.dp), // in line with the rows, whose pills have room to grow
+        selected = on,
+    )
+    if (!s.canSetSkip) return
+    val pb = vm.playback
+    val at = (rememberPlaybackPosition(pb, s.sessionId) / 1000).toInt()
+    val left = (pb.durationMs() / 1000).toInt() - at
+    SkipLengthRow("片头", s.skipIntroSec, "当前位置设为片头", at) { vm.setSkip(it, s.skipOutroSec) }
+    SkipLengthRow("片尾", s.skipOutroSec, "剩余时间设为片尾", left) { vm.setSkip(s.skipIntroSec, it) }
+}
+
+/** The pills that [set] how long the 片头 or 片尾, now [now] seconds, is; [here] takes [hereSec], from the place being played. */
+@Composable
+private fun SkipLengthRow(name: String, now: Int, here: String, hereSec: Int, set: (Int) -> Unit) {
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+        contentPadding = PaddingValues(4.dp), modifier = if (LocalIsTv.current) Modifier.focusRestorer() else Modifier,
+    ) {
+        item(key = "here") { PillButton("$here ${formatTime(hereSec.toLong())}", { if (hereSec > 0) set(hereSec) }) }
+        item(key = "less") { PillButton("$name −5秒", { set(now - 5) }) }
+        item(key = "more") { PillButton("$name +5秒", { set(now + 5) }) }
+        item(key = "none") { PillButton("${name}不跳", { set(0) }, selected = now == 0) }
+        items(listOf(30, 60, 90, 120), key = { it }) { sec -> PillButton("$name ${sec}秒", { set(sec) }, selected = now == sec) }
+    }
 }
 
 /** Closes the TV bottom drawer when ↑/↓ hits its vertical edge in toggle-control-bar mode (#1316). */
@@ -1377,12 +1417,12 @@ private fun BottomDrawer(
                 contentPadding = PaddingValues(4.dp),
                 modifier = Modifier.focusRestorer(),
             ) {
-                if (s.episodes.size > 1) {
+                if (stepsEpisodes(s)) {
                     item(key = "prev-episode") {
-                        PillButton("上一集", { if (vm.stepEpisode(-1)) picked() }, leading = Glyph.Rewind)
+                        PillButton("上一集", { if (vm.stepEpisode(-1) != null) picked() }, leading = Glyph.Rewind)
                     }
                     item(key = "next-episode") {
-                        PillButton("下一集", { if (vm.stepEpisode(+1)) picked() }, leading = Glyph.FastForward)
+                        PillButton("下一集", { if (vm.stepEpisode(+1) != null) picked() }, leading = Glyph.FastForward)
                     }
                 }
                 item(key = "up-down-key-behavior") {
@@ -1516,12 +1556,31 @@ private fun BottomDrawer(
                 s.description,
                 Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.46f).dp),
             )
-        } else {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp), modifier = if (isTv) Modifier.focusRestorer() else Modifier) {
+        } else if (activeTab == DrawerTab.SKIP) {
+            SkipPanel(vm, s)
+        } else key(activeTab) {
+            // A plugin may list 35 lines (#1757): they open at the one playing.
+            val playing = when (activeTab) {
+                DrawerTab.ROUTES -> s.routes.indexOfFirst { it.active }
+                DrawerTab.QUALITY -> s.qualities.indexOfFirst { it.active }
+                else -> -1
+            }
+            val playingFocus = remember { FocusRequester() }
+            fun focusPlaying(i: Int) = if (isTv && i == playing) Modifier.focusRequester(playingFocus) else Modifier
+            LazyRow(
+                state = rememberLazyListState(initialFirstVisibleItemIndex = playing.coerceAtLeast(0)),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(4.dp),
+                modifier = when {
+                    !isTv -> Modifier
+                    playing >= 0 -> Modifier.focusRestorer(playingFocus)
+                    else -> Modifier.focusRestorer()
+                },
+            ) {
                 when (activeTab) {
-                    DrawerTab.EPISODES, DrawerTab.COLLECTION, DrawerTab.CHAPTERS, DrawerTab.COMMENTS, DrawerTab.INTRO -> Unit
-                    DrawerTab.ROUTES -> itemsIndexed(s.routes, key = { i, r -> "${r.id}:$i" }) { _, r -> PillButton(r.name, { vm.switchRoute(r.id); picked() }, selected = r.active) }
-                    DrawerTab.QUALITY -> itemsIndexed(s.qualities, key = { i, q -> "${q.id}:$i" }) { _, q -> PillButton(q.label, { vm.switchQuality(q.id); picked() }, selected = q.active) }
+                    DrawerTab.EPISODES, DrawerTab.COLLECTION, DrawerTab.CHAPTERS, DrawerTab.COMMENTS, DrawerTab.INTRO, DrawerTab.SKIP -> Unit
+                    DrawerTab.ROUTES -> itemsIndexed(s.routes, key = { i, r -> "${r.id}:$i" }) { i, r -> PillButton(r.name, { vm.switchRoute(r.id); picked() }, focusPlaying(i), selected = r.active) }
+                    DrawerTab.QUALITY -> itemsIndexed(s.qualities, key = { i, q -> "${q.id}:$i" }) { i, q -> PillButton(q.label, { vm.switchQuality(q.id); picked() }, focusPlaying(i), selected = q.active) }
                     DrawerTab.AUDIO_QUALITY -> itemsIndexed(s.audioQualities, key = { i, q -> "${q.id}:$i" }) { _, q -> PillButton(q.label, { if (!q.active) vm.switchAudioQuality(q.id); picked() }, selected = q.active) }
                     DrawerTab.AUDIO_TRACK -> itemsIndexed(effectiveAudioTracks, key = { i, t -> "${t.id}:$i" }) { _, t -> PillButton(t.label, { if (!t.active) vm.switchAudioTrack(t.id); picked() }, selected = t.active) }
                     DrawerTab.SPEED -> items(PlaybackController.SPEEDS) { sp ->
@@ -1561,13 +1620,6 @@ private fun BottomDrawer(
                         items(DANMAKU_LINES) { n ->
                             PillButton("行数 ${danmakuLinesLabel(n)}", { vm.updateSettings { it.copy(danmakuLines = n) } }, selected = vm.settings.danmakuLines == n)
                         }
-                    }
-                    DrawerTab.SKIP -> item {
-                        PillButton(
-                            "跳过片头 ${s.skipIntroSec}s / 片尾 ${s.skipOutroSec}s：" + if (vm.settings.skipIntroOutro) "开" else "关",
-                            { vm.updateSettings { it.copy(skipIntroOutro = !it.skipIntroOutro) } },
-                            selected = vm.settings.skipIntroOutro,
-                        )
                     }
                     DrawerTab.INTERACT -> {
                         if (bookmark != null) item {
@@ -2776,7 +2828,7 @@ private fun CommentImages(images: List<String>, onSave: ((List<String>) -> Unit)
     }
     if (selected in images.indices) {
         val close = { selected = -1 }
-        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        ScaledDialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             FullscreenImageOverlay(
                 images = images, selectedIndex = selected, closeLabel = "返回评论",
                 onSelect = { selected = it },

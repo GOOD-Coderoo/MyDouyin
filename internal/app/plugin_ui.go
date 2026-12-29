@@ -1029,7 +1029,7 @@ func (a *app) pluginPosterCardWithAspect(
 				})
 			}
 			a.pluginCardHoverPreview(c, p, poster, card)
-			watchBar(c, watched, pal.accent)
+			a.watchBar(c, watched, pal.accent)
 		})
 
 		rawText(c, title).FontSize(13.5).FontWeight(boldWeight(600)).

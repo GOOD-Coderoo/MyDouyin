@@ -385,8 +385,8 @@ func TestDownloadPlaysOnFromWhereItWasLeft(t *testing.T) {
 	}
 
 	c.modes[ModeTVBox] = &lazyMode{mode: ModeTVBox}
-	rule := TVSkipRule{ID: id, IntroSec: 90, OutroSec: 60}
-	if code := call(t, c, "POST", "/api/v1/tvbox/skip", rule, nil); code != http.StatusOK {
+	rule := SkipRule{ID: id, IntroSec: 90, OutroSec: 60}
+	if code := call(t, c, "POST", "/api/v1/modes/tvbox/skip", rule, nil); code != http.StatusOK {
 		t.Fatalf("skip HTTP %d", code)
 	}
 	for _, job := range []string{first, second} {

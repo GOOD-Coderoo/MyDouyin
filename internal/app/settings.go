@@ -106,6 +106,7 @@ type settings struct {
 	Mode                  string        `json:"mode,omitempty"`
 	StartPage             string        `json:"startPage,omitempty"`   // 抖音's launch page: "" for 引力场, "picks" or "feed" (#257)
 	ModeOrder             []string      `json:"modeOrder,omitempty"`   // the modes' order in the lists, by appMode.String; nil for appMode's (#197)
+	ModeGroups            map[string]string `json:"modeGroups,omitempty"` // the user's group of a mode, by appMode.String; "" for by itself (#1737)
 	HiddenModes           []string      `json:"hiddenModes,omitempty"` // the modes the lists leave out
 	DockOrder             []string      `json:"dockOrder,omitempty"`   // Douyin's sidebar order by dyDockID; nil for default (#449)
 	HiddenDock            []string      `json:"hiddenDock,omitempty"`  // Douyin's hidden sidebar entries (#449)
@@ -113,12 +114,14 @@ type settings struct {
 	PickLayout            string        `json:"pickLayout,omitempty"`        // 精选's first card: "" big, "auto" or "uniform" (#906)
 	FeedView              string        `json:"feedView,omitempty"`          // 推荐: "" one video at a time, "grid" as covers (#907)
 	FeedCardRatio         string        `json:"feedCardRatio,omitempty"`     // 推荐网格卡片比例: "" 3:4, "16:9" or "4:3" (#964)
+	DouyinCity            dy.City       `json:"douyinCity,omitzero"`         // 同城's city, the IP address's where none is picked (#1710)
 	PickPreview           string        `json:"pickPreview,omitempty"`       // 精选's previews: "" on, "hover" or "off" (#913)
 	DyCoverPreviewOff     bool          `json:"dyCoverPreviewOff,omitempty"` // a right click on a Douyin cover opens its menu, not the preview (#917)
 	DyCoverPreviewMouse   bool          `json:"dyCoverPreviewMouse,omitempty"`
 	BiliDockOrder         []string      `json:"biliDockOrder,omitempty"`
 	HiddenBiliDock        []string      `json:"hiddenBiliDock,omitempty"`
 	EdgeDockOff           bool          `json:"edgeDockOff,omitempty"` // the window's left edge brings no mode dock out
+	WatchBarColor         string        `json:"watchBarColor,omitempty"` // the watch bars' #rrggbb, "" for each mode's accent (#1724)
 	LocalFavDockOff       bool          `json:"localFavDockOff,omitempty"` // 本地收藏 hidden in the sidebars but 抖音's and B 站's, which list theirs (#1512)
 	HGDirect              *bool         `json:"hgDirect,omitempty"`
 	HGSignerURL           string        `json:"hgSignerURL,omitempty"`
@@ -466,16 +469,19 @@ func (s settings) equal(other settings) bool {
 		s.StartPage == other.StartPage &&
 		slices.Equal(s.ModeOrder, other.ModeOrder) &&
 		slices.Equal(s.HiddenModes, other.HiddenModes) &&
+		maps.Equal(s.ModeGroups, other.ModeGroups) &&
 		slices.Equal(s.DockOrder, other.DockOrder) &&
 		slices.Equal(s.HiddenDock, other.HiddenDock) &&
 		slices.Equal(s.HiddenDouyinPickTabs, other.HiddenDouyinPickTabs) &&
 		s.PickLayout == other.PickLayout && s.FeedView == other.FeedView &&
 		normalizeFeedCardRatio(s.FeedCardRatio) == normalizeFeedCardRatio(other.FeedCardRatio) &&
+		s.DouyinCity == other.DouyinCity &&
 		s.PickPreview == other.PickPreview && s.DyCoverPreviewOff == other.DyCoverPreviewOff && s.DyCoverPreviewMouse == other.DyCoverPreviewMouse &&
 		slices.Equal(s.BiliDockOrder, other.BiliDockOrder) &&
 		slices.Equal(s.HiddenBiliDock, other.HiddenBiliDock) &&
 		s.EdgeDockOff == other.EdgeDockOff &&
 		s.LocalFavDockOff == other.LocalFavDockOff &&
+		normalizeHexColor(s.WatchBarColor) == normalizeHexColor(other.WatchBarColor) &&
 		maps.EqualFunc(s.HiddenDocks, other.HiddenDocks, slices.Equal[[]string]) &&
 		maps.Equal(s.StartPages, other.StartPages) &&
 		slices.Equal(s.RailFlipped, other.RailFlipped) &&
@@ -998,8 +1004,9 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	if slices.ContainsFunc(launchPages, func(l struct{ value, label string }) bool { return l.value == s.StartPage }) {
 		a.launchPage = s.StartPage
 	}
-	a.modes, a.dockOff = parseModeLayoutWithRegistry(s.ModeOrder, s.HiddenModes, reg), s.EdgeDockOff
+	a.modes, a.dockOff = parseModeLayout(s.ModeOrder, s.HiddenModes, s.ModeGroups, reg), s.EdgeDockOff
 	a.localFavDockOff = s.LocalFavDockOff
+	a.watchBarHex = normalizeHexColor(s.WatchBarColor)
 	a.hiddenDocks = parseHiddenDocks(s.HiddenDocks)
 	a.startPages = parseStartPages(s.StartPages)
 	a.railFlipped = parseRailFlipped(s.RailFlipped)
@@ -1010,6 +1017,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.dyPreview.off = s.DyCoverPreviewOff
 	a.dyPreview.mouseZoom = s.DyCoverPreviewMouse
 	a.setFeedCardRatio(s.FeedCardRatio)
+	a.setDyCity(s.DouyinCity)
 	if s.FeedView != a.saved.FeedView { // read anew, as a restored backup is: the view it had before stays otherwise
 		a.setFeedGrid(s.FeedView == "grid")
 	}
@@ -1447,6 +1455,7 @@ func (a *app) current() settings {
 		StartPage:             a.launchPage,
 		ModeOrder:             modeOrder,
 		HiddenModes:           hiddenModes,
+		ModeGroups:            maps.Clone(a.modes.placed),
 		DockOrder:             dockOrder,
 		HiddenDock:            hiddenDock,
 		HiddenDouyinPickTabs:  slices.Clone(a.hiddenPickTabs),
@@ -1456,10 +1465,12 @@ func (a *app) current() settings {
 		DyCoverPreviewMouse:   a.dyPreview.mouseZoom,
 		FeedView:              onOff(a.feedGrid(), "grid", ""),
 		FeedCardRatio:         a.feedRatio,
+		DouyinCity:            a.dyCity,
 		BiliDockOrder:         biliOrder,
 		HiddenBiliDock:        hiddenBili,
 		EdgeDockOff:           a.dockOff,
 		LocalFavDockOff:       a.localFavDockOff,
+		WatchBarColor:         a.watchBarHex,
 		HiddenDocks:           a.hiddenDocks,
 		StartPages:            a.startPages,
 		RailFlipped:           slices.Sorted(maps.Keys(a.railFlipped)),
@@ -2270,6 +2281,18 @@ func (a *app) settingsDialog(c *ui.Context) {
 							} else if rst.Clicked() {
 								a.resetKeys()
 							}
+						}
+						starBtn := ui.ButtonBase(c.Key("settings-github-star")).Row().Height(30).PaddingX(11).Gap(5).Radius(15).
+							AlignItems(ui.Center).FocusRing(false).Label(tl("去点 Star")).Tooltip(tl("喜欢 MyDouyin 的话，去 GitHub 点个 Star 支持一下吧"))
+						starBg := starColor.Alpha(onOff(starBtn.Hovered() || starBtn.FocusVisible(), float32(0.24), 0.14))
+						starBtn.Background(starBg).Border(1, starColor.Alpha(0.42))
+						starBtn.Children(func() {
+							ui.Icon(c, iconGitHub).Size(14, 14).TextColor(pal.strong)
+							ui.Text(c, "Star").FontSize(12.5).FontWeight(600).TextColor(pal.strong).SingleLine()
+							ui.Icon(c, iconStar).Size(13, 13).TextColor(starColor)
+						})
+						if starBtn.Clicked() {
+							a.openInBrowser(githubRepoURL)
 						}
 						if iconButton(c.Key("close"), iconClose, 16, pal.muted, "关闭设置").Clicked() {
 							a.settingsOpen = false
@@ -3296,7 +3319,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 
 func (a *app) settingsChannelsBody(s *settingsUI, includeAccounts bool) {
 	c := s.c
-	a.modeSettings(c, s.group, s.row, s.seg)
+	a.modeSettings(s)
 	s.group("观看记录", func() {
 		s.row("无痕模式（停止并隐藏观看记录）", "开启后不再记录观看进度，观看记录与继续观看暂时隐藏；已有记录不会删除，关闭后恢复显示", func() {
 			if ui.Switch(c.Key("incognito"), &a.incognito).Label(tl("无痕模式开关")).Changed() {
@@ -3854,6 +3877,7 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				setUIBoldMax(uiBoldChoices[slices.Index(labels, v)].max)
 			})
 		})
+		a.watchBarRow(s)
 		s.row("侧栏显示文字", "左侧栏图标下方常驻名称，宽度不变", func() {
 			ui.Switch(c.Key("dockLabels"), &a.dockLabels).Label(tl("侧栏显示文字开关"))
 		})
@@ -4724,12 +4748,17 @@ func (a *app) updateRows(c *ui.Context, row func(string, string, func())) {
 					a.openFeedbackIssue()
 				}
 				if ui.Button(c.Key("github-home"), tl("GitHub 主页")).Clicked() {
-					a.openInBrowser("https://github.com/margbug01/MyDouyin")
+					a.openInBrowser(githubRepoURL)
 				}
 			})
 		})
 		row("赞助开发", "MyDouyin 免费开源，喜欢的话可以在爱发电支持开发", func() {
-			if ui.Button(c.Key("sponsor"), tl("爱发电")).Clicked() {
+			b := ui.Button(c.Key("sponsor"), "").Label(tl("爱发电"))
+			b.Children(func() {
+				ui.Image(c, iconAfdian).Size(16, 16)
+				ui.Text(c, tl("爱发电"))
+			})
+			if b.Clicked() {
 				a.openInBrowser(sponsorURL)
 			}
 		})

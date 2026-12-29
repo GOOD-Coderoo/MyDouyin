@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -14,11 +15,32 @@ import (
 // stubYTPlaylists is a signed-in account with playlists of its own.
 type stubYTPlaylists struct {
 	*stubYTService
-	lists []yt.OwnPlaylist
+	lists   []yt.OwnPlaylist
+	mu      sync.Mutex
+	changes []string // what SetInPlaylist and CreatePlaylist were asked
+	setErr  error
 }
 
 func (s *stubYTPlaylists) Playlists(context.Context, string) ([]yt.OwnPlaylist, error) {
-	return s.lists, nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.lists), nil
+}
+
+func (s *stubYTPlaylists) SetInPlaylist(_ context.Context, id, vid string, in bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.changes = append(s.changes, fmt.Sprintf("%s %s %v", id, vid, in))
+	return s.setErr
+}
+
+func (s *stubYTPlaylists) CreatePlaylist(_ context.Context, title string, private bool, vid string) (yt.OwnPlaylist, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.changes = append(s.changes, fmt.Sprintf("new %s %s %v", title, vid, private))
+	p := yt.OwnPlaylist{ID: "PLnew", Title: title, Private: private, Contains: true}
+	s.lists = append(s.lists, p)
+	return p, nil
 }
 
 func newYT758App(t *testing.T, svc yt.Service) *app {

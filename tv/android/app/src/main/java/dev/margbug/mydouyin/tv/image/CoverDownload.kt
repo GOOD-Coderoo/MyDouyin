@@ -8,11 +8,19 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.lifecycle.viewModelScope
 import dev.margbug.mydouyin.tv.core.CoreClient
+import dev.margbug.mydouyin.tv.core.Mode
+import dev.margbug.mydouyin.tv.core.PlaySession
+import dev.margbug.mydouyin.tv.core.SessionPhoto
+import dev.margbug.mydouyin.tv.core.StreamType
 import dev.margbug.mydouyin.tv.core.ToastLevel
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import java.io.File
+import java.io.OutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -104,35 +112,113 @@ internal fun saveImage(context: Context, core: CoreClient, url: String, name: St
         }
         check(!source.request(MAX_COVER_BYTES + 1))
         val ext = if (mime == "image/jpeg") "jpg" else mime.substringAfter('/')
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            val dir = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir
-            val file = File.createTempFile("${name}_", ".$ext", dir)
-            try {
-                file.outputStream().use { source.inputStream().copyTo(it) }
-            } catch (e: Exception) {
-                file.delete()
-                throw e
-            }
-            return file.absolutePath
-        }
+        return saveToAlbum(context, name, ext, mime) { source.inputStream().copyTo(it) }
+    }
+}
 
-        val resolver = context.contentResolver
-        val folder = "${Environment.DIRECTORY_PICTURES}/MyDouyin"
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, "$name.$ext")
-            put(MediaStore.Images.Media.MIME_TYPE, mime)
-            put(MediaStore.Images.Media.RELATIVE_PATH, folder)
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-        }
-        val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+/** Saves the MP4 the core serves at [url]; where it went is returned. */
+internal fun saveVideo(context: Context, core: CoreClient, url: String, name: String): String =
+    core.http.newCall(Request.Builder().url(url).build()).execute().use { response ->
+        check(response.isSuccessful)
+        val source = checkNotNull(response.body).source()
+        check(source.rangeEquals(4, "66747970".decodeHex())) { "not an MP4" } // ftyp
+        saveToAlbum(context, name, "mp4", "video/mp4") { source.inputStream().copyTo(it) }
+    }
+
+/** Has [write] fill a new picture or video of the album, or, before Android 10, of the app's own folder; whole or not at all. */
+private fun saveToAlbum(context: Context, name: String, ext: String, mime: String, write: (OutputStream) -> Unit): String {
+    val video = mime.startsWith("video/")
+    val dir = if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        val file = File.createTempFile("${name}_", ".$ext", context.getExternalFilesDir(dir) ?: context.filesDir)
         try {
-            checkNotNull(resolver.openOutputStream(uri)).use { source.inputStream().copyTo(it) }
-            val publish = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
-            check(resolver.update(uri, publish, null, null) == 1)
+            file.outputStream().use(write)
         } catch (e: Exception) {
-            resolver.delete(uri, null, null)
+            file.delete()
             throw e
         }
-        return "$folder/$name.$ext"
+        return file.absolutePath
+    }
+
+    val resolver = context.contentResolver
+    val folder = "$dir/MyDouyin"
+    val values = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, "$name.$ext")
+        put(MediaStore.MediaColumns.MIME_TYPE, mime)
+        put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+        put(MediaStore.MediaColumns.IS_PENDING, 1)
+    }
+    val collection = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+    val uri = checkNotNull(resolver.insert(collection, values))
+    try {
+        checkNotNull(resolver.openOutputStream(uri)).use(write)
+        val publish = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+        check(resolver.update(uri, publish, null, null) == 1)
+    } catch (e: Exception) {
+        resolver.delete(uri, null, null)
+        throw e
+    }
+    return "$folder/$name.$ext"
+}
+
+/** Whether [savePost] takes [session]: a 抖音 video, or a 图文 post. */
+internal fun canSavePost(session: PlaySession): Boolean =
+    session.source == Mode.DOUYIN && !session.isLive && (session.photos.isNotEmpty() || session.streamKind == StreamType.PROGRESSIVE)
+
+/**
+ * Saves the 抖音 post playing to the album, without Douyin's watermark (#1761): a video as the MP4 it plays, in the
+ * quality on screen; a 图文 post as its pictures, and beside each 实况 one its clip as an MP4 of the same name. It
+ * plays the post anew for that, as [session]'s addresses go once the user swipes on.
+ */
+internal fun AppViewModel.savePost(session: PlaySession) {
+    val core = client
+    val request = playback.request?.takeIf { playback.session?.sessionId == session.sessionId }
+    if (core == null || request == null) {
+        showToast("作品暂不可用，请重新打开后再保存", ToastLevel.ERROR)
+        return
+    }
+    showToast("正在保存…")
+    val app = getApplication<Application>()
+    viewModelScope.launch {
+        val name = "MyDouyin_${System.currentTimeMillis()}"
+        val quality = session.qualities.firstOrNull { it.active }?.id.orEmpty()
+        val (message, level) = try {
+            val post = core.play(request.copy(quality = quality))
+            try {
+                withContext(Dispatchers.IO) {
+                    if (post.photos.isEmpty()) "已保存视频：${saveVideo(app, core, post.streamUrl, name)}" to ToastLevel.INFO
+                    else savePhotos(app, core, post.photos, name)
+                }
+            } finally {
+                withContext(NonCancellable) { runCatching { core.closePlay(post.sessionId) } }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            "保存失败，请检查网络和存储空间后重试" to ToastLevel.ERROR
+        }
+        showToast(message, level)
+    }
+}
+
+/** Saves [photos] in order, a 实况 one with its clip; one that fails does not stop the rest. */
+private suspend fun savePhotos(context: Context, core: CoreClient, photos: List<SessionPhoto>, name: String): Pair<String, ToastLevel> {
+    var clips = 0
+    var failedClips = 0
+    var saved = 0
+    photos.forEachIndexed { i, photo ->
+        currentCoroutineContext().ensureActive()
+        val each = "${name}_${i + 1}"
+        if (runCatching { saveImage(context, core, photo.url, each) }.isSuccess) saved++
+        if (photo.isLive) {
+            if (runCatching { saveVideo(context, core, photo.liveUrl, each) }.isSuccess) clips++ else failedClips++
+        }
+    }
+    if (clips + failedClips == 0) return imageSaveSummary(saved, photos.size)
+    val failed = photos.size - saved + failedClips
+    return when {
+        saved + clips == 0 -> imageSaveSummary(0, photos.size)
+        failed == 0 -> "已保存 $saved 张图片和 $clips 段实况视频到相册" to ToastLevel.INFO
+        else -> "已保存 $saved 张图片和 $clips 段实况视频，$failed 个失败" to ToastLevel.WARN
     }
 }

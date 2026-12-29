@@ -677,6 +677,7 @@
         "watched": true,
         "skipIntroSec": 90,
         "skipOutroSec": 60,
+        "canSetSkip": true,
         "error": "",
         "createdAt": "2026-12-03T18:00:00Z",
         "updatedAt": "2026-12-03T18:05:00Z"
@@ -1132,6 +1133,7 @@
     "resumePositionSec": 145,
     "skipIntroSec": 0,
     "skipOutroSec": 0,
+    "canSetSkip": true,
     "qualities": [
       {
         "id": "80",
@@ -1236,7 +1238,9 @@
       {
         "url": "http://127.0.0.1:43210/api/v1/image?source=douyin\u0026url=p1",
         "width": 1080,
-        "height": 1440
+        "height": 1440,
+        "liveUrl": "http://127.0.0.1:43211/clip.mp4",
+        "liveMs": 2800
       }
     ]
   },
@@ -1518,6 +1522,17 @@
         ],
         "error": "",
         "nextCursor": "2"
+      },
+      {
+        "source": "tiktok",
+        "label": "TikTok",
+        "items": [],
+        "error": "TikTok 要求先完成验证",
+        "errorCode": "need_verify",
+        "verify": {
+          "pageUrl": "https://www.tiktok.com/explore",
+          "probeUrl": "https://www.tiktok.com/api/search/general/full/?keyword=cat"
+        }
       }
     ]
   },
@@ -1614,6 +1629,7 @@
     "doubleTapLike": false,
     "doubleTapSeek": false,
     "danmakuBehindHeader": true,
+    "autoNextShuffle": true,
     "showAINotice": true,
     "backgroundPlayback": true,
     "incognito": true,
@@ -1647,6 +1663,11 @@
       "wget.la"
     ]
   },
+  "skipRule": {
+    "id": "site::42",
+    "introSec": 90,
+    "outroSec": 60
+  },
   "startCoreConfig": {
     "deviceId": "android-tv-uuid",
     "deviceName": "客厅电视",
@@ -1656,7 +1677,8 @@
     "apiPort": 0,
     "remotePort": 0,
     "noHevc": false,
-    "utcOffsetSec": 28800
+    "utcOffsetSec": 28800,
+    "secretKey": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
   },
   "startCoreResult": {
     "apiBaseUrl": "http://127.0.0.1:43210",
@@ -1683,11 +1705,6 @@
     "total": 18145861,
     "path": "/data/user/0/dev.margbug.mydouyin.tv/cache/core/update/1/mydouyin-tv-0.2.91-arm64-v8a.apk",
     "error": ""
-  },
-  "tvSkipRule": {
-    "id": "site::42",
-    "introSec": 90,
-    "outroSec": 60
   },
   "tvUpdate": {
     "current": "0.2.90",

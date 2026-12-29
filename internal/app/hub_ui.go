@@ -1618,7 +1618,7 @@ func (a *app) hubThumb(c *ui.Context, it hub.Item) {
 				})
 			}
 			if it.Progress > 0 && it.Duration > 0 && !it.Live {
-				watchBar(c, watchedFrac(it, 0), a.hubSourceColor(it.Source))
+				a.watchBar(c, watchedFrac(it, 0), a.hubSourceColor(it.Source))
 			}
 		}
 	})

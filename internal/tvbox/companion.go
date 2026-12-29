@@ -380,7 +380,7 @@ func readEnginePackageVersion(dir string) string {
 }
 
 // CompareEngineVersion compares dot-separated numeric release versions such as
-// "1.3.1" and "1.3.3" (optional leading "v"). Returns -1, 0, or 1.
+// "1.3.3" and "1.6.1" (optional leading "v"). Returns -1, 0, or 1.
 func CompareEngineVersion(a, b string) int {
 	pa, pb := parseVersionParts(a), parseVersionParts(b)
 	n := max(len(pa), len(pb))
@@ -1403,7 +1403,7 @@ func (c *Client) CompanionDownloadURL(ctx context.Context) (string, error) {
 }
 
 // CompanionLatestVersion returns the latest official engine release version
-// from the engine manifest (e.g. "1.3.3").
+// from the engine manifest (e.g. "1.6.1").
 func (c *Client) CompanionLatestVersion(ctx context.Context) (string, error) {
 	p, err := c.officialEngine(ctx)
 	return p.Version, err

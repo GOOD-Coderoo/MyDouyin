@@ -3,10 +3,35 @@ import AVKit
 import MediaPlayer
 import UIKit
 
+/// The long videos of the list one was opened from, each played once (#1742).
+struct VideoQueue {
+    private let cards: [MediaCard]
+    private var played: Set<MediaCard>
+    private(set) var current: MediaCard
+
+    init(_ list: [MediaCard], playing card: MediaCard) {
+        cards = list.filter { $0.destination == .player(.longPlayer) && !$0.isLive }
+        played = [card]
+        current = card
+    }
+
+    /// The next card of the list, or one of those not played yet at random; nil once there is none.
+    mutating func advance(shuffled: Bool) -> MediaCard? {
+        let next = shuffled
+            ? cards.filter { !played.contains($0) }.randomElement()
+            : cards.firstIndex(of: current).flatMap { cards.indices.contains($0 + 1) ? cards[$0 + 1] : nil }
+        guard let next else { return nil }
+        played.insert(next)
+        current = next
+        return next
+    }
+}
+
 @MainActor
 final class LongPlayerViewController: UIViewController {
 
     private var card: MediaCard
+    var playingCard: MediaCard { card }
     private var episodeIndex: Int
     /// Opened without an episode: the stream waits for the detail's resume episode.
     private let startsAtResume: Bool
@@ -23,6 +48,7 @@ final class LongPlayerViewController: UIViewController {
     }
 
     private(set) var selectedRouteIndex: Int = 0
+    /// 默认播放倍速, or what was picked for this title, which leaves the setting alone (#1735).
     private(set) var playbackSpeed: Float
     private(set) var isHUDVisible: Bool = true
     private var isScrubbing: Bool = false
@@ -103,6 +129,8 @@ final class LongPlayerViewController: UIViewController {
     private var liveRooms: [MediaCard] = []
     /// The live rooms of the list this one was opened from.
     private let liveList: [MediaCard]
+    /// What plays on after this video, and after its 分P or 合集.
+    private var queue: VideoQueue
     /// How many rooms the layout shows; the free places take a room from 添加直播间.
     private var liveTileCount: Int {
         switch liveLayout {
@@ -347,10 +375,19 @@ final class LongPlayerViewController: UIViewController {
     /// The playing video's place in the 合集. `card` stays the video the player opened with, so once
     /// the 合集 plays only `episodeIndex` tells which one is on (#1476).
     private var seasonPosition: Int {
-        if routeOptions.indices.contains(selectedRouteIndex), routeOptions[selectedRouteIndex].id == "season" {
-            return episodeIndex
-        }
+        if playsSeason { return episodeIndex }
         return seasonRoute?.episodes.firstIndex { $0.id == card.id } ?? 0
+    }
+
+    private var playsSeason: Bool {
+        routeOptions.indices.contains(selectedRouteIndex) && routeOptions[selectedRouteIndex].id == "season"
+    }
+
+    /// The 合集 video after this one, while its own 分P play with the 合集 beside them.
+    private var nextSeasonEpisode: EpisodeItem? {
+        guard !playsSeason, let episodes = seasonRoute?.episodes,
+              let position = episodes.firstIndex(where: { $0.id == card.id }), episodes.indices.contains(position + 1) else { return nil }
+        return episodes[position + 1]
     }
 
     private var displayedComments: [CommentItem] {
@@ -370,6 +407,13 @@ final class LongPlayerViewController: UIViewController {
         return detail.routes[selectedRouteIndex].episodes
     }
 
+    /// The route marked as playing: none while a plugin plays a line that is no route's, so that 智能优选 can be
+    /// gone back to (#1757).
+    private var playingRouteIndex: Int {
+        if card.source.isPlugin, let routes = session?.routes, !routes.isEmpty, !routes.contains(where: \.active) { return -1 }
+        return selectedRouteIndex
+    }
+
     /// Routes to switch between: the session's (with the active one marked), else the detail's.
     private var routeOptions: [MediaRoute] {
         if let session, !session.routes.isEmpty {
@@ -386,9 +430,11 @@ final class LongPlayerViewController: UIViewController {
 
     // MARK: - Init
 
-    init(card: MediaCard, episodeIndex: Int?, multiLive: Bool, liveList: [MediaCard] = [], store: AppStore, router: AppRouting, offlineDownload: CoreDownloadItem? = nil, initialTab: Int = 0) {
+    /// `playlist` is the list the card was opened from: the rooms beside a live one, the videos after another (#1742).
+    init(card: MediaCard, episodeIndex: Int?, multiLive: Bool, playlist: [MediaCard] = [], store: AppStore, router: AppRouting, offlineDownload: CoreDownloadItem? = nil, initialTab: Int = 0) {
         self.card = card
-        self.liveList = liveList.filter(\.isLiveRoomOnAir)
+        self.liveList = playlist.filter(\.isLiveRoomOnAir)
+        self.queue = VideoQueue(playlist, playing: card)
         self.portraitCollapseCardId = card.id
         let resolvedEpisode = episodeIndex ?? (card.episode > 0 ? card.episode - 1 : 0)
         self.episodeIndex = max(0, resolvedEpisode)
@@ -468,6 +514,10 @@ final class LongPlayerViewController: UIViewController {
         engine.setRate(playbackSpeed)
         engine.onStateChange = { [weak self] state in self?.playbackStateChanged(state) }
         engine.onEnded = { [weak self] in self?.playbackEnded() }
+        engine.onLineSwitch = { [weak self] line in
+            guard let self else { return }
+            ToastPresenter.show("当前线路播放中断，正在切换到「\(line)」", in: self)
+        }
         return engine
     }
 
@@ -1160,7 +1210,7 @@ final class LongPlayerViewController: UIViewController {
         routeButton.accessibilityLabel = "切换线路"
         routeButton.addTarget(self, action: #selector(didTapRoutePicker), for: .touchUpInside)
 
-        configureHUDTextButton(speedButton, title: formatSpeed(playbackSpeed))
+        configureHUDTextButton(speedButton, title: PlaybackMath.rateLabel(playbackSpeed))
         speedButton.accessibilityIdentifier = "longPlayer.speed"
         speedButton.accessibilityLabel = "播放倍速"
         speedButton.addTarget(self, action: #selector(didTapSpeedPicker), for: .touchUpInside)
@@ -1220,7 +1270,7 @@ final class LongPlayerViewController: UIViewController {
         qualityButton.isHidden = !singleStage
         routeButton.isHidden = !singleStage || playableRoutes.count <= 1
         speedButton.isHidden = !singleStage || isLiveMode
-        nextEpisodeButton.isHidden = !singleStage || isLiveMode || currentEpisodes.count <= 1 || !wide
+        nextEpisodeButton.isHidden = !singleStage || isLiveMode || (currentEpisodes.count <= 1 && seasonRoute == nil) || !wide
         episodesSheetButton.isHidden = !singleStage || isLiveMode || currentEpisodes.count <= 1 || !wide
         fullscreenButton.isHidden = false
     }
@@ -2511,7 +2561,7 @@ final class LongPlayerViewController: UIViewController {
 
         var sConfig = speedButton.configuration
         sConfig?.attributedTitle = AttributedString(
-            formatSpeed(playbackSpeed),
+            PlaybackMath.rateLabel(playbackSpeed),
             attributes: AttributeContainer([.font: Theme.Font.tabularMeta(size: 12, weight: .semibold)])
         )
         speedButton.configuration = sConfig
@@ -2544,11 +2594,11 @@ final class LongPlayerViewController: UIViewController {
         if !isLiveMode {
             let speeds: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
             let speedItems = speeds.map { rate in
-                UIAction(title: formatSpeed(rate), state: abs(playbackSpeed - rate) < 0.05 ? .on : .off) { [weak self] _ in
+                UIAction(title: PlaybackMath.rateLabel(rate), state: abs(playbackSpeed - rate) < 0.05 ? .on : .off) { [weak self] _ in
                     self?.applyPlaybackSpeed(rate)
                 }
             }
-            actions.append(UIMenu(title: "播放倍速 · \(formatSpeed(playbackSpeed))", image: UIImage(systemName: compatSymbol("gauge.with.dots.needle.67percent", fallback: "speedometer")), children: speedItems))
+            actions.append(UIMenu(title: "播放倍速 · \(PlaybackMath.rateLabel(playbackSpeed))", image: UIImage(systemName: compatSymbol("gauge.with.dots.needle.67percent", fallback: "speedometer")), children: speedItems))
 
             let tracks = session?.subtitles ?? []
             if !tracks.isEmpty {
@@ -2601,7 +2651,7 @@ final class LongPlayerViewController: UIViewController {
                 self.rebuildMoreMenu()
             })
 
-            actions.append(UIAction(
+            let skipToggle = UIAction(
                 title: store.settings.skipIntroOutro ? "关闭跳过片头片尾" : "开启跳过片头片尾",
                 image: UIImage(systemName: "forward.frame")
             ) { [weak self] _ in
@@ -2609,7 +2659,12 @@ final class LongPlayerViewController: UIViewController {
                 self.store.settings.skipIntroOutro.toggle()
                 ToastPresenter.show(self.store.settings.skipIntroOutro ? "已开启跳过片头片尾" : "已关闭跳过片头片尾", in: self)
                 self.rebuildMoreMenu()
-            })
+            }
+            if let session, session.canSetSkip {
+                actions.append(skipMenu(for: session, toggle: skipToggle))
+            } else {
+                actions.append(skipToggle)
+            }
         }
 
         actions.append(UIAction(
@@ -2641,6 +2696,58 @@ final class LongPlayerViewController: UIViewController {
         })
 
         moreButton.menu = UIMenu(children: actions)
+    }
+
+    /// 片头片尾 of a film or drama: whether they are skipped, and how long each is, for the whole title (#1745).
+    private func skipMenu(for session: PlaySessionData, toggle: UIAction) -> UIMenu {
+        let (intro, outro) = (session.skipIntroSec, session.skipOutroSec)
+        func lengths(_ name: String, now: Int, set: @escaping (Int) -> Void) -> UIMenu {
+            UIMenu(title: "\(name) · \(now > 0 ? "\(now) 秒" : "不跳")", children: [0, 30, 60, 90, 120].map { sec in
+                UIAction(title: sec == 0 ? "不跳" : "\(sec) 秒", state: sec == now ? .on : .off) { _ in set(sec) }
+            })
+        }
+        return UIMenu(
+            title: "片头片尾 · \(Self.skipSummary(introSec: intro, outroSec: outro))",
+            image: UIImage(systemName: "forward.frame"),
+            children: [
+                toggle,
+                UIAction(title: "当前进度设为片头") { [weak self] _ in
+                    guard let self else { return }
+                    self.setSkip(introSec: Int(self.engine.state.currentSec), outroSec: outro)
+                },
+                UIAction(title: "剩余时间设为片尾") { [weak self] _ in
+                    guard let self else { return }
+                    let left = Int(self.engine.state.durationSec - self.engine.state.currentSec)
+                    if left > 0 { self.setSkip(introSec: intro, outroSec: left) }
+                },
+                lengths("片头", now: intro) { [weak self] in self?.setSkip(introSec: $0, outroSec: outro) },
+                lengths("片尾", now: outro) { [weak self] in self?.setSkip(introSec: intro, outroSec: $0) },
+            ]
+        )
+    }
+
+    private static func skipSummary(introSec: Int, outroSec: Int) -> String {
+        let parts = [introSec > 0 ? "片头 \(introSec)s" : nil, outroSec > 0 ? "片尾 \(outroSec)s" : nil].compactMap { $0 }
+        return parts.isEmpty ? "未设置" : parts.joined(separator: " · ")
+    }
+
+    func setSkip(introSec: Int, outroSec: Int) {
+        guard let session else { return }
+        let rule = CoreSkipRule(id: session.card.id, introSec: introSec, outroSec: outroSec)
+        Task { [weak self, store] in
+            do {
+                _ = try await store.client().setSkip(mode: session.card.source, rule: rule)
+                guard let self else { return }
+                let on = introSec > 0 || outroSec > 0
+                if on { store.settings.skipIntroOutro = true }
+                if self.session?.card.id == rule.id { self.engine.setSkip(introSec: introSec, outroSec: outroSec) }
+                ToastPresenter.show(on ? "\(Self.skipSummary(introSec: introSec, outroSec: outroSec))，整部剧生效" : "已关闭这部剧的片头片尾跳过", in: self)
+                self.rebuildMoreMenu()
+            } catch {
+                guard let self else { return }
+                ToastPresenter.show("保存失败：\(PlaybackEngine.message(for: error))", in: self)
+            }
+        }
     }
 
     // MARK: - Portrait Tab Content
@@ -3598,7 +3705,7 @@ final class LongPlayerViewController: UIViewController {
         ])
 
         for (idx, route) in routes.enumerated() {
-            let selected = idx == selectedRouteIndex
+            let selected = idx == playingRouteIndex
             let label = route.qualityHint.isEmpty ? route.name : "\(route.name) · \(route.qualityHint)"
             let btn = UIButton(type: .system)
             var cfg = UIButton.Configuration.filled()
@@ -4568,6 +4675,30 @@ final class LongPlayerViewController: UIViewController {
         rebuildInfoTab()
     }
 
+    private func playSeasonEpisode(_ episode: EpisodeItem) {
+        if let season = routeOptions.firstIndex(where: { $0.id == "season" }) { selectedRouteIndex = season }
+        episodeIndex = episode.index
+        resetPortraitCollapseProgress()
+        engine.reopen({ $0.routeId = "season"; $0.episodeIndex = episode.index; $0.episodeId = episode.id }, keepPosition: false)
+        refreshStageContent()
+        updatePortraitStageHeight(for: view.bounds.size, animated: true)
+        rebuildInfoTab()
+    }
+
+    /// Plays the next episode and returns it, nil when there is none. A B 站 video opens on its own 分P, so past
+    /// the last of them its 合集 goes on (#1759), as on Android and the desktop.
+    private func playNextEpisode() -> EpisodeItem? {
+        let episodes = currentEpisodes
+        if let position = episodes.firstIndex(where: { $0.index == episodeIndex }), episodes.indices.contains(position + 1) {
+            let next = episodes[position + 1]
+            playEpisode(next.index)
+            return next
+        }
+        guard let next = nextSeasonEpisode else { return nil }
+        playSeasonEpisode(next)
+        return next
+    }
+
     private func playbackStateChanged(_ state: PlaybackState) {
         if let session = state.session, session.sessionId != loadedSessionId {
             sessionDidChange(session)
@@ -4790,15 +4921,17 @@ final class LongPlayerViewController: UIViewController {
         }
     }
 
-    private func playbackEnded() {
+    func playbackEnded() {
         guard !isLiveMode, store.settings.autoplayNext else { return }
-        let episodes = currentEpisodes
-        if let position = episodes.firstIndex(where: { $0.index == episodeIndex }), episodes.indices.contains(position + 1) {
-            let next = episodes[position + 1]
-            playEpisode(next.index)
+        if let next = playNextEpisode() {
             ToastPresenter.show("自动连播：\(next.title)", in: self)
         } else if let next = session?.nextCard {
             switchToCard(next)
+        } else if card.source == .bili || card.source == .youtube, queue.current == card,
+                  let next = queue.advance(shuffled: store.settings.autoNextShuffle) {
+            // As on the desktop, and as Android: a video's 分P or 合集 first, then the list it was opened from (#1742).
+            switchToCard(next)
+            ToastPresenter.show("自动连播：\(next.title)", in: self)
         }
     }
 
@@ -4827,6 +4960,9 @@ final class LongPlayerViewController: UIViewController {
         isDescriptionExpanded = false
         episodeIndex = next.episode > 0 ? next.episode - 1 : 0
         selectedRouteIndex = 0
+        // A picked speed was for the last title and its episodes (#1735).
+        playbackSpeed = PlaybackMath.clampedRate(store.settings.defaultSpeed)
+        engine.setRate(playbackSpeed)
         store.recordHistory(next)
         if shouldWaitForDetailBeforePlay(for: next) {
             loadDetail(thenPlay: true)
@@ -5247,12 +5383,6 @@ final class LongPlayerViewController: UIViewController {
         }
     }
 
-    private func formatSpeed(_ value: Float) -> String {
-        if abs(value - 1.0) < 0.01 { return "1.0x" }
-        if abs(value - 2.0) < 0.01 { return "2.0x" }
-        return String(format: "%.2gx", value)
-    }
-
     private func shareCurrentMedia(from sourceView: UIView) {
         let text = "\(card.title) · \(card.author) (\(card.source.label))"
         let activity = UIActivityViewController(activityItems: [text], applicationActivities: nil)
@@ -5545,13 +5675,10 @@ final class LongPlayerViewController: UIViewController {
     }
 
     @objc private func didTapNextEpisode() {
-        let episodes = currentEpisodes
-        guard let position = episodes.firstIndex(where: { $0.index == episodeIndex }), episodes.indices.contains(position + 1) else {
+        guard let next = playNextEpisode() else {
             ToastPresenter.show("已是最后一集", in: self)
             return
         }
-        let next = episodes[position + 1]
-        playEpisode(next.index)
         ToastPresenter.show("已切换至 \(next.title)", in: self)
     }
 
@@ -5663,13 +5790,12 @@ final class LongPlayerViewController: UIViewController {
         }
     }
 
-    private func applyPlaybackSpeed(_ rate: Float) {
+    func applyPlaybackSpeed(_ rate: Float) {
         playbackSpeed = rate
         engine.setRate(rate)
-        store.settings.defaultSpeed = rate
         refreshControlLabels()
         rebuildMoreMenu()
-        ToastPresenter.show("播放倍速：\(formatSpeed(rate))", in: self)
+        ToastPresenter.show("播放倍速：\(PlaybackMath.rateLabel(rate))", in: self)
         scheduleAutoHideHUD()
     }
 
@@ -5680,7 +5806,7 @@ final class LongPlayerViewController: UIViewController {
         sheet.overrideUserInterfaceStyle = store.settings.appearance.resolvedInterfaceStyle
         for rate in speeds {
             let active = abs(playbackSpeed - rate) < 0.05
-            let title = active ? "\(formatSpeed(rate)) ✓" : formatSpeed(rate)
+            let title = active ? "\(PlaybackMath.rateLabel(rate)) ✓" : PlaybackMath.rateLabel(rate)
             sheet.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
                 self?.applyPlaybackSpeed(rate)
             })
@@ -5700,7 +5826,7 @@ final class LongPlayerViewController: UIViewController {
         let sheet = UIAlertController(title: "切换播放线路", message: nil, preferredStyle: .actionSheet)
         sheet.overrideUserInterfaceStyle = store.settings.appearance.resolvedInterfaceStyle
         for (idx, route) in routes.enumerated() {
-            let active = idx == selectedRouteIndex
+            let active = idx == playingRouteIndex
             let detailSuffix = route.qualityHint.isEmpty ? "" : " · \(route.qualityHint)"
             let title = "\(route.name)\(detailSuffix)\(active ? " ✓" : "")"
             sheet.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
@@ -5718,10 +5844,10 @@ final class LongPlayerViewController: UIViewController {
 
     private func selectRoute(at index: Int) {
         let routes = playableRoutes
-        guard routes.indices.contains(index), index != selectedRouteIndex else { return }
+        guard routes.indices.contains(index), index != playingRouteIndex else { return }
         selectedRouteIndex = index
         let route = routes[index]
-        engine.reopen({ $0.routeId = route.id; $0.episodeId = "" }, keepPosition: true)
+        engine.switchRoute(route.id)
         refreshStageContent()
         rebuildInfoTab()
         ToastPresenter.show("已切换线路：\(route.name)", in: self)
@@ -5808,7 +5934,7 @@ final class LongPlayerViewController: UIViewController {
         let sheetVC = LongPlayerPickerSheetController(
             initialSegment: initialSegment,
             qualities: qualities.isEmpty ? [selectedQualityLabel] : qualities.map(\.label),
-            selectedQuality: selectedQualityLabel,
+            selectedQualityIndex: qualities.isEmpty ? 0 : qualities.firstIndex(where: \.active),
             audioQualities: audioQualities.map(\.label),
             selectedAudioQuality: audioQualities.first(where: \.active)?.label ?? "",
             audioTracks: audioTrackLabels,
@@ -5816,7 +5942,7 @@ final class LongPlayerViewController: UIViewController {
             subtitleLabels: subtitleLabels,
             selectedSubtitleIndex: selectedSubtitleIdx,
             routes: routes,
-            selectedRouteIndex: selectedRouteIndex,
+            selectedRouteIndex: playingRouteIndex,
             episodes: currentEpisodes,
             selectedEpisodeIndex: episodeIndex,
             accent: accentColor,
@@ -6024,11 +6150,11 @@ final class LongPlayerViewController: UIViewController {
         let sheetVC = LongPlayerPickerSheetController(
             initialSegment: 1,
             qualities: (session?.qualities ?? []).isEmpty ? [selectedQualityLabel] : (session?.qualities ?? []).map(\.label),
-            selectedQuality: selectedQualityLabel,
+            selectedQualityIndex: (session?.qualities ?? []).isEmpty ? 0 : session?.qualities.firstIndex(where: \.active),
             audioQualities: (session?.audioQualities ?? []).map(\.label),
             selectedAudioQuality: session?.audioQualities.first(where: \.active)?.label ?? "",
             routes: routeOptions,
-            selectedRouteIndex: selectedRouteIndex,
+            selectedRouteIndex: playingRouteIndex,
             episodes: season.episodes,
             selectedEpisodeIndex: currentIdx,
             accent: accentColor,
@@ -6046,22 +6172,17 @@ final class LongPlayerViewController: UIViewController {
                 ToastPresenter.show("音质切换为 \(quality.label)", in: self)
             },
             onSelectRoute: { [weak self] rIdx in
-                guard let self, self.routeOptions.indices.contains(rIdx), rIdx != self.selectedRouteIndex else { return }
+                guard let self, self.routeOptions.indices.contains(rIdx), rIdx != self.playingRouteIndex else { return }
                 let route = self.routeOptions[rIdx]
                 self.selectedRouteIndex = rIdx
-                self.engine.reopen({ $0.routeId = route.id; $0.episodeId = "" }, keepPosition: true)
+                self.engine.switchRoute(route.id)
                 self.refreshStageContent()
                 self.rebuildInfoTab()
                 ToastPresenter.show("已切换线路：\(route.name)", in: self)
             },
             onSelectEpisode: { [weak self] epIdx in
                 guard let self, let ep = season.episodes.first(where: { $0.index == epIdx }) else { return }
-                self.episodeIndex = epIdx
-                self.resetPortraitCollapseProgress()
-                self.engine.reopen({ $0.routeId = "season"; $0.episodeIndex = epIdx; $0.episodeId = ep.id }, keepPosition: false)
-                self.refreshStageContent()
-                self.updatePortraitStageHeight(for: self.view.bounds.size, animated: true)
-                self.rebuildInfoTab()
+                self.playSeasonEpisode(ep)
             }
         )
         if let sheet = sheetVC.sheetPresentationController {
@@ -6153,7 +6274,9 @@ final class LongPlayerViewController: UIViewController {
 
     @objc private func didTapRelatedCard(_ sender: UIControl) {
         guard detail.related.indices.contains(sender.tag) else { return }
-        switchToCard(detail.related[sender.tag])
+        let related = detail.related
+        queue = VideoQueue(related, playing: related[sender.tag])
+        switchToCard(related[sender.tag])
     }
 
     /// The season on stage: the one whose series id is the card's, else the one the detail marks.
@@ -6453,7 +6576,7 @@ final class LongPlayerPickerSheetController: UIViewController {
     private let stack = UIStackView()
 
     private let qualities: [String]
-    private var selectedQuality: String
+    private let selectedQualityIndex: Int?
     private let audioQualities: [String]
     private let selectedAudioQuality: String
     private let audioTracks: [String]
@@ -6468,7 +6591,7 @@ final class LongPlayerPickerSheetController: UIViewController {
     private let interfaceStyle: UIUserInterfaceStyle
     var batchDownload: EpisodeBatchDownloadSheetController?
     private let batchButton = UIButton(type: .system)
-    private weak var currentEpisodeButton: UIButton?
+    private weak var currentButton: UIButton?
     /// The sheet settles on its height while it comes up, so the playing episode is centred until it has.
     private var hasAppeared = false
 
@@ -6482,7 +6605,7 @@ final class LongPlayerPickerSheetController: UIViewController {
     init(
         initialSegment: Int,
         qualities: [String],
-        selectedQuality: String,
+        selectedQualityIndex: Int?,
         audioQualities: [String],
         selectedAudioQuality: String,
         audioTracks: [String] = [],
@@ -6503,7 +6626,7 @@ final class LongPlayerPickerSheetController: UIViewController {
         onSelectEpisode: @escaping (Int) -> Void
     ) {
         self.qualities = qualities
-        self.selectedQuality = selectedQuality
+        self.selectedQualityIndex = selectedQualityIndex
         self.audioQualities = audioQualities
         self.selectedAudioQuality = selectedAudioQuality
         self.audioTracks = audioTracks
@@ -6620,6 +6743,7 @@ final class LongPlayerPickerSheetController: UIViewController {
 
     private func rebuild() {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        currentButton = nil
         batchButton.isHidden = batchDownload == nil || segmented.selectedSegmentIndex != 1
         if segmented.selectedSegmentIndex == 0 {
             let qTitle = UILabel()
@@ -6629,9 +6753,13 @@ final class LongPlayerPickerSheetController: UIViewController {
             stack.addArrangedSubview(qTitle)
 
             for (idx, q) in qualities.enumerated() {
-                let active = q == selectedQuality
+                let active = idx == selectedQualityIndex
                 let btn = makeOptionRow(title: q, subtitle: active ? "当前选择" : "", active: active)
                 btn.tag = idx
+                if active {
+                    btn.accessibilityTraits.insert(.selected)
+                    currentButton = btn
+                }
                 btn.addTarget(self, action: #selector(didPickQuality(_:)), for: .touchUpInside)
                 stack.addArrangedSubview(btn)
             }
@@ -6732,7 +6860,7 @@ final class LongPlayerPickerSheetController: UIViewController {
                         btn.tag = ep.index
                         if active {
                             btn.accessibilityTraits.insert(.selected)
-                            currentEpisodeButton = btn
+                            currentButton = btn
                         }
                         btn.heightAnchor.constraint(equalToConstant: 44).isActive = true
                         btn.addTarget(self, action: #selector(didPickEpisode(_:)), for: .touchUpInside)
@@ -6768,26 +6896,27 @@ final class LongPlayerPickerSheetController: UIViewController {
     @objc private func didChangeSegment() {
         headerTitleLabel.text = segmented.selectedSegmentIndex == 1 ? "选集 · 共 \(episodes.count) 集" : "播放设置"
         rebuild()
-        showCurrentEpisode()
+        showCurrent()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if !hasAppeared { showCurrentEpisode() }
+        if !hasAppeared { showCurrent() }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        showCurrentEpisode()
+        showCurrent()
         hasAppeared = true
     }
 
-    /// Opens 选集 at the episode playing, in the middle of the sheet (#1476); the settings open at their top.
-    private func showCurrentEpisode() {
+    /// Opens 选集 at the episode playing (#1476), and a plugin's 30-odd lines at the one playing (#1757), in the middle
+    /// of the sheet. A short list stays at its top.
+    private func showCurrent() {
         // The view's own pass comes before the stack's and the row's.
-        for v in [scrollView, stack, currentEpisodeButton?.superview] { v?.layoutIfNeeded() }
+        for v in [scrollView, stack, currentButton?.superview] { v?.layoutIfNeeded() }
         var y: CGFloat = 0
-        if segmented.selectedSegmentIndex == 1, let button = currentEpisodeButton {
+        if let button = currentButton {
             y = button.convert(button.bounds, to: scrollView).midY - scrollView.bounds.height / 2
         }
         let end = max(0, scrollView.contentSize.height - scrollView.bounds.height)
@@ -6796,7 +6925,6 @@ final class LongPlayerPickerSheetController: UIViewController {
 
     @objc private func didPickQuality(_ sender: UIButton) {
         guard qualities.indices.contains(sender.tag) else { return }
-        selectedQuality = qualities[sender.tag]
         onSelectQuality(sender.tag)
         dismiss(animated: true)
     }

@@ -151,6 +151,7 @@ type shortTabSession struct {
 	picks       *page
 	feed        *page
 	appFeed     *page
+	nearby      *page
 	home        *page
 	orbitPicks  *page
 	follow      *page

@@ -28,6 +28,7 @@ import (
 	"douyin/internal/fq"
 	"douyin/internal/live"
 	"douyin/internal/plugin"
+	"douyin/internal/securestore"
 	"douyin/internal/tvbox"
 )
 
@@ -653,7 +654,7 @@ func (c *Core) loadAppliedManifest() appliedCompanionManifest {
 	if p == "" {
 		return appliedCompanionManifest{}
 	}
-	raw, err := os.ReadFile(p)
+	raw, err := securestore.ReadFile(p)
 	if err != nil {
 		return appliedCompanionManifest{}
 	}
@@ -681,7 +682,7 @@ func (c *Core) loadCompanionSnapshot(peerID string) (companionSnapshot, bool) {
 	if p == "" {
 		return companionSnapshot{}, false
 	}
-	raw, err := os.ReadFile(p)
+	raw, err := securestore.ReadFile(p)
 	if err != nil {
 		return companionSnapshot{}, false
 	}
@@ -936,7 +937,7 @@ func (c *Core) syncMarketSources(brought, sources []string) ([]string, error) {
 // douyinLoginFrom tells whether the Douyin login in use is the one peerID's
 // last sync brought, not one made on this device since (#1440).
 func (c *Core) douyinLoginFrom(peerID string) bool {
-	b, err := os.ReadFile(filepath.Join(c.env.profileDir, "cookies.json"))
+	b, err := securestore.ReadFile(filepath.Join(c.env.profileDir, "cookies.json"))
 	if err != nil {
 		return false
 	}
@@ -988,7 +989,7 @@ func (c *Core) importFilesForPlatform(platform string, companionOrigin bool, fil
 		_ = c.plugins.Close()
 	}
 	valid = davsync.MergeAccountLists(valid, func(rel string) []byte {
-		b, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		b, _ := securestore.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 		return b
 	})
 
@@ -1087,7 +1088,7 @@ func (c *Core) importFilesForPlatform(platform string, companionOrigin bool, fil
 				err = plugin.MergeHistoryFile(dest, f.Data)
 			} else {
 				var out []byte
-				kept, _ := os.ReadFile(dest)
+				kept, _ := securestore.ReadFile(dest)
 				if out, _, err = companion.MergePluginState(rel, kept, f.Data); err == nil {
 					err = writeFileAtomic(dest, out)
 				}
@@ -1123,7 +1124,7 @@ func (c *Core) importFilesForPlatform(platform string, companionOrigin bool, fil
 func mergeDouyinLogins(root string, incoming []dy.SavedLogin) error {
 	file := filepath.Join(root, filepath.FromSlash(douyinLoginsPath))
 	var kept []dy.SavedLogin
-	if b, err := os.ReadFile(file); err == nil {
+	if b, err := securestore.ReadFile(file); err == nil {
 		kept = dy.ParseLogins(b)
 	}
 	merged := dy.MergeLogins(kept, incoming)
@@ -1142,7 +1143,7 @@ func mergeDouyinLogins(root string, incoming []dy.SavedLogin) error {
 // unchanged when there are none.
 func importTVBoxState(file string, synced []byte) error {
 	var cur, in tvbox.State
-	if b, err := os.ReadFile(file); err == nil && json.Unmarshal(b, &cur) == nil && len(cur.Libraries) > 0 &&
+	if b, err := securestore.ReadFile(file); err == nil && json.Unmarshal(b, &cur) == nil && len(cur.Libraries) > 0 &&
 		json.Unmarshal(synced, &in) == nil {
 		if libs := tvbox.MergeLibraries(cur.Libraries, in.Libraries); !slices.Equal(libs, in.Libraries) {
 			in.Libraries = libs
@@ -1160,7 +1161,7 @@ func hasLocalIPhoneDouyinLogin(root, platform string) bool {
 	if platform != "ios" {
 		return false
 	}
-	b, err := os.ReadFile(filepath.Join(root, "Douyin", "cookies.json"))
+	b, err := securestore.ReadFile(filepath.Join(root, "Douyin", "cookies.json"))
 	if err != nil {
 		return false
 	}
@@ -1177,7 +1178,7 @@ func hasLocalIPhoneDouyinLogin(root, platform string) bool {
 // keepDouyinLogin keeps the login cookies.json holds among the accounts
 // before next, another login's cookies.json, replaces it.
 func keepDouyinLogin(root string, next []byte) error {
-	b, err := os.ReadFile(filepath.Join(root, "Douyin", "cookies.json"))
+	b, err := securestore.ReadFile(filepath.Join(root, "Douyin", "cookies.json"))
 	if err != nil {
 		return nil
 	}

@@ -26,6 +26,7 @@ import (
 	"douyin/internal/hub"
 	"douyin/internal/media"
 	"douyin/internal/plugin"
+	"douyin/internal/tvbox"
 )
 
 const (
@@ -1670,19 +1671,75 @@ func pluginStreamType(urlKind, streamURL string) string {
 	}
 }
 
-func pluginQualities(res plugin.ResolvedStream) []Quality {
-	seen := map[string]bool{}
-	var out []Quality
-	for _, l := range res.Lines {
-		id := strings.TrimSpace(l.ProviderID)
-		if id == "" || seen[id] {
+// pluginLineIDs names each of lines as its Quality.ID, which comes back as the
+// line ResolvePlayable is asked for. That is its provider where no other line
+// has it, else its label: 懂片帝 gives a line another ID in every episode, and
+// the next one is asked for the line picked in this one (#1757).
+func pluginLineIDs(lines []plugin.LineOption) []string {
+	uses := map[string]int{}
+	for _, l := range lines {
+		provider, label := strings.ToLower(strings.TrimSpace(l.ProviderID)), strings.ToLower(strings.TrimSpace(l.Label))
+		uses[provider]++
+		if label != provider {
+			uses[label]++
+		}
+	}
+	unique := func(name string) string {
+		if name = strings.TrimSpace(name); uses[strings.ToLower(name)] == 1 {
+			return name
+		}
+		return ""
+	}
+	ids := make([]string, len(lines))
+	for i, l := range lines {
+		ids[i] = adaptFirst(unique(l.ProviderID), unique(l.Label), l.ID, l.Label, l.ProviderID)
+	}
+	return ids
+}
+
+// pluginPlayingLine is the index in res.Lines of the line res plays, -1 for
+// none. Where several fit it as well, it is the one asked for.
+func pluginPlayingLine(res plugin.ResolvedStream, ids []string, asked string) int {
+	same := func(a, b string) bool { return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b)) }
+	best, bestFit := -1, 0
+	for i, l := range res.Lines {
+		fit := 0
+		switch provider := same(l.ProviderID, res.ProviderID); {
+		case l.URL != "" && l.URL == res.StreamURL:
+			fit = 6
+		case provider && l.Label != "" && same(l.Label, res.Label):
+			fit = 4
+		case provider && res.ProviderID != "":
+			fit = 2
+		default:
 			continue
 		}
-		seen[id] = true
+		if same(ids[i], asked) {
+			fit++
+		}
+		if fit > bestFit {
+			best, bestFit = i, fit
+		}
+	}
+	return best
+}
+
+// pluginQualities is every line of res to pick from; asked is the
+// Quality.ID it was resolved for.
+func pluginQualities(res plugin.ResolvedStream, asked string) []Quality {
+	ids := pluginLineIDs(res.Lines)
+	playing := pluginPlayingLine(res, ids, asked)
+	seen := map[string]bool{}
+	var out []Quality
+	for i, l := range res.Lines {
+		if ids[i] == "" || seen[ids[i]] && i != playing {
+			continue
+		}
+		seen[ids[i]] = true
 		out = append(out, Quality{
-			ID:     id,
-			Label:  adaptFirst(l.Label, l.Quality, id),
-			Active: id == res.ProviderID,
+			ID:     ids[i],
+			Label:  adaptFirst(l.Label, l.Quality, ids[i]),
+			Active: i == playing,
 		})
 	}
 	if len(out) == 0 && res.ProviderID != "" {
@@ -1757,6 +1814,15 @@ func (p *pluginMode) resolveStream(ctx context.Context, token, preferredProvider
 	res, err := p.inst.ResolvePlayable(ctx, token, preferredProvider)
 	if err != nil {
 		return plugin.ResolvedStream{}, err
+	}
+	// A plugin may know its lines by ID alone, as Instagram's does: one asked
+	// for by its label opens from the list.
+	ids := pluginLineIDs(res.Lines)
+	if i := slices.Index(ids, preferredProvider); i >= 0 && i != pluginPlayingLine(res, ids, preferredProvider) {
+		if l := res.Lines[i]; l.ProviderID != preferredProvider && !l.ResolveRequired && l.URL != "" {
+			res.StreamURL, res.URLKind, res.ProviderID, res.Label = l.URL, l.URLKind, l.ProviderID, l.Label
+			res.MediaTransform = cmp.Or(l.MediaTransform, res.MediaTransform)
+		}
 	}
 	if strings.TrimSpace(res.StreamURL) == "" {
 		return plugin.ResolvedStream{}, ErrUpstream(errors.New("未返回可播放的视频地址"))
@@ -2329,7 +2395,7 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 			StreamType:        pluginStreamType(res.URLKind, res.StreamURL),
 			DurationSec:       int(res.DurationSec),
 			ResumePositionSec: resumePos,
-			Qualities:         pluginQualities(res),
+			Qualities:         pluginQualities(res, req.Quality),
 			AudioTracks:       pluginAudioTracks(res.AudioTracks, req.AudioTrack),
 			Routes:            p.routeRefs(p.activeRouteID(routeSpec, strings.TrimSpace(req.Quality), res)),
 			Episodes:          []Episode{},
@@ -2441,12 +2507,16 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 		StreamType:          pluginStreamType(res.URLKind, res.StreamURL),
 		DurationSec:         int(res.DurationSec),
 		ResumePositionSec:   resumePos,
-		Qualities:           pluginQualities(res),
+		Qualities:           pluginQualities(res, req.Quality),
 		AudioTracks:         pluginAudioTracks(res.AudioTracks, req.AudioTrack),
 		Routes:              p.routeRefs(p.activeRouteID(routeSpec, strings.TrimSpace(req.Quality), res)),
 		Episodes:            eps,
 		CurrentEpisodeIndex: idx,
 		Subtitles:           p.pluginSubtitles(scope, res),
+	}
+	if p.keepsSkips() && !isLive && !res.IsAudioOnly() {
+		rule := tvbox.LoadDramaSkip(p.e.profileDir, p.skipSource(), variantID)
+		sess.CanSetSkip, sess.SkipIntroSec, sess.SkipOutroSec = true, rule.IntroSec, rule.OutroSec
 	}
 	if isLive {
 		sess.Description = adaptFirst(bundle.Detail.Description, card.Description)
@@ -2481,6 +2551,24 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 	}
 	p.startPlayProgressSession(scope, variantID, realEpID, token, res, resumePos, sess.DurationSec, isLive)
 	return sess, nil
+}
+
+// keepsSkips is whether the plugin's works are films and dramas, with an intro
+// and an outro to skip, rather than a community's videos, live rooms or audio.
+func (p *pluginMode) keepsSkips() bool {
+	m := p.manifest()
+	return m.EffectiveGroup() == plugin.GroupVODDrama && !m.IsAudio()
+}
+
+// skipSource names the plugin in tvbox.LoadDramaSkip, as on the desktop.
+func (p *pluginMode) skipSource() string { return "plugin:" + string(p.mode) }
+
+// SetSkip keeps the intro and outro to skip in a work's episodes.
+func (p *pluginMode) SetSkip(id string, rule tvbox.SkipRule) error {
+	if !p.keepsSkips() {
+		return errNoSkip
+	}
+	return tvbox.SaveDramaSkip(p.e.profileDir, p.skipSource(), id, rule)
 }
 
 func (p *pluginMode) danmakuRequest(ctx context.Context, workID, epID string) plugin.DanmakuRequest {

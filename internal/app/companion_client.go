@@ -30,6 +30,7 @@ import (
 	"douyin/internal/fq"
 	"douyin/internal/fq/tts"
 	"douyin/internal/plugin"
+	"douyin/internal/securestore"
 	"douyin/internal/tiktok"
 	"douyin/internal/tvbox"
 )
@@ -749,7 +750,7 @@ func (a *app) companionSelfPeerID() string {
 	if dir == "" {
 		return ""
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "companion.json"))
+	raw, err := securestore.ReadFile(filepath.Join(dir, "companion.json"))
 	if err != nil {
 		return ""
 	}
@@ -881,7 +882,7 @@ func (a *app) loadPCAppliedManifest() pcAppliedCompanionManifest {
 	if p == "" {
 		return pcAppliedCompanionManifest{}
 	}
-	raw, err := os.ReadFile(p)
+	raw, err := securestore.ReadFile(p)
 	if err != nil {
 		return pcAppliedCompanionManifest{}
 	}
@@ -909,7 +910,7 @@ func (a *app) loadPCCompanionSnapshot(peerID string) (pcCompanionSnapshot, bool)
 	if p == "" {
 		return pcCompanionSnapshot{}, false
 	}
-	raw, err := os.ReadFile(p)
+	raw, err := securestore.ReadFile(p)
 	if err != nil {
 		return pcCompanionSnapshot{}, false
 	}
@@ -1178,7 +1179,7 @@ func (a *app) importPCCompanionFilesWithCleanup(files []companion.File, ds pcCom
 	}
 
 	valid = davsync.MergeAccountLists(valid, func(rel string) []byte {
-		b, _ := os.ReadFile(filepath.Join(profileDir, filepath.FromSlash(strings.TrimPrefix(rel, "Douyin/"))))
+		b, _ := securestore.ReadFile(filepath.Join(profileDir, filepath.FromSlash(strings.TrimPrefix(rel, "Douyin/"))))
 		return b
 	})
 
@@ -1349,7 +1350,7 @@ func mergePulledPluginFile(rel, dest string, in []byte) (bool, error) {
 	if companion.IsPluginAuthOrStatePath(rel) && strings.HasSuffix(rel, "-history.json") {
 		return true, plugin.MergeHistoryFile(dest, in)
 	}
-	kept, _ := os.ReadFile(dest)
+	kept, _ := securestore.ReadFile(dest)
 	out, ok, err := companion.MergePluginState(rel, kept, in)
 	if !ok || err != nil {
 		return ok, err
@@ -1562,7 +1563,7 @@ func writePCSyncedTVBoxState(dest string, raw []byte) error {
 	if err := json.Unmarshal(raw, &incoming); err != nil {
 		return writeCompanionFileAtomic(dest, raw)
 	}
-	if existingRaw, err := os.ReadFile(dest); err == nil {
+	if existingRaw, err := securestore.ReadFile(dest); err == nil {
 		var existing tvbox.State
 		if json.Unmarshal(existingRaw, &existing) == nil {
 			incoming.CompanionDir = existing.CompanionDir
@@ -1579,22 +1580,7 @@ func writePCSyncedTVBoxState(dest string, raw []byte) error {
 }
 
 func writeCompanionFileAtomic(dest string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
-		return err
-	}
-	tmp := dest + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp, 0o600); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, dest); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return securestore.WriteFile(dest, data)
 }
 
 // --- Settings UI (Client Mode) ---

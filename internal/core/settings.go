@@ -13,6 +13,7 @@ import (
 	"douyin/internal/bili"
 	"douyin/internal/dy"
 	"douyin/internal/hub"
+	"douyin/internal/securestore"
 )
 
 // Short-video display scale modes for touch/mobile playback (Settings.ShortVideoScale).
@@ -144,6 +145,9 @@ type Settings struct {
 	// by default (#1700): 0.4.20's danmakuBelowHeader, its opposite, was saved
 	// false on every device that changed any setting, so it is not read.
 	DanmakuBehindHeader bool `json:"danmakuBehindHeader"`
+	// AutoNextShuffle has AutoNext pick the next Bilibili or YouTube video at
+	// random from the list the last one was opened from, not in order (#1742).
+	AutoNextShuffle bool `json:"autoNextShuffle"`
 	// ShowAINotice shows Douyin's notice that AI made a video under its
 	// caption (#1685), off until turned on (#1698).
 	ShowAINotice bool `json:"showAINotice"`
@@ -498,6 +502,9 @@ func (st *settingsStore) write(s Settings) error {
 }
 
 func writeFileAtomic(path string, data []byte) error {
+	if securestore.IsLogin(path) {
+		return securestore.WriteFileNoSync(path, data)
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}

@@ -2668,7 +2668,9 @@ func (a *app) pluginPlayerView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 	prefix := "pl-" + p.id
 	winW, winH := a.roomSize(c)
 	if !pl.drawerInit {
-		pl.drawerOpen = pl.drawerFull.start(a.theater, winW >= pluginPlayerDrawerDefaultMinW)
+		// A note's text goes under its video where there is no room beside it
+		// (#1750), so it starts open at any width.
+		pl.drawerOpen = pl.drawerFull.start(a.theater, pluginIsWaterfall(p) || winW >= pluginPlayerDrawerDefaultMinW)
 		pl.drawerInit = true
 	}
 	pl.drawerFull.follow(a.theater, &pl.drawerOpen)
@@ -2704,7 +2706,7 @@ func (a *app) pluginPlayerView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 		if !pl.detailLoading {
 			detail = &pl.detail
 		}
-		a.pluginNoteLayout(c, p, prefix+"-note", pl.card, detail, cm, nil, func() { a.pluginStage(c, p, pl, false) })
+		a.pluginNoteLayout(c, p, prefix+"-note", pl.card, detail, cm, nil, &pl.drawerOpen, func() { a.pluginStage(c, p, pl, false) })
 		return
 	}
 	inset := pluginPageInset(winW)
@@ -3712,10 +3714,11 @@ func (a *app) pluginControls(c *ui.Context, p *pluginApp, pl *pluginPlayer, at, 
 	hasLines := len(pl.lines) > 0
 	hasAudio := pl.hasAudioTracks()
 	hasDM := pluginHasDanmaku(p, pl)
+	hasDrawer := a.theater || !pluginIsTimeline(p) // a post's video has no panel beside it
 	winW, _ := a.roomSize(c)
 	fit := a.fitFor(c, pl.pl.vp, w, pluginPlayerBarBase, a.drawerPanel(&pl.drawerOpen, sideW(winW)))
 	show := fitBar(w-fit.width(), pluginPlayerBarBase, []float32{
-		pluginPlayerBarDrawer:     onOff(uiEnglish.Load(), float32(112), 61),
+		pluginPlayerBarDrawer:     onOff(hasDrawer, onOff(uiEnglish.Load(), float32(112), 61), 0),
 		pluginPlayerBarSkip:       onOff(canSkip, dramaSkipWidth(), 0),
 		pluginPlayerBarNav:        onOff(hasNav, float32(70), 0),
 		pluginPlayerBarDanmaku:    onOff(hasDM, onOff(uiEnglish.Load(), float32(84), 36), 0),
@@ -3831,7 +3834,7 @@ func (a *app) pluginControls(c *ui.Context, p *pluginApp, pl *pluginPlayer, at, 
 			if iconButton(c.Key(prefix+"-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.toggleFullScreen()
 			}
-			if show[pluginPlayerBarDrawer] && chip(c.Key(prefix+"-drawer-toggle"), onOff(pl.drawerOpen, "收起栏", "展开栏"), pl.drawerOpen).Label(tl("切换侧栏")).Clicked() {
+			if hasDrawer && show[pluginPlayerBarDrawer] && chip(c.Key(prefix+"-drawer-toggle"), onOff(pl.drawerOpen, "收起栏", "展开栏"), pl.drawerOpen).Label(tl("切换侧栏")).Clicked() {
 				pl.drawerOpen = !pl.drawerOpen
 			}
 		})

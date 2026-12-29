@@ -107,6 +107,7 @@ import dev.margbug.mydouyin.tv.ui.designsystem.PhoneSlider
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneSwitch
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneText
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneTypography
+import dev.margbug.mydouyin.tv.ui.fittingUiScale
 import dev.margbug.mydouyin.tv.ui.nextBiliAudioTier
 import dev.margbug.mydouyin.tv.ui.nextYouTubeQuality
 import dev.margbug.mydouyin.tv.ui.platformSettingsVisibility
@@ -115,6 +116,8 @@ import dev.margbug.mydouyin.tv.ui.sponsorAutoSummary
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.tvboxProxySummary
 import dev.margbug.mydouyin.tv.ui.releaseSourceLabel
+import dev.margbug.mydouyin.tv.ui.uiScaleLabel
+import dev.margbug.mydouyin.tv.ui.uiScalesFor
 import dev.margbug.mydouyin.tv.ui.youtubeQualityLabel
 import dev.margbug.mydouyin.tv.ui.DOUYIN_LIVE_QUALITIES
 import dev.margbug.mydouyin.tv.ui.PREFERRED_QUALITIES
@@ -227,6 +230,14 @@ internal fun hongguoStartPicker(vm: AppViewModel) = SettingsPicker(
     options = HongguoStart.entries.map { PickerOption(it.channel, it.label) },
     selected = vm.hongguoStart.channel,
     onSelect = { id -> HongguoStart.entries.find { it.channel == id }?.let(vm::chooseHongguoStart) },
+)
+
+internal fun uiScalePicker(vm: AppViewModel, smallestWidthDp: Int): SettingsPicker = SettingsPicker(
+    title = "界面缩放",
+    message = "文字、按钮和图标整体放大或缩小，立即生效；只列出这块屏幕放得下的大小",
+    options = uiScalesFor(smallestWidthDp).map { PickerOption(it.toString(), uiScaleLabel(it), if (it == 1f) "默认大小" else null) },
+    selected = fittingUiScale(vm.uiScale, smallestWidthDp).toString(),
+    onSelect = { vm.chooseUiScale(it.toFloat()) },
 )
 
 internal fun orientationPicker(vm: AppViewModel): SettingsPicker = SettingsPicker(

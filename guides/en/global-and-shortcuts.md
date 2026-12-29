@@ -174,8 +174,8 @@ All personal data stays in standard local OS application config directories (`~/
 | --- | --- |
 | `Douyin/`, `TikTok/`, `mydouyin/` | Core settings, mode state, and installed plugins |
 | `hub.json` | Unified cross-mode watch, reading, and listening history |
-| `bilibili-session.json`, `youtube-session.json`, `renren-session.json` (`0600`) | Isolated bilibili, YouTube, and Renren Video sessions |
-| `TikTok/cookies.dpapi` (Windows) / `cookies.json` (macOS & Linux `0600`) | Isolated TikTok session (Windows DPAPI encrypted per user) |
+| `cookies.json`, `*-session.json`, `*-cookies.json`, `*-secrets.json` | Logins of each platform and plugin, encrypted on disk: DPAPI on Windows, a login keychain key on macOS, the Keystore on Android 6+, the Keychain on iOS, and on Linux or Docker once `MYDOUYIN_SECRET_KEY_FILE` is set. This stops copied folders and file scanners, not malware running as you. Portable mode keeps them unencrypted so they move between computers |
+| `TikTok/cookies.dpapi` (Windows) / `cookies.json` (macOS & Linux `0600`) | Isolated TikTok session, encrypted the same way |
 | `live-follows.json`, `huya-cookies.json`, `douyu-cookies.json` | MyLive subscriptions and Huya/Douyu sessions |
 | `Douyin/ximalaya/` | Ximalaya subscriptions, history, and session |
 | `Douyin/tvbox/` | `tvbox-state.json`, `tvbox-favorites.json`, `tvbox-history.json`, and optional `engine/` |

@@ -17,6 +17,7 @@ import (
 	"douyin/internal/hub"
 	"douyin/internal/media"
 	"douyin/internal/rr"
+	"douyin/internal/tvbox"
 )
 
 func init() { constructors[ModeRenren] = newRenrenMode }
@@ -597,9 +598,11 @@ func (r *renrenMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 	for _, q := range pb.Qualities {
 		s.Qualities = append(s.Qualities, Quality{ID: q.Code, Label: rrQualityLabel(q, signedIn, vip), Active: q.Code == pb.Quality})
 	}
-	if r.e.settings.Get().SkipIntroOutro {
-		s.SkipIntroSec = int(pb.OpeningLength.Seconds())
+	rule := tvbox.LoadDramaSkip(r.e.profileDir, rrSkipSource, req.ID)
+	if rule == (tvbox.SkipRule{}) {
+		rule.IntroSec = int(pb.OpeningLength.Seconds())
 	}
+	s.CanSetSkip, s.SkipIntroSec, s.SkipOutroSec = true, rule.IntroSec, rule.OutroSec
 	s.ResumePositionSec = r.resume(ctx, req.ID, ep.SID)
 	// A VIP starting fresh skips the baked-in pre-roll, as on the desktop.
 	if s.ResumePositionSec == 0 && pb.StartingLength > 0 && r.svc.CurrentAccount().IsVIP {
@@ -613,6 +616,15 @@ func (r *renrenMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 		s.NextCard = &next
 	}
 	return s, nil
+}
+
+// rrSkipSource names 人人 in tvbox.LoadDramaSkip, as on the desktop.
+const rrSkipSource = "renren"
+
+// SetSkip keeps the intro and outro to skip in a drama's episodes; without a
+// rule the site's own intro length holds.
+func (r *renrenMode) SetSkip(id string, rule tvbox.SkipRule) error {
+	return tvbox.SaveDramaSkip(r.e.profileDir, rrSkipSource, id, rule)
 }
 
 // rrQualityLabel is q as the menu lists it, marked where the account needs a

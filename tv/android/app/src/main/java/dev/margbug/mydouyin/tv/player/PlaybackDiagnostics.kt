@@ -262,6 +262,33 @@ internal class VodFreezeTracker {
 }
 
 /**
+ * An on-demand stream that waits [NO_DATA_MS] while playing with nothing more loaded: its connection hangs, where a
+ * slow one still brings something (#1752). Says so once for each such wait. The desktop's `vodStallReload`.
+ */
+internal class VodNoDataTracker {
+    private var sinceMs = -1L
+    private var loadedMs = -1L
+
+    fun observe(nowMs: Long, bufferingWhilePlaying: Boolean, bufferedPositionMs: Long): Boolean {
+        if (!bufferingWhilePlaying) {
+            sinceMs = -1L
+            return false
+        }
+        if (sinceMs < 0 || bufferedPositionMs != loadedMs) {
+            sinceMs = nowMs
+            loadedMs = bufferedPositionMs
+        }
+        if (nowMs - sinceMs < NO_DATA_MS) return false
+        sinceMs = -1L
+        return true
+    }
+
+    companion object {
+        const val NO_DATA_MS = 10_000L
+    }
+}
+
+/**
  * Require [STALL_MS] of buffering while playing with [MIN_BUFFERED_MS] already loaded ahead. The
  * network is keeping up, so the renderers are what never become ready (#735).
  */

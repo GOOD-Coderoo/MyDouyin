@@ -3736,7 +3736,7 @@ func (a *app) biliSideRow(c *ui.Context, b *biliApp, bp *biliPlayer, key, bvid, 
 	if dur > 0 {
 		length = biliClock(dur)
 	}
-	row := sideRow(c, key, title, cover != "", bmp, length, a.watchedOn(hub.Bili, bvid, 0), bp.drawerW, active, sub)
+	row := a.sideRow(c, key, title, cover != "", bmp, length, a.watchedOn(hub.Bili, bvid, 0), bp.drawerW, active, sub)
 	if b != nil {
 		a.coverMenu(row, b.img, cover, platformBili, title, "")
 	}

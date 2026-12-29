@@ -1,6 +1,10 @@
 package app
 
 import (
+	"slices"
+	"strconv"
+	"strings"
+
 	"douyin/internal/dy"
 	"douyin/internal/hg"
 	"douyin/internal/hub"
@@ -9,12 +13,20 @@ import (
 )
 
 // watchBar is how far a video was watched, along the foot of its cover: frac
-// of the width in color, over a faint track. A cover not watched has none.
-func watchBar(c *ui.Context, frac float32, color ui.Color) {
+// of the width over a faint track. It is in the color chosen in the settings,
+// else in accent. A cover not watched has none.
+func (a *app) watchBar(c *ui.Context, frac float32, accent ui.Color) {
 	if frac <= 0 {
 		return
 	}
-	ui.Box(c.Key("watch-bar")).Absolute().Left(0).Right(0).Bottom(0).Height(3).Background(ui.RGBA(255, 255, 255, 0.3)).PassThrough().Children(func() {
+	color, track := accent, ui.RGBA(255, 255, 255, 0.3)
+	if a.watchBarHex != "" {
+		color = ui.Hex(a.watchBarHex)
+		if 299*int(color.R)+587*int(color.G)+114*int(color.B) > 170*1000 { // a light bar is lost on a light track
+			track = ui.RGBA(0, 0, 0, 0.5)
+		}
+	}
+	ui.Box(c.Key("watch-bar")).Absolute().Left(0).Right(0).Bottom(0).Height(3).Background(track).PassThrough().Children(func() {
 		ui.Box(c).Absolute().Left(0).Top(0).Bottom(0).WidthPercent(100 * min(1, frac)).Background(color).PassThrough()
 	})
 }
@@ -85,4 +97,72 @@ func hgWatchedFrac(e hg.WatchEntry, total int) float32 {
 		return 1
 	}
 	return watchedFrac(hub.Item{Episode: e.EpisodeIndex, Progress: e.Position, Duration: e.Duration}, max(total, e.EpisodeCount))
+}
+
+var watchBarPresets = append(slices.Clone(browserGroupColorPresets),
+	browserGroupColorPreset{label: "红色", hex: "#ef4444"},
+	browserGroupColorPreset{label: "黄色", hex: "#facc15"},
+)
+
+// normalizeHexColor is raw as #rrggbb, "" when it is not six hex digits.
+func normalizeHexColor(raw string) string {
+	digits := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(raw), "#"))
+	if _, err := strconv.ParseUint(digits, 16, 32); err != nil || len(digits) != 6 {
+		return ""
+	}
+	return "#" + digits
+}
+
+// watchBarRow is 设置 → 外观与窗口's color of the watch bars. What is typed
+// takes effect once it is a color; anything else is dropped on leaving.
+func (a *app) watchBarRow(s *settingsUI) {
+	c := s.c
+	s.row("观看进度条颜色", "视频封面底边那条进度的颜色，默认跟随各模式的主题色。可选一种颜色，或输入 #RRGGBB", func() {
+		ui.Column(c.Key("watchBarColor")).Gap(6).AlignItems(ui.End).Shrink(0).Children(func() {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				for _, p := range watchBarPresets {
+					sw := ui.ButtonBase(c.Key("watch-bar-"+p.hex)).Size(24, 24).Radius(12).Center().FocusRing(false).
+						AccessSelected(a.watchBarHex == p.hex).Label(tl("进度条颜色：" + p.label)).Tooltip(tl(p.label))
+					if a.watchBarHex == p.hex {
+						sw.Border(2, ui.Hex(p.hex))
+					} else if sw.Hovered() || sw.FocusVisible() {
+						sw.Background(pal.press)
+					}
+					sw.Children(func() { ui.Box(c).Size(14, 14).Radius(7).Background(ui.Hex(p.hex)) })
+					if sw.Clicked() {
+						a.watchBarHex = p.hex
+					}
+				}
+			})
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				follow := ui.ButtonBase(c.Key("watch-bar-follow")).Height(28).PaddingX(10).Radius(6).Center().FocusRing(false).
+					AccessSelected(a.watchBarHex == "").Label(tl("进度条颜色跟随主题")).Border(1, pal.hairline)
+				if a.watchBarHex == "" || follow.Hovered() || follow.FocusVisible() {
+					follow.Background(pal.press)
+				}
+				follow.Children(func() {
+					ui.Text(c, tl("跟随主题")).FontSize(12).FontWeight(boldWeight(500)).
+						TextColor(onOff(a.watchBarHex == "", pal.strong, pal.muted)).SingleLine()
+				})
+				if follow.Clicked() {
+					a.watchBarHex = ""
+				}
+				if !c.Focused(a.watchBarBox) {
+					a.watchBarDraft = a.watchBarHex
+				}
+				if a.watchBarHex != "" {
+					ui.Box(c.Key("watch-bar-now")).Size(14, 14).Radius(7).Background(ui.Hex(a.watchBarHex))
+				}
+				in := ui.TextInput(c.Key("watch-bar-hex"), &a.watchBarDraft).Bind(&a.watchBarBox).Width(96).Height(28).
+					Placeholder("#RRGGBB").Label(tl("自定义进度条颜色"))
+				hex := normalizeHexColor(a.watchBarDraft)
+				if in.Changed() && hex != "" {
+					a.watchBarHex = hex
+				}
+				if a.watchBarDraft != "" && hex == "" {
+					in.Invalid(true).TextColor(c.Theme().Danger)
+				}
+			})
+		})
+	})
 }

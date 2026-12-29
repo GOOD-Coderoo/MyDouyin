@@ -576,8 +576,8 @@ func TestParseEnginePackage(t *testing.T) {
 		}
 	})
 
-	const jvmURL = "https://engine.example/tvbox-engine-1.3.3-jvm.zip"
-	const linuxAMD64URL = "https://engine.example/tvbox-engine-1.3.3-linux-amd64.zip"
+	const jvmURL = "https://engine.example/tvbox-engine-1.6.1-jvm.zip"
+	const linuxAMD64URL = "https://engine.example/tvbox-engine-1.6.1-linux-amd64.zip"
 	for _, plat := range []string{"linux-amd64", "linux-arm64"} {
 		t.Run(plat+" falls back to jvm", func(t *testing.T) {
 			manifest := fmt.Sprintf(`{"packages":{"darwin-arm64":{"url":%q,"sha256":%q},"jvm":{"url":%q,"sha256":%q}}}`, goodURL, goodSum, jvmURL, goodSum)
@@ -1180,8 +1180,8 @@ func TestCompanionPackageVersionAndOutdatedHint(t *testing.T) {
 		t.Fatalf("PackageVersion = %q, want 1.3.1", st.PackageVersion)
 	}
 
-	if CompareEngineVersion("1.3.3", "1.3.1") <= 0 ||
-		CompareEngineVersion("v1.3.3", "1.3.3") != 0 ||
+	if CompareEngineVersion("1.6.1", "1.3.1") <= 0 ||
+		CompareEngineVersion("v1.6.1", "1.6.1") != 0 ||
 		CompareEngineVersion("1.3.1", "1.3.10") >= 0 {
 		t.Fatal("CompareEngineVersion ordering failed")
 	}
@@ -1190,7 +1190,7 @@ func TestCompanionPackageVersionAndOutdatedHint(t *testing.T) {
 	pkg := buildZip(t, map[string]string{companionJar: engineTestJar(t, "v133")})
 	sum := sha256.Sum256(pkg)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"version":"1.3.3","packages":{%q:{"url":"http://%s/engine.zip","sha256":%q}}}`,
+		fmt.Fprintf(w, `{"version":"1.6.1","packages":{%q:{"url":"http://%s/engine.zip","sha256":%q}}}`,
 			runtime.GOOS+"-"+runtime.GOARCH, r.Host, hex.EncodeToString(sum[:]))
 	}))
 	defer srv.Close()
@@ -1199,7 +1199,7 @@ func TestCompanionPackageVersionAndOutdatedHint(t *testing.T) {
 	defer func() { engineManifestURL = oldManifest }()
 
 	latest, err := c.CompanionLatestVersion(context.Background())
-	if err != nil || latest != "1.3.3" {
+	if err != nil || latest != "1.6.1" {
 		t.Fatalf("CompanionLatestVersion = %q, %v", latest, err)
 	}
 
@@ -1264,13 +1264,13 @@ func TestSpiderErrorExplainsAndroidDexLoaders(t *testing.T) {
 			t.Fatalf("paired engine sends users to 更新引擎: %v", paired)
 		}
 
-		desktop := spiderError(site, "homeContent", rep, t3Desktop, "1.3.3")
+		desktop := spiderError(site, "homeContent", rep, t3Desktop, "1.6.1")
 		for _, want := range []string{"电脑端的 JVM 安卓源引擎暂不支持", "不必反复「更新引擎」", detail} {
 			if !strings.Contains(desktop.Error(), want) {
 				t.Fatalf("desktop engine, %s: missing %q in %v", detail, want, desktop)
 			}
 		}
-		if strings.Contains(desktop.Error(), "点击「更新引擎」") || strings.Contains(desktop.Error(), "v1.3.3") {
+		if strings.Contains(desktop.Error(), "点击「更新引擎」") || strings.Contains(desktop.Error(), "v1.6.1") {
 			t.Fatalf("desktop engine still asks for an update: %v", desktop)
 		}
 	}

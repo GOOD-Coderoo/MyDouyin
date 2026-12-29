@@ -1236,7 +1236,7 @@ private fun StageBottomBar(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             StageIconButton(playIcon, if (pb.isPlaying) "暂停" else "播放", play)
-            if (s.episodes.size > 1) StageIconButton(PhoneIcons.SkipForward, "下一集", { playNextEpisode(vm, s); onPoke() })
+            if (stepsEpisodes(s)) StageIconButton(PhoneIcons.SkipForward, "下一集", { playNextEpisode(vm); onPoke() })
             Spacer(Modifier.weight(1f))
             if (s.danmaku.supported) {
                 StageTextButton(if (vm.settings.danmakuEnabled) "弹 开" else "弹 关", { vm.updateSettings { it.copy(danmakuEnabled = !it.danmakuEnabled) }; onPoke() }, vm.settings.danmakuEnabled)
@@ -1285,11 +1285,9 @@ private fun StageScrubber(
     }
 }
 
-private fun playNextEpisode(vm: AppViewModel, s: PlaySession) {
-    val pos = s.episodes.indexOfFirst { it.index == s.currentEpisodeIndex }
-    val next = s.episodes.getOrNull(pos + 1) ?: return vm.showToast("已是最后一集")
-    vm.playEpisode(next.index)
-    vm.showToast("已切换至 ${next.title.ifBlank { "第${pos + 2}集" }}")
+private fun playNextEpisode(vm: AppViewModel) {
+    val next = vm.stepEpisode(+1) ?: return
+    vm.showToast("已切换至 ${next.title.ifBlank { "第${next.index + 1}集" }}")
 }
 
 // ---------------------------------------------------------------- live grid
@@ -1661,8 +1659,8 @@ private fun MoreSheet(vm: AppViewModel, s: PlaySession, card: MediaCard?, grid: 
             if (!s.isLive) SpeedSection(vm)
             if (s.subtitles.isNotEmpty()) SubtitleSection(vm, s)
             if (s.danmaku.supported) DanmakuSection(vm)
-            if (!s.isLive) SwitchRow("自动连播", "播完自动播放下一集", vm.settings.autoplayNext) { on -> vm.updateSettings { it.copy(autoplayNext = on) } }
-            if (s.hasSkip || s.setsSkip) SkipSection(vm, s)
+            if (!s.isLive) SwitchRow("自动连播", if (s.source == Mode.BILI || s.source == Mode.YOUTUBE) "播完接着播下一集或列表里的下一个视频" else "播完自动播放下一集", vm.settings.autoplayNext) { on -> vm.updateSettings { it.copy(autoplayNext = on) } }
+            if (s.hasSkip || s.canSetSkip) SkipSection(vm, s)
             SwitchRow("后台听视频", "锁屏或切到后台时继续播放声音", vm.playback.backgroundVideoAudio) { on ->
                 vm.playback.backgroundVideoAudio = on
                 vm.showToast(if (on) "已开启后台听视频（锁屏/切后台继续播放声音）" else "已关闭后台听视频")
@@ -1716,7 +1714,7 @@ private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChang
     }
 }
 
-/** 跳过片头片尾 and, for a MyTV title, how long they are: set by hand, kept for the whole title (#1542). */
+/** 跳过片头片尾 and, for a film or drama, how long they are: set by hand, kept for the whole title (#1542, #1745). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SkipSection(vm: AppViewModel, s: PlaySession) {
@@ -1724,7 +1722,7 @@ private fun SkipSection(vm: AppViewModel, s: PlaySession) {
     SwitchRow("跳过片头片尾", skipSummary(s.skipIntroSec, s.skipOutroSec), vm.settings.skipIntroOutro) { on ->
         vm.updateSettings { it.copy(skipIntroOutro = on) }
     }
-    if (!s.setsSkip) return
+    if (!s.canSetSkip) return
     for ((name, now, set) in listOf(
         Triple("片头", s.skipIntroSec) { sec: Int -> vm.setSkip(sec, s.skipOutroSec) },
         Triple("片尾", s.skipOutroSec) { sec: Int -> vm.setSkip(s.skipIntroSec, sec) },
@@ -1767,7 +1765,7 @@ private fun SubtitleSection(vm: AppViewModel, s: PlaySession) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun DanmakuSection(vm: AppViewModel) {
+internal fun DanmakuSection(vm: AppViewModel, underTabs: Boolean = false) {
     val settings = vm.settings
     SwitchRow("弹幕", if (settings.danmakuBlock.isEmpty()) "显示视频弹幕" else "已屏蔽 ${settings.danmakuBlock.size} 个关键词", settings.danmakuEnabled) { on ->
         vm.updateSettings { it.copy(danmakuEnabled = on) }
@@ -1786,6 +1784,14 @@ internal fun DanmakuSection(vm: AppViewModel) {
     row("显示区域", listOf(0.25f to "1/4", 0.35f to "1/3", 0.5f to "半屏", 0.75f to "3/4", 1f to "全屏"), settings.danmakuArea) { a -> vm.updateSettings { it.copy(danmakuArea = a) } }
     row("字号", listOf(0.8f to "小", 1f to "标准", 1.2f to "大"), settings.danmakuFontScale) { f -> vm.updateSettings { it.copy(danmakuFontScale = f) } }
     row("不透明度", listOf(0.5f to "50%", 0.85f to "85%", 1f to "100%"), settings.danmakuOpacity) { o -> vm.updateSettings { it.copy(danmakuOpacity = o) } }
+    if (underTabs) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        PhoneText("弹幕位置", style = PhoneTypography.meta, color = MyDouyinColors.current.textSecondary)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(false, true).forEach { behind ->
+                PhoneChip(danmakuPositionLabel(behind), settings.danmakuBehindHeader == behind, { vm.updateSettings { it.copy(danmakuBehindHeader = behind) } })
+            }
+        }
+    }
 }
 
 /** Live channels: switches the room that is heard (#1508), or with [addToGrid] adds one beside the rest. */

@@ -1022,6 +1022,7 @@ func (a *app) view(c *ui.Context) {
 		a.ytAccountDialog(c)
 		a.ytVerifyDialog(c)
 		a.ytDownloadDialogs(c)
+		a.ytSaveDialog(c)
 	}
 	if a.mode == modeLive {
 		a.ytLoginDialog(c)
@@ -1880,11 +1881,15 @@ func (a *app) topBar(c *ui.Context, p *page) {
 				a.brandSwitcher(c)
 				// What the dock's 推荐 does pressed again, in sight (#147).
 				if a.isFeed(p) || p == a.ttFeed {
-					if refreshIconButton(c.Key("feed-refresh"), 16, pal.muted, "刷新推荐").Tooltip(tl("刷新推荐")).Clicked() {
+					label := onOff(p == a.nearby, "刷新同城", "刷新推荐")
+					if refreshIconButton(c.Key("feed-refresh"), 16, pal.muted, label).Tooltip(tl(label)).Clicked() {
 						a.refresh(p)
 					}
 					if a.isFeed(p) {
 						a.feedViewToggle(c)
+					}
+					if p == a.nearby {
+						a.cityPicker(c)
 					}
 				} else if p.restart != nil { // 精选, 关注, 直播 and the other lists, as 推荐 (#1010)
 					if refreshIconButton(c.Key("list-refresh"), 16, pal.muted, "刷新列表").Tooltip(tl("刷新列表")).Clicked() {
@@ -2209,7 +2214,7 @@ func (a *app) card(c *ui.Context, p *page, i int, s *slot, viewport ui.Element) 
 				ui.Text(c, tl(count(v.Likes))).FontSize(12).FontWeight(500).TextColor(white).Margin(0, 0, 0, 4).Grow(1)
 				ui.Text(c, tl(lengthLabel(v))).FontSize(12).FontWeight(500).TextColor(white)
 			})
-			watchBar(c, a.dyWatched(p, v), pal.accent)
+			a.watchBar(c, a.dyWatched(p, v), pal.accent)
 		})
 		title := ui.Text(c, tl(v.Desc)).FontSize(14).TextColor(pal.text).MaxLines(2)
 		if b.Hovered() {
@@ -2264,7 +2269,7 @@ func (a *app) bigCard(c *ui.Context, p *page, s *slot, width, height float32, vi
 		if previewing {
 			previewControls(c, &a.pickPrev.paused, &a.pickPrev.sound, a.sync)
 		} else {
-			watchBar(c, a.dyWatched(p, v), pal.accent)
+			a.watchBar(c, a.dyWatched(p, v), pal.accent)
 		}
 		a.dislikeButton(c, p, 0, b.Hovered())
 	})
@@ -6660,7 +6665,7 @@ func (a *app) sheetVideoList(c *ui.Context, sh *sheet, t sheetTab, panelW float3
 			watched := a.isMixEpisodeWatched(vMix)
 			b = a.mixSideRow(c, fmt.Sprint(i), vMix, lead, a.img.getSized(v.Cover, thumbEdge), lengthLabel(v), panelW, v.ID == sh.v.ID, watched)
 		} else {
-			b = sideRow(c, fmt.Sprint(i), v.Desc, true, a.img.getSized(v.Cover, thumbEdge), lengthLabel(v), a.dyWatched(a.cur(), v), panelW, v.ID == sh.v.ID, func() {
+			b = a.sideRow(c, fmt.Sprint(i), v.Desc, true, a.img.getSized(v.Cover, thumbEdge), lengthLabel(v), a.dyWatched(a.cur(), v), panelW, v.ID == sh.v.ID, func() {
 				subLine(c, tl(lead)+a.remark(v.AuthorID), v.Likes)
 			})
 		}
@@ -7181,7 +7186,7 @@ func playingBarHeights(now time.Time, moving bool) [3]float32 {
 // lists them: B 站's 选集 and 相关推荐 and 抖音's 相关推荐 alike. Its cover,
 // where it has one, with length on it, near half the row; the title in two
 // lines beside it, and sub under that; the one playing tinted.
-func sideRow(c *ui.Context, key, title string, hasCover bool, cover *ui.Bitmap, length string, watched, panelW float32, active bool, sub func()) ui.Element {
+func (a *app) sideRow(c *ui.Context, key, title string, hasCover bool, cover *ui.Bitmap, length string, watched, panelW float32, active bool, sub func()) ui.Element {
 	thumbW := float32(int(min(max((panelW-36)*0.46, 132), 184)))
 	btn := ui.ButtonBase(c.Key(key)).Row().FillWidth().Padding(8, 10).Gap(12).Radius(8).
 		AlignItems(ui.Start).Justify(ui.Start).FocusRing(false).Label(tl(title))
@@ -7203,7 +7208,7 @@ func sideRow(c *ui.Context, key, title string, hasCover bool, cover *ui.Bitmap, 
 					})
 				}
 				if !active {
-					watchBar(c, watched, pal.accent)
+					a.watchBar(c, watched, pal.accent)
 				}
 			})
 		}

@@ -23,6 +23,7 @@ import (
 	"douyin/internal/hub"
 	"douyin/internal/netproxy"
 	"douyin/internal/plugin"
+	"douyin/internal/securestore"
 	"douyin/internal/tvbox"
 	"douyin/internal/yt"
 )
@@ -535,7 +536,7 @@ func (s *Server) exportCompanionFiles(_ context.Context, parts []string) (compan
 		if part == companion.PartSessions && !s.accounts.IsSessionExportable(rel) {
 			return
 		}
-		raw, err := os.ReadFile(filepath.Join(s.dataDir, filepath.FromSlash(rel)))
+		raw, err := securestore.ReadFile(filepath.Join(s.dataDir, filepath.FromSlash(rel)))
 		if err != nil || len(raw) == 0 {
 			return
 		}

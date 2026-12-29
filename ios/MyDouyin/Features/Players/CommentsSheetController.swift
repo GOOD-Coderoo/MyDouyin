@@ -809,15 +809,7 @@ final class CommentsSheetController: UIViewController {
             presentVerification(card.source, challenge, onPassed)
             return
         }
-        let page: UIViewController
-        if challenge.unsigned, let site = WebLoginSiteSpec.forMode(card.source) {
-            page = WebLoginViewController(mode: card.source, site: site, store: store, onReplaced: onPassed)
-        } else {
-            page = DouyinVerifyViewController(mode: card.source, challenge: challenge, store: store, onPassed: onPassed)
-        }
-        let nav = UINavigationController(rootViewController: page)
-        nav.modalPresentationStyle = .fullScreen
-        present(nav, animated: true)
+        DouyinVerifyViewController.present(challenge, mode: card.source, store: store, from: self, onPassed: onPassed)
     }
 
     private func expandReplies(for commentId: String, allowExpiredRetry: Bool = true) {

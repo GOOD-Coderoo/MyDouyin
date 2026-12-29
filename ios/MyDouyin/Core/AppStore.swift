@@ -168,6 +168,10 @@ final class AppStore {
         pickedQualities[QualityScope(source: card.source, isLive: card.isLive)] = label
     }
 
+    func forgetPickedQuality(for card: MediaCard) {
+        pickedQualities[QualityScope(source: card.source, isLive: card.isLive)] = nil
+    }
+
     /// The quality `card` starts in (#1577): the one last picked, else 短视频偏好清晰度 where it applies, which the core
     /// reads itself, else 默认清晰度.
     func wantedQuality(for card: MediaCard) -> String {

@@ -173,6 +173,10 @@ final class ShortFeedViewController: UIViewController {
     private let exitCleanScreenButton = UIButton(type: .system)
     private var exitCleanScreenBottomConstraint: NSLayoutConstraint!
 
+    /// 锁屏 (#1736): over the whole feed while it is locked.
+    private var lockShield: ShortFeedLockShield?
+    var isScreenLocked: Bool { lockShield != nil }
+
     // Gestures
     private var pinchGesture: UIPinchGestureRecognizer!
     private var pinchDidTrigger = false
@@ -384,16 +388,48 @@ final class ShortFeedViewController: UIViewController {
         }
     }
 
+    /// Hides the controls and the shell, and takes every touch until the key that comes up with a tap is pressed.
+    func lockScreen() {
+        guard !isScreenLocked else { return }
+        endSpeedBoost()
+        let shield = ShortFeedLockShield { [weak self] in
+            self?.unlockScreen()
+            guard let self else { return }
+            ToastPresenter.show("已解锁屏幕", in: self)
+        }
+        shield.frame = view.bounds
+        shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(shield)
+        lockShield = shield
+        shield.revealKey()
+        setControlsHidden(true)
+        onCleanScreenChanged?(true)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        ToastPresenter.show("已锁定屏幕", in: self)
+    }
+
+    private func unlockScreen() {
+        guard let shield = lockShield else { return }
+        shield.removeFromSuperview()
+        lockShield = nil
+        setControlsHidden(false)
+        onCleanScreenChanged?(isCleanScreen)
+    }
+
+    private func setControlsHidden(_ hidden: Bool, animated: Bool = true) {
+        isDramaControlsHidden = hidden
+        updateDramaControlsChrome(animated: animated)
+        for case let cell as ShortFeedCell in collectionView.visibleCells {
+            cell.setDramaControlsHidden(hidden, animated: animated)
+        }
+    }
+
     func toggleDramaControlsVisibility(animated: Bool = true) {
         if isCleanScreen {
             setCleanScreen(false, showToast: false)
             return
         }
-        isDramaControlsHidden.toggle()
-        updateDramaControlsChrome(animated: animated)
-        for case let cell as ShortFeedCell in collectionView.visibleCells {
-            cell.setDramaControlsHidden(isDramaControlsHidden, animated: animated)
-        }
+        setControlsHidden(!isDramaControlsHidden, animated: animated)
     }
 
     /// Invokes the active page's single-tap surface action directly (for unit tests without waiting on debounce timers).
@@ -524,6 +560,7 @@ final class ShortFeedViewController: UIViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         isVisible = false
+        unlockScreen()
         endSpeedBoost()
         pool.pauseAll()
         syncListenSession()
@@ -1018,11 +1055,11 @@ final class ShortFeedViewController: UIViewController {
                     to: self,
                     edgeWidth: 44,
                     allowFullWidth: { [weak self] gesture in
-                        guard let self, !self.embedded, !self.isCleanScreen, !self.isScrubbingActive, !self.scrubsSideways else { return false }
+                        guard let self, !self.embedded, !self.isScreenLocked, !self.isCleanScreen, !self.isScrubbingActive, !self.scrubsSideways else { return false }
                         return !self.isPointInBottomScrubberZone(gesture.location(in: self.view))
                     },
                     shouldBegin: { [weak self] gesture in
-                        guard let self, !self.embedded, !self.isCleanScreen, !self.isScrubbingActive else { return false }
+                        guard let self, !self.embedded, !self.isScreenLocked, !self.isCleanScreen, !self.isScrubbingActive else { return false }
                         let loc = gesture.location(in: self.view)
                         if loc.x > 44, self.picturesTake(gesture.velocity(in: self.view).x) { return false }
                         return !self.isPointInBottomScrubberZone(loc)
@@ -1130,6 +1167,7 @@ final class ShortFeedViewController: UIViewController {
         loadedDanmakuSession = ""
         pausedByIndex[currentIndex] = false
         pool.activate(index: currentIndex, pages: poolEntries, autoplay: true)
+        showPlaybackSpeeds()
         mountPlayerInActiveCell()
         mountNeighborEnginesIfVisible()
         requestMoreIfNeeded()
@@ -1356,21 +1394,28 @@ final class ShortFeedViewController: UIViewController {
         let current = pool.playbackRate
         let sheet = UIAlertController(title: "倍速播放", message: nil, preferredStyle: .actionSheet)
         for speed in speeds {
-            let label = Self.formatSpeed(speed)
+            let label = PlaybackMath.rateLabel(speed)
             let isCurrent = abs(speed - current) < 0.02
             sheet.addAction(UIAlertAction(title: isCurrent ? "\(label)（当前）" : label, style: .default) { [weak self] _ in
-                guard let self else { return }
-                self.pool.setPlaybackRate(speed)
-                for case let cell as ShortFeedCell in self.collectionView.visibleCells {
-                    cell.setDramaPlaybackSpeed(speed)
-                }
-                ToastPresenter.show("已切换至 \(label)", in: self)
+                self?.pickPlaybackSpeed(speed)
             })
         }
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
         sheet.popoverPresentationController?.sourceView = anchor
         sheet.popoverPresentationController?.sourceRect = anchor.bounds
         present(sheet, animated: true)
+    }
+
+    func pickPlaybackSpeed(_ speed: Float) {
+        pool.setPlaybackRate(speed)
+        showPlaybackSpeeds()
+        ToastPresenter.show("已切换至 \(PlaybackMath.rateLabel(speed))", in: self)
+    }
+
+    private func showPlaybackSpeeds() {
+        for path in collectionView.indexPathsForVisibleItems where poolEntries.indices.contains(path.item) {
+            (collectionView.cellForItem(at: path) as? ShortFeedCell)?.setPlaybackSpeed(pool.rate(for: poolEntries[path.item].key))
+        }
     }
 
     private func presentCast() {
@@ -1405,16 +1450,6 @@ final class ShortFeedViewController: UIViewController {
         if option.applied(toLandscape: pool.isLandscape(poolEntries[currentIndex], at: currentIndex)) != option {
             ToastPresenter.show("铺满裁剪只用于竖屏视频，横屏视频仍完整显示", in: self)
         }
-    }
-
-    private static func formatSpeed(_ speed: Float) -> String {
-        if abs(speed - round(speed)) < 0.01 {
-            return String(format: "%.1fx", speed)
-        }
-        if abs(speed * 10 - round(speed * 10)) < 0.01 {
-            return String(format: "%.1fx", speed)
-        }
-        return String(format: "%.2fx", speed)
     }
 
     // MARK: - Temporary 2.0x Hold Speed Boost
@@ -2022,6 +2057,7 @@ final class ShortFeedViewController: UIViewController {
 
     @objc private func handleSettingsDidChange() {
         pool.applySettings()
+        showPlaybackSpeeds()
         danmakuEngine.applySettings()
         applyLayoutInsetsToVisibleCells(force: true)
         for case let cell as ShortFeedCell in collectionView.visibleCells {
@@ -2053,7 +2089,7 @@ final class ShortFeedViewController: UIViewController {
         }
 
         if !card.isLive {
-            let speedText = Self.formatSpeed(pool.playbackRate)
+            let speedText = PlaybackMath.rateLabel(pool.playbackRate)
             sheet.addAction(UIAlertAction(title: "倍速播放（\(speedText)）", style: .default) { [weak self] _ in
                 self?.presentSpeedPicker(from: sourceView)
             })
@@ -2258,7 +2294,7 @@ final class ShortFeedViewController: UIViewController {
         }
 
         if !card.isLive, activeCell?.showsPhotos != true {
-            let speedText = Self.formatSpeed(pool.playbackRate)
+            let speedText = PlaybackMath.rateLabel(pool.playbackRate)
             extraActions.append(DouyinShareUtilityAction(
                 id: "speed",
                 title: "倍速 \(speedText)",
@@ -2281,6 +2317,12 @@ final class ShortFeedViewController: UIViewController {
         if activeCell?.showsPhotos != true {
             extraActions.append(DouyinShareUtilityAction(id: "cast", title: "投屏", systemImage: "tv") { [weak self] in
                 self?.presentCast()
+            })
+        }
+
+        if !card.isLive, pool.activeEngine?.state.session?.danmaku.supported == true {
+            extraActions.append(DouyinShareUtilityAction(id: "danmaku", title: "弹幕设置", systemImage: "slider.horizontal.3") { [weak self] in
+                self?.presentDanmakuSettings()
             })
         }
 
@@ -2465,7 +2507,8 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
                     elapsedSec: elapsed,
                     isCleanScreen: isCleanScreen,
                     showBilingualCaption: showBilingual,
-                    showDanmakuToggle: card.source == .douyin && !card.isPhotoPost,
+                    playbackSpeed: pool.rate(for: poolEntries[index].key),
+                showDanmakuToggle: card.source == .douyin && !card.isPhotoPost,
                     danmakuEnabled: store.settings.danmakuEnabled
                 )
                 translateCaption(of: card, at: indexPath)
@@ -2537,7 +2580,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
                 isControlsHidden: isDramaControlsHidden,
                 danmakuEnabled: store.settings.danmakuEnabled,
                 qualityLabel: activeQuality,
-                playbackSpeed: pool.playbackRate
+                playbackSpeed: pool.rate(for: poolEntries[index].key)
             )
 
             cell.onToggleLike = { [weak self, weak cell] forcedLike in
@@ -2587,7 +2630,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
                 isCleanScreen: isCleanScreen,
                 isControlsHidden: isDramaControlsHidden,
                 danmakuEnabled: store.settings.danmakuEnabled,
-                playbackSpeed: pool.playbackRate
+                playbackSpeed: pool.rate(for: poolEntries[index].key)
             )
 
             cell.onToggleLike = { [weak self, weak cell] forcedLike in
@@ -2634,7 +2677,8 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
         cell.onTapDramaQuality = { [weak self] anchor in
             self?.presentQualityPicker(from: anchor)
         }
-        cell.onTapDramaSpeed = { [weak self] anchor in
+        cell.onLock = { [weak self] in self?.lockScreen() }
+        cell.onTapSpeed = { [weak self] anchor in
             self?.presentSpeedPicker(from: anchor)
         }
         cell.onRetry = { [weak self, weak cell] in
@@ -2711,6 +2755,8 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
         }
 
         fitCover(of: cell, at: index)
+        // An episode that plays on by itself comes up as locked as the last.
+        if isScreenLocked { cell.setDramaControlsHidden(true, animated: false) }
 
         if let slotEngine = pool.engine(for: index) {
             cell.mountPlayer(slotEngine.videoView)
@@ -2918,7 +2964,8 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
 
 extension ShortFeedViewController: UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if isScrubbingActive { return false }
+        // The feed's own gestures see the touches on the lock's shield too.
+        if isScrubbingActive || isScreenLocked { return false }
 
         if gestureRecognizer === pinchGesture {
             return true
@@ -2977,7 +3024,8 @@ private final class ShortFeedCell: UICollectionViewCell {
     var onTapDramaDanmakuSettings: (() -> Void)?
     var onEnterCleanScreen: (() -> Void)?
     var onTapDramaQuality: ((UIView) -> Void)?
-    var onTapDramaSpeed: ((UIView) -> Void)?
+    var onTapSpeed: ((UIView) -> Void)?
+    var onLock: (() -> Void)?
     var onToggleLike: ((Bool?) -> Void)?
     var onOpenCreator: (() -> Void)?
     var onToggleFollow: (() -> Void)?
@@ -3061,7 +3109,7 @@ private final class ShortFeedCell: UICollectionViewCell {
 
     // Bottom-left metadata
     private let metaStack = UIStackView()
-    /// The author, date and title, all of `metaStack` but the 弹 button.
+    /// The author, date and title, all of `metaStack` but the pills.
     private let captionStack = UIStackView()
     /// 显示 AI 生成声明 (#1698).
     var showsAINotice = false {
@@ -3071,6 +3119,10 @@ private final class ShortFeedCell: UICollectionViewCell {
         didSet { captionStack.isHidden = hidesCaption }
     }
     private let danmakuToggleButton = UIButton(type: .custom)
+    private let speedButton = UIButton(type: .custom)
+    private let lockButton = UIButton(type: .custom)
+    /// 弹, the speed and 锁屏, over a short video's caption; a drama has them in its control bar.
+    private let pillRow = UIStackView()
     private let authorButton = UIButton(type: .system)
     /// What follows the author, nil before the cell shows a video.
     private var shownPosted: String?
@@ -3101,6 +3153,7 @@ private final class ShortFeedCell: UICollectionViewCell {
     private let dramaBarPrimaryButton = UIButton(type: .system)
     /// 清屏 in one tap in 刷剧; a drama opened alone has it at the top.
     private let dramaCleanButton = UIButton(type: .system)
+    private let dramaLockButton = UIButton(type: .system)
 
     // Bottom hairline scrubber + drag-only centered clock pill
     private let scrubberContainer = ShortFeedScrubberContainerView()
@@ -3281,6 +3334,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         photoStage.show(urls)
         photoStage.isPlaying = playing
         hairlineScrubber.isHidden = !urls.isEmpty
+        if !urls.isEmpty { speedButton.isHidden = true }
     }
 
     /// A drag over the picture moves the scrubber too (#1689). The stage's width is the whole video, a minute at most.
@@ -3713,6 +3767,15 @@ private final class ShortFeedCell: UICollectionViewCell {
         )
         dramaCleanButton.addAction(UIAction { [weak self] _ in self?.onEnterCleanScreen?() }, for: .touchUpInside)
 
+        configureCompactIconButton(
+            dramaLockButton,
+            systemName: "lock.open",
+            size: 13.5,
+            accessibilityId: "shortFeed.dramaLock",
+            accessibilityLabel: "锁定屏幕"
+        )
+        dramaLockButton.addAction(UIAction { [weak self] _ in self?.onLock?() }, for: .touchUpInside)
+
         let spacer = UIView()
         spacer.isUserInteractionEnabled = false
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -3725,6 +3788,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         dramaControlsStack.translatesAutoresizingMaskIntoConstraints = false
         dramaControlsStack.addArrangedSubview(dramaPlayPauseButton)
         dramaControlsStack.addArrangedSubview(dramaCleanButton)
+        dramaControlsStack.addArrangedSubview(dramaLockButton)
         dramaControlsStack.addArrangedSubview(spacer)
         dramaControlsStack.addArrangedSubview(dramaDanmakuToggleButton)
         dramaControlsStack.addArrangedSubview(dramaDanmakuSettingsButton)
@@ -3758,6 +3822,8 @@ private final class ShortFeedCell: UICollectionViewCell {
             dramaBarPrimaryButton.heightAnchor.constraint(equalToConstant: 36),
             dramaCleanButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 32),
             dramaCleanButton.heightAnchor.constraint(equalToConstant: 36),
+            dramaLockButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 30),
+            dramaLockButton.heightAnchor.constraint(equalToConstant: 36),
         ])
     }
 
@@ -3984,7 +4050,36 @@ private final class ShortFeedCell: UICollectionViewCell {
         audioMetaLabel.shadowColor = UIColor.black.withAlphaComponent(0.48)
         audioMetaLabel.shadowOffset = CGSize(width: 0, height: 1)
 
-        metaStack.addArrangedSubview(danmakuToggleButton)
+        // 倍速 of this video alone, in the page rather than behind 分享 (#1735)
+        speedButton.backgroundColor = UIColor.black.withAlphaComponent(0.36)
+        speedButton.layer.cornerRadius = 16
+        speedButton.layer.borderColor = UIColor.white.withAlphaComponent(0.32).cgColor
+        speedButton.titleLabel?.font = Theme.Font.tabularMeta(size: 12.5, weight: .semibold)
+        speedButton.accessibilityIdentifier = "shortFeed.speed"
+        speedButton.accessibilityLabel = "倍速"
+        speedButton.addTarget(self, action: #selector(didTapSpeed), for: .touchUpInside)
+        NSLayoutConstraint.activate([
+            speedButton.widthAnchor.constraint(equalToConstant: 52),
+            speedButton.heightAnchor.constraint(equalToConstant: 32),
+        ])
+
+        lockButton.setImage(ShortFeedLockShield.symbol("lock.open", size: 13), for: .normal)
+        lockButton.tintColor = .white
+        lockButton.backgroundColor = UIColor.black.withAlphaComponent(0.36)
+        lockButton.layer.cornerRadius = 16
+        lockButton.accessibilityIdentifier = "shortFeed.lock"
+        lockButton.accessibilityLabel = "锁定屏幕"
+        lockButton.addAction(UIAction { [weak self] _ in self?.onLock?() }, for: .touchUpInside)
+        NSLayoutConstraint.activate([
+            lockButton.widthAnchor.constraint(equalToConstant: 32),
+            lockButton.heightAnchor.constraint(equalToConstant: 32),
+        ])
+
+        pillRow.spacing = 8
+        pillRow.addArrangedSubview(danmakuToggleButton)
+        pillRow.addArrangedSubview(speedButton)
+        pillRow.addArrangedSubview(lockButton)
+        metaStack.addArrangedSubview(pillRow)
         metaStack.addArrangedSubview(captionStack)
         captionStack.axis = .vertical
         captionStack.alignment = .leading
@@ -4020,7 +4115,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         mixButton.isHidden = true
         mixButton.addAction(UIAction { [weak self] _ in self?.onOpenMix?() }, for: .touchUpInside)
         captionStack.addArrangedSubview(mixButton)
-        metaStack.setCustomSpacing(10, after: danmakuToggleButton)
+        metaStack.setCustomSpacing(10, after: pillRow)
         captionStack.setCustomSpacing(3, after: captionLabel)
 
         metaLeadingConstraint = metaStack.leadingAnchor.constraint(equalTo: overlayContainer.leadingAnchor, constant: 14)
@@ -4378,6 +4473,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         elapsedSec: Int,
         isCleanScreen: Bool,
         showBilingualCaption: Bool,
+        playbackSpeed: Float,
         showDanmakuToggle: Bool,
         danmakuEnabled: Bool
     ) {
@@ -4415,7 +4511,10 @@ private final class ShortFeedCell: UICollectionViewCell {
         setListening(isListening && listenTitle != nil, title: listenTitle ?? "")
 
         // Meta visibility
+        pillRow.isHidden = false
         danmakuToggleButton.isHidden = !showDanmakuToggle
+        speedButton.isHidden = card.isLive || card.isPhotoPost
+        setPlaybackSpeed(playbackSpeed)
         setDanmakuEnabled(danmakuEnabled)
         authorButton.isHidden = false
         dramaBadgePill.isHidden = true
@@ -4483,10 +4582,10 @@ private final class ShortFeedCell: UICollectionViewCell {
         overlayContainer.isHidden = false
         scrubberContainer.isHidden = false
         liveOverlayContainer.isHidden = true
-        danmakuToggleButton.isHidden = true
+        pillRow.isHidden = true
         setDanmakuEnabled(danmakuEnabled)
         setDramaQualityLabel(qualityLabel)
-        setDramaPlaybackSpeed(playbackSpeed)
+        setPlaybackSpeed(playbackSpeed)
 
         stageArtwork.configure(mood: card.artworkMood, monogram: card.artworkMonogram, showBottomScrim: false, coverURL: card.coverURL)
 
@@ -4558,10 +4657,10 @@ private final class ShortFeedCell: UICollectionViewCell {
         overlayContainer.isHidden = false
         scrubberContainer.isHidden = false
         liveOverlayContainer.isHidden = true
-        danmakuToggleButton.isHidden = true
+        pillRow.isHidden = true
         setDanmakuEnabled(danmakuEnabled)
         setDramaQualityLabel(routeQuality)
-        setDramaPlaybackSpeed(playbackSpeed)
+        setPlaybackSpeed(playbackSpeed)
 
         let epNum = episode.index + 1
         stageArtwork.configure(mood: card.artworkMood, monogram: "第\(epNum)集", showBottomScrim: false, coverURL: card.coverURL)
@@ -4758,16 +4857,13 @@ private final class ShortFeedCell: UICollectionViewCell {
         dramaQualityButton.configuration = config
     }
 
-    func setDramaPlaybackSpeed(_ speed: Float) {
+    func setPlaybackSpeed(_ speed: Float) {
         let isDefault = abs(speed - 1.0) < 0.02
-        let text: String
-        if isDefault {
-            text = "倍速"
-        } else if abs(speed * 10 - round(speed * 10)) < 0.01 {
-            text = String(format: "%.1fx", speed)
-        } else {
-            text = String(format: "%.2fx", speed)
-        }
+        let label = PlaybackMath.rateLabel(speed)
+        speedButton.setTitle(label, for: .normal)
+        speedButton.accessibilityValue = label
+        speedButton.layer.borderWidth = isDefault ? 0 : 1
+        let text = isDefault ? "倍速" : label
         var config = dramaSpeedButton.configuration
         config?.baseForegroundColor = isDefault ? .white : currentAccent
         config?.attributedTitle = AttributedString(
@@ -5166,7 +5262,11 @@ private final class ShortFeedCell: UICollectionViewCell {
     }
 
     @objc private func didTapDramaSpeed() {
-        onTapDramaSpeed?(dramaSpeedButton)
+        onTapSpeed?(dramaSpeedButton)
+    }
+
+    @objc private func didTapSpeed() {
+        onTapSpeed?(speedButton)
     }
 
     @objc private func handleStageLongPress(_ gesture: UILongPressGestureRecognizer) {
@@ -6440,6 +6540,51 @@ private final class DramaEpisodeGridCell: UICollectionViewCell {
 // MARK: - Helpers
 
 @MainActor
+/// 锁屏 over the swipe player (#1736), as the long player's: a tap only brings up the key that unlocks, for 3.5 s.
+private final class ShortFeedLockShield: UIView {
+    private let key = UIButton(type: .custom)
+    private let onUnlock: () -> Void
+    private var hideKey: DispatchWorkItem?
+
+    static func symbol(_ name: String, size: CGFloat) -> UIImage? {
+        UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: .semibold))
+    }
+
+    init(onUnlock: @escaping () -> Void) {
+        self.onUnlock = onUnlock
+        super.init(frame: .zero)
+        accessibilityViewIsModal = true
+        key.setImage(Self.symbol("lock.fill", size: 16), for: .normal)
+        key.tintColor = .white
+        key.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        key.layer.cornerRadius = 21
+        key.accessibilityIdentifier = "shortFeed.unlock"
+        key.accessibilityLabel = "解锁屏幕"
+        key.translatesAutoresizingMaskIntoConstraints = false
+        key.addAction(UIAction { [weak self] _ in self?.onUnlock() }, for: .touchUpInside)
+        addSubview(key)
+        NSLayoutConstraint.activate([
+            key.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            key.centerYAnchor.constraint(equalTo: centerYAnchor),
+            key.widthAnchor.constraint(equalToConstant: 42),
+            key.heightAnchor.constraint(equalToConstant: 42),
+        ])
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(revealKey)))
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc func revealKey() {
+        hideKey?.cancel()
+        key.isHidden = false
+        // With VoiceOver the key has to be there to be found.
+        guard !UIAccessibility.isVoiceOverRunning else { return }
+        let hide = DispatchWorkItem { [weak self] in self?.key.isHidden = true }
+        hideKey = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: hide)
+    }
+}
+
 private final class ShortFeedPassThroughView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)

@@ -140,4 +140,28 @@ final class PhoneParity1701To1716Tests: XCTestCase {
         }
         XCTAssertEqual(asked, ["author:MS4wSec", "author:MS4wSec"])
     }
+
+    /// #1745: a film source's intro and outro are set in the player's menu, for the whole title.
+    func testAFilmSourcesIntroAndOutroAreSetInTheMenu() async throws {
+        let harness = try DouyinHarness()
+        let clip = try await DouyinHarness.clip(width: 160, height: 90)
+        MockURLProtocol.route("/api/v1/play", 200, Data(#"{"sessionId":"s","source":"dongpian","id":"dp1","title":"剧","streamUrl":"\#(clip.absoluteString)","streamType":"progressive","canSetSkip":true,"danmaku":{},"actions":{}}"#.utf8))
+        MockURLProtocol.route("/api/v1/modes/dongpian/skip", 200, Data(#"{"id":"dp1","introSec":90,"outroSec":60}"#.utf8))
+        let home = UIViewController()
+        window = harness.show(home)
+        harness.store.settings.skipIntroOutro = false
+        let card = harness.repository.card(CoreMediaCard(source: "dongpian", id: "dp1", title: "剧"))
+        harness.router.openLongPlayer(card: card, episodeIndex: 0, multiLive: false, from: home)
+        let player = try XCTUnwrap(home.presentedViewController as? LongPlayerViewController)
+        func skipMenu() -> UIMenu? {
+            player.view.shown(UIButton.self).compactMap(\.menu).flatMap(\.children).compactMap { $0 as? UIMenu }.first { $0.title.hasPrefix("片头片尾") }
+        }
+        await waitFor("the menu", in: window, timeout: 10) { skipMenu()?.title == "片头片尾 · 未设置" }
+
+        player.setSkip(introSec: 90, outroSec: 60)
+        await waitFor("the rule", in: window) { skipMenu()?.title == "片头片尾 · 片头 90s · 片尾 60s" }
+        XCTAssertEqual(player.engine.state.session?.skipIntroSec, 90)
+        XCTAssertTrue(harness.store.settings.skipIntroOutro, "setting a length turns skipping on")
+        XCTAssertEqual(MockURLProtocol.captured(path: "/api/v1/modes/dongpian/skip").count, 1)
+    }
 }

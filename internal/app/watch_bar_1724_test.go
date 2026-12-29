@@ -222,3 +222,70 @@ func saveWatchBarShot(t *testing.T, tt *ui.Tester) {
 		t.Fatal(err)
 	}
 }
+
+// 设置 → 外观与窗口 colors the bars of every mode's covers: a swatch or a
+// #RRGGBB typed, kept in the settings and in a backup. What is no color changes
+// nothing, and 跟随主题 is each mode's accent again (#1724).
+func TestWatchBarColor1724(t *testing.T) {
+	t.Parallel()
+	for _, theme := range []string{"light", "dark"} {
+		a := settingsApp(t, `{"theme":"`+theme+`","watchBarColor":"url(x)"}`)
+		if got := a.current().WatchBarColor; got != "" {
+			t.Fatalf("a damaged color loads as %q", got)
+		}
+		a.openSettings(settingsLook)
+		tt := newTester(a)
+		tt.Frame()
+		is := func(want string) {
+			t.Helper()
+			tt.Frame()
+			if got := a.current().WatchBarColor; got != want {
+				t.Fatalf("color %q, want %q", got, want)
+			}
+		}
+		tvClickScrolled(t, a, tt, "进度条颜色：绿色")
+		is("#22c55e")
+		tvClickScrolled(t, a, tt, "自定义进度条颜色")
+		tt.Key(ui.Cmd, ui.KeyA)
+		tt.Type("#FFE9")
+		is("#22c55e")
+		tt.Scroll(550, 400, 0, 160)
+		tt.Frame()
+		shotTo(t, tt, "watch-color-invalid-"+theme)
+		tt.Type("A8")
+		is("#ffe9a8")
+		shotTo(t, tt, "watch-color-"+theme)
+
+		data, err := a.settingsBackupJSON(time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		to := settingsApp(t, `{}`)
+		if _, err := to.restoreSettings(data); err != nil || to.watchBarHex != "#ffe9a8" {
+			t.Fatalf("restored %q: %v", to.watchBarHex, err)
+		}
+
+		const w = 300
+		drawn := func(color string) float32 {
+			accent := ui.Color{}
+			bar := ui.NewTester(func(c *ui.Context) {
+				defer lockTestView(a)()
+				accent = pal.accent
+				ui.Box(c).Size(w, 100).Background(ui.Hex("#888888")).Children(func() { a.watchBar(c, 0.5, pal.accent) })
+			}, w, 100)
+			bar.Frame()
+			if color != "" {
+				accent = ui.Hex(color)
+			}
+			return barWidth1724(bar, accent, 98, w)
+		}
+		if got := drawn("#ffe9a8"); math.Abs(float64(got-0.5)) > 0.03 {
+			t.Fatalf("%s: the chosen color is over %.2f of the cover", theme, got)
+		}
+		tvClickScrolled(t, a, tt, "进度条颜色跟随主题")
+		is("")
+		if got := drawn(""); math.Abs(float64(got-0.5)) > 0.03 {
+			t.Fatalf("%s: the accent is over %.2f of the cover", theme, got)
+		}
+	}
+}

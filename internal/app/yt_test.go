@@ -630,6 +630,12 @@ func TestYTDirectVideoURLOpensSABRPlayerWithSubtitlesAndChapters(t *testing.T) {
 	if !tt.HasText("SABR Pure Go Demo") || !tt.HasText("你好 YouTube") || !tt.HasText("Hello YouTube") {
 		t.Fatalf("expected title and bilingual subtitles rendered, texts=%q", tt.Texts())
 	}
+	a.setClear(true)
+	tt.Frame()
+	if !tt.HasText("你好 YouTube") {
+		t.Fatalf("清屏 took the subtitle off (#1746): %q", tt.Texts())
+	}
+	a.setClear(false)
 
 	// Switch to Chapters and Comments drawer tabs and render cleanly.
 	a.yt.player.drawerTab = ytDrawerTabChapters

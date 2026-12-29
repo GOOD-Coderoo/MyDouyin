@@ -976,7 +976,7 @@ func (a *app) biliWideCardView(c *ui.Context, b *biliApp, wc biliWideCard) bool 
 				if wc.mark != nil {
 					wc.mark()
 				}
-				watchBar(c, cmp.Or(wc.watched, a.watchedOn(hub.Bili, wc.video.BVID, 0)), pal.accent)
+				a.watchBar(c, cmp.Or(wc.watched, a.watchedOn(hub.Bili, wc.video.BVID, 0)), pal.accent)
 			})
 			if coverBtn.Clicked() {
 				if !a.browserHandleCardClick(coverBtn, openInTab) {
@@ -1542,7 +1542,7 @@ func (a *app) biliVideoCardWithOpen(c *ui.Context, b *biliApp, v bili.Video, spe
 			} else if !spec.batchMode {
 				a.biliCardPreview(c, b, coverWrap, v)
 			}
-			watchBar(c, a.watchedOn(hub.Bili, v.BVID, 0), pal.accent)
+			a.watchBar(c, a.watchedOn(hub.Bili, v.BVID, 0), pal.accent)
 			if spec.batchMode {
 				boxBg := onOff(spec.selected, pal.accent, ui.RGBA(0, 0, 0, 0.52))
 				boxBd := onOff(spec.selected, pal.accent, ui.RGBA(255, 255, 255, 0.78))

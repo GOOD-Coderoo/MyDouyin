@@ -108,6 +108,10 @@ final class DouyinCommentReplies1325Tests: XCTestCase {
         XCTAssertFalse(DouyinVerifyProbe.passed(status: 200, verifyHeader: "", body: #"{"status_code":0,"search_nil_info":{"search_nil_type":"verify_check"}}"#))
         XCTAssertFalse(DouyinVerifyProbe.passed(status: 200, verifyHeader: "", body: #"{"status_code":0,"filter_detail":{"filter_type":"verify"}}"#))
         XCTAssertFalse(DouyinVerifyProbe.passed(status: 200, verifyHeader: "", body: "{}"))
+        // TikTok's lists (#1748).
+        XCTAssertTrue(DouyinVerifyProbe.passed(status: 200, verifyHeader: "", body: #"{"statusCode":0,"itemList":[]}"#))
+        XCTAssertFalse(DouyinVerifyProbe.passed(status: 200, verifyHeader: "", body: #"{"statusCode":10000}"#))
+        XCTAssertFalse(DouyinVerifyProbe.passed(status: 200, verifyHeader: "", body: #"{"statusCode":0,"verify_event":"search"}"#))
 
         XCTAssertNil(DouyinVerifyProbe.parseState(nil))
         XCTAssertNil(DouyinVerifyProbe.parseState("null"))

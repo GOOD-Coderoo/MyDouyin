@@ -303,6 +303,8 @@ func TestShortCommentImages(t *testing.T) {
 }
 
 type fakeDYAPI struct {
+	watched         []string
+	watchedErr      error
 	chats           []dy.Chat
 	chatsCalls      int
 	recommend       []dy.Video
@@ -539,6 +541,11 @@ func (f *fakeDYAPI) SendDirectMessage(ch dy.Chat, text string) (dy.Message, erro
 	return dy.Message{Mine: true, Text: text}, nil
 }
 
+func (f *fakeDYAPI) Watched(id, _ string, _ int) error {
+	f.watched = append(f.watched, id)
+	return f.watchedErr
+}
+
 func (f *fakeDYAPI) PublishComment(req dy.PublishCommentReq) (dy.Comment, error) {
 	f.published = append(f.published, req)
 	return dy.Comment{ID: "c-new", Author: "我", Text: req.Text}, nil
@@ -586,7 +593,7 @@ func makeDYVideos(prefix string, start, count int) []dy.Video {
 
 func TestDouyinSearchMultiSurfacesUsersLiveAndPaginatesVideos(t *testing.T) {
 	t.Parallel()
-	page1 := append(makeDYVideos("v", 1, 8), dy.Video{ID: "album1", Album: &dy.PhotoAlbum{Photos: []dy.Photo{{URL: "https://example.com/p.jpg"}}}})
+	page1 := append(makeDYVideos("v", 5, 4), dy.Video{ID: "album1", Album: &dy.PhotoAlbum{Photos: []dy.Photo{{URL: "https://example.com/p.jpg"}}}})
 	page2 := makeDYVideos("v", 9, 8)
 	page3 := makeDYVideos("v", 17, 5)
 	live1 := []dy.Video{{
@@ -621,8 +628,8 @@ func TestDouyinSearchMultiSurfacesUsersLiveAndPaginatesVideos(t *testing.T) {
 	if secs[1].Kind != "live" || len(secs[1].Items) != 1 || !secs[1].Items[0].IsLive || secs[1].NextCursor == "" {
 		t.Fatalf("unexpected live section: %+v", secs[1])
 	}
-	// Page 1 had 8 playable videos (<12), so initial search fetched page 2 automatically (16 total) and kept cursor for page 3.
-	if secs[2].Kind != "video" || len(secs[2].Items) != 16 || secs[2].NextCursor == "" {
+	// Page 1 had 4 playable videos (<6), so initial search fetched page 2 automatically (12 total) and kept cursor for page 3.
+	if secs[2].Kind != "video" || len(secs[2].Items) != 12 || secs[2].NextCursor == "" {
 		t.Fatalf("unexpected video section: len=%d next=%q", len(secs[2].Items), secs[2].NextCursor)
 	}
 
@@ -831,7 +838,7 @@ func TestDouyinDislikesKeepLatest500DistinctVideos(t *testing.T) {
 
 func TestDouyinSearchAndAuthorFeedHTTP(t *testing.T) {
 	api := &fakeDYAPI{
-		videoPages: [][]dy.Video{makeDYVideos("v", 1, 8), makeDYVideos("v", 9, 6), makeDYVideos("v", 15, 3)},
+		videoPages: [][]dy.Video{makeDYVideos("v", 5, 4), makeDYVideos("v", 9, 6), makeDYVideos("v", 15, 3)},
 		livePages: [][]dy.Video{{
 			{ID: "live:r1", Desc: "撸猫", Author: "主播", AuthorID: "sec-l", Live: &dy.Live{RoomID: "r1", WebRID: "w1", Viewers: "99", HLS: "https://example.com/l.m3u8"}},
 		}},
@@ -860,7 +867,7 @@ func TestDouyinSearchAndAuthorFeedHTTP(t *testing.T) {
 	if len(resp.Sections) != 3 || resp.Sections[0].Kind != "user" || resp.Sections[1].Kind != "live" || resp.Sections[2].Kind != "video" {
 		t.Fatalf("unexpected sections: %+v", resp.Sections)
 	}
-	if len(resp.Sections[2].Items) != 14 || resp.Sections[2].NextCursor == "" {
+	if len(resp.Sections[2].Items) != 10 || resp.Sections[2].NextCursor == "" {
 		t.Fatalf("video section len=%d next=%q", len(resp.Sections[2].Items), resp.Sections[2].NextCursor)
 	}
 
@@ -980,6 +987,7 @@ func (f *tracingDYAPI) ShareFriends() ([]dy.Sharee, error) {
 func (f *tracingDYAPI) ShareTo(dy.Video, dy.Sharee, bool) error {
 	return errors.New("unused")
 }
+func (f *tracingDYAPI) Watched(string, string, int) error { return errors.New("unused") }
 func (f *tracingDYAPI) SendDirectMessage(dy.Chat, string) (dy.Message, error) {
 	return dy.Message{}, errors.New("unused")
 }

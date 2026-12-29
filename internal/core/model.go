@@ -138,7 +138,7 @@ type FeedPage struct {
 	// PrevCursor reads the items before Items, in a list opened part way down:
 	// 抖音's author:<id> with the filter at=<video id> (#1390). "" at the top.
 	PrevCursor string `json:"prevCursor,omitempty"`
-	// ItemsError is why Items did not come when the Hero did: 抖音's author:<id>.
+	// ItemsError is why Items did not come when the Hero did: 抖音's and TikTok's author:<id>.
 	// Empty Items without it are all there are.
 	ItemsError *Error `json:"itemsError,omitempty"`
 }
@@ -402,6 +402,7 @@ type PlaySession struct {
 	ResumePositionSec   int               `json:"resumePositionSec"`
 	SkipIntroSec        int               `json:"skipIntroSec"`
 	SkipOutroSec        int               `json:"skipOutroSec"`
+	CanSetSkip          bool              `json:"canSetSkip,omitempty"` // the user sets the two for the title (POST /modes/{mode}/skip)
 	Qualities           []Quality         `json:"qualities"`
 	AudioQualities      []Quality         `json:"audioQualities,omitempty"`
 	AudioTracks         []Quality         `json:"audioTracks,omitempty"` // a dubbed video's languages, when it has more than one
@@ -434,6 +435,10 @@ type SessionPhoto struct {
 	URL    string `json:"url"`
 	Width  int    `json:"width"`
 	Height int    `json:"height"`
+	// LiveURL is a 实况 picture's clip, a silent MP4 of LiveMs, for as long
+	// as the session lives; "" for a picture that is still (#1761).
+	LiveURL string `json:"liveUrl,omitempty"`
+	LiveMs  int    `json:"liveMs,omitempty"`
 }
 
 // DramaInfo is a drama's place among its seasons, SeasonCount 0 for one of
@@ -540,8 +545,13 @@ type SearchSection struct {
 	Items     []MediaCard `json:"items"`
 	Error     string      `json:"error"`
 	ErrorCode string      `json:"errorCode,omitempty"`
+	// Verify is an Error's, with ErrorCode need_verify (#1748).
+	Verify *VerifyChallenge `json:"verify,omitempty"`
 	// NextCursor pages a single-mode search; "" when there is no more.
-	NextCursor   string   `json:"nextCursor,omitempty"`
+	NextCursor string `json:"nextCursor,omitempty"`
+	// RestCursor fetches the search's other sections, which a client that asked
+	// with staged=1 gets after these (#1690).
+	RestCursor   string   `json:"restCursor,omitempty"`
 	LocalType3   []string `json:"localType3,omitempty"`
 	SkippedType3 []string `json:"skippedType3,omitempty"`
 	// Filters are what a single-mode search can be narrowed by, as a feed's
@@ -655,9 +665,10 @@ type DownloadItem struct {
 	PositionSec int  `json:"positionSec"`
 	DurationSec int  `json:"durationSec"`
 	Watched     bool `json:"watched"`
-	// SkipIntroSec and SkipOutroSec are a PlaySession's.
+	// SkipIntroSec, SkipOutroSec and CanSetSkip are a PlaySession's.
 	SkipIntroSec int    `json:"skipIntroSec"`
 	SkipOutroSec int    `json:"skipOutroSec"`
+	CanSetSkip   bool   `json:"canSetSkip,omitempty"`
 	Error        string `json:"error"`
 	CreatedAt    string `json:"createdAt"`
 	UpdatedAt    string `json:"updatedAt"`

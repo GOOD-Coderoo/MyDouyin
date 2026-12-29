@@ -880,7 +880,8 @@ func (a *app) pluginInsMeView(c *ui.Context, p *pluginApp, ch plugin.ChannelSpec
 			meName := pluginFirstNonEmpty(p.authInfo.Nickname, p.authInfo.UserID)
 			p.wf.insMeProf = &pluginUserPage{
 				who: plugin.NoteUser{
-					ID:   pluginFirstNonEmpty(p.authInfo.Nickname, p.authInfo.UserID, "me"),
+					// By the ID: a name can be someone else's username (#1764).
+					ID:   pluginFirstNonEmpty(p.authInfo.UserID, p.authInfo.Nickname, "me"),
 					Name: meName,
 				},
 			}
@@ -952,7 +953,7 @@ func (a *app) pluginInsProfileHead(c *ui.Context, p *pluginApp, key string, up *
 	if up != nil {
 		prof = up.prof
 		name = up.who.Name
-		handle = up.who.ID
+		handle = onOff(own, up.who.Name, up.who.ID)
 	}
 	if prof != nil {
 		name = pluginFirstNonEmpty(prof.Name, name)
@@ -1191,8 +1192,7 @@ func (a *app) pluginInsNotePanel(c *ui.Context, p *pluginApp, key string, card p
 		Token: pluginFirstNonEmpty(authorToken, card.AuthorToken, handle),
 	}
 
-	ui.Box(c.Key(key + "-rule")).Width(1).Background(pal.hairline)
-	ui.Column(c.Key(key)).Width(w).Shrink(0).MinHeight(0).Background(pal.raised).Children(func() {
+	pluginNotePanelBox(c, key, w).Children(func() {
 		ui.Row(c.Key(key+"-author")).Padding(14, 16).Gap(10).AlignItems(ui.Center).Children(func() {
 			a.pluginPersonButton(c, p, key+"-who", who, func(hovered bool) {
 				a.pluginInsStoryAvatar(c, p, avatar, handle, 34, true)

@@ -2004,6 +2004,7 @@ func (a *app) liveView(c *ui.Context) {
 		l.fullscreenRestoresGrid = false
 	}
 
+	a.syncMyLiveDouyin(l)
 	root := ui.Box(c.Key("live-root")).Fill()
 	l.drag.watch(root)
 	if !hasNativeHole {

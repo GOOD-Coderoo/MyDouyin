@@ -1403,7 +1403,7 @@ func (a *app) edgeModes(c *ui.Context, key string, dockBottom, winH float32) (ho
 				}
 				b := ui.ButtonBase(c.Key(key+"-mode:"+m.String())).Row().Height(34).Padding(0, 12, 0, 8).Gap(8).Radius(8).
 					AlignItems(ui.Center).FocusRing(false).Label(tl("切换到 " + a.modeTitle(m))).
-					Tooltip(tl(a.modeTitle(m) + "（" + a.modeKeyName(m) + "）"))
+					Tooltip(tl(a.modeTitle(m) + keyNote(a.modeKeyName(m))))
 				switch {
 				case b.Hovered():
 					b.Background(pal.hover)

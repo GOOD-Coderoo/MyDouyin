@@ -174,12 +174,31 @@ MYDOUYIN_PREFER_H264=1 ./mydouyin-linux
 | --- | --- |
 | `Douyin/`、`TikTok/`、`mydouyin/` | 核心偏好设置、各模式配置与插件目录 |
 | `hub.json` | 跨平台全局观看 / 阅读 / 收听历史 |
-| `bilibili-session.json`、`youtube-session.json`、`renren-session.json`（`0600`） | B 站、YouTube、人人视频独立登录会话 |
-| `TikTok/cookies.dpapi`（Windows） / `cookies.json`（macOS / Linux `0600`） | TikTok 独立登录会话（Windows 绑定当前用户 DPAPI 加密） |
+| `cookies.json`、`*-session.json`、`*-cookies.json`、`*-secrets.json`（`0600`） | 各平台与插件的登录会话，加密保存（见下文） |
+| `TikTok/cookies.dpapi`（Windows） / `cookies.json`（macOS / Linux `0600`） | TikTok 独立登录会话，加密保存 |
 | `live-follows.json`、`huya-cookies.json`、`douyu-cookies.json` | 聚合直播订阅与虎牙 / 斗鱼会话 |
 | `Douyin/ximalaya/` | 喜马拉雅本地订阅、收听历史与登录会话 |
 | `Douyin/tvbox/` | `tvbox-state.json`、`tvbox-favorites.json`、`tvbox-history.json` 与可选 `engine/` |
 | `Douyin/fanqie/` | `fanqie-shelf.json`、`fanqie-sources.json`（`0600`）、`cache/`（默认 100 MiB）与 `tts-cache/`（默认 200 MiB）；网页账号凭证、Sidecar Token 与 TTS API Key 仅存系统钥匙串 |
+
+### 登录信息在本机怎么保存？能防住什么？
+
+登录 Cookie、Token、网盘和 WebDAV 密码、伴侣配对密钥在磁盘上是加密的，旧版本留下的明文文件会在第一次读取时自动换成密文，不用重新登录。
+
+| 系统 | 密钥在哪里 |
+| --- | --- |
+| Windows | 系统 DPAPI，绑定当前 Windows 用户 |
+| macOS | 登录钥匙串里的一条随机密钥（名称 `MyDouyin`），数据用 AES-256-GCM 加密 |
+| Android 6 及以上 | Android Keystore 保护的随机密钥 |
+| iOS | 本机钥匙串，不随备份迁移到别的设备 |
+| Linux、Docker | 默认只有 `0600` 权限；设置 `MYDOUYIN_SECRET_KEY_FILE` 后加密 |
+
+- **能防住**：别人拷走配置文件夹或硬盘、同一台电脑的其他用户，以及只扫描文件找 Cookie 的程序。
+- **防不住**：以你的身份运行的恶意软件。它可以像 MyDouyin 一样向系统要密钥，也可以读内存。电脑中毒后仍要到各平台退出登录并改密码。
+- **不在范围内**：内置网页自己的 Cookie 由系统浏览器组件保存；`settings.json` 里的 AI 字幕 API Key 和红果签名 Token，以及 Docker 伴侣的管理口令，仍是明文加 `0600`。
+- **换电脑**：密文拿到另一台设备上解不开。请用「导出加密登录会话」、WebDAV 或客厅伴侣迁移。重装系统、把 iPhone 备份恢复到新手机后，需要重新登录。
+- **退回旧版本**：0.3.42 及更早的版本读不了密文，需要重新登录。
+- **便携模式**：数据要跟着 U 盘换电脑，所以仍以明文保存，请保管好 U 盘。
 
 ### 不登录账号可以使用哪些功能？
 

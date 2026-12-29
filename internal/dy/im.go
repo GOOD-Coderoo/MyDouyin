@@ -243,6 +243,7 @@ type Chat struct {
 	ownerSecUID  string
 	ownerSession string
 	fileBlocked  bool
+	left         bool // a group the user is no longer in
 	ID           string
 	ShortID      uint64
 	InboxType    uint64
@@ -300,7 +301,8 @@ type Share struct {
 }
 
 // Chats returns the logged-in user's conversations, the latest first, each
-// with its recent messages. It marks nothing read.
+// with its recent messages, but for groups the user has left, which the web
+// client neither lists nor counts. It marks nothing read.
 // OlderMessages pages back from this initial window in one conversation.
 func (c *Client) Chats() ([]Chat, error) {
 	chats, _, err := c.ChatsWithOwner()
@@ -342,6 +344,9 @@ func (c *Client) ChatsWithOwner() ([]Chat, string, error) {
 				ch, err := chat(f.raw, me.ID)
 				if err != nil {
 					return nil, me.ID, err
+				}
+				if ch.left {
+					continue
 				}
 				if i, ok := byID[ch.ID]; ok {
 					chats[i].ShortID = cmp.Or(chats[i].ShortID, ch.ShortID)
@@ -800,6 +805,7 @@ func last(ch Chat) time.Time {
 func chat(b []byte, mySecUID string) (Chat, error) {
 	var ch Chat
 	var myUID uint64
+	var member bool
 	parts, err := fields(b)
 	if err != nil {
 		return ch, err
@@ -847,6 +853,8 @@ func chat(b []byte, mySecUID string) (Chat, error) {
 						ch.Peer.ID = sec
 					}
 				}
+			case 8:
+				member = x.v != 0
 			case 9:
 				ch.InboxType = x.v
 			case 51:
@@ -872,6 +880,7 @@ func chat(b []byte, mySecUID string) (Chat, error) {
 			}
 		}
 	}
+	ch.left = ch.Group && !member
 	if !ch.Group && ch.Peer.ID == "" && myUID != 0 { // a chat with oneself, as sharing a video to oneself makes
 		ch.Peer.ID = mySecUID
 	}

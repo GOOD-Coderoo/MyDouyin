@@ -605,7 +605,7 @@ func (a *app) ytVideoCard(c *ui.Context, y *ytApp, v yt.Video) ui.Element {
 						ui.Text(c, tl(v.DurationText)).FontSize(11).FontWeight(boldWeight(600)).TextColor(white).SingleLine()
 					})
 				}
-				watchBar(c, a.ytWatched(v), pal.accent)
+				a.watchBar(c, a.ytWatched(v), pal.accent)
 			})
 
 			titleColor := pal.text

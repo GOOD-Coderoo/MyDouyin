@@ -51,6 +51,7 @@ object CoreRuntime {
                 systemProxy = systemProxy,
                 noHevc = hevcDecoders()?.isEmpty() == true,
                 utcOffsetSec = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000,
+                secretKey = CoreSecretKey.get(context),
             )
             val raw = runCatching {
                 CoreBridge.startCore(

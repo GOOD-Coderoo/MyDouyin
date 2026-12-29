@@ -27,6 +27,7 @@ import (
 	"golang.org/x/net/http/httpproxy"
 
 	"douyin/internal/netproxy"
+	"douyin/internal/securestore"
 )
 
 var ignoredCookieAttrs = map[string]bool{
@@ -102,7 +103,7 @@ func (s *sessionStore) ensureLoadedLocked(defaultHost string) {
 	if s.profileDir == "" || s.fileName == "" {
 		return
 	}
-	raw, err := os.ReadFile(filepath.Join(s.profileDir, s.fileName))
+	raw, err := securestore.ReadFile(filepath.Join(s.profileDir, s.fileName))
 	if err != nil {
 		return
 	}
@@ -157,7 +158,7 @@ func (s *sessionStore) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic0600(path, raw)
+	return securestore.WriteFileNoSync(path, raw)
 }
 
 func (s *sessionStore) isAuthenticated(defaultHost string) bool {

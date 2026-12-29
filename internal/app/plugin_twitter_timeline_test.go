@@ -738,6 +738,9 @@ func TestTimelineVideoDetailInlineStage(t *testing.T) {
 			t.Fatalf("video thread detail missing %q: %q", want, env.tt.Texts())
 		}
 	}
+	if _, ok := env.tt.Access("切换侧栏"); ok { // no panel beside it to close (#1767)
+		t.Fatal("a post's video has 收起栏")
+	}
 }
 
 func TestTimelineCoordinateClickOpensDetailCommentsAndChildrenWin(t *testing.T) {

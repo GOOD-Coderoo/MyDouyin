@@ -94,9 +94,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import coil3.compose.AsyncImage
 import dev.margbug.mydouyin.tv.core.Comment
@@ -109,6 +107,8 @@ import dev.margbug.mydouyin.tv.core.EmotePackage
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.VerifyChallenge
 import dev.margbug.mydouyin.tv.ui.LocalImageLoader
+import dev.margbug.mydouyin.tv.ui.ScaledDialog
+import dev.margbug.mydouyin.tv.ui.ScaledPopup
 import dev.margbug.mydouyin.tv.ui.formatTime
 import dev.margbug.mydouyin.tv.ui.designsystem.AvatarBadgeView
 import dev.margbug.mydouyin.tv.ui.designsystem.MyDouyinColors
@@ -506,7 +506,7 @@ private fun CommentsPanel(
 
     menu?.let { request ->
         val density = LocalDensity.current
-        Popup(
+        ScaledPopup(
             offset = with(density) { IntOffset(request.at.x.toInt(), request.at.y.toInt()) },
             onDismissRequest = { menu = null },
             properties = PopupProperties(focusable = true),
@@ -538,7 +538,7 @@ private fun CommentsPanel(
     }
 
     gallery?.let { request ->
-        Dialog(
+        ScaledDialog(
             onDismissRequest = { gallery = null },
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         ) {

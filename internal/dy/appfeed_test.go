@@ -207,7 +207,7 @@ func TestAppRecommendErrorsReadInChinese(t *testing.T) {
 	if _, err := c.AppRecommend()(); err == nil || strings.Contains(err.Error(), "opendy") {
 		t.Errorf("429 = %v", err)
 	}
-	if err := appFeedError(&osdk.APIError{HTTPStatus: 200, StatusCode: 10000}); errors.Is(err, ErrVerify) || strings.Contains(err.Error(), "opendy") {
+	if err := appFeedError("App 推荐", &osdk.APIError{HTTPStatus: 200, StatusCode: 10000}); errors.Is(err, ErrVerify) || strings.Contains(err.Error(), "opendy") {
 		t.Errorf("held for verification = %v: the web's verification does not lift the App's", err)
 	}
 }

@@ -44,9 +44,13 @@ export function cookieHeader(url: string): string {
   return host.getCookieHeader(url) || "";
 }
 
+function loginCookie(key: string): string {
+  return cookieValue(cookieHeader(apiBase() + "/web/user"), key);
+}
+
+// wr_skey 到期后宿主不再带它，这时有 wr_rt 仍算登录：下一次请求会先续期（#1754）。
 export function signedIn(): boolean {
-  return /wr_skey=/.test(cookieHeader(apiBase() + "/web/user")) &&
-    /wr_vid=/.test(cookieHeader(apiBase() + "/web/user"));
+  return !!loginCookie("wr_vid") && !!(loginCookie("wr_skey") || loginCookie("wr_rt"));
 }
 
 function cookieValue(header: string, key: string): string {
@@ -59,7 +63,7 @@ function cookieValue(header: string, key: string): string {
 }
 
 export function userVid(): string {
-  return cookieValue(cookieHeader(apiBase() + "/web/user"), "wr_vid");
+  return loginCookie("wr_vid");
 }
 
 // 正文和进度上报的签名带时间戳：比服务器快 3 秒起，每一章（免费章、导入的书也一样）都回空，
@@ -143,9 +147,25 @@ function errFor(out: any): ApiError {
 const SESSION_EXPIRED = [-2012, -2010];
 const RENEWED_BUT_NOT_FOR_PAYMENT = -12013;
 
-async function renewSession(path: string): Promise<boolean> {
-  if (!signedIn()) return false;
-  const ql = cookieValue(cookieHeader(apiBase() + "/web/user"), "wr_ql") === "1";
+// 首页和书架并发发请求，会一起撞上过期：共用一次续期，晚到的看到 wr_skey 已不是自己用的 stale 就直接重试。
+let renewing: Promise<boolean> | undefined;
+
+async function renewSession(path: string, stale: string): Promise<boolean> {
+  if (!loginCookie("wr_vid") || !loginCookie("wr_rt")) return false;
+  const skey = loginCookie("wr_skey");
+  if (skey && skey !== stale) return true;
+  if (!renewing) renewing = requestRenewal(path).finally(() => { renewing = undefined; });
+  return renewing;
+}
+
+// 发请求前拿 wr_skey，已到期就先续。
+async function freshSkey(path: string): Promise<string> {
+  if (!loginCookie("wr_skey")) await renewSession(path, "");
+  return loginCookie("wr_skey");
+}
+
+async function requestRenewal(path: string): Promise<boolean> {
+  const ql = loginCookie("wr_ql") === "1";
   try {
     const r = await rawRequest("POST", apiBase() + "/web/login/renewal", { rq: encodeURIComponent(path), ql });
     const out = JSON.parse(r.text || "{}");
@@ -166,9 +186,10 @@ function parseJSON(text: string): any {
 
 async function webCall(method: string, path: string, url: string, body: unknown, timeoutMs?: number): Promise<any> {
   for (let attempt = 0; ; attempt++) {
+    const skey = await freshSkey(path);
     const out = parseJSON((await rawRequest(method, url, body, undefined, timeoutMs)).text);
     if (typeof out.errCode !== "number" || out.errCode === 0) return out;
-    if (SESSION_EXPIRED.indexOf(out.errCode) >= 0 && attempt === 0 && await renewSession(path)) continue;
+    if (SESSION_EXPIRED.indexOf(out.errCode) >= 0 && attempt === 0 && await renewSession(path, skey)) continue;
     throw errFor(out);
   }
 }
@@ -220,6 +241,8 @@ export async function authStatus(): Promise<{ signedIn: boolean; account: string
 // getLoginUid 拿一个 uid，二维码内容是 https://weread.qq.com/web/confirm?uid=<uid>；
 // getLoginInfo 是长轮询：未扫码时服务端挂 ~55s 后回 LOGIN_TIMEOUT（网页当作二维码失效），
 // 确认后回 { succeed, webLoginVid, accessToken }，网页把它们写成 wr_vid / wr_skey Cookie。
+// 网页处理它的代码还有 refreshToken 一项（没有真扫码核对过）；阅读页的扫码登录把这一项交给
+// /web/login/session/init，由它写下 wr_rt（一年），这里照做。
 // 扫码状态存在服务端（NEED_OTP 后网页带验证码用同一 uid 再轮询），所以轮询可以分段。
 
 export const LOGIN_CONFIRM_URL = "https://weread.qq.com/web/confirm?uid=";
@@ -235,6 +258,7 @@ export interface LoginInfo {
   logicCode: string;
   webLoginVid: string;
   accessToken: string;
+  refreshToken: string;
 }
 
 // 最多等 timeoutMs；到点没结果返回 null（下一次轮询接着等）。
@@ -251,7 +275,20 @@ export async function getLoginInfo(uid: string, otp: string, timeoutMs: number):
     logicCode: String(out.logicCode || ""),
     webLoginVid: out.webLoginVid ? String(out.webLoginVid) : "",
     accessToken: String(out.accessToken || ""),
+    refreshToken: String(out.refreshToken || ""),
   };
+}
+
+// 没有 refreshToken 或 session/init 失败，也已登录，只是 wr_skey 到期后要重新扫码。
+export async function saveLogin(info: LoginInfo): Promise<void> {
+  host.clearCookies(); // 上一个账号的 wr_rt 不能留给这一个
+  importCookie("wr_vid=" + info.webLoginVid + "; wr_skey=" + info.accessToken);
+  if (!info.refreshToken) return;
+  try {
+    await rawRequest("POST", apiBase() + "/web/login/session/init", {
+      vid: info.webLoginVid, skey: info.accessToken, rt: info.refreshToken, pf: 2, ql: 0,
+    });
+  } catch (e) { /* 见上 */ }
 }
 
 // ---------- 首页：大家都在看 + 榜单（未登录可用） ----------
@@ -518,10 +555,12 @@ const CHAPTER_RETRY_MS = [300, 700, 1500];
 export async function readChapterText(bookId: string, chapterUid: number, format: string, wordCount = 0): Promise<ChapterText> {
   const isTxt = format === "txt";
   const eps = isTxt ? ["t_0", "t_1"] : ["e_0", "e_1", "e_2", "e_3"];
+  const page = "/web/reader/" + encodeE(bookId);
   const fetchAll = () => Promise.all(eps.map((ep) => fetchOneFragment(ep, bookId, chapterUid, ep === "e_2" ? 1 : 0)));
+  const skey = await freshSkey(page);
   let bodies = await fetchAll();
   // 会话过期时碎片回 {"errCode":-2012}，续期后重取一次（否则会被当成未购买的锁定章）。
-  if (bodies.some((b) => /"errCode"\s*:\s*-201[02]\b/.test(b)) && await renewSession("/web/reader/" + encodeE(bookId))) {
+  if (bodies.some((b) => /"errCode"\s*:\s*-201[02]\b/.test(b)) && await renewSession(page, skey)) {
     bodies = await fetchAll();
   }
   // 正文的几段（epub 的 e0/e1/e3、txt 的 t0/t1）任一为空就重取：缺一段会解出乱码或半章，

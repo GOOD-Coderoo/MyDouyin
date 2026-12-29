@@ -51,6 +51,11 @@ struct AgreedLogin {
 
     let defaults: UserDefaults
 
+    var digest: String? {
+        get { defaults.string(forKey: Self.key) }
+        nonmutating set { defaults.set(newValue, forKey: Self.key) }
+    }
+
     func agree(on session: String) {
         let digest = Self.digest(session)
         if defaults.string(forKey: Self.key) != digest { defaults.set(digest, forKey: Self.key) }
@@ -129,6 +134,7 @@ final class NativeReverseBridge: NSObject {
     /// Notes the login about to be handed to the core. One from a web page is what the web views hold, and the page may
     /// renew it before the core asks again; one pasted in is new to them, and takes over whatever they hold (#1455).
     func importingDouyinLogin(_ cookies: [CoreCookie]) async {
+        forgotten = nil
         let held = AgreedLogin.sessions(in: await WKWebsiteDataStore.default().httpCookieStore.allCookies())
         if let session = cookies.first(where: { $0.name == "sessionid" })?.value, held.contains(session) {
             agreedLogin.agree(on: session)
@@ -139,17 +145,32 @@ final class NativeReverseBridge: NSObject {
 
     /// After signing out, whatever login the core gets next replaces the one the web views still hold.
     func forgetDouyinLogin() {
+        forgotten = nil
         agreedLogin.clear()
     }
 
     /// `forgetDouyinLogin`, and takes the login out of the web views too, or the login page would just show it signed
-    /// in. The core keeps that one, and seeds it again on its next call.
+    /// in. Given up, that one comes back on the core's next call (`restoreLogin`).
     func forgetDouyinWebLogin() async {
-        forgetDouyinLogin()
         let store = WKWebsiteDataStore.default().httpCookieStore
-        for cookie in await store.allCookies() where WebLoginSite.douyin.owns(cookieDomain: cookie.domain) {
-            await store.deleteCookie(cookie)
-        }
+        let held = await store.allCookies().filter { WebLoginSite.douyin.owns(cookieDomain: $0.domain) }
+        let prev: (cookies: [HTTPCookie], agreed: String?)? = AgreedLogin.sessions(in: held).isEmpty ? nil : (held, agreedLogin.digest)
+        forgetDouyinLogin()
+        if let prev { forgotten = prev }
+        for cookie in held { await store.deleteCookie(cookie) }
+    }
+
+    /// The login `forgetDouyinWebLogin` took out of the web views, until another is made or the sign-in is given up.
+    private var forgotten: (cookies: [HTTPCookie], agreed: String?)?
+
+    /// Gives the web views back the login forgotten for a sign-in that was then given up. The page may have renewed it
+    /// since the core saved its own, and that older one, seeded instead, is dead to Douyin (#1762).
+    private func restoreLogin(to store: WKHTTPCookieStore) async {
+        guard let login = forgotten else { return }
+        forgotten = nil
+        guard AgreedLogin.sessions(in: await store.allCookies()).isEmpty else { return } // another was made
+        for cookie in login.cookies { await store.setCookie(cookie) }
+        agreedLogin.digest = login.agreed
     }
 
     func start() {
@@ -494,6 +515,7 @@ final class NativeReverseBridge: NSObject {
             return false
         }
         let store = WKWebsiteDataStore.default().httpCookieStore
+        if site == .douyin, !signingInToDouyin() { await restoreLogin(to: store) }
         let existing = await store.allCookies().filter { site.owns(cookieDomain: $0.domain) }
         var renewed = false
         if site == .douyin, session.name == "sessionid" {

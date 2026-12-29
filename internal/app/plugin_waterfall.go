@@ -741,7 +741,7 @@ func (a *app) pluginNoteCard(c *ui.Context, p *pluginApp, key string, card plugi
 			}
 			a.pluginCardHoverPreview(c, p, cover, card)
 			if p.playsVideo() {
-				watchBar(c, a.watchedOn(p.hubSource(), card.ID, 0), pal.accent)
+				a.watchBar(c, a.watchedOn(p.hubSource(), card.ID, 0), pal.accent)
 			}
 		})
 		a.pluginNoteText(c, p, key+":title", title, noteText{size: 14, weight: 500}).LineHeight(1.4).MaxLines(2).Padding(0, 4).

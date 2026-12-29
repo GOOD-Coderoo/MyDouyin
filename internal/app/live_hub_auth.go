@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -25,6 +24,7 @@ import (
 	livepkg "douyin/internal/live"
 	"douyin/internal/live/huya"
 	"douyin/internal/live/livehub"
+	"douyin/internal/securestore"
 	"douyin/internal/tiktok"
 )
 
@@ -828,18 +828,7 @@ func writeLiveCookieListAtomic(path string, list []dy.Cookie) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return securestore.WriteFileNoSync(path, data)
 }
 
 // liveMergeDouyuCookies merges renewed Set-Cookie headers returned by Douyu
@@ -867,7 +856,7 @@ func (a *app) liveMergeDouyuCookies(incoming []*http.Cookie) {
 	path := a.liveCookiePath(livepkg.PlatformDouyu)
 	var existing []dy.Cookie
 	if path != "" {
-		if raw, err := os.ReadFile(path); err == nil {
+		if raw, err := securestore.ReadFile(path); err == nil {
 			existing = parseLiveCookieListBytes(raw, ".douyu.com")
 		}
 	}

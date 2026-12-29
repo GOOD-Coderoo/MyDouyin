@@ -1177,7 +1177,7 @@ func (a *app) tvPosterButton(c *ui.Context, t *tvApp, p tvPoster, onClick func()
 				})
 			}
 			a.tvCoverPreview(c, t, cover, p.preview)
-			watchBar(c, p.watched, pal.accent)
+			a.watchBar(c, p.watched, pal.accent)
 		})
 		ui.Box(c).MinHeight(38).Children(func() {
 			ui.Text(c, tl(p.title)).FontSize(13.5).FontWeight(boldWeight(600)).LineHeight(1.38).TextColor(onOff(hovered, pal.accent, pal.text)).MaxLines(2)
@@ -2151,7 +2151,7 @@ func (a *app) tvHistoryCard(c *ui.Context, t *tvApp, h tvbox.HistoryEntry) ui.El
 					ui.Text(c, tl(tvFirst(h.EpisodeName, fmt.Sprintf("第%d集", h.EpisodeIdx+1)))).FontSize(11).FontWeight(boldWeight(600)).TextColor(white).SingleLine()
 				})
 				if h.Duration > 0 && h.Position > 0 {
-					watchBar(c, watchedFrac(hub.Item{Progress: h.Position, Duration: h.Duration}, 0), pal.accent)
+					a.watchBar(c, watchedFrac(hub.Item{Progress: h.Position, Duration: h.Duration}, 0), pal.accent)
 				}
 				if hovered {
 					ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Background(ui.RGBA(0, 0, 0, 0.18)).PassThrough().Children(func() {

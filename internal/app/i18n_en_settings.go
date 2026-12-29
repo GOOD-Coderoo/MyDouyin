@@ -815,6 +815,8 @@ var enTextSettings = map[string]string{
 	"赞助开发":                 "Sponsor development",
 	"爱发电":                  "Afdian",
 	"MyDouyin 免费开源，喜欢的话可以在爱发电支持开发":          "MyDouyin is free and open source. If you like it, you can support development on Afdian",
+	"喜欢 MyDouyin 的话，去 GitHub 点个 Star 支持一下吧":     "If you like MyDouyin, give it a Star on GitHub to support development",
+	"去点 Star":                                            "Star us",
 	"已打开问题反馈页，完整诊断信息也已复制到剪贴板":               "Opened the issue form; full diagnostics were also copied to the clipboard",
 	"已复制诊断信息，但打不开浏览器：%s":                    "Diagnostics copied, but couldn't open the browser: %s",
 	"\n…（日志较长已精简，完整诊断信息已复制到剪贴板，可直接粘贴替换）…\n": "\n…(Log trimmed for URL length; full diagnostics copied to clipboard. Paste to replace.)…\n",

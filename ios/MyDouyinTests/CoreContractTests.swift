@@ -28,6 +28,18 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(channels.map(\.kind), ["shelves", "live"])
     }
 
+    /// The login files are sealed with one key from start to start (#1743).
+    func testLoginKeyIsMadeOnce() throws {
+        let service = "dev.margbug.mydouyin.login-key-test"
+        let item = [kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary
+        SecItemDelete(item)
+        defer { SecItemDelete(item) }
+        let key = CoreRuntime.loginKey(service: service)
+        try XCTSkipIf(key.isEmpty, "a test host built unsigned has no Keychain")
+        XCTAssertEqual(Data(base64Encoded: key)?.count, 32)
+        XCTAssertEqual(CoreRuntime.loginKey(service: service), key)
+    }
+
     func testWebDAVSyncDecodes() throws {
         var view = try decode(CoreWebDAVView.self, "webdavView")
         XCTAssertTrue(view.passwordSet && view.passphraseSet && view.autoSync)
@@ -132,6 +144,9 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(session.actions.shareCount, 78)
         XCTAssertEqual(session.chapters.first?.startSec, 15)
         XCTAssertNil(session.nextCard)
+        XCTAssertTrue(session.canSetSkip)
+        let rule = try decode(CoreSkipRule.self, "skipRule")
+        XCTAssertEqual(rule, CoreSkipRule(id: "site::42", introSec: 90, outroSec: 60))
     }
 
     func testSearchDecodesSectionsAndErrors() throws {
@@ -139,6 +154,8 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(response.sections.first?.kind, "video")
         XCTAssertEqual(response.sections.first?.nextCursor, "2")
         XCTAssertEqual(response.sections.first?.items.count, 1)
+        XCTAssertEqual(response.sections.last?.errorCode, "need_verify")
+        XCTAssertEqual(response.sections.last?.verify?.pageUrl, "https://www.tiktok.com/explore")
 
         let tvbox = try decode(CoreSearchSection.self, "tvboxSearch")
         XCTAssertEqual(tvbox.localType3, ["本机站"])
@@ -159,7 +176,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(settings.biliSponsorPolicy, ["intro": "manual", "filler": "off"])
         XCTAssertEqual(settings.hiddenModes, ["tiktok"])
         XCTAssertEqual(settings.danmakuBlock, ["剧透"])
-        XCTAssertTrue(settings.danmakuBehindHeader && settings.showAINotice)
+        XCTAssertTrue(settings.danmakuBehindHeader && settings.showAINotice && settings.autoNextShuffle)
         XCTAssertEqual(settings.knownModes.count, 12)
         XCTAssertTrue(settings.knownModes.contains(ModeID(rawValue: "weread")), "微信读书 is a known mode since it merged")
 
@@ -216,6 +233,7 @@ final class CoreContractTests: XCTestCase {
         let config = try decode(CoreStartConfig.self, "startCoreConfig")
         XCTAssertEqual(config.deviceName, "客厅电视")
         XCTAssertEqual(config.utcOffsetSec, 8 * 3600)
+        XCTAssertEqual(Data(base64Encoded: config.secretKey)?.count, 32)
 
         let event = try decode(CoreEvent.self, "eventRemoteSearch")
         XCTAssertEqual(event.type, CoreEvent.remoteSearch)

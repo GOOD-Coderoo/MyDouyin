@@ -101,6 +101,7 @@ class ContractJsonTest {
         assertEquals(ErrorAction.LOGIN, feed.itemsError?.action)
         val photo = fixture("playSession", PlaySession.serializer()).photos.single()
         assertEquals(1080 to 1440, photo.width to photo.height)
+        assertEquals("http://127.0.0.1:43211/clip.mp4" to 2800L, photo.liveUrl to photo.liveMs)
 
         val detail = fixture("detail", Detail.serializer())
         assertEquals("BV1xx411c7mD", detail.card!!.id)
@@ -210,10 +211,13 @@ class ContractJsonTest {
         assertEquals("true", liveReq["keepLive"]!!.jsonPrimitive.content)
 
         val search = fixture("searchResponse", SearchResponse.serializer())
-        assertEquals(Mode.BILI, search.sections.single().source)
-        assertEquals("video", search.sections.single().kind)
-        assertEquals("2", search.sections.single().nextCursor)
-        assertTrue(search.sections.single().localType3.isEmpty())
+        val (found, held) = search.sections
+        assertEquals(Mode.BILI, found.source)
+        assertEquals("video", found.kind)
+        assertEquals("2", found.nextCursor)
+        assertTrue(found.localType3.isEmpty())
+        assertEquals("need_verify", held.errorCode)
+        assertEquals("https://www.tiktok.com/explore", held.verify?.pageUrl)
         val tvboxSearch = fixture("tvboxSearch", SearchSection.serializer())
         assertEquals(listOf("本机站"), tvboxSearch.localType3)
         assertEquals(listOf("伴侣站"), tvboxSearch.skippedType3)
@@ -382,9 +386,10 @@ class ContractJsonTest {
         assertTrue(item.fileUrl.endsWith("/api/v1/downloads/dl-1/file?token=abc"))
         assertEquals("/api/v1/downloads/dl-1/danmaku", item.danmakuEndpoint)
         assertEquals(listOf(12, 145, 620, 90, 60), listOf(item.totalEpisodes, item.positionSec, item.durationSec, item.skipIntroSec, item.skipOutroSec))
+        assertTrue(item.canSetSkip)
         assertTrue(item.watched)
-        val skip = fixture("tvSkipRule", TvSkipRule.serializer())
-        assertEquals(fixtures["tvSkipRule"], CoreJson.parseToJsonElement(CoreJson.encodeToString(TvSkipRule.serializer(), skip)))
+        val skip = fixture("skipRule", SkipRule.serializer())
+        assertEquals(fixtures["skipRule"], CoreJson.parseToJsonElement(CoreJson.encodeToString(SkipRule.serializer(), skip)))
 
         val event = CoreEvent.parse(raw("eventDownloadUpdated"))
         val updated = (event as CoreEvent.DownloadUpdated).download
@@ -493,7 +498,7 @@ class ContractJsonTest {
         val core = fixtures["settings"]!!.jsonObject
         val s = CoreJson.decodeFromString(TvSettings.serializer(), core.toString())
         assertEquals(listOf("剧透"), s.danmakuBlock)
-        assertTrue(s.danmakuBehindHeader && s.showAINotice)
+        assertTrue(s.danmakuBehindHeader && s.showAINotice && s.autoNextShuffle)
         assertEquals(VideoScaleMode.FIT_CENTER, s.shortVideoScale)
         assertEquals(Mode.TVBOX, s.defaultMode)
         assertFalse(s.tvboxUseProxy)

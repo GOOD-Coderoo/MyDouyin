@@ -18,6 +18,7 @@ import (
 	"douyin/internal/davsync"
 	"douyin/internal/dy"
 	"douyin/internal/fq"
+	"douyin/internal/securestore"
 	"douyin/internal/tiktok"
 	"douyin/internal/tvbox"
 	"douyin/internal/yt"
@@ -93,7 +94,7 @@ func (a *app) collectSessionVaultPlatforms() []sessionVaultPlatform {
 	}
 	configRoot := filepath.Dir(profileDir)
 	readNonEmpty := func(p string) []byte {
-		b, _ := os.ReadFile(p)
+		b, _ := securestore.ReadFile(p)
 		if s := string(bytes.TrimSpace(b)); s != "" && s != "{}" && s != "[]" && s != "null" {
 			return b
 		}

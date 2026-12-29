@@ -16,7 +16,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -27,6 +26,7 @@ import (
 	"github.com/coder/websocket"
 
 	"douyin/internal/hub"
+	"douyin/internal/securestore"
 )
 
 // Handlers is the desktop's side of the work a TV asks for. A nil func
@@ -101,7 +101,7 @@ type Server struct {
 // NewServer loads the pairings in cfg.StateDir.
 func NewServer(cfg ServerConfig, h Handlers) *Server {
 	s := &Server{cfg: cfg, h: h, nonces: map[string]time.Time{}, streams: map[string]map[chan Event]context.CancelFunc{}, grants: map[string]map[int]time.Time{}}
-	if b, err := os.ReadFile(s.statePath()); err == nil {
+	if b, err := securestore.ReadFile(s.statePath()); err == nil {
 		_ = json.Unmarshal(b, &s.state)
 	}
 	if s.state.PeerID == "" {
@@ -129,14 +129,7 @@ func (s *Server) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return err
-	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, p)
+	return securestore.WriteFile(p, b)
 }
 
 // Start listens on the LAN and answers discovery.

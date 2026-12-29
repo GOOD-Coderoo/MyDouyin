@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -265,6 +267,40 @@ class PhoneBrowseUiTest {
         assertEquals(3, layouts.single().lineCount)
     }
 
+    private val seriesTitles = listOf("持械入宋：第十季", "全球终考第四季", "非遗游神：我扮神明的那些年重生归来后我无敌于天下第三季")
+
+    private fun seasonCard(i: Int) = MediaCard(Mode.HONGGUO, "s$i", seriesTitles[i], subtitle = "TOP ${i + 14} · 全104集", totalEpisodes = 104)
+
+    /** #1753: a 红果 title shows its season whole on two lines, or on the line below when even those cut it; the row stays level. */
+    @Test fun hongguoPostersAlwaysNameTheirSeason() {
+        compose.setContent {
+            Row { seriesTitles.indices.forEach { DramaPosterCard(seasonCard(it), "", Modifier.width(108.dp)) } }
+        }
+        val meta = compose.onAllNodesWithText("全104集", substring = true, useUnmergedTree = true).fetchSemanticsNodes()
+            .filter { "TOP" in it.config[SemanticsProperties.Text].single().text }
+        compose.saveUiCapture("1753-phone")
+        assertEquals(listOf("TOP 14 · 全104集", "TOP 15 · 全104集", "第三季 · TOP 16 · 全104集"), meta.map { it.config[SemanticsProperties.Text].single().text })
+        assertLevel(meta)
+    }
+
+    /** The line under each title starts at one height, within a pixel's rounding. */
+    private fun assertLevel(nodes: List<SemanticsNode>) {
+        val tops = nodes.map { it.positionInRoot.y }
+        assertEquals("$tops", tops.min(), tops.max(), 1f)
+    }
+
+    @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    @Test fun hongguoPostersAlwaysNameTheirSeasonOnTv() {
+        compose.setContent {
+            CompositionLocalProvider(LocalIsTv provides true) {
+                Row { seriesTitles.indices.forEach { MediaCardView(seasonCard(it), Aspect.PORTRAIT, onClick = {}, restoreFocus = it == 2) } }
+            }
+        }
+        compose.saveUiCapture("1753-tv")
+        // The third is focused, so its title scrolls; its season stays put below.
+        assertLevel(listOf("TOP 14 · 全104集", "TOP 15 · 全104集", "第三季 · TOP 16 · 全104集").map { compose.onNodeWithText(it).fetchSemanticsNode() })
+    }
+
     /** #1707: what a followed drama or 出品方 has new shows on its card, in either 红果 layout. */
     @Test fun followedHongguoCardsSayWhatIsNew() {
         val card = MediaCard(Mode.HONGGUO, "1", "幻漫剧场", extra = buildJsonObject { put("update", "上新2部") })
@@ -390,9 +426,12 @@ class PhoneBrowseUiTest {
         core.await { feedCalls.get() >= 2 && !vm.browseRefreshing }
         compose.onNodeWithText("B站视频0").assertIsDisplayed()
 
-        // 发现 again opens the platform switcher (iOS), not another reload.
+        // 发现 again goes back to the top and reloads, from anywhere in the list (#1755).
+        compose.onNode(hasScrollToIndexAction() and verticalScroll).performScrollToNode(hasText("B站视频10"))
         compose.onNodeWithText("发现").performClick()
-        compose.onNodeWithText("切换平台").assertIsDisplayed()
+        core.await { feedCalls.get() >= 3 && !vm.browseRefreshing }
+        compose.onNodeWithText("B站视频0").assertIsDisplayed()
+        compose.onNodeWithText("切换平台").assertDoesNotExist()
     }
 
     @Test

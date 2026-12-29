@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceAtMost
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
@@ -360,6 +361,19 @@ internal fun cardMeta(card: MediaCard): String {
     }
 }
 
+private val TITLE_SEASON = Regex("""第\s*[0-9一二三四五六七八九十百零两]+\s*[季部期辑]""")
+
+/** The 第六季 a 红果 title names, which tells one work of a series from the next and goes first when the title is cut (#1753). */
+internal val MediaCard.titleSeason: String
+    get() = if (source == Mode.HONGGUO) TITLE_SEASON.findAll(title).lastOrNull()?.value.orEmpty() else ""
+
+/**
+ * Every line one height that Chinese fits (it takes about 1.45 em): by default Chinese lines outgrow the ones
+ * `minLines` keeps free under a short title.
+ */
+internal fun TextStyle.evenLines(): TextStyle =
+    copy(lineHeight = fontSize * 1.5f, lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None))
+
 /** Width from which a list row puts its cover beside the text rather than above it. */
 internal val ListRowSideBySideWidth = 560.dp
 
@@ -498,9 +512,13 @@ fun MediaCardView(
                 )
             }
         }
+        val hongguo = card.source == Mode.HONGGUO
         val titleStyle = MaterialTheme.typography.titleSmall.let { if (focused) it.copy(fontWeight = FontWeight.Bold) else it }
-        val marquee = isTv && focused
-        val titleLines = if (isTv) 1 else 2
+            .let { if (hongguo) it.evenLines() else it }
+        // 红果 has two lines on TV too: a series' works differ only by the season at the title's end (#1753).
+        val titleLines = if (isTv && !hongguo) 1 else 2
+        var titleCut by remember(card.title) { mutableStateOf(false) }
+        val marquee = isTv && focused && (titleLines == 1 || titleCut)
         val measurer = rememberTextMeasurer()
         val title = if (marquee) remember(card.title, titleStyle, measurer) { marqueeText(card.title, titleStyle, measurer) } else card.title
         Text(
@@ -512,8 +530,10 @@ fun MediaCardView(
             minLines = titleLines,
             maxLines = titleLines,
             overflow = if (marquee) TextOverflow.Clip else TextOverflow.Ellipsis,
+            // While it scrolls the title is one line that is never cut.
+            onTextLayout = { if (hongguo && !marquee) titleCut = it.hasVisualOverflow },
         )
-        val meta = cardMeta(card)
+        val meta = listOf(if (titleCut) card.titleSeason else "", cardMeta(card)).filter { it.isNotEmpty() }.joinToString(" · ")
         if (meta.isNotEmpty()) {
             Text(meta, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 2.dp))
         }

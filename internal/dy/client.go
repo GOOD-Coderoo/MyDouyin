@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"douyin/internal/media"
+	"douyin/internal/securestore"
 	"douyin/internal/sign"
 )
 
@@ -903,7 +904,7 @@ func (c *Client) SavedCookies() ([]Cookie, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := securestore.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -4095,11 +4096,38 @@ func (e *liveRefusedError) Error() string { return "dy: " + e.path + " " + e.sta
 // through at once (#947), so either is retried once with one.
 func (c *Client) liveWebGet(ctx context.Context, path, encoded, referer string) ([]byte, error) {
 	get := func(ttwid string) ([]byte, error) {
+		sig := ""
+		if c.signer != nil {
+			sig = c.signer.Sign(encoded, "")
+		}
+		address := "https://live.douyin.com" + path + "?" + encoded
+		if sig != "" {
+			address += "&a_bogus=" + url.QueryEscape(sig)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", ua)
+		req.Header.Set("Referer", "https://live.douyin.com/"+referer)
 		cookie := liveACNonce
 		if ttwid != "" {
 			cookie = ttwid + "; " + liveACNonce
 		}
-		return c.liveWebGetAs(ctx, cookie, path, encoded, referer)
+		req.Header.Set("Cookie", cookie)
+		resp, err := c.http.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, &liveRefusedError{path, resp.Status}
+		}
+		return bytes.TrimSpace(b), nil
 	}
 
 	ttwid := c.liveAnonTTWID(ctx, "")
@@ -4114,44 +4142,6 @@ func (c *Client) liveWebGet(ctx context.Context, path, encoded, referer string) 
 	return b, err
 }
 
-// liveWebGetAs reads path of live.douyin.com once, with cookie as it is.
-func (c *Client) liveWebGetAs(ctx context.Context, cookie, path, encoded, referer string) ([]byte, error) {
-	sig := ""
-	if c.signer != nil {
-		sig = c.signer.Sign(encoded, "")
-	}
-	address := "https://live.douyin.com" + path + "?" + encoded
-	if sig != "" {
-		address += "&a_bogus=" + url.QueryEscape(sig)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", ua)
-	req.Header.Set("Referer", "https://live.douyin.com/"+referer)
-	req.Header.Set("Cookie", cookie)
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, &liveRefusedError{path, resp.Status}
-	}
-	return bytes.TrimSpace(b), nil
-}
-
-const liveEnterPath = "/webcast/room/web/enter/"
-
-func liveEnterQuery(webRID string) string {
-	return liveWebQuery + "&enter_from=web_live&cookie_enabled=true&screen_width=1920&screen_height=1080&browser_language=zh-CN&browser_platform=Win32&browser_name=Chrome&browser_version=130.0.0.0&web_rid=" + url.QueryEscape(webRID)
-}
-
 // LiveRoom fetches fresh live room details and H.264 HLS streams for webRID
 // from live.douyin.com/webcast/room/web/enter/. A room the web will not show
 // (viewers on mic, a mode only the app plays) comes back on air with no
@@ -4160,7 +4150,8 @@ func (c *Client) LiveRoom(ctx context.Context, webRID string) (Video, error) {
 	if webRID == "" {
 		return Video{}, errors.New("dy: empty live web_rid")
 	}
-	b, err := c.liveWebGet(ctx, liveEnterPath, liveEnterQuery(webRID), webRID)
+	encoded := liveWebQuery + "&enter_from=web_live&cookie_enabled=true&screen_width=1920&screen_height=1080&browser_language=zh-CN&browser_platform=Win32&browser_name=Chrome&browser_version=130.0.0.0&web_rid=" + url.QueryEscape(webRID)
+	b, err := c.liveWebGet(ctx, "/webcast/room/web/enter/", encoded, webRID)
 	if err != nil {
 		return Video{}, err
 	}

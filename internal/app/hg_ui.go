@@ -1746,7 +1746,7 @@ func (a *app) hgSeriesCard(c *ui.Context, h *hgApp, s hg.Series) ui.Element {
 			}
 			a.hgCoverPreview(c, h, cover, s)
 			if e, ok := hgMergedProgress(h, s.ID); ok && !a.incognitoFor(hub.Hongguo) {
-				watchBar(c, hgWatchedFrac(e, s.EpisodeCount), pal.accent)
+				a.watchBar(c, hgWatchedFrac(e, s.EpisodeCount), pal.accent)
 			}
 		})
 		title := ui.Text(c, tl(s.Title)).FontSize(onOff(dense, float32(12.5), 13.5)).FontWeight(boldWeight(600)).TextColor(pal.text).MaxLines(onOff(dense, 1, 2))

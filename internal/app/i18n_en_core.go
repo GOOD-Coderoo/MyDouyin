@@ -170,7 +170,6 @@ var enTextCore = map[string]string{
 	"%s 下移":          "Move %s down",
 	"显示 %s":          "Show %s",
 	"恢复默认":           "Restore defaults",
-	"顺序和显示同时用于左上角的模式菜单、左边缘浮窗和「循环切换模式」快捷键，至少留一个": "Order and visibility apply to the mode menu at top left, the left-edge popup and the \"Cycle modes\" shortcut. Keep at least one",
 	"左边缘浮窗":       "Left-edge popup",
 	"窗口左边缘呼出模式浮窗": "Show mode popup at window's left edge",
 	"播放时把鼠标停在窗口最左边，弹出上面显示的模式，点一下直接切过去": "While playing, rest the mouse at the window's far left to pop up the modes above; click one to switch",

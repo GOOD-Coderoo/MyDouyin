@@ -974,7 +974,9 @@ final class CoreMediaRepository: AsyncMediaRepository {
                 items: section.items.map(card),
                 errorMessage: section.error,
                 errorCode: section.errorCode,
-                nextCursor: section.nextCursor
+                verify: section.verify,
+                nextCursor: section.nextCursor,
+                restCursor: section.restCursor
             )
         }
     }
@@ -1026,6 +1028,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
             resumePositionSec: wire.resumePositionSec,
             skipIntroSec: wire.skipIntroSec,
             skipOutroSec: wire.skipOutroSec,
+            canSetSkip: wire.canSetSkip,
             qualities: options(wire.qualities),
             audioQualities: options(wire.audioQualities),
             audioTracks: options(wire.audioTracks),
@@ -1086,7 +1089,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
             streamKind: url.isFileURL ? .progressive : (PlayStreamKind(rawValue: item.streamType) ?? .hls),
             headers: [:], audioURL: nil, volumeGain: 1,
             aspectRatio: main.isVertical ? 9.0 / 16.0 : 16.0 / 9.0,
-            durationSec: 0, resumePositionSec: 0, skipIntroSec: 0, skipOutroSec: 0,
+            durationSec: 0, resumePositionSec: 0, skipIntroSec: item.skipIntroSec, skipOutroSec: item.skipOutroSec,
+            canSetSkip: item.canSetSkip || item.source == .tvbox, // MyTV downloads from before the core said so
             qualities: [], audioQualities: [], routes: [], episodes: [], currentEpisodeIndex: 0,
             chapters: [], subtitles: [],
             danmaku: DanmakuSourceInfo(supported: false, isLive: false, endpoint: "", wsEndpoint: ""),
@@ -1175,6 +1179,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
         app.shortVideoScale = scaleIDs.first { $0.1 == core.shortVideoScale }?.0 ?? .fitCenter
         app.defaultMode = core.defaultMode.rawValue.isEmpty ? local.defaultMode : core.defaultMode
         app.autoplayNext = core.autoNext
+        app.autoNextShuffle = core.autoNextShuffle
         app.skipIntroOutro = core.skipIntroOutro
         app.loudnessNorm = core.loudnessNorm
         app.defaultSpeed = Float(core.defaultSpeed)
@@ -1225,6 +1230,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
         core.shortVideoScale = scaleIDs.first { $0.0 == app.shortVideoScale }?.1 ?? "fit_center"
         core.defaultMode = app.defaultMode
         core.autoNext = app.autoplayNext
+        core.autoNextShuffle = app.autoNextShuffle
         core.skipIntroOutro = app.skipIntroOutro
         core.loudnessNorm = app.loudnessNorm
         core.defaultSpeed = keep(base.defaultSpeed, app.defaultSpeed)

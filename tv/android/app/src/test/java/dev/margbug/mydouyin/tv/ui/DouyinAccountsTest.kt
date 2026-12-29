@@ -14,6 +14,7 @@ import dev.margbug.mydouyin.tv.core.CoreEndpoint
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.WebLoginSite
 import dev.margbug.mydouyin.tv.core.clearDouyinCookies
+import dev.margbug.mydouyin.tv.remote.UiIntent
 import java.util.concurrent.CopyOnWriteArrayList
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -22,6 +23,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -108,6 +110,17 @@ class DouyinAccountsTest {
         compose.onNodeWithText("Alice").assertIsDisplayed()
         compose.onNodeWithText("已登录").assertDoesNotExist()
         compose.onNodeWithText("✓ Alice").assertIsDisplayed()
+    }
+
+    /** #1762: a QR login left up after its sheet kept every like and comment answering 正在登录抖音. */
+    @Test fun aLoginSheetClosedAnyWayEndsTheLogin() {
+        open()
+        compose.runMain { vm.startLogin(Mode.DOUYIN) }
+        compose.runMain {
+            assertEquals(Mode.DOUYIN, vm.login?.mode)
+            vm.intent(UiIntent.CloseModal)
+            assertNull(vm.login)
+        }
     }
 
     @Test fun addingAnAccountForgetsOnlyDouyinsWebLogin() {

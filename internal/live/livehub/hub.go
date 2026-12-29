@@ -53,11 +53,8 @@ type Config struct {
 	Bili                  bili.Service
 	Douyin                *dy.Client
 	DouyinWSSign          DouyinWSSigner
-	// DouyinJoins reports whether the signed-in Douyin account joins the rooms
-	// it watches, as on Douyin's own page (#1622); where it does not, they are
-	// watched as a guest. nil has a signed-in account only poll their chat.
-	DouyinJoins func() bool
-	DouyinChat  DouyinChatSender
+	DouyinGuest           func() bool // 无痕模式: read the chat as a guest though signed in (#1622)
+	DouyinChat            DouyinChatSender
 }
 
 type Hub struct {
@@ -72,7 +69,7 @@ type Hub struct {
 	bili         bili.Service
 	dy           *dy.Client
 	douyinWSSign DouyinWSSigner
-	douyinJoins  func() bool
+	douyinGuest  func() bool
 	douyinChat   DouyinChatSender
 
 	providers map[live.Platform]live.Provider
@@ -118,7 +115,7 @@ func New(cfg Config) (*Hub, error) {
 		bili:         cfg.Bili,
 		dy:           cfg.Douyin,
 		douyinWSSign: cfg.DouyinWSSign,
-		douyinJoins:  cfg.DouyinJoins,
+		douyinGuest:  cfg.DouyinGuest,
 		douyinChat:   cfg.DouyinChat,
 		biliFaces:    map[int64]string{},
 		downUntil:    map[live.Platform]time.Time{},
@@ -1112,25 +1109,17 @@ func (p *douyinProvider) ConnectDanmaku(ctx context.Context, roomID string, onMs
 		}
 	}
 
-	signedIn := p.h.dy.SignedIn()
-	if signedIn && p.h.douyinJoins == nil {
+	// A signed-in session polls over plain HTTP, with no WebView for the signature.
+	if p.h.dy.SignedIn() && (p.h.douyinGuest == nil || !p.h.douyinGuest()) {
 		return runSignedInPoll()
 	}
 
 	if p.h.douyinWSSign != nil {
-		var stop func()
-		if signedIn && p.h.douyinJoins() {
-			if stop, err = p.h.dy.LiveJoin(ctx, *v.Live, p.h.douyinWSSign, emitBatch); err != nil {
-				log.Printf("livehub: douyin room %s not joined, polling its chat: %v", v.Live.WebRID, err)
-				return runSignedInPoll()
-			}
-		} else {
-			stop, err = p.h.dy.LiveConnectWS(ctx, dy.LiveWSConfig{
-				RoomID: v.Live.RoomID,
-				WebRID: v.Live.WebRID,
-				Sign:   p.h.douyinWSSign,
-			}, emitBatch)
-		}
+		stop, err := p.h.dy.LiveConnectWS(ctx, dy.LiveWSConfig{
+			RoomID: v.Live.RoomID,
+			WebRID: v.Live.WebRID,
+			Sign:   p.h.douyinWSSign,
+		}, emitBatch)
 		if err == nil {
 			live.NotifyDanmakuStatus(ctx, true, nil)
 			<-ctx.Done()

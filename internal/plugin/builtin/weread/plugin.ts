@@ -8,7 +8,7 @@ import {
   authStatus as apiAuthStatus, fetchShelf, searchBooks, fetchBookInfo,
   fetchChapterInfos, readChapterText, uploadProgress,
   importCookie as apiImportCookie, logout as apiLogout,
-  fetchPromo, fetchRanks, getLoginUid, getLoginInfo, LOGIN_CONFIRM_URL, fetchProgress,
+  fetchPromo, fetchRanks, getLoginUid, getLoginInfo, saveLogin, LOGIN_CONFIRM_URL, fetchProgress,
   fetchCategoryBooks, fetchReviews, fetchRecentReads,
 } from "./api";
 import type { ListBook, Category, Review, ShelfBook } from "./api";
@@ -507,7 +507,7 @@ export async function qrPoll(sessionID: string): Promise<any> {
   if (!info) return { status: "waiting", message: "等待微信扫码确认…" };
   if (info.succeed && info.webLoginVid && info.accessToken) {
     host.kvSet("qr_started_" + sessionID, "");
-    apiImportCookie("wr_vid=" + info.webLoginVid + "; wr_skey=" + info.accessToken);
+    await saveLogin(info);
     const a = await apiAuthStatus();
     return { status: "confirmed", account: a.account || "已登录" };
   }

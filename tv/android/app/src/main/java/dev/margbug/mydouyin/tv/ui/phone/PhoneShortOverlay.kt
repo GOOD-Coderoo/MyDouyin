@@ -67,7 +67,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import dev.margbug.mydouyin.tv.R
 import dev.margbug.mydouyin.tv.core.MediaCard
@@ -78,6 +77,7 @@ import dev.margbug.mydouyin.tv.core.QualityOption
 import dev.margbug.mydouyin.tv.core.VideoScaleMode
 import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
 import dev.margbug.mydouyin.tv.player.PlaybackController
+import dev.margbug.mydouyin.tv.ui.ScaledPopup
 import dev.margbug.mydouyin.tv.ui.designsystem.AvatarBadgeView
 import dev.margbug.mydouyin.tv.ui.designsystem.MyDouyinColors
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneBottomSheet
@@ -89,6 +89,7 @@ import dev.margbug.mydouyin.tv.ui.designsystem.PhoneTypography
 import dev.margbug.mydouyin.tv.ui.designsystem.overVideoSheetColor
 import dev.margbug.mydouyin.tv.ui.formatTime
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
+import dev.margbug.mydouyin.tv.ui.theme.TvIcons
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -447,6 +448,7 @@ internal fun DramaBar(
     speed: Float,
     danmakuOn: Boolean,
     onPlayPause: () -> Unit,
+    onLock: () -> Unit,
     onDanmaku: () -> Unit,
     onOptions: () -> Unit,
     onQuality: (String) -> Unit,
@@ -461,11 +463,12 @@ internal fun DramaBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BarKey(if (paused) PhoneIcons.Play else PhoneIcons.Pause, if (paused) "继续播放" else "暂停", onPlayPause)
+        BarKey(TvIcons.LockOpen, "锁定屏幕", onLock)
         Spacer(Modifier.weight(1f))
         if (session.danmaku.supported) {
             Box(
                 Modifier.fillMaxHeight().toggleable(value = danmakuOn, role = Role.Switch, onValueChange = { onDanmaku() })
-                    .semantics { contentDescription = "弹幕" }.padding(horizontal = 9.dp),
+                    .semantics { contentDescription = "弹幕" }.padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 PhoneText("弹", style = barStyle, color = if (danmakuOn) Color.White else Color(0x73FFFFFF), maxLines = 1)
@@ -504,7 +507,7 @@ private val barStyle = PhoneTypography.label.copy(fontSize = 13.sp, fontWeight =
 @Composable
 private fun BarKey(icon: ImageVector, description: String, onClick: () -> Unit) {
     Box(
-        Modifier.fillMaxHeight().width(36.dp).semantics { contentDescription = description }.clickable(role = Role.Button, onClick = onClick),
+        Modifier.fillMaxHeight().width(32.dp).semantics { contentDescription = description }.clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         PhoneIcon(icon, null, Modifier.size(17.dp), tint = Color.White)
@@ -513,7 +516,7 @@ private fun BarKey(icon: ImageVector, description: String, onClick: () -> Unit) 
 
 @Composable
 private fun BarText(text: String, onClick: () -> Unit) {
-    Box(Modifier.fillMaxHeight().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxHeight().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
         PhoneText(text, style = barStyle, color = Color.White, maxLines = 1)
     }
 }
@@ -526,7 +529,7 @@ private fun BarMenu(label: String, choices: List<Pair<String, () -> Unit>>, chos
         BarText(label) { open = true }
         if (open) {
             val lift = with(LocalDensity.current) { 44.dp.roundToPx() }
-            Popup(Alignment.BottomCenter, IntOffset(0, -lift), { open = false }, PopupProperties(focusable = true)) {
+            ScaledPopup(Alignment.BottomCenter, IntOffset(0, -lift), { open = false }, PopupProperties(focusable = true)) {
                 Column(
                     Modifier.width(IntrinsicSize.Max).heightIn(max = 320.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xF01C1C1E))
                         .verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
@@ -598,6 +601,8 @@ internal class ShortMoreActions(
     val captionHidden: Boolean,
     val onCaptionHidden: (Boolean) -> Unit,
     val onDownload: (() -> Unit)?,
+    /** Saves a 抖音 post to the album (#1761). */
+    val onSave: (() -> Unit)?,
     val onDownloadCover: (() -> Unit)?,
     val onShare: () -> Unit,
     val onRefresh: (() -> Unit)?,
@@ -637,6 +642,10 @@ internal fun PhoneShortMoreSheet(
             SheetActionItem(PhoneIcons.Share, "分享", actions.onShare),
             if (session.photos.isEmpty()) SheetActionItem(PhoneIcons.Tv, "投屏", actions.onCast) else null,
             actions.onDownload?.let { SheetActionItem(PhoneIcons.Download, "离线下载", it) },
+            actions.onSave?.let {
+                val what = if (session.photos.isEmpty()) "视频" else if (session.photos.any { p -> p.isLive }) "实况" else "图片"
+                SheetActionItem(PhoneIcons.Download, "保存$what", it)
+            },
             actions.onDownloadCover?.let { SheetActionItem(PhoneIcons.Download, "下载封面", it) },
             SheetActionItem(PhoneIcons.EyeOff, if (clean) "退出清屏" else "清屏", actions.onToggleClean),
             SheetActionItem(PhoneIcons.Lock, "锁屏", actions.onLock),

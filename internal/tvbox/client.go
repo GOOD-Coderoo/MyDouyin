@@ -1266,8 +1266,27 @@ func (c *Client) Play(ctx context.Context, site Site, flag, epURL string) (*Play
 			res.Headers = mergeHeaders(res.Headers, hdrs)
 		}
 	}
+	res.Headers = ucGuestHeaders(res.URL, res.Headers)
 	res.NeedExternalHint = SuggestExternalPlayerHint(res.URL, res.Format, runtime.GOOS)
 	return res, nil
+}
+
+// ucGuestHeaders is headers for the stream raw, with the Referer that UC's CDN
+// wants of a link taken without a login (UC 免登). Without a backslash in it
+// the CDN answers 206 all the same and then sends about 100 KB/s, so a film
+// opens and buffers for ever; with one it sends 7 MB/s and more (measured
+// 2026-12-28, #1625).
+func ucGuestHeaders(raw string, headers map[string]string) map[string]string {
+	u, err := url.Parse(raw)
+	if err != nil || !strings.HasSuffix(strings.ToLower(u.Hostname()), ".pds.uc.cn") || hasHeader(headers, "Cookie") {
+		return headers
+	}
+	for k, v := range headers {
+		if strings.EqualFold(k, "Referer") && strings.Contains(v, `\`) {
+			return headers
+		}
+	}
+	return mergeHeaders(headers, map[string]string{"Referer": `https://drive.uc.cn/\`})
 }
 
 // resolvePlayStreamURL unwraps Android local proxy wrappers (10078/10079, and

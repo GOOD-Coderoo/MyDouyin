@@ -138,6 +138,16 @@ struct MediaCard: Hashable, Sendable {
         durationSec > 0 && badge.range(of: #"^\d+(:\d{2}){1,2}$"#, options: .regularExpression) != nil ? "" : badge
     }
 
+    /// The 第六季 a 红果 title names, which tells one work of a series from the next and goes first when the title is cut (#1753).
+    var titleSeason: String {
+        guard source == .hongguo,
+              let match = Self.seasonPattern.matches(in: title, range: NSRange(title.startIndex..., in: title)).last
+        else { return "" }
+        return (title as NSString).substring(with: match.range)
+    }
+
+    private static let seasonPattern = try! NSRegularExpression(pattern: #"第\s*[0-9一二三四五六七八九十百零两]+\s*[季部期辑]"#)
+
     /// Where a tap on the card goes. Anything playable plays at once; the detail page is reached
     /// from its long-press menu, and episodes and seasons are picked inside the player.
     var destination: CardDestination {
@@ -598,7 +608,11 @@ struct SearchSectionData: Hashable, Sendable {
     /// Why this mode's search failed; empty when it did not.
     var errorMessage: String = ""
     var errorCode: String = ""
+    /// The verification the error asks for, which this device can show itself (#1748).
+    var verify: CoreVerifyChallenge?
     var nextCursor: String = ""
+    /// Fetches the search's other sections, which come after these (#1690).
+    var restCursor: String = ""
 }
 
 struct TvboxSourceItem: Hashable, Sendable {
@@ -782,8 +796,10 @@ struct PlaySessionData: Hashable, Sendable {
     let aspectRatio: CGFloat
     let durationSec: Int
     let resumePositionSec: Int
-    let skipIntroSec: Int
-    let skipOutroSec: Int
+    var skipIntroSec: Int
+    var skipOutroSec: Int
+    /// The user sets the two for the title (#1745).
+    var canSetSkip = false
     let qualities: [PlayOptionItem]
     let audioQualities: [PlayOptionItem]
     var audioTracks: [PlayOptionItem] = []
@@ -959,6 +975,8 @@ struct AppSettings: Hashable, Sendable {
     var leftSwipeOpensAuthor: Bool = true
     var defaultMode: ModeID = .douyin
     var autoplayNext: Bool = true
+    /// 随机连播: `autoplayNext` picks the next B 站 or YouTube video of a list at random, not in order (#1742).
+    var autoNextShuffle: Bool = false
     var skipIntroOutro: Bool = true
     var loudnessNorm: Bool = true
     var defaultSpeed: Float = 1.0

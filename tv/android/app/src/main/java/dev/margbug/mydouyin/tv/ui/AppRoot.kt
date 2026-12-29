@@ -139,7 +139,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun AppRoot(vm: AppViewModel, onExit: () -> Unit = vm::exitForSleep) {
+fun AppRoot(vm: AppViewModel, onExit: () -> Unit = vm::exitForSleep) = UiScaleRoot(vm) { AppWindow(vm, onExit) }
+
+@Composable
+private fun AppWindow(vm: AppViewModel, onExit: () -> Unit) {
     val isTv = LocalIsTv.current
     val darkTheme = vm.themeMode.isDark(isSystemInDarkTheme())
     SideEffect { vm.setTouchRouting(!isTv) }
@@ -1213,7 +1216,13 @@ internal fun ToastHost(toast: ToastUi?, modifier: Modifier, bottomExtra: Dp = 0.
 }
 
 @Composable
-fun ErrorPane(vm: AppViewModel, error: dev.margbug.mydouyin.tv.core.ErrorDetail, autoFocus: Boolean = false, retry: () -> Unit) {
+fun ErrorPane(
+    vm: AppViewModel,
+    error: dev.margbug.mydouyin.tv.core.ErrorDetail,
+    autoFocus: Boolean = false,
+    mode: Mode = vm.mode,
+    retry: () -> Unit,
+) {
     // At least 240dp: a long message, as a shelled T3 source's on a phone, grows the pane instead of being cut off (#1058).
     val pane = Modifier.fillMaxWidth().heightIn(min = 240.dp)
     if (error.code == NEED_SOURCE) {
@@ -1231,15 +1240,19 @@ fun ErrorPane(vm: AppViewModel, error: dev.margbug.mydouyin.tv.core.ErrorDetail,
         )
         return
     }
+    if (error.verify != null) {
+        StatusMessage(error.message, pane, error.verify.actionLabel, { vm.startVerification(mode, error.verify, retry) }, autoFocus)
+        return
+    }
     val isTv = LocalIsTv.current
-    val webLogin = !isTv && WebLoginSite.forMode(vm.mode) != null
+    val webLogin = !isTv && WebLoginSite.forMode(mode) != null
     val loginLabel = when {
         webLogin -> "网页登录"
-        !modeSupportsQrLogin(vm.mode, vm.modeInfo(vm.mode)) -> "登录 ${vm.modeInfo(vm.mode).label}"
+        !modeSupportsQrLogin(mode, vm.modeInfo(mode)) -> "登录 ${vm.modeInfo(mode).label}"
         else -> "扫码登录"
     }
     val (label, action) = when (error.action) {
-        dev.margbug.mydouyin.tv.core.ErrorAction.LOGIN -> loginLabel to { vm.startLogin(vm.mode, preferWeb = !isTv) }
+        dev.margbug.mydouyin.tv.core.ErrorAction.LOGIN -> loginLabel to { vm.startLogin(mode, preferWeb = !isTv) }
         dev.margbug.mydouyin.tv.core.ErrorAction.PROXY ->
             if (isTv) "用手机填写代理" to { vm.openPhoneRemote() }
             else "去设置填写代理" to { vm.showPage(Page.SETTINGS) }

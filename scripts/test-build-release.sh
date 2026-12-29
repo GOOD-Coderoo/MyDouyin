@@ -295,11 +295,11 @@ func main() {
 }`),
 		"mydouyin/tvbox-engine-1.3.2-jvm.zip":       []byte("old-tvbox"),
 		"mydouyin/tvbox-engine-1.3.2-source.tar.gz": []byte("old-tvbox-src"),
-		"mydouyin/tvbox-engine-1.3.3-jvm.zip":       []byte("cur-tvbox"),
-		"mydouyin/tvbox-engine-1.3.3-source.tar.gz": []byte("cur-tvbox-src"),
+		"mydouyin/tvbox-engine-1.6.1-jvm.zip":       []byte("cur-tvbox"),
+		"mydouyin/tvbox-engine-1.6.1-source.tar.gz": []byte("cur-tvbox-src"),
 		"mydouyin/tvbox-engine.json": []byte(`{
-  "version": "1.3.3",
-  "packages": {"jvm": {"url": "https://dl.example.invalid/mydouyin/tvbox-engine-1.3.3-jvm.zip"}}
+  "version": "1.6.1",
+  "packages": {"jvm": {"url": "https://dl.example.invalid/mydouyin/tvbox-engine-1.6.1-jvm.zip"}}
 }`),
 		"mydouyin/plugins/dist/radio-0.1.0.mdp":    []byte("old-radio"),
 		"mydouyin/plugins/dist/radio-0.1.1.mdp":    []byte("cur-radio"),
@@ -557,8 +557,8 @@ func main() {
 		"mydouyin/mydouyin-tv-api22-0.4.0-arm64-v8a.apk",
 		"mydouyin/mydouyin-ios-0.4.0-unsigned.ipa",
 		"mydouyin/mydouyin-companion-0.3.3-linux-amd64.tar.gz",
-		"mydouyin/tvbox-engine-1.3.3-jvm.zip",
-		"mydouyin/tvbox-engine-1.3.3-source.tar.gz",
+		"mydouyin/tvbox-engine-1.6.1-jvm.zip",
+		"mydouyin/tvbox-engine-1.6.1-source.tar.gz",
 		"mydouyin/plugins/dist/radio-0.1.1.mdp",
 		"mydouyin/plugins/dist/dongpian-0.1.3.mdp",
 		"mydouyin/plugins/plugins/radio/icon.png",

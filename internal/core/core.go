@@ -28,6 +28,7 @@ import (
 	"douyin/internal/media"
 	"douyin/internal/netproxy"
 	"douyin/internal/plugin"
+	"douyin/internal/securestore"
 	"douyin/internal/tvbox"
 )
 
@@ -43,9 +44,12 @@ type Config struct {
 	NoHEVC          bool   `json:"noHevc"` // the device has no HEVC decoder, hardware or software
 	// UTCOffsetSec is the device's time zone, in seconds east of UTC. Go takes
 	// the local zone of Android and iOS for UTC, so their apps send it (#1467).
-	UTCOffsetSec int              `json:"utcOffsetSec"`
-	ConfigDir    string           `json:"-"`
-	Plugins      *plugin.Registry `json:"-"`
+	UTCOffsetSec int `json:"utcOffsetSec"`
+	// SecretKey seals the login files (securestore), from the Android Keystore
+	// or the iOS Keychain. Empty leaves them as they are.
+	SecretKey []byte           `json:"secretKey"`
+	ConfigDir string           `json:"-"`
+	Plugins   *plugin.Registry `json:"-"`
 }
 
 // Info is what startCore returns.
@@ -155,6 +159,10 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 	}
 	if cfg.UTCOffsetSec != 0 {
 		time.Local = time.FixedZone("", cfg.UTCOffsetSec)
+	}
+	if key := cfg.SecretKey; len(key) > 0 {
+		securestore.Use(securestore.NewKey(func() ([]byte, error) { return key, nil }))
+		cfg.SecretKey = nil
 	}
 	media.SetHEVC(!cfg.NoHEVC)
 	if err := netproxy.SetRuntimeSystemProxy(cfg.SystemProxy); err != nil {

@@ -285,8 +285,8 @@ private fun PhoneBrowseHeader(vm: AppViewModel, modifier: Modifier = Modifier) {
             .fillMaxWidth()
             .background(tokens.headerFrosted),
     ) {
-        // The platform switch, the channel strip and a mode's own action. Searching is the dock's. The dock's
-        // 发现 switches platform too, but only on a second tap, which nobody found by themselves (#1699).
+        // The platform switch, the channel strip and a mode's own action. Searching is the dock's. Holding the dock's
+        // 发现 switches platform too, which nobody finds by themselves (#1699).
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -589,11 +589,11 @@ private fun PhoneFloatingDock(
                             .fillMaxHeight(),
                         onClick = {
                             if (tab != active) haptics.tap()
-                            // Tapping 发现 again opens the platform switcher, and 搜索 from a video that
+                            // Tapping 发现 again reloads it from the top (#1755), and 搜索 from a video that
                             // names related words offers them (#1491), both as iOS does.
                             val related = vm.currentPlayerCard()?.takeIf { it.source == vm.mode && it.relatedSearches.isNotEmpty() }
                             when {
-                                tab == ShellTab.DISCOVER && active == ShellTab.DISCOVER -> vm.intent(UiIntent.OpenModePicker)
+                                tab == ShellTab.DISCOVER && active == ShellTab.DISCOVER -> vm.refreshDiscover()
                                 tab == ShellTab.SEARCH && active == ShellTab.DISCOVER && related != null -> vm.openModeSearch()
                                 else -> vm.selectShellTab(tab)
                             }

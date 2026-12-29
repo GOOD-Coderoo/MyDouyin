@@ -302,8 +302,8 @@ class PhoneFeedControlsTest {
 
     @Test fun lockedFeedTakesNoTouchAndBackOnlyShowsTheUnlockKey() {
         val vm = bingeFeed()
-        lockFromMoreSheet()
-        compose.idleMain()
+        compose.onNodeWithContentDescription("锁定屏幕").performClick() // in the control bar (#1736)
+        advance(600)
         assertTrue("locking hides the controls", !controlsShown())
         compose.onNodeWithText("设置").assertDoesNotExist()
         compose.onNodeWithTag(SHORT_PEEK_PROGRESS_TAG).assertExists()
@@ -330,6 +330,14 @@ class PhoneFeedControlsTest {
         compose.idleMain()
         assertTrue("unlocking brings the controls back", controlsShown())
         compose.onNodeWithText("设置").assertIsDisplayed()
+    }
+
+    @Test fun aShortVideoLocksFromItsPills() {
+        bingeFeed(clip)
+        compose.onNodeWithContentDescription("锁定屏幕").performClick()
+        advance(600)
+        compose.onNodeWithContentDescription("分享和更多").assertDoesNotExist()
+        assertTrue(unlockKeyShown())
     }
 
     @Test fun leavingTheFeedUnlocksIt() {

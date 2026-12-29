@@ -231,6 +231,7 @@ func (a *app) browserCaptureCurrentIntoTab(t *browserTab) {
 			picks:       a.picks,
 			feed:        a.feed,
 			appFeed:     a.appFeed,
+			nearby:      a.nearby,
 			home:        a.home,
 			orbitPicks:  a.orbitPicks,
 			follow:      a.follow,
@@ -734,10 +735,11 @@ func (a *app) browserNewShortSession(m appMode) *shortTabSession {
 		}
 	}
 
-	var feed, appFeed, picks, home, orbitPicks, follow, friends, live, drama *page
+	var feed, appFeed, nearby, picks, home, orbitPicks, follow, friends, live, drama *page
 	if a.c != nil {
 		feed = &page{title: "推荐", next: a.c.Feed}
 		appFeed = appFeedPage(a.c)
+		nearby = a.nearbyPage(a.c)
 		picks = picksPage(a.c, "精选", 0)
 		home = &page{title: "引力场", grid: true}
 		orbitPicks = a.orbitPicksPage(a.c)
@@ -748,6 +750,7 @@ func (a *app) browserNewShortSession(m appMode) *shortTabSession {
 	} else {
 		feed = &page{title: "推荐"}
 		appFeed = &page{title: "App 推荐"}
+		nearby = &page{title: "同城"}
 		picks = &page{title: "精选", grid: true}
 		home = &page{title: "引力场", grid: true}
 		orbitPicks = &page{title: "精选", grid: true}
@@ -758,6 +761,7 @@ func (a *app) browserNewShortSession(m appMode) *shortTabSession {
 	}
 	a.applyFeedGridPref(feed)
 	a.applyFeedGridPref(appFeed)
+	a.applyFeedGridPref(nearby)
 	root := home
 	switch a.launchPage {
 	case "picks":
@@ -772,6 +776,7 @@ func (a *app) browserNewShortSession(m appMode) *shortTabSession {
 		picks:      picks,
 		feed:       feed,
 		appFeed:    appFeed,
+		nearby:     nearby,
 		home:       home,
 		orbitPicks: orbitPicks,
 		follow:     follow,
@@ -1245,6 +1250,9 @@ func (a *app) browserSuspendTabMedia(t *browserTab, backgroundOnly bool) {
 			a.liveClosePip()
 		}
 		l.modeSuspended = true
+		if l.dyChat != nil && !l.dyChat.sending() {
+			a.setMyLiveDouyinPage(l, "") // the account leaves the room with the viewer
+		}
 		l.dmSettingsOpen = false
 		for _, cell := range l.cells {
 			if cell == nil {
@@ -1469,6 +1477,7 @@ func (a *app) browserInstallTabPointers(t *browserTab) {
 			a.picks = s.picks
 			a.feed = s.feed
 			a.appFeed = s.appFeed
+			a.nearby = s.nearby
 			a.home = s.home
 			a.orbitPicks = s.orbitPicks
 			a.follow = s.follow
@@ -2701,6 +2710,8 @@ func (a *app) browserMatchShortRoot(src, dst *shortTabSession, r *page) *page {
 		return dst.feed
 	case src.appFeed:
 		return dst.appFeed
+	case src.nearby:
+		return dst.nearby
 	case src.home:
 		return dst.home
 	case src.follow:
@@ -2954,6 +2965,7 @@ func (a *app) browserRunInTab(t *browserTab, fn func()) {
 	savedPicks := a.picks
 	savedFeed := a.feed
 	savedAppFeed := a.appFeed
+	savedNearby := a.nearby
 	savedHome := a.home
 	savedOrbitPicks := a.orbitPicks
 	savedFollow := a.follow
@@ -3055,6 +3067,7 @@ func (a *app) browserRunInTab(t *browserTab, fn func()) {
 				a.picks = s.picks
 				a.feed = s.feed
 				a.appFeed = s.appFeed
+				a.nearby = s.nearby
 				a.home = s.home
 				a.orbitPicks = s.orbitPicks
 				a.follow = s.follow
@@ -3110,6 +3123,7 @@ func (a *app) browserRunInTab(t *browserTab, fn func()) {
 			a.picks = savedPicks
 			a.feed = savedFeed
 			a.appFeed = savedAppFeed
+			a.nearby = savedNearby
 			a.home = savedHome
 			a.orbitPicks = savedOrbitPicks
 			a.follow = savedFollow

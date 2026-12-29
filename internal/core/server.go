@@ -23,6 +23,7 @@ import (
 	"douyin/internal/hub"
 	"douyin/internal/netproxy"
 	"douyin/internal/plugin"
+	"douyin/internal/tvbox"
 	"douyin/internal/yt"
 )
 
@@ -64,6 +65,7 @@ func (c *Core) routes() http.Handler {
 	mode("GET /api/v1/modes", c.listModes)
 	mux.HandleFunc("GET /api/v1/modes/{mode}/icon", c.modeIcon)
 	mode("POST /api/v1/modes/{mode}/ai_search", c.modeAISearch)
+	mode("POST /api/v1/modes/{mode}/skip", c.setSkip)
 	mode("GET /api/v1/modes/{mode}/settings", c.modePluginSettings)
 	mode("POST /api/v1/modes/{mode}/settings/action", c.modePluginSettingAction)
 	mode("GET /api/v1/plugins", c.listPlugins)
@@ -120,7 +122,6 @@ func (c *Core) routes() http.Handler {
 	mode("POST /api/v1/tvbox/sources/import", c.tvImportSources)
 	mode("DELETE /api/v1/tvbox/sources/{id}", c.tvRemoveSource)
 	mode("POST /api/v1/tvbox/sources/{id}/activate", c.tvActivate)
-	mode("POST /api/v1/tvbox/skip", c.tvSetSkip)
 	mode("GET /api/v1/tvbox/disk/list", c.tvDiskList)
 	mode("GET /api/v1/tvbox/live/groups", c.tvLiveGroups)
 	mode("GET /api/v1/fanqie/chapter", c.fqChapter)
@@ -635,6 +636,12 @@ func (c *Core) emotes(r *http.Request) (any, error) {
 
 const searchTimeout = 12 * time.Second
 
+// stagedKey marks a search whose client shows the first sections at once and
+// asks for the others by SearchSection.RestCursor.
+type stagedKey struct{}
+
+func stagedSearch(ctx context.Context) bool { return ctx.Value(stagedKey{}) != nil }
+
 func (c *Core) search(r *http.Request) (any, error) {
 	q := r.URL.Query()
 	text := strings.TrimSpace(q.Get("q"))
@@ -659,6 +666,9 @@ func (c *Core) search(r *http.Request) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), searchTimeout)
 	defer cancel()
+	if q.Get("staged") == "1" {
+		ctx = context.WithValue(ctx, stagedKey{}, true)
+	}
 	if singleMode {
 		return map[string]any{"sections": c.searchModeMulti(ctx, targets[0], text, cursor, filter)}, nil
 	}
@@ -766,7 +776,8 @@ func (c *Core) searchMode(ctx context.Context, m Mode, q, cursor string, filter 
 	case ans := <-got:
 		if ans.err != nil {
 			sec.Error = ans.err.Error()
-			sec.ErrorCode = asError(ans.err).Code
+			e := asError(ans.err)
+			sec.ErrorCode, sec.Verify = e.Code, e.Verify
 			return sec
 		}
 		sec.Items, sec.NextCursor = ans.s.Items, ans.s.NextCursor
@@ -1453,6 +1464,45 @@ func (c *Core) verified(r *http.Request) (any, error) {
 	}
 	return map[string]bool{"ok": true}, nil
 }
+
+// SkipRule is POST /api/v1/modes/{mode}/skip: the seconds left out at either end
+// of each episode of the title ID, both 0 for none. The desktop keeps the same.
+type SkipRule struct {
+	ID       string `json:"id"`
+	IntroSec int    `json:"introSec"`
+	OutroSec int    `json:"outroSec"`
+}
+
+// skipSetter is a mode whose titles take a SkipRule (PlaySession.CanSetSkip).
+type skipSetter interface {
+	SetSkip(id string, rule tvbox.SkipRule) error
+}
+
+func (c *Core) setSkip(r *http.Request) (any, error) {
+	m, a, err := c.pathMode(r)
+	if err != nil {
+		return nil, err
+	}
+	var in SkipRule
+	if err := decodeBody(r, &in); err != nil {
+		return nil, err
+	}
+	in.IntroSec, in.OutroSec = max(in.IntroSec, 0), max(in.OutroSec, 0)
+	s, ok := a.(skipSetter)
+	if !ok {
+		return nil, errNoSkip
+	}
+	if err := s.SetSkip(in.ID, tvbox.SkipRule{IntroSec: in.IntroSec, OutroSec: in.OutroSec}); err != nil {
+		return nil, err
+	}
+	c.downloads.update(m, in.ID, func(it *DownloadItem) bool {
+		it.SkipIntroSec, it.SkipOutroSec = in.IntroSec, in.OutroSec
+		return true
+	})
+	return in, nil
+}
+
+var errNoSkip = ErrUnsupported("这个平台不能设置片头片尾")
 
 func (c *Core) emitAuth(ctx context.Context, m Mode, a adapter) {
 	st := a.Auth(ctx)

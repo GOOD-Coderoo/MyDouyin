@@ -34,6 +34,7 @@ import (
 	"douyin/internal/live/huya"
 	"douyin/internal/plugin"
 	"douyin/internal/rr"
+	"douyin/internal/securestore"
 	"douyin/internal/tiktok"
 	"douyin/internal/xm"
 	"douyin/internal/yt"
@@ -407,7 +408,7 @@ func (m *accountManager) inspectAccount(spec platformSpec) AccountView {
 		CookieHint:     spec.cookieHint,
 	}
 	path := m.sessionAbsPath(spec)
-	raw, err := os.ReadFile(path)
+	raw, err := securestore.ReadFile(path)
 	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
 		return view
 	}
@@ -581,11 +582,11 @@ func (m *accountManager) IsSessionExportable(relPath string) bool {
 		}
 	}
 	if id, ok := companion.PluginSessionIDFromPath(relPath); ok {
-		raw, err := os.ReadFile(filepath.Join(m.dataDir, filepath.FromSlash(relPath)))
+		raw, err := securestore.ReadFile(filepath.Join(m.dataDir, filepath.FromSlash(relPath)))
 		return err == nil && companion.InspectPluginSession(id, raw).LoggedIn
 	}
 	if _, ok := companion.PluginSecretsIDFromPath(relPath); ok {
-		raw, err := os.ReadFile(filepath.Join(m.dataDir, filepath.FromSlash(relPath)))
+		raw, err := securestore.ReadFile(filepath.Join(m.dataDir, filepath.FromSlash(relPath)))
 		return err == nil && companion.HasPluginSecrets(raw)
 	}
 	return true

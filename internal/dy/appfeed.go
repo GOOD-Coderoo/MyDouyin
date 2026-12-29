@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"path/filepath"
 	"strings"
@@ -60,7 +61,7 @@ func (f *appFeed) page(cookies []Cookie, refresh bool) ([]Video, error) {
 	for range appFeedEmptyPages {
 		p, err := next(context.Background())
 		if err != nil {
-			return nil, appFeedError(err)
+			return nil, appFeedError("App 推荐", err)
 		}
 		if vs := appVideos(p.Items); len(vs) > 0 {
 			return vs, nil
@@ -70,20 +71,20 @@ func (f *appFeed) page(cookies []Cookie, refresh bool) ([]Video, error) {
 	return nil, nil
 }
 
-// appFeedError is what the user reads for err, whose own text names the SDK's
-// English status. Douyin's verification page is the web's and does not lift
+// appFeedError is what the user reads for err from the App's list named, whose
+// own text names the SDK's English status. Douyin's verification page is the web's and does not lift
 // what it holds back from the App, so that points to 推荐 instead.
-func appFeedError(err error) error {
-	log.Printf("dy: App 推荐: %v", err)
+func appFeedError(list string, err error) error {
+	log.Printf("dy: %s: %v", list, err)
 	switch {
 	case errors.Is(err, osdk.ErrNeedLogin):
 		return ErrNeedLogin
 	case errors.Is(err, osdk.ErrVerifyRequired), errors.Is(err, osdk.ErrRateLimited):
-		return errors.New("抖音暂时限制了 App 推荐，请稍后再试，或先看「推荐」")
+		return fmt.Errorf("抖音暂时限制了「%s」，请稍后再试，或先看「推荐」", list)
 	case errors.Is(err, osdk.ErrTransport):
-		return errors.New("连不上抖音的 App 推荐，请检查网络后重试")
+		return fmt.Errorf("连不上抖音的「%s」，请检查网络后重试", list)
 	}
-	return errors.New("抖音没有给出 App 推荐，请稍后再试，或先看「推荐」")
+	return fmt.Errorf("抖音没有给出「%s」，请稍后再试，或先看「推荐」", list)
 }
 
 // appFeedSource builds the App feed once. It sends through the client's own

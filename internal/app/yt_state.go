@@ -350,9 +350,12 @@ func (a *app) ytSetPrefs(p ytPrefs) {
 	}
 }
 
-// ytOwnPlaylists lists the account's own playlists, as *yt.Client does.
+// ytOwnPlaylists lists, fills and makes the account's own playlists, as
+// *yt.Client does.
 type ytOwnPlaylists interface {
 	Playlists(ctx context.Context, videoID string) ([]yt.OwnPlaylist, error)
+	SetInPlaylist(ctx context.Context, playlistID, videoID string, in bool) error
+	CreatePlaylist(ctx context.Context, title string, private bool, videoID string) (yt.OwnPlaylist, error)
 }
 
 // ytPlaylistsState is the account's own playlists, 我的's tabs after its

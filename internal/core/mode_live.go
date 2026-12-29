@@ -26,6 +26,7 @@ import (
 	"douyin/internal/live/livehub"
 	"douyin/internal/media"
 	"douyin/internal/netproxy"
+	"douyin/internal/securestore"
 )
 
 func init() { constructors[ModeLive] = newLiveMode }
@@ -1615,7 +1616,7 @@ func readLiveCookieHeader(path string) string {
 	if path == "" {
 		return ""
 	}
-	data, err := os.ReadFile(path)
+	data, err := securestore.ReadFile(path)
 	if err != nil {
 		return ""
 	}
@@ -1646,7 +1647,7 @@ func mergeLiveCookieFile(path string, incoming []*http.Cookie, defaultDomain str
 	liveCookieFileMu.Lock()
 	defer liveCookieFileMu.Unlock()
 
-	raw, err := os.ReadFile(path)
+	raw, err := securestore.ReadFile(path)
 	if err != nil {
 		return
 	}
