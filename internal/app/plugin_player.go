@@ -823,15 +823,26 @@ func (pl *pluginPlayer) seekMedia(t time.Duration) {
 	pl.finished = false
 }
 
+// playableFrom is the episode delta on from the one playing, past those
+// locked (#1830), or -1 for none.
+func (pl *pluginPlayer) playableFrom(delta int) int {
+	for i := pl.epIdx + delta; i >= 0 && i < len(pl.episodes); i += delta {
+		if !pl.episodes[i].Locked {
+			return i
+		}
+	}
+	return -1
+}
+
 func (pl *pluginPlayer) canPrev() bool {
-	return pl != nil && len(pl.episodes) > 1 && pl.epIdx > 0
+	return pl != nil && pl.playableFrom(-1) >= 0
 }
 
 func (pl *pluginPlayer) canNext() bool {
 	if pl == nil {
 		return false
 	}
-	if len(pl.episodes) > 1 && pl.epIdx >= 0 && pl.epIdx+1 < len(pl.episodes) {
+	if pl.epIdx >= 0 && pl.playableFrom(1) >= 0 {
 		return true
 	}
 	return len(pl.episodes) == 0 && strings.TrimSpace(pl.stream.NextEpisodeToken) != ""
@@ -1140,8 +1151,7 @@ func (a *app) pluginStepEpisodeFor(p *pluginApp, delta int) {
 	}
 	pl := p.player
 	if len(pl.episodes) > 1 {
-		next := pl.epIdx + delta
-		if next >= 0 && next < len(pl.episodes) {
+		if next := pl.playableFrom(delta); next >= 0 {
 			a.pluginPlayEpisodeFor(p, next)
 			return
 		}
@@ -1667,7 +1677,7 @@ func pluginMatchEpisodeIndex(eps []plugin.EpisodeItem, wantToken string, wantNum
 			return wantNum - 1
 		}
 	}
-	return 0
+	return plugin.FirstPlayable(eps)
 }
 
 func (a *app) pluginResolveAndPlay(p *pluginApp, pl *pluginPlayer, episodeToken, preferredProviderID string, resume time.Duration) {
@@ -2568,10 +2578,10 @@ func (a *app) pluginFinish(p *pluginApp, pl *pluginPlayer) {
 		pl.stopReported = true
 		a.pluginEmitPlayProgress(p, pl, plugin.PlayEventStop, pl.currentPos(), pl.duration(), true)
 	}
-	if len(pl.episodes) > 1 && pl.epIdx >= 0 && pl.epIdx+1 < len(pl.episodes) {
-		nextIdx := pl.epIdx + 1
+	if nextIdx := pl.playableFrom(1); pl.epIdx >= 0 && nextIdx >= 0 {
+		cur := pl.epIdx
 		a.postTab(p, func() {
-			if a.pluginAlive(p) && p.player == pl && pl.epIdx+1 == nextIdx {
+			if a.pluginAlive(p) && p.player == pl && pl.epIdx == cur {
 				a.pluginPlayEpisodeFor(p, nextIdx)
 			}
 		})
@@ -2656,11 +2666,13 @@ func (a *app) pluginSideEpisodes(p *pluginApp, pl *pluginPlayer) func() []sideOp
 		return nil
 	}
 	return func() []sideOption {
-		labels := make([]string, len(pl.episodes))
+		var out []sideOption
 		for i, ep := range pl.episodes {
-			labels[i] = pluginEpisodeLabel(ep, i)
+			if !ep.Locked {
+				out = append(out, sideOption{label: pluginEpisodeLabel(ep, i), on: i == pl.epIdx, pick: func() { a.pluginPlayEpisodeFor(p, i) }})
+			}
 		}
-		return sideOptions(labels, pl.epIdx, func(idx int) { a.pluginPlayEpisodeFor(p, idx) })
+		return out
 	}
 }
 
@@ -3144,15 +3156,16 @@ func (a *app) pluginDrawer(c *ui.Context, p *pluginApp, pl *pluginPlayer, drawer
 
 		ui.Scroll(c.Key(prefix + "-drawer-scroll")).Grow(1).Padding(12).Gap(14).TrackScroll(&pl.drawerScroll).Children(func() {
 			seasons, displayIndices := pl.drawerEpisodes()
-			canDownload := len(displayIndices) > 1 && !pl.detailLoading && !pl.episodesPartial &&
+			playable := slices.DeleteFunc(slices.Clone(displayIndices), func(i int) bool { return pl.episodes[i].Locked })
+			canDownload := len(playable) > 1 && !pl.detailLoading && !pl.episodesPartial &&
 				!pl.isLive() && !pl.isAudioStage() && pl.stream.StreamURL != "" &&
 				pl.detail.Card.ContentKind != plugin.ContentKindGallery
 			download := func() {
 				ui.Box(c).Grow(1)
 				if episodePickPill(c.Key(prefix + "-drawer-pick")) {
-					a.pluginPickEpisodes(p, pl, displayIndices)
+					a.pluginPickEpisodes(p, pl, playable)
 				}
-				a.pluginDownloadAllPill(c.Key(prefix+"-drawer-download"), p, pl, displayIndices)
+				a.pluginDownloadAllPill(c.Key(prefix+"-drawer-download"), p, pl, playable)
 			}
 			if len(pl.detail.Variants) > 1 {
 				ui.Column(c.Key(prefix + "-variants")).Gap(8).Children(func() {
@@ -3281,9 +3294,14 @@ func (a *app) pluginDrawer(c *ui.Context, p *pluginApp, pl *pluginPlayer, drawer
 						} else if ep.ProgressPercent > 0 {
 							fullLbl += fmt.Sprintf(" · %.0f%%", ep.ProgressPercent)
 						}
+						if ep.Note != "" {
+							fullLbl += " · " + ep.Note
+						}
 						eb := ui.ButtonBase(c.Key(fmt.Sprintf("%s-ep:%d:%s", prefix, epIdx, ep.ID))).Width(cellW).Height(34).PaddingX(6).
-							Radius(8).Center().FocusRing(false).Label(rawStr(fullLbl)).Tooltip(rawStr(fullLbl))
+							Radius(8).Center().FocusRing(false).Label(rawStr(fullLbl)).Tooltip(rawStr(fullLbl)).Disabled(ep.Locked)
 						switch {
+						case ep.Locked:
+							eb.Border(1, pal.hairline)
 						case active:
 							eb.Background(pal.accent).Border(1, pal.accent)
 						case watched:
@@ -3293,7 +3311,9 @@ func (a *app) pluginDrawer(c *ui.Context, p *pluginApp, pl *pluginPlayer, drawer
 						}
 						eb.Children(func() {
 							tc := pal.text
-							if active {
+							if ep.Locked {
+								tc = pal.faint
+							} else if active {
 								tc = white
 							} else if watched {
 								tc = pal.muted

@@ -14,8 +14,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/dy"
 	"douyin/internal/hub"
 	livepkg "douyin/internal/live"
+	"douyin/internal/live/livehub"
 	"douyin/internal/media"
 	"douyin/internal/yt"
 )
@@ -1585,6 +1587,9 @@ func (a *app) liveSendDanmakuForCell(cell *liveCell) {
 		// Douyin may first load its signed-in room page (livePageTimeout) to
 		// sign the send, which then has 12 s of its own.
 		ctx, cancel := context.WithTimeout(l.session, 45*time.Second)
+		ctx = context.WithValue(ctx, liveDouyinChat{}, livehub.DouyinChatSender(func(ctx context.Context, webRID, text string) (dy.LiveMessage, error) {
+			return a.liveSendDouyinChat(ctx, l, webRID, text)
+		}))
 		sent, err := svc.SendDanmaku(ctx, plat, rid, txt)
 		cancel()
 		a.post(func() {

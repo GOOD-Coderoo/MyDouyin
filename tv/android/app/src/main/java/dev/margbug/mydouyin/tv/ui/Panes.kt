@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -1048,16 +1049,21 @@ fun HistoryPane(vm: AppViewModel) {
                 val cards = if (selected == null) h.value else h.value.filter { it.source == selected }
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val columns = if (isTv) 4 else tabletColumns(maxWidth - 12.dp, cardWidth(Aspect.LANDSCAPE), 16.dp)
+                    val grid = rememberLazyGridState()
+                    val cardKeys = remember(cards) { cardKeys(cards) }
+                    val focusKeys = remember(cardKeys, local) { if (local) cards.map { "bookmarks/${collectKey(it)}" } else cardKeys.map { "history/$it" } }
+                    FollowFocusedCard(vm, focusKeys, { grid.layoutInfo.visibleItemsInfo.map { it.index } }, { grid.scrollToItem(it) })
                     CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.4f)) {
                         LazyVerticalGrid(
                             GridCells.Fixed(columns),
                             Modifier.fillMaxSize().focusRestorer(),
+                            state = grid,
                             contentPadding = PaddingValues(top = 16.dp, bottom = if (isTv) 120.dp else 20.dp, start = 6.dp, end = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                             verticalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
-                            itemsIndexed(cards, key = { i, c -> "${c.source.id}:${c.id}:$i" }) { i, card ->
-                                val focusKey = if (local) "bookmarks/${collectKey(card)}" else "history/${card.source.id}/${card.id}/$i"
+                            itemsIndexed(cards, key = { i, _ -> cardKeys[i] }) { i, card ->
+                                val focusKey = focusKeys[i]
                                 MediaCardView(
                                     card.copy(badge = card.badge.ifEmpty { vm.modeInfo(card.source).label }),
                                     Aspect.LANDSCAPE,
@@ -1295,22 +1301,10 @@ private fun LazyListScope.generalSettingsItems(
             SettingRow("自动连播下一集", onOff(s.autoplayNext)) { set { it.copy(autoplayNext = !it.autoplayNext) } }
             SettingRow("B 站和 YouTube 连播顺序", if (s.autoNextShuffle) "随机" else "按列表顺序") { set { it.copy(autoNextShuffle = !it.autoNextShuffle) } }
             SettingRow("跳过片头片尾", onOff(s.skipIntroOutro)) { set { it.copy(skipIntroOutro = !it.skipIntroOutro) } }
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                androidx.compose.foundation.layout.FlowRow(
-                    maxItemsInEachRow = if (maxWidth >= 560.dp) 2 else 1,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(Modifier.weight(1f)) {
-                        SettingRow("音量均衡", onOff(s.loudnessNorm)) { set { it.copy(loudnessNorm = !it.loudnessNorm) } }
-                    }
-                    Box(Modifier.weight(1f)) {
-                        val rates = dev.margbug.mydouyin.tv.player.PlaybackController
-                        SettingRow("默认播放倍速", "${rates.normalizeDefaultSpeed(s.defaultSpeed)}x") {
-                            set { it.copy(defaultSpeed = cycle(rates.SPEEDS, rates.normalizeDefaultSpeed(it.defaultSpeed))) }
-                        }
-                    }
-                }
+            SettingRow("音量均衡", onOff(s.loudnessNorm)) { set { it.copy(loudnessNorm = !it.loudnessNorm) } }
+            val rates = dev.margbug.mydouyin.tv.player.PlaybackController
+            SettingRow("默认播放倍速", "${rates.normalizeDefaultSpeed(s.defaultSpeed)}x") {
+                set { it.copy(defaultSpeed = cycle(rates.SPEEDS, rates.normalizeDefaultSpeed(it.defaultSpeed))) }
             }
         }
     }

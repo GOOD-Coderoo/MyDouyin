@@ -1473,6 +1473,11 @@ func openStreamPlayers(ctx context.Context, rawURL string, opts media.StreamOpti
 		err = ctx.Err()
 	} else if ctx.Err() != nil {
 		err = ctx.Err()
+		// Whether the CDN sent nothing or the system's player made nothing of
+		// what it sent (#1831).
+		if diag, _ := stream.LoopbackStallDiagnostic("not ready in time"); diag != "" && errors.Is(err, context.DeadlineExceeded) {
+			log.Printf("media: %s", diag)
+		}
 	}
 	if err != nil {
 		pl.close()

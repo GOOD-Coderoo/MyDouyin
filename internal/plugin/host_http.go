@@ -704,16 +704,24 @@ func (h *pluginNetHost) roundTrip(req *http.Request) (*http.Response, error) {
 	}
 	// What to report: a dead proxy only when no route got any further.
 	var failure error
+	var refused *http.Response // a 403 kept in case no later route answers
 	failedAtProxy := true
 	for i, px := range routes {
 		attempt := req
 		if i > 0 {
 			if attempt, err = cloneRequestForRetry(req); err != nil {
-				return nil, failure
+				break
 			}
 		}
 		resp, err := h.roundTripOnce(withRoute(attempt, px))
 		if err == nil {
+			if refused != nil {
+				refused.Body.Close()
+			}
+			if resp.StatusCode == http.StatusForbidden && h.manifest.Network.ForbidsRegions && i < len(routes)-1 {
+				refused = resp
+				continue
+			}
 			return resp, nil
 		}
 		proxyDown := isProxyConnectError(err, px)
@@ -731,6 +739,9 @@ func (h *pluginNetHost) roundTrip(req *http.Request) (*http.Response, error) {
 			break
 		}
 		h.closeIdleConnections()
+	}
+	if refused != nil {
+		return refused, nil
 	}
 	return nil, failure
 }

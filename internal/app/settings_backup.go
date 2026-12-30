@@ -82,6 +82,7 @@ func (s *settings) keepLocal(from settings) {
 	s.FQSidecarChapterPath = from.FQSidecarChapterPath
 	s.ExtPlayerPath = from.ExtPlayerPath
 	s.DownloadDir = from.DownloadDir
+	s.WebCacheClearNext = from.WebCacheClearNext
 	s.ProxyURL = from.ProxyURL
 	s.Companion = from.Companion
 	s.CompanionMode = from.CompanionMode

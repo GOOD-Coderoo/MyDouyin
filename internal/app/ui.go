@@ -2392,6 +2392,7 @@ const (
 	doubleFullscreen
 	doublePlayPause
 	doubleNone
+	doubleLocalBookmark
 )
 
 // The system can still report a double click after the first click toggled playback.
@@ -2501,6 +2502,11 @@ func (a *app) pictureInput(p *page, ev ui.InputEvent) bool {
 				}
 				if action == doubleFullscreen {
 					a.toggleFullScreen()
+					break
+				}
+				if action == doubleLocalBookmark {
+					a.localBookmarkOn(s)
+					a.pictureTap = pictureTap{slot: s, nav: started.nav, at: ev.Time}
 					break
 				}
 				a.likeOn(s)
@@ -3263,19 +3269,23 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 			if m.Updated > 0 {
 				text += fmt.Sprintf("，更新至第%d集", m.Updated)
 			}
-			b := ui.ButtonBase(c.Key("mix")).AlignSelf(ui.Start).Height(30).PaddingX(12).Gap(6).Radius(8).AlignItems(ui.Center).FocusRing(false).Label(tl("合集："+m.Name)).Margin(4, 0, 0, 0)
-			bg := ui.RGBA(255, 255, 255, 0.14)
-			if b.Hovered() {
-				hovered = true
-				bg = ui.RGBA(255, 255, 255, 0.22)
-			}
-			b.Background(bg).Children(func() {
-				ui.Icon(c, iconLayers).Size(14, 14).TextColor(white)
-				ui.Text(c, tl(text)).FontSize(12.5).FontWeight(500).TextColor(white).SingleLine()
+			ui.Row(c).Gap(8).Margin(4, 0, 0, 0).AlignItems(ui.Center).Children(func() {
+				chip := func(key, label, text string, icon *ui.SVG) ui.Element {
+					b := ui.ButtonBase(c.Key(key)).Height(30).PaddingX(12).Gap(6).Radius(8).AlignItems(ui.Center).FocusRing(false).Label(tl(label))
+					hovered = hovered || b.Hovered()
+					b.Background(ui.RGBA(255, 255, 255, onOff[float32](b.Hovered(), 0.22, 0.14))).Children(func() {
+						ui.Icon(c, icon).Size(14, 14).TextColor(white)
+						ui.Text(c, tl(text)).FontSize(12.5).FontWeight(500).TextColor(white).SingleLine()
+					})
+					return b
+				}
+				if chip("mix", "合集："+m.Name, text, iconLayers).Shrink(1).MinWidth(0).Clicked() { // 合集 beside the video, as the avatar opens TA的作品 (#266)
+					a.toggleVideoSheet(s, sheetTabMix)
+				}
+				if m.Episode > 0 && m.Episode < m.Updated && chip("mix-next", "下一集", "下一集", iconNext).Shrink(0).Clicked() {
+					a.playNextEpisode(p, s)
+				}
 			})
-			if b.Clicked() { // 合集 beside the video, as the avatar opens TA的作品 (#266)
-				a.toggleVideoSheet(s, sheetTabMix)
-			}
 		}
 	})
 	return hovered
@@ -3919,7 +3929,7 @@ func (a *app) pipView(c *ui.Context) {
 				a.fitPip(bp.pl.vp.Size())
 			}
 			if !videoPictureReady(bp.pl.vp) { // the next part or episode loading, not nothing to play
-				a.biliPipWaiting(c, bp.video.Cover, "正在解析 B 站播放流…")
+				a.biliPipWaiting(c, bp.video.Cover, onOff(bp.errMsg == "", "正在解析 B 站播放流…", "视频暂时无法播放"))
 			}
 			at, dur := bp.at(), bp.duration()
 			progress = func() { a.biliProgress(c, bp, at, dur) }
@@ -6733,6 +6743,9 @@ func (a *app) sheetVideoList(c *ui.Context, sh *sheet, t sheetTab, panelW float3
 			a.moreFeed(sh, t)
 		}
 	}
+	if t == sheetTabMix {
+		a.locateEpisode(sh, vs, busy, done, msg)
+	}
 	a.scrollables.addList(&f.list)
 	ui.List(c.Key(t), &f.list, len(vs)+1, func(i int) {
 		if i == len(vs) {
@@ -6775,6 +6788,7 @@ func (a *app) sheetVideoList(c *ui.Context, sh *sheet, t sheetTab, panelW float3
 					vMix.Mix.Name = sh.v.Mix.Name
 				}
 				a.recordMixWatched(vMix)
+				f.at = v.ID // pressed where it is: the list stays put
 			}
 			a.playSheetVideo(sh, t, i)
 		}

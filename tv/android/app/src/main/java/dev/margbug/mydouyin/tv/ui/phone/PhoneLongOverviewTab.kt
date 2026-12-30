@@ -88,7 +88,8 @@ internal fun overviewKindFor(s: PlaySession): OverviewKind = when {
     s.isLive -> OverviewKind.LIVE
     s.source == Mode.BILI -> OverviewKind.BILI
     s.source == Mode.YOUTUBE -> OverviewKind.YOUTUBE
-    s.source == Mode.RENREN || s.source == Mode.DONGPIAN || s.source == Mode.TVBOX -> OverviewKind.CINEMA
+    // The core lets the films and dramas of any plugin keep an intro to skip, and no other work of one (#1828).
+    s.source == Mode.RENREN || s.source == Mode.TVBOX || s.source == Mode.DONGPIAN || s.canSetSkip -> OverviewKind.CINEMA
     else -> OverviewKind.GENERIC
 }
 

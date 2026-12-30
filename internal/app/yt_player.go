@@ -805,6 +805,9 @@ func (a *app) ytStartVideo(v yt.Video, resume time.Duration, from *ytPlayer) {
 	if from != nil {
 		yp.drawerInit, yp.drawerOpen, yp.drawerFull = from.drawerInit, from.drawerOpen, from.drawerFull
 		yp.played = from.played
+		if a.theater && a.ytTheaterPanel {
+			yp.drawerTab = from.drawerTab // the comments stay open from video to video
+		}
 		if v.PlaylistID != "" {
 			yp.playlist = from.playlist
 			yp.drawerTab = ytDrawerTabPlaylist
@@ -1615,9 +1618,13 @@ func (a *app) ytPlayerView(c *ui.Context, y *ytApp, p *ytPage) {
 		return
 	}
 	winW, winH := a.roomSize(c)
-	// 剧场 gives the video the whole width: the side panel waits for 展开栏 (#130).
+	// 剧场 gives the video the whole width: the side panel waits for 展开栏 (#130),
+	// or opens at once with 剧场模式同时展开评论区 (#1843).
 	if !yp.drawerInit {
 		yp.drawerOpen = yp.drawerFull.start(a.theater, winW >= biliDrawerDefaultMinW)
+		if a.theater && a.ytTheaterPanel && !a.clear {
+			yp.drawerOpen, yp.drawerTab = true, ytDrawerTabComments
+		}
 		yp.drawerInit = true
 	}
 	yp.drawerFull.follow(a.theater, &yp.drawerOpen)
@@ -1824,8 +1831,11 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 					top.DragWindow()
 				}
 				top.Children(func() {
-					if iconButton(c.Key("yt-theater-back"), iconBack, 18, white, "退出剧场模式").Clicked() {
-						a.toggleTheater()
+					if iconButton(c.Key("yt-theater-back"), iconBack, 18, white, "返回").Clicked() {
+						a.ytExitPlayer()
+					}
+					if iconButton(c.Key("yt-theater-exit"), iconClose, 16, white, "退出播放").Clicked() {
+						a.ytExitPlayer()
 					}
 					ui.Text(c, tl(ytFirstNonEmpty(yp.detail.Title, yp.video.Title))).FontSize(14).FontWeight(boldWeight(600)).TextColor(white).SingleLine().MaxWidth(480).Shrink(1).MinWidth(0)
 				})

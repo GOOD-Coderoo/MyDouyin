@@ -771,6 +771,9 @@ func (a *app) fqMallCategoryView(c *ui.Context, f *fqApp, inset float32) {
 			}
 			if len(cat.categories) > 0 {
 				ui.ScrollHorizontal(c.Key("fq-cat-main:" + cat.activeTab)).FillWidth().Height(32).Gap(6).AlignItems(ui.Center).Children(func() {
+					if fqFilterChip(c, "fq-cm:"+fq.AllCategoriesID, "全部", cat.catID == fq.AllCategoriesID, false).Clicked() {
+						a.fqSelectMallCategory(fq.AllCategoriesID)
+					}
 					for _, opt := range cat.categories {
 						if fqFilterChip(c, "fq-cm:"+opt.Value, opt.Name, cat.catID == opt.Value, true).Clicked() {
 							a.fqSelectMallCategory(opt.Value)

@@ -119,9 +119,18 @@ type FilterGroup struct {
 	Options []FilterOption `json:"options"`
 }
 
+const (
+	ShelfHero  = "hero"
+	ShelfTop10 = "top10"
+)
+
 type Shelf struct {
-	ID      string      `json:"id"`
-	Title   string      `json:"title"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	// Type is how a plugin's home asks for the section to show: ShelfHero
+	// for the banner on top, ShelfTop10 for a ranked rail (#1828). A client
+	// that does not know it shows a plain shelf.
+	Type    string      `json:"type,omitempty"`
 	Aspect  string      `json:"aspect"`
 	Items   []MediaCard `json:"items"`
 	HasMore bool        `json:"hasMore"`
@@ -153,6 +162,10 @@ type Episode struct {
 	Extra       map[string]any `json:"extra"`
 	// Watched marks an episode played through (#773): 红果's and a plugin's (#1432).
 	Watched bool `json:"watched,omitempty"`
+	// Locked marks an episode a plugin lists but cannot play yet, and Note
+	// says why (#1830).
+	Locked bool   `json:"locked,omitempty"`
+	Note   string `json:"note,omitempty"`
 }
 
 type Route struct {
@@ -169,6 +182,7 @@ type Detail struct {
 	Year               string         `json:"year"`
 	Area               string         `json:"area"`
 	Actors             []string       `json:"actors"`
+	Cast               []CastPerson   `json:"cast,omitempty"` // 红果's whole cast, where Actors has two of them (#1817)
 	Routes             []Route        `json:"routes"`
 	ResumeRouteID      string         `json:"resumeRouteId"`
 	ResumeEpisodeIndex int            `json:"resumeEpisodeIndex"`
@@ -182,6 +196,14 @@ type Detail struct {
 	// several of MyTV's sites have (#1411); Notice says why none of them opened.
 	Sources []MediaSource `json:"sources,omitempty"`
 	Notice  string        `json:"notice,omitempty"`
+}
+
+// CastPerson is someone who made a drama: author:<ID> is the feed of their works.
+type CastPerson struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Avatar string `json:"avatar,omitempty"`
+	Role   string `json:"role,omitempty"`
 }
 
 // MediaSource is a title on one site. Its ID is a card id: Detail opens it.
@@ -448,11 +470,14 @@ type SessionPhoto struct {
 }
 
 // DramaInfo is a drama's place among its seasons, SeasonCount 0 for one of
-// a single season, and its score, "" when it has none.
+// a single season, and its score, "" when it has none. A plugin's session with
+// one is a short drama's, for the drama player 红果 has (#1825).
 type DramaInfo struct {
 	SeasonNumber int    `json:"seasonNumber,omitempty"`
 	SeasonCount  int    `json:"seasonCount,omitempty"`
 	Score        string `json:"score,omitempty"`
+	// Producer is the drama's 出品方 when it has an account (#1826).
+	Producer *CastPerson `json:"producer,omitempty"`
 }
 
 // SkipSegment is a stretch of a video: Action is skip or mute over

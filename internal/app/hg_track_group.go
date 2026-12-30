@@ -1181,6 +1181,7 @@ func (a *app) hgTrackGroupListCard(c *ui.Context, h *hgApp, tab int, g hgSeasonG
 							if onlyHere {
 								hgTag(c, "仅本机", pal.muted)
 							}
+							a.hgOnlineLabel(c, h, ps.ID, 12)
 						})
 						if when := ago(primary.UpdatedAt, time.Now()); when != "" {
 							ui.Text(c, tl(when)).FontSize(11.5).TextColor(pal.faint).SingleLine()
@@ -1251,6 +1252,7 @@ func (a *app) hgTrackSeasonSubRow(c *ui.Context, h *hgApp, tab int, m hgSeasonMe
 					if onlyHere {
 						hgTag(c, "仅本机", pal.muted)
 					}
+					a.hgOnlineLabel(c, h, e.SeriesID, 11.5)
 				})
 			})
 		})
@@ -1568,6 +1570,8 @@ func (a *app) hgTrackWaterfallCard(c *ui.Context, h *hgApp, tab int, g hgSeasonG
 				}
 			})
 
+			a.hgOnlineLabel(c, h, ps.ID, 10.5)
+
 			ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
 				watchKey := "wf-watch:" + ps.ID
 				if !multi {
@@ -1660,6 +1664,7 @@ func (a *app) hgTrackWaterfallSeasonItem(c *ui.Context, h *hgApp, tab int, m hgS
 			if onlyHere {
 				ui.Text(c, tl("仅本机")).FontSize(10.5).TextColor(pal.faint).SingleLine()
 			}
+			a.hgOnlineLabel(c, h, e.SeriesID, 10.5)
 		})
 		ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
 			if st := hgSeasonStatus(e); hgCompactActionBtnLabeled(c, "track-watch:"+s.ID, st.label(), seasonBadge, true) {

@@ -1,6 +1,6 @@
 {
   "id": "dongpian",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "name": "MyDongpian",
   "label": "懂片帝",
   "aliases": ["dp", "mydongpian", "懂片帝"],
@@ -13,6 +13,7 @@
   "network": {
     "baseUrl": "https://www.dongpian.ai",
     "proxyPolicy": "system",
+    "forbidsRegions": true,
     "allowedHosts": ["www.dongpian.ai", "*.dongpian.ai", "*"]
   },
   "capabilities": [

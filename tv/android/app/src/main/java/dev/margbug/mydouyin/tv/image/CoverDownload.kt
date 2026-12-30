@@ -3,6 +3,8 @@ package dev.margbug.mydouyin.tv.image
 import android.app.Application
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -17,6 +19,7 @@ import dev.margbug.mydouyin.tv.core.StreamType
 import dev.margbug.mydouyin.tv.core.ToastLevel
 import dev.margbug.mydouyin.tv.player.videoFileName
 import dev.margbug.mydouyin.tv.ui.AppViewModel
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.OutputStream
 import kotlinx.coroutines.CancellationException
@@ -30,6 +33,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okio.ByteString.Companion.decodeHex
+import okio.ByteString.Companion.toByteString
 
 internal fun AppViewModel.downloadCover(url: String) {
     val core = client
@@ -179,10 +183,10 @@ internal fun canSavePost(session: PlaySession, info: ModeInfo = ModeInfo(session
 
 /**
  * Saves the post playing to the album, a 抖音 one without its watermark (#1761): a video as the MP4 it plays, in the
- * quality on screen; a 图文 post as its pictures, and beside each 实况 one its clip as an MP4 of the same name. It
+ * quality on screen; a 图文 post as its pictures, a 实况 one as a Motion Photo the album plays (#1837). It
  * plays the post anew for that, as [session]'s addresses go once the user swipes on.
  */
-internal fun AppViewModel.savePost(session: PlaySession) {
+internal fun AppViewModel.savePost(session: PlaySession, addMusic: AddMusic = ::putMusicUnder) {
     val core = client
     val request = playback.request?.takeIf { playback.session?.sessionId == session.sessionId }
     if (core == null || request == null) {
@@ -199,7 +203,7 @@ internal fun AppViewModel.savePost(session: PlaySession) {
             try {
                 withContext(Dispatchers.IO) {
                     if (post.photos.isEmpty()) "已保存视频：${saveVideo(app, core, post.streamUrl, name)}" to ToastLevel.INFO
-                    else savePhotos(app, core, post.photos, name)
+                    else savePhotos(app, core, post, name, addMusic)
                 }
             } finally {
                 withContext(NonCancellable) { runCatching { core.closePlay(post.sessionId) } }
@@ -213,26 +217,58 @@ internal fun AppViewModel.savePost(session: PlaySession) {
     }
 }
 
-/** Saves [photos] in order, a 实况 one with its clip; one that fails does not stop the rest. */
-private suspend fun savePhotos(context: Context, core: CoreClient, photos: List<SessionPhoto>, name: String): Pair<String, ToastLevel> {
-    var clips = 0
-    var failedClips = 0
+/** Writes a clip (first file) with music (second) under it to the third. */
+internal typealias AddMusic = suspend (Context, File, File, File) -> Unit
+
+/** Saves [post]'s pictures in order; a 实况 one that cannot be put together is saved still, and one that fails does not stop the rest. */
+private suspend fun savePhotos(context: Context, core: CoreClient, post: PlaySession, name: String, addMusic: AddMusic): Pair<String, ToastLevel> {
+    val photos = post.photos
+    val work = File(context.cacheDir, "motion-$name").apply { mkdirs() }
+    var moving = 0
     var saved = 0
-    photos.forEachIndexed { i, photo ->
-        currentCoroutineContext().ensureActive()
-        val each = "${name}_${i + 1}"
-        if (runCatching { saveImage(context, core, photo.url, each) }.isSuccess) saved++
-        if (photo.isLive) {
-            if (runCatching { saveVideo(context, core, photo.liveUrl, each) }.isSuccess) clips++ else failedClips++
+    try {
+        photos.forEachIndexed { i, photo ->
+            currentCoroutineContext().ensureActive()
+            val each = "${name}_${i + 1}"
+            if (photo.isLive && runCatching { saveMotionPhoto(context, core, photo, post.streamUrl, each, work, addMusic) }.isSuccess) {
+                moving++
+                saved++
+            } else {
+                currentCoroutineContext().ensureActive()
+                if (runCatching { saveImage(context, core, photo.url, each) }.isSuccess) saved++
+            }
         }
+    } finally {
+        work.deleteRecursively()
     }
-    if (clips + failedClips == 0) return imageSaveSummary(saved, photos.size)
-    val failed = photos.size - saved + failedClips
-    return when {
-        saved + clips == 0 -> imageSaveSummary(0, photos.size)
-        failed == 0 -> "已保存 $saved 张图片和 $clips 段实况视频到相册" to ToastLevel.INFO
-        else -> "已保存 $saved 张图片和 $clips 段实况视频，$failed 个失败" to ToastLevel.WARN
+    val live = photos.count { it.isLive }
+    if (live == 0 || saved == 0) return imageSaveSummary(saved, photos.size)
+    val problems = listOfNotNull(
+        "${live - moving} 张实况没能存成动态".takeIf { moving < live },
+        "${photos.size - saved} 张图片失败".takeIf { saved < photos.size },
+    )
+    val done = "已保存 $saved 张图片到相册，其中 $moving 张动态照片"
+    return if (problems.isEmpty()) done to ToastLevel.INFO else "$done；${problems.joinToString("，")}" to ToastLevel.WARN
+}
+
+/** Saves [photo], its clip and the post's [music] as one picture; the name ends in MP, as the format asks. */
+private suspend fun saveMotionPhoto(context: Context, core: CoreClient, photo: SessionPhoto, music: String, name: String, work: File, addMusic: AddMusic) {
+    val picture = core.download(core.resolveCoverUrl(photo.url), File(work, "picture")).readBytes()
+    val jpeg = if (picture.toByteString(0, 3) == "ffd8ff".decodeHex()) picture else ByteArrayOutputStream().also {
+        BitmapFactory.decodeByteArray(picture, 0, picture.size).compress(Bitmap.CompressFormat.JPEG, 95, it)
+    }.toByteArray()
+    val clip = File(work, "$name.mp4")
+    addMusic(context, core.download(photo.liveUrl.toHttpUrl(), File(work, "clip")), core.download(music.toHttpUrl(), File(work, "music")), clip)
+    saveToAlbum(context, "${name}MP", "jpg", "image/jpeg") { out ->
+        out.write(motionPhotoHead(jpeg, clip.length()))
+        clip.inputStream().use { it.copyTo(out) }
     }
+}
+
+private fun CoreClient.download(url: HttpUrl, to: File): File = http.newCall(Request.Builder().url(url).build()).execute().use { response ->
+    check(response.isSuccessful)
+    to.outputStream().use { checkNotNull(response.body).byteStream().copyTo(it) }
+    to
 }
 
 /** Where [saveDownloads] puts its copies, as a file manager shows it. */

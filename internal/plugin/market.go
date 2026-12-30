@@ -50,6 +50,11 @@ type MarketItem struct {
 	SHA256        string   `json:"sha256,omitempty"`
 	Official      bool     `json:"official,omitempty"`
 	IconPNG       []byte   `json:"-"`
+	// Source is the user's subscription the item came from, "" for the
+	// official market. ReplacesOfficial marks one that takes the place of an
+	// official plugin of the same id.
+	Source           string `json:"-"`
+	ReplacesOfficial bool   `json:"-"`
 }
 
 // MarketIndex is the JSON payload served by a Plugin Market subscription URL.
@@ -547,18 +552,23 @@ func fetchMarketWithDefault(ctx context.Context, client *http.Client, defaultURL
 		byID[it.ID] = i
 	}
 
-	merge := func(remote []MarketItem) {
+	merge := func(remote []MarketItem, source string) {
 		for _, it := range remote {
 			it.ID = strings.TrimSpace(it.ID)
 			if it.ID == "" {
 				continue
 			}
+			if it.Source = source; source != "" {
+				it.Official = false // only the official market says so
+			}
 			if idx, exists := byID[it.ID]; exists {
 				prev := items[idx]
-				if prev.Official && strings.TrimSpace(prev.Version) != "" && strings.TrimSpace(it.Version) != "" &&
+				official := prev.Official || prev.ReplacesOfficial
+				if official && strings.TrimSpace(prev.Version) != "" && strings.TrimSpace(it.Version) != "" &&
 					CompareVersions(prev.Version, it.Version) > 0 {
 					continue
 				}
+				it.ReplacesOfficial = source != "" && official
 				if len(it.IconPNG) == 0 {
 					it.IconPNG = prev.IconPNG
 				}
@@ -582,7 +592,7 @@ func fetchMarketWithDefault(ctx context.Context, client *http.Client, defaultURL
 	var defaultErr error
 	if src := strings.TrimSpace(defaultURL); src != "" {
 		if idx, err := FetchMarketIndex(ctx, hc, src); err == nil {
-			merge(idx.Plugins)
+			merge(idx.Plugins, "")
 		} else {
 			defaultErr = err
 		}
@@ -601,7 +611,7 @@ func fetchMarketWithDefault(ctx context.Context, client *http.Client, defaultURL
 			}
 			continue
 		}
-		merge(idx.Plugins)
+		merge(idx.Plugins, src)
 	}
 	if defaultErr != nil {
 		return items, defaultErr

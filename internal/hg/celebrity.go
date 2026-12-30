@@ -20,8 +20,6 @@ const (
 	celebrityWorksPath      = "/reading/user/celebrity/works/v1/"
 	userInfoSearchPath      = "/reading/bookapi/search/user-info/v1/"
 	celebrityListMainCrt    = 3 // CelebrityListType.MainCreators (1 All, 2 Hot, 3 MainCreators, 4 VirtualRelatedPeople)
-	creatorActorLead        = 5 // 主演 group ugc_creator_type / user_tag.creator_type
-	creatorActorSupport     = 6 // 配角 group ugc_creator_type
 	celebrityCastGroupCount = 50
 	celebrityCastMaxPeople  = 100
 	celebrityWorksPageSize  = 20
@@ -47,6 +45,9 @@ type celebrityCastUser struct {
 	} `json:"user_relation"`
 	Tag struct {
 		CreatorType int `json:"creator_type"`
+		SubTitles   []struct {
+			Text string `json:"text"`
+		} `json:"sub_title_list"`
 	} `json:"user_tag"`
 	Expand struct {
 		EncID  string `json:"encrypted_celebrity_id"`
@@ -69,6 +70,9 @@ func (u celebrityCastUser) person() (Person, string) {
 		WorksCount:  u.Stat.WorksCount,
 		Followers:   rawInt64(u.Relation.Fans),
 		EncryptedID: encID,
+	}
+	if len(u.Tag.SubTitles) > 0 {
+		p.Role = strings.TrimSpace(u.Tag.SubTitles[0].Text)
 	}
 	uid := schemaQueryParam(u.Expand.Schema, "uid")
 	p.HongguoID = uid
@@ -126,11 +130,11 @@ func (c *Client) celebrityEndpointParam(userID string) string {
 	return firstNonEmpty(cached, userID)
 }
 
-// SeriesCast returns a series' cast (主演 and 配角) from celebrity/list with
-// list_type=3 (MainCreators) and series_id. Producer (出品方, creator_type 2)
-// groups are excluded. When a series lists no acting cast (some 漫剧 only list
-// 出品方), it falls back to the detail's 主演 names resolved via user-info
-// search. Live 2026-12-29 note: on 漫剧, MainCreators rows can be fictional
+// SeriesCast returns who made a series, in the app's order (主演, 配角, 编剧,
+// 导演, 参演), from celebrity/list with list_type=3 (MainCreators) and
+// series_id. The 出品方 (creator_type 2) is left to Series.Producer. When a
+// series lists nobody else (some 漫剧 only list 出品方), it falls back to the
+// detail's 主演 names resolved via user-info search. Live 2026-12-29 note: on 漫剧, MainCreators rows can be fictional
 // 角色 cards (user_expand.comic_celebrity_id with actor_id null, e.g. "苏尘")
 // rather than actors; CelebrityHomepage/CelebrityWorks expect a real celebrity
 // and return 100103 for such role cards. On 真人剧 (actor bios) the full chain
@@ -161,7 +165,6 @@ func (c *Client) SeriesCast(ctx context.Context, seriesID string, offset, count 
 	} else {
 		var payload struct {
 			Main []struct {
-				GroupType   string              `json:"group_type"`
 				CreatorType int                 `json:"ugc_creator_type"`
 				Users       []celebrityCastUser `json:"ugc_user_infos"`
 			} `json:"main_creator_user_list"`
@@ -171,7 +174,7 @@ func (c *Client) SeriesCast(ctx context.Context, seriesID string, offset, count 
 		} else {
 			seen := map[string]bool{}
 			for _, g := range payload.Main {
-				if !isCastGroup(g.GroupType, g.CreatorType) {
+				if g.CreatorType == creatorProducer {
 					continue
 				}
 				for _, u := range g.Users {
@@ -208,20 +211,6 @@ func (c *Client) SeriesCast(ctx context.Context, seriesID string, offset, count 
 		return nil, nil
 	}
 	return out, nil
-}
-
-func isCastGroup(groupType string, creatorType int) bool {
-	if creatorType == creatorProducer {
-		return false
-	}
-	gt := strings.TrimSpace(groupType)
-	if gt == "出品方" || gt == "导演" || gt == "编剧" {
-		return false
-	}
-	if creatorType == creatorActorLead || creatorType == creatorActorSupport {
-		return true
-	}
-	return gt == "主演" || gt == "配角"
 }
 
 // seriesCastFromDetail resolves detail.Actors (the 主演 info row) to user

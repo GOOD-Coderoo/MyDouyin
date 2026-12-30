@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -256,5 +259,60 @@ func TestHGReleaseTagWholeBesideLongTitle1595(t *testing.T) {
 		if short <= 0 || long < short {
 			t.Errorf("%d seasons: 连载中 is %.0f wide beside a long title, %.0f beside a short one", seasons, long, short)
 		}
+	}
+}
+
+// onlineHGService says when each series came out, and counts how often it is asked.
+type onlineHGService struct {
+	*stubHGService
+	asked *atomic.Int32
+}
+
+func (s onlineHGService) OnlineTime(_ context.Context, id string) (time.Time, error) {
+	s.asked.Add(1)
+	day := int(id[len(id)-1] - '0')
+	return time.Date(2026, 2, day, 9, 58, 0, 0, time.Local), nil
+}
+
+// #1833: each drama and season of 我的追剧 and 最近观看 ends in when it came
+// out, asked for once and kept through what else is noted of the series.
+func TestHGTrackSaysWhenItCameOut1833(t *testing.T) {
+	t.Parallel()
+	svc := onlineHGService{&stubHGService{}, &atomic.Int32{}}
+	svc.batchFn = func(_ context.Context, ids []string) ([]hg.Series, error) {
+		var out []hg.Series
+		for _, id := range ids {
+			out = append(out, hg.Series{ID: id, ReleaseStatus: hg.ReleaseFinished, Finished: true})
+		}
+		return out, nil
+	}
+	a, tt := newHGTestApp(t, svc)
+	a.switchMode(modeHongguo)
+	for i, title := range []string{"逆江湖之苍生为局", "逆江湖之苍生为局第二季", "独立短剧"} {
+		s := hg.Series{ID: fmt.Sprint(1001 + i), Title: title, EpisodeCount: 5}
+		a.hgSetFavorite(s, true)
+		watchHG(t, a, s, 5)
+	}
+	a.hgSelectRoot(hgRootTrack)
+	tt.Frame()
+	for _, tab := range []string{"我的追剧 (3)", "最近观看 (3)"} {
+		hgClick(t, tt, tab)
+		if tab == "我的追剧 (3)" {
+			hgClick(t, tt, "展开 2 季")
+		}
+		waitUntil(t, a, tt, "when each came out", func() bool {
+			first := tab != "我的追剧 (3)" || tt.HasText("上线 2026-02-01 09:58") // the season unfolded
+			return first && tt.HasText("上线 2026-02-02 09:58") && tt.HasText("上线 2026-02-03 09:58") && !a.hg.releases.busy
+		})
+		if dir := os.Getenv("DY_HUB_SHOT"); dir != "" && tab == "我的追剧 (3)" {
+			shoot(t, tt, filepath.Join(dir, "1833-list.png"))
+			a.setHGTrackWaterfall(true)
+			tt.Frame()
+			shoot(t, tt, filepath.Join(dir, "1833-waterfall.png"))
+			a.setHGTrackWaterfall(false)
+		}
+	}
+	if kept := loadHGReleases(a.hgDir()).byID; svc.asked.Load() != 3 || len(kept) != 3 || kept["1002"].Online.IsZero() || kept["1002"].Status != hg.ReleaseFinished {
+		t.Fatalf("asked %d times, kept %+v", svc.asked.Load(), kept)
 	}
 }

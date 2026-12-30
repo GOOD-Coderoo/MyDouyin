@@ -22,11 +22,17 @@ func TestSeriesCastListType3FiltersActorsAndPaginates(t *testing.T) {
 		}
 		fmt.Fprint(w, `{"code":0,"data":{"has_more":false,"main_creator_user_list":[
 			{"group_type":"主演","ugc_creator_type":5,"ugc_user_infos":[
-				{"user_id":"1000001","base_info":{"user_id":"1000001","user_name":"张三","user_avatar":"https://img/zs.heic","description":"饰 男主"},"user_stat":{"celebrity_work_cnt":12}},
+				{"user_id":"1000001","base_info":{"user_id":"1000001","user_name":"张三","user_avatar":"https://img/zs.heic","description":"演员"},"user_tag":{"creator_type":5,"sub_title_list":[{"text":"饰 男主"}]},"user_stat":{"celebrity_work_cnt":12}},
 				{"user_id":"1000002","base_info":{"user_id":"1000002","user_name":"李四","user_avatar":"https://img/ls.heic"}}
 			]},
 			{"group_type":"配角","ugc_creator_type":6,"ugc_user_infos":[
 				{"user_id":"1000003","base_info":{"user_id":"1000003","user_name":"王五","user_avatar":"https://img/ww.heic"}}
+			]},
+			{"group_type":"导演","ugc_creator_type":3,"ugc_user_infos":[
+				{"user_id":"1000004","base_info":{"user_id":"1000004","user_name":"赵六"},"user_tag":{"sub_title_list":[{"text":"导演"}]}}
+			]},
+			{"group_type":"参演","ugc_creator_type":9,"ugc_user_infos":[
+				{"user_id":"1000005","base_info":{"user_id":"1000005","user_name":"孙七"}}
 			]},
 			{"group_type":"出品方","ugc_creator_type":2,"ugc_user_infos":[
 				{"user_id":"9999999","base_info":{"user_id":"9999999","user_name":"某出品公司"}}
@@ -38,10 +44,10 @@ func TestSeriesCastListType3FiltersActorsAndPaginates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SeriesCast: %v", err)
 	}
-	if len(people) != 3 || people[0].Name != "张三" || people[1].Name != "李四" || people[2].Name != "王五" {
+	if len(people) != 5 || people[0].Name != "张三" || people[1].Name != "李四" || people[2].Name != "王五" || people[3].Role != "导演" || people[4].Name != "孙七" {
 		t.Fatalf("cast mismatch: %+v", people)
 	}
-	if people[0].Intro != "饰 男主" || people[0].WorksCount != 12 || people[0].AvatarURL != "https://img/zs.heic" {
+	if people[0].Intro != "演员" || people[0].Role != "饰 男主" || people[0].WorksCount != 12 || people[0].AvatarURL != "https://img/zs.heic" {
 		t.Fatalf("person fields mismatch: %+v", people[0])
 	}
 

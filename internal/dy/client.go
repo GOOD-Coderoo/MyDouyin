@@ -2212,6 +2212,32 @@ func searchVideos(es []searchEntry) []Video {
 	return videos(list)
 }
 
+const postsSearchPath = "/aweme/v1/web/home/search/item/"
+
+func postsSearchQuery(uid, keyword string, offset int) string {
+	return fmt.Sprintf("search_channel=aweme_personal_home_video&search_source=normal_search&search_scene=douyin_search&sort_type=0&publish_time=0&is_filter_search=0&query_correct_type=1&keyword=%s&enable_history=1&offset=%d&count=10&from_user=%s", url.QueryEscape(keyword), offset, url.QueryEscape(uid))
+}
+
+// SearchPostsVerifyPath is SearchPosts's first page as the app's page asks it.
+func SearchPostsVerifyPath(uid, keyword string) string {
+	return pagePath(postsSearchPath, postsSearchQuery(uid, keyword, 0))
+}
+
+// SearchPosts pages through the works found for keyword among those of the
+// user uid (User.UID, not the sec_uid), as the search on their page does.
+func (c *Client) SearchPosts(uid, keyword string) Pager[Video] {
+	type entry struct {
+		Item aweme `json:"item"`
+	}
+	return searchPager(c, postsSearchPath, func(offset int) string { return postsSearchQuery(uid, keyword, offset) }, func(es []entry) []Video {
+		list := make([]aweme, len(es))
+		for i, e := range es {
+			list[i] = e.Item
+		}
+		return videos(list)
+	})
+}
+
 const liveSearchPath = "/aweme/v1/web/live/search/"
 
 func liveSearchQuery(keyword string, offset int) string {
@@ -2308,6 +2334,7 @@ func searchPager[T any](c *Client, path string, query func(offset int) string, k
 		var r struct {
 			searchStatus
 			Data    []T
+			List    []T `json:"aweme_list"` // where an author's page's search has its entries
 			HasMore int `json:"has_more"`
 			Cursor  int `json:"cursor"`
 			Extra   struct {
@@ -2324,7 +2351,7 @@ func searchPager[T any](c *Client, path string, query func(offset int) string, k
 		if r.heldBack() {
 			return nil, false, ErrVerify
 		}
-		out := keep(r.Data)
+		out := keep(append(r.Data, r.List...))
 		if len(out) == 0 {
 			empty++
 		} else {

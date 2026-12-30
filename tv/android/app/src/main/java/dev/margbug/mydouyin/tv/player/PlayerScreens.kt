@@ -1841,11 +1841,16 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                     val danmakuEnabled = vm.settings.danmakuEnabled
                     val liveSidebarToggleState = if (sidebarSupported) sidebarPrefs.sidebarOpen else null
                     val bookmarked = vm.currentPlayerCard()?.let(vm::bookmarked)
+                    val feedStepButtons = if (!vm.swipeStepsEpisodes && vm.tvUpDownKeyBehavior == TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR) {
+                        FEED_STEP_BUTTONS
+                    } else {
+                        emptyList()
+                    }
                     val buttons = remember(
-                        bookmarked, session, pb.cues != null, cleanScreen, pb.speed, relatedCount, sleepState, canOpenCreator, canOpenDetail,
+                        feedStepButtons, bookmarked, session, pb.cues != null, cleanScreen, pb.speed, relatedCount, sleepState, canOpenCreator, canOpenDetail,
                         danmakuEnabled, liveSidebarToggleState, scale,
                     ) {
-                        shortDrawerButtons(session, pb.cues != null) + shortFeedButtons(
+                        shortDrawerButtons(session, pb.cues != null) + feedStepButtons + shortFeedButtons(
                             session = session,
                             clean = cleanScreen,
                             speed = pb.speed,
@@ -2163,9 +2168,9 @@ private fun ShortStatusRow(vm: AppViewModel, s: PlaySession?, docked: Boolean, p
             return@FlowRow
         }
         KeyHint("上/下", when {
-            !stepsEpisodes -> "上下条"
             vm.tvUpDownKeyBehavior == TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR -> "操作面板"
-            else -> "上下集"
+            stepsEpisodes -> "上下集"
+            else -> "上下条"
         })
         if (s?.isLive != true) {
             KeyHint("左/右", "快退快进 ${vm.tvSeekStepSec} 秒")
@@ -2817,6 +2822,7 @@ private fun CommentRow(c: Comment, modifier: Modifier, onFocus: ((Boolean) -> Un
 internal sealed interface DockAction {
     data class OpenDrawer(val tab: ShortDrawerTab) : DockAction
     data class StepEpisode(val delta: Int) : DockAction
+    data class StepFeed(val delta: Int) : DockAction
     data class Interact(val action: InteractAction) : DockAction
     data object LocalBookmark : DockAction
     data object DownloadCover : DockAction
@@ -2869,6 +2875,12 @@ internal fun shortDrawerButtons(s: PlaySession?, hasCues: Boolean): List<DockBut
         add(DockButton("评论", DockAction.OpenDrawer(ShortDrawerTab.COMMENTS), text = text))
     }
 }
+
+/** A feed's videos, for a remote whose ↑/↓ open the panel instead (#1836). */
+private val FEED_STEP_BUTTONS = listOf(
+    DockButton("上一个", DockAction.StepFeed(-1), Glyph.Rewind),
+    DockButton("下一个", DockAction.StepFeed(+1), Glyph.FastForward),
+)
 
 internal fun shortFeedButtons(
     session: PlaySession?,
@@ -2954,6 +2966,10 @@ private fun AppViewModel.pressDock(
 ) = when (action) {
     is DockAction.OpenDrawer -> openShortDrawer(action.tab)
     is DockAction.StepEpisode -> if (stepEpisode(action.delta) != null) intent(UiIntent.PickedFromList) else Unit
+    is DockAction.StepFeed -> {
+        shortStep(action.delta)
+        intent(UiIntent.PickedFromList)
+    }
     is DockAction.Interact -> if (action.action == InteractAction.COLLECT) collectFromPlayer() else interact(action.action)
     DockAction.LocalBookmark -> togglePlayerBookmark()
     DockAction.DownloadCover -> downloadCover(sessionCoverUrl(playback.session))
@@ -3071,7 +3087,7 @@ private fun ActionDock(
     val first = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     var hasFocus by remember { mutableStateOf(false) }
-    val upDownCloses = vm.swipeStepsEpisodes && vm.tvUpDownKeyBehavior == TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR
+    val upDownCloses = vm.tvUpDownKeyBehavior == TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR
     BackHandler { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
     FlowRow(
         modifier

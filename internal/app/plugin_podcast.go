@@ -432,7 +432,7 @@ func (a *app) pluginPodcastEpisodesTab(c *ui.Context, p *pluginApp, pl *pluginPl
 			item := ep
 			active := idx == pl.epIdx
 			b := ui.ButtonBase(c.Key(fmt.Sprintf("%s-ep:%d", key, idx))).Row().Padding(9, 10).Gap(8).Radius(8).
-				AlignItems(ui.Start).FocusRing(false).Cursor(ui.CursorPointer).Label(rawStr(item.Title))
+				AlignItems(ui.Start).FocusRing(false).Cursor(ui.CursorPointer).Label(rawStr(item.Title)).Disabled(item.Locked)
 			if active {
 				b.Background(pal.accent.Alpha(0.12))
 			} else if b.Hovered() {
@@ -441,8 +441,8 @@ func (a *app) pluginPodcastEpisodesTab(c *ui.Context, p *pluginApp, pl *pluginPl
 			b.Children(func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 					ui.Text(c, rawStr(item.Title)).FontSize(12.5).MaxLines(2).LineHeight(1.4).
-						FontWeight(boldWeight(onOff(active, 600, 400))).TextColor(onOff(active, pal.strong, pal.text))
-					meta := ""
+						FontWeight(boldWeight(onOff(active, 600, 400))).TextColor(onOff(active, pal.strong, onOff(item.Locked, pal.faint, pal.text)))
+					meta := item.Note
 					if item.DurationSec > 0 {
 						meta = clock(time.Duration(item.DurationSec) * time.Second)
 					}

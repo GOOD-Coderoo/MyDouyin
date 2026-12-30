@@ -90,6 +90,7 @@ type hgDetailCacheEntry struct {
 	recommends    []hg.Series
 	related       hg.RelatedWorks
 	relatedLoaded bool
+	cast          []hg.Person
 	isComic       bool
 	recFallback   bool
 	epLoaded      bool
@@ -195,6 +196,7 @@ type hgPage struct {
 	isComic        bool
 	recFallback    bool
 	recGen         int
+	cast           []hg.Person // all who made it, where series.Actors has two (#1817)
 	reviews        *hgCommentFeed
 	detailScroll   commentScroll
 	epGroup        int
@@ -481,6 +483,9 @@ func (h *hgApp) saveDetailCache(p *hgPage) {
 	if p.relatedLoaded {
 		e.related = p.related.Clone()
 		e.relatedLoaded = true
+	}
+	if len(p.cast) > 0 {
+		e.cast = p.cast
 	}
 	e.isComic = p.isComic
 	e.recFallback = p.recFallback
@@ -1507,6 +1512,7 @@ func (a *app) hgOpenDetail(seed hg.Series) {
 		if len(cached.seasons) > 0 {
 			p.seasons = slices.Clone(cached.seasons)
 		}
+		p.cast = cached.cast
 		if len(cached.recommends) > 0 && cached.isComic == p.isComic {
 			p.recommends = slices.Clone(cached.recommends)
 			p.recFallback = cached.recFallback
@@ -1758,6 +1764,7 @@ func (a *app) hgLoadDetail(p *hgPage) {
 	}()
 
 	a.hgLoadDetailRecommends(p, gen, id)
+	a.hgLoadCast(p, gen, id)
 
 	if p.reviews == nil || p.reviews.seriesID != id {
 		p.reviews = newHGCommentFeed(id, "")

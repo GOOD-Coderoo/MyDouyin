@@ -50,7 +50,6 @@ var enTextYouTube = map[string]string{
 	"前贴片广告已跳过，YouTube 要求再等 %d 秒才给正片": "Pre-roll ad skipped. YouTube wants %d more seconds before the video starts",
 	"登录验证":            "Sign-in verification",
 	"在浏览器打开":          "Open in browser",
-	"退出剧场模式":          "Exit theater mode",
 	"退出剧场":            "Exit theater",
 	"剧场":              "Theater",
 	"本片没有 %s，已回退到 %s": "This video has no %s, fell back to %s",
@@ -171,8 +170,17 @@ var enTextYouTube = map[string]string{
 	"相关性":  "Relevance",
 	"播放量":  "View count",
 	// yt_ui.go, 订阅's filters
-	"隐藏 Shorts": "Hide Shorts",
-	"全部频道":      "All channels",
+	"隐藏 Shorts":           "Hide Shorts",
+	"隐藏 Shorts 开关":        "Hide Shorts toggle",
+	"首页和订阅不显示 Shorts 短视频": "Leave Shorts out of Home and Subscriptions",
+	"隐藏首页直播":              "Hide live on Home",
+	"隐藏首页直播开关":            "Hide live on Home toggle",
+	"首页不显示直播栏目，左侧「直播」页不受影响": "Leave the Live shelf out of Home. The Live page in the sidebar stays",
+	"剧场模式同时展开评论区":           "Open comments in theater mode",
+	"剧场模式同时展开评论区开关":         "Open comments in theater mode toggle",
+	"以剧场模式打开视频时，评论栏一并展开":    "Videos that open in theater mode show the comments panel too",
+	"退出播放": "Close video",
+	"全部频道": "All channels",
 	// yt_state.go
 	"无法保存 YouTube 设置：%s": "Couldn't save the YouTube settings: %s",
 	// settings.go, yt_sponsor.go

@@ -793,15 +793,7 @@ func (a *app) biliHomeView(c *ui.Context, b *biliApp) {
 			}
 			a.biliGridDensityBar(c, "home")
 
-			refreshLabel := onOff(l.loading && len(l.items) == 0, "刷新中", "换一换")
-			rb := ui.ButtonBase(c.Key("bili-home-refresh")).Row().Height(32).PaddingX(12).Gap(5).Radius(16).
-				AlignItems(ui.Center).FocusRing(false).Label(tl("换一换")).Shrink(0)
-			rb.Background(onOff(rb.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder)
-			rb.Children(func() {
-				spinningRefresh(c, rb, iconRefresh, 14).TextColor(onOff(rb.Hovered(), pal.accent, pal.text))
-				ui.Text(c, tl(refreshLabel)).FontSize(12.5).FontWeight(500).TextColor(onOff(rb.Hovered(), pal.accent, pal.text)).SingleLine()
-			})
-			if rb.Clicked() {
+			if homeRefreshPill(c, "bili-home-refresh", "换一换", l.loading && len(l.items) == 0).Clicked() {
 				a.biliRefreshHome(b.partitionID)
 			}
 		})
@@ -824,6 +816,18 @@ func (a *app) biliHomeView(c *ui.Context, b *biliApp) {
 		a.biliLoadHome(b.partitionID, false)
 	}, func() {
 		a.biliLoadHome(b.partitionID, len(l.items) == 0)
+	})
+}
+
+// homeRefreshPill is the button at the right of a home page's bar that loads
+// its list anew.
+func homeRefreshPill(c *ui.Context, key, label string, loading bool) ui.Element {
+	rb := ui.ButtonBase(c.Key(key)).Row().Height(32).PaddingX(12).Gap(5).Radius(16).
+		AlignItems(ui.Center).FocusRing(false).Label(tl(label)).Shrink(0)
+	rb.Background(onOff(rb.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder)
+	return rb.Children(func() {
+		spinningRefresh(c, rb, iconRefresh, 14).TextColor(onOff(rb.Hovered(), pal.accent, pal.text))
+		ui.Text(c, tl(onOff(loading, "刷新中", label))).FontSize(12.5).FontWeight(500).TextColor(onOff(rb.Hovered(), pal.accent, pal.text)).SingleLine()
 	})
 }
 

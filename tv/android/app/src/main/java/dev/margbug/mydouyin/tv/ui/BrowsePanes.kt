@@ -40,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
@@ -301,6 +302,29 @@ private fun HeroHeader(card: MediaCard?, compact: Boolean = false) {
     }
 }
 
+/** Each id with how many times it came before, so a list read again in another order still knows its items. */
+internal fun occurrenceKeys(ids: List<String>): List<String> {
+    val seen = HashMap<String, Int>()
+    return ids.map { id ->
+        val n = seen[id] ?: 0
+        seen[id] = n + 1
+        "$id:$n"
+    }
+}
+
+internal fun cardKeys(cards: List<MediaCard>): List<String> = occurrenceKeys(cards.map { "${it.source.id}:${it.id}" })
+
+/** Scrolls to the card a remote stands on when its list, read again, has moved it out of sight (#1836). */
+@Composable
+internal fun FollowFocusedCard(vm: AppViewModel, focusKeys: List<String>, visible: () -> List<Int>, scrollTo: suspend (Int) -> Unit) {
+    if (!LocalIsTv.current) return
+    LaunchedEffect(focusKeys) {
+        val at = focusKeys.indexOf(vm.restoreFocusKey ?: (vm.focusedTarget as? FocusedTarget.Card)?.focusKey)
+        withFrameNanos { } // laid out as it was left first
+        if (at >= 0 && at !in visible()) scrollTo(at)
+    }
+}
+
 /** Horizontal modes: hero header plus rows; vertical modes: rows of 9:16 covers. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -324,6 +348,8 @@ private fun ShelvesFeed(
         val extraItems = page.items.filterNot { "${it.source.id}:${it.id}" in shelfKeys }
         if (extraItems.isNotEmpty()) add(Shelf("all", "全部", extraItems.first().aspect, extraItems))
     }
+    // 继续观看 joining above keeps the rows below, and the focus in them.
+    val shelfKeys = occurrenceKeys(shelves.map { it.id })
     val compact = LocalCompactTouch.current
     Column(Modifier.fillMaxSize()) {
         if (compact) {
@@ -375,7 +401,7 @@ private fun ShelvesFeed(
                 ),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                itemsIndexed(shelves, key = { i, s -> "${s.id}:$i" }) { row, shelf -> ShelfRow(vm, key, channel, shelf, first = row == 0) }
+                itemsIndexed(shelves, key = { i, _ -> shelfKeys[i] }) { row, shelf -> ShelfRow(vm, key, channel, shelf, first = row == 0) }
             }
         }
     }
@@ -387,6 +413,9 @@ private fun ShelfRow(vm: AppViewModel, key: String, channel: String, shelf: Shel
     val aspect = if (vm.modeInfo().isVertical && shelf.aspect == Aspect.LANDSCAPE) Aspect.VERTICAL else shelf.aspect
     val rowState = rememberLazyListState()
     if (shelf.hasMore) LoadMoreNearEnd(rowState, "$key/${shelf.id}", shelf.cursor) { vm.loadMoreShelf(vm.mode, channel, shelf.id) }
+    val cardKeys = remember(shelf.items) { cardKeys(shelf.items) }
+    val focusKeys = remember(cardKeys) { cardKeys.map { "$key/${shelf.id}/$it" } }
+    FollowFocusedCard(vm, focusKeys, { rowState.layoutInfo.visibleItemsInfo.map { it.index } }, { rowState.scrollToItem(it) })
     Column {
         SectionTitle(shelf.title)
         CompositionLocalProvider(LocalBringIntoViewSpec provides RowPivot) {
@@ -396,8 +425,8 @@ private fun ShelfRow(vm: AppViewModel, key: String, channel: String, shelf: Shel
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 contentPadding = PaddingValues(vertical = 10.dp, horizontal = 6.dp),
             ) {
-                itemsIndexed(shelf.items, key = { i, c -> "${c.source.id}:${c.id}:$i" }) { i, card ->
-                    val focusKey = "$key/${shelf.id}/${card.id}/$i"
+                itemsIndexed(shelf.items, key = { i, _ -> cardKeys[i] }) { i, card ->
+                    val focusKey = focusKeys[i]
                     MediaCardView(
                         card = card,
                         aspect = aspect,
@@ -630,6 +659,9 @@ private fun GridFeed(
             val dense = !isTv && aspect == Aspect.VERTICAL && columns >= 3 && maxWidth < CompactTouchWidth
             val spacing = if (hongguo) 12.dp else if (dense) 8.dp else 16.dp
             val grid = rememberLazyGridState()
+            val cardKeys = remember(items) { cardKeys(items) }
+            val focusKeys = remember(cardKeys) { cardKeys.map { "$key/grid/$it" } }
+            FollowFocusedCard(vm, focusKeys, { grid.layoutInfo.visibleItemsInfo.map { it.index } }, { grid.scrollToItem(it) })
             var handledRefreshGeneration by remember(key) { mutableIntStateOf(vm.browseRefreshGeneration) }
             LaunchedEffect(vm.browseRefreshGeneration, key) {
                 val generation = vm.browseRefreshGeneration
@@ -662,8 +694,8 @@ private fun GridFeed(
                     horizontalArrangement = Arrangement.spacedBy(spacing),
                     verticalArrangement = Arrangement.spacedBy(if (hongguo || dense) 12.dp else 18.dp),
                 ) {
-                    itemsIndexed(items, key = { i, c -> "${c.source.id}:${c.id}:$i" }) { i, card ->
-                        val focusKey = "$key/grid/${card.id}/$i"
+                    itemsIndexed(items, key = { i, _ -> cardKeys[i] }) { i, card ->
+                        val focusKey = focusKeys[i]
                         val cardLongClick: (() -> Unit)? = when {
                             card.cover.isNotBlank() || card.isHongguoReservation -> ({ vm.openCardMenu(card, focusKey, items, key) })
                             mode == Mode.HONGGUO && tab.id == "track" && state.filter["track"] == "recent" -> ({

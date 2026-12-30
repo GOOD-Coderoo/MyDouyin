@@ -1311,6 +1311,9 @@ func (c *Core) itemCard(it hub.Item) MediaCard {
 			} else {
 				card.Aspect = Aspect2x3
 			}
+			if it.ContentKind == "short_drama" { // plays in the vertical player again (#1825)
+				card.Extra["contentKind"] = it.ContentKind
+			}
 			if e, ok := plugin.ParseEpisodeRef(it.EpisodeTitle); ok && e.Season != plugin.NoSeason {
 				card.Subtitle = "看到" + e.String()
 				card.Extra["episodeLabel"] = e.Unnamed()

@@ -44,6 +44,9 @@ import dev.margbug.mydouyin.tv.core.CoreJson
 import dev.margbug.mydouyin.tv.core.FeedPage
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
+import dev.margbug.mydouyin.tv.core.SHELF_HERO
+import dev.margbug.mydouyin.tv.core.SHELF_TOP10
+import dev.margbug.mydouyin.tv.core.Shelf
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.ui.phone.DramaPosterCard
 import dev.margbug.mydouyin.tv.ui.phone.HongguoCompactRow
@@ -220,6 +223,24 @@ class PhoneBrowseUiTest {
 
         val short = FeedPage(items = cards(Mode.RENREN, 8, Aspect.POSTER))
         assertTrue(phoneBrowseSections(Mode.RENREN, tab, listOf(tab), short, 8, false).none { it is PhoneBrowseSection.Top10 })
+    }
+
+    /** #1828: any plugin's home names its banner and a ranked rail by the sections' type; elsewhere they are plain rails. */
+    @Test
+    fun aPluginsHomeNamesItsBannerAndRanking() {
+        val box = Mode.of("thirdparty")
+        val home = ChannelTab("home", "首页", ChannelKind.SHELVES)
+        val all = cards(box, 9, Aspect.POSTER)
+        val page = FeedPage(shelves = listOf(
+            Shelf("h", "大屏", items = all.take(3), type = SHELF_HERO), Shelf("t", "本周榜", items = all.drop(3).take(3), type = SHELF_TOP10), Shelf("r", "最近更新", items = all.drop(6)),
+        ))
+        val sections = phoneBrowseSections(box, home, listOf(home), page, 0, false)
+        assertEquals(all.take(3), (sections.first() as PhoneBrowseSection.Hero).items)
+        assertEquals("本周榜", sections.filterIsInstance<PhoneBrowseSection.Top10>().single().title)
+        assertEquals(listOf("r"), sections.filterIsInstance<PhoneBrowseSection.Rail>().map { it.shelf.id })
+
+        val second = phoneBrowseSections(box, home, listOf(ChannelTab("first", "先"), home), page, 0, false)
+        assertEquals(listOf("h", "r"), second.filterIsInstance<PhoneBrowseSection.Rail>().map { it.shelf.id })
     }
 
     @Test

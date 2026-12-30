@@ -305,7 +305,7 @@ class CoreClient(
 
     // --- plugins ---
 
-    suspend fun pluginMarket(): List<PluginMarketItem> = get<PluginMarketResponse>(v1("plugins", "market")).plugins
+    suspend fun pluginMarket(): PluginMarketResponse = get(v1("plugins", "market"))
 
     /** Installs the market's plugin [id], or updates it when installed. */
     suspend fun installPlugin(id: String) { post<Map<String, String>, Unit>(v1("plugins", "market", id, "install"), emptyMap()) }

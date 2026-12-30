@@ -293,7 +293,7 @@ class PhoneFeedControlsTest {
     // ------------------------------------------------------------------ 锁屏 (#1119)
 
     private fun lockFromMoreSheet() {
-        compose.onNodeWithContentDescription("分享和更多").performClick()
+        compose.onNodeWithContentDescription("播放设置").performClick()
         compose.onNodeWithText("锁屏").performClick()
         advance(600)
     }

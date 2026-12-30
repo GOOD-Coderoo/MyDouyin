@@ -17,6 +17,12 @@
     <string name="dy_photo_position">Picture %1$d of %2$d</string>
     <string name="dy_live_photo">Live</string>
     <string name="dy_photo_failed">This picture did not load</string>
+    <string name="dy_pause_at_end">Pause at end</string>
+    <string name="dy_pause_at_end_hint">Douyin videos stop at their end instead of looping or going on; press play to watch again</string>
+    <string name="dy_compact_rail">Compact side buttons</string>
+    <string name="dy_compact_rail_hint">Douyin keeps four buttons at the side: author, comments, React and share. Like, save and listen open from React</string>
+    <string name="dy_rail_menu">React</string>
+    <string name="dy_rail_menu_open">Like, save and listen</string>
     <string name="dy_ai_notice">Show AI-generated notice</string>
     <string name="dy_ai_notice_hint">Adds a line under the caption of videos Douyin marks as made by AI</string>
     <string name="dy_skip_photos">Skip Douyin photo posts</string>

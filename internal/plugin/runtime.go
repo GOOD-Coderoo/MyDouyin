@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -35,6 +36,7 @@ const (
 	idleWorkerTTL       = 45 * time.Second
 	allEpisodesPageSize = 100
 	maxAllEpisodesTotal = 2000
+	maxImageBytes       = 12 << 20 // as the hosts take of any other picture
 )
 
 var (
@@ -1559,6 +1561,43 @@ func (s *scriptInstance) CollectToBoard(ctx context.Context, workID, boardID str
 	return s.callHook(ctx, s.compiled.hooks.collectToBoard, func(*moejs.Runtime) ([]moejs.Value, error) {
 		return []moejs.Value{moejs.String(workID), moejs.String(boardID)}, nil
 	}, nil)
+}
+
+// FetchImage implements ImageFetcher for a plugin whose user's own server wants
+// a login for its pictures too (#1846): an imageHeaders hook gives the headers
+// for one there. Every other picture is left to the host.
+func (s *scriptInstance) FetchImage(ctx context.Context, rawURL string) ([]byte, string, bool, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || !s.compiled.hooks.imageHeaders.ok || !s.IsConfiguredOrigin(u) {
+		return nil, "", false, nil
+	}
+	var headers map[string]string
+	if err := s.callHook(ctx, s.compiled.hooks.imageHeaders, func(*moejs.Runtime) ([]moejs.Value, error) {
+		return []moejs.Value{moejs.String(rawURL)}, nil
+	}, &headers); err != nil {
+		return nil, "", true, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, "", true, err
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	// The media client drops them where the server redirects to a drive's CDN.
+	resp, err := s.net.mediaClient.Do(req)
+	if err != nil {
+		return nil, "", true, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", true, fmt.Errorf("plugin %s image http %d", s.manifest.ID, resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxImageBytes+1))
+	if err == nil && len(data) > maxImageBytes {
+		err = fmt.Errorf("plugin %s: image too large", s.manifest.ID)
+	}
+	return data, resp.Header.Get("Content-Type"), true, err
 }
 
 // QRSessionStart implements QRAuthenticator when the plugin exports qrStart.

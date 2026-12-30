@@ -483,12 +483,16 @@ func (p *pluginMode) homeFeed(ctx context.Context, cursor string) (FeedPage, err
 			continue
 		}
 		shelfAspect := p.cardAspect(sec.Cards[0].ContentKind)
-		out.Shelves = append(out.Shelves, Shelf{
+		shelf := Shelf{
 			ID:     adaptFirst(sec.ID, sec.Title),
 			Title:  adaptFirst(sec.Title, sec.ID),
 			Aspect: shelfAspect,
 			Items:  p.catalogCards(sec.Cards),
-		})
+		}
+		if sec.Type == ShelfHero || sec.Type == ShelfTop10 {
+			shelf.Type = sec.Type
+		}
+		out.Shelves = append(out.Shelves, shelf)
 	}
 	// A cursor that leads to itself is the end: the same page would come again.
 	if hf.HasMore && hf.NextCursor != "" && hf.NextCursor != cursor {
@@ -1182,6 +1186,8 @@ func pluginEpisodes(items []plugin.EpisodeItem, watched map[string]bool) []Episo
 			Title:       title,
 			DurationSec: int(ep.DurationSec),
 			Watched:     ep.Watched || watched[ep.HistoryKey()],
+			Locked:      ep.Locked,
+			Note:        ep.Note,
 			Extra:       extra,
 		})
 	}
@@ -1363,7 +1369,10 @@ func (p *pluginMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) 
 		resumeRoute = routes[0].ID
 	}
 	cardEp := pluginCardEpisode(bundle.Episodes, det.Card.ID)
-	resumeEpIdx := max(cardEp, 0)
+	resumeEpIdx := cardEp
+	if cardEp < 0 {
+		resumeEpIdx = plugin.FirstPlayable(bundle.Episodes)
+	}
 	resumePos := 0
 	if hStore := p.hist(); hStore != nil {
 		if h, ok := hStore.Get(det.Card.ID); ok {
@@ -2420,6 +2429,9 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 			Episodes:          []Episode{},
 			Subtitles:         p.pluginSubtitles(scope, res),
 		}
+		if !isLive {
+			sess.Drama = &DramaInfo{}
+		}
 		if realEpID != "" && p.supportsDanmaku() {
 			sess.Danmaku = DanmakuInfo{
 				Supported: true,
@@ -2533,6 +2545,9 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 		CurrentEpisodeIndex: idx,
 		Subtitles:           p.pluginSubtitles(scope, res),
 	}
+	if card.ContentKind == "short_drama" && !isLive {
+		sess.Drama, sess.Description = &DramaInfo{Score: card.Score}, pluginDetailDescription(bundle.Detail)
+	}
 	if p.keepsSkips() && !isLive && !res.IsAudioOnly() {
 		rule := tvbox.LoadDramaSkip(p.e.profileDir, p.skipSource(), variantID)
 		sess.CanSetSkip, sess.SkipIntroSec, sess.SkipOutroSec = true, rule.IntroSec, rule.OutroSec
@@ -2562,11 +2577,14 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 			Endpoint:  p.danmakuEndpoint(variantID, realEpID, idx),
 		}
 	}
-	if idx+1 < len(eps) {
-		next := p.catalogCard(card)
-		next.Episode = idx + 2
-		next.Subtitle = eps[idx+1].Title
-		sess.NextCard = &next
+	for i := idx + 1; i < len(eps); i++ {
+		if !eps[i].Locked {
+			next := p.catalogCard(card)
+			next.Episode = i + 1
+			next.Subtitle = eps[i].Title
+			sess.NextCard = &next
+			break
+		}
 	}
 	p.startPlayProgressSession(scope, variantID, realEpID, token, res, resumePos, sess.DurationSec, isLive)
 	return sess, nil

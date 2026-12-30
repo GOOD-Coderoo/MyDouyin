@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.margbug.mydouyin.tv.BuildConfig
+import dev.margbug.mydouyin.tv.R
 import dev.margbug.mydouyin.tv.core.CoreClient
 import dev.margbug.mydouyin.tv.core.Health
 import dev.margbug.mydouyin.tv.core.TvUpdate
@@ -441,6 +443,16 @@ private fun SettingsMainList(
                     PhoneIcons.Refresh, "随机连播", s.autoNextShuffle, enabled = s.autoplayNext,
                     subtitle = "B 站和 YouTube 从列表里随机挑下一个，关闭则按顺序",
                 ) { on -> set { it.copy(autoNextShuffle = on) } }
+                PhoneHairlineDivider()
+                SettingsSwitchRow(
+                    PhoneIcons.Pause, stringResource(R.string.dy_pause_at_end), s.douyinPauseAtEnd,
+                    subtitle = stringResource(R.string.dy_pause_at_end_hint),
+                ) { on -> set { it.copy(douyinPauseAtEnd = on) } }
+                PhoneHairlineDivider()
+                SettingsSwitchRow(
+                    PhoneIcons.More, stringResource(R.string.dy_compact_rail), s.douyinCompactRail,
+                    subtitle = stringResource(R.string.dy_compact_rail_hint),
+                ) { on -> set { it.copy(douyinCompactRail = on) } }
                 PhoneHairlineDivider()
                 SettingsSwitchRow(
                     PhoneIcons.Sliders,

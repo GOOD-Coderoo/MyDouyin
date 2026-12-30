@@ -144,6 +144,7 @@ type settings struct {
 	ExtEnhance            extEnhance    `json:"extEnhance,omitempty"`            // composable mpv 超分 / 画面增强 / 60·90·120 补帧 (#546)
 	ExtLocalDefault       bool          `json:"extLocalDefault,omitempty"`       // 本地视频默认使用外部播放器打开 (#1311)
 	DownloadDir           string        `json:"downloadDir,omitempty"`           // 下载位置, "" for the system's Downloads (#366)
+	WebCacheClearNext     bool          `json:"webCacheClearNext,omitempty"`     // 网页组件缓存: 下次启动时清理 (#1838)
 	DownloadCover         bool          `json:"downloadCover,omitempty"`         // 下载时保存封面 (#473)
 	DownloadDanmakuSub    bool          `json:"downloadDanmakuSub,omitempty"`    // 下载时保存字幕与弹幕 (#473)
 	DownloadDanmakuFormat string        `json:"downloadDanmakuFormat,omitempty"` // 弹幕保存格式: "", "both", "ass", or "xml" (#473)
@@ -231,6 +232,7 @@ type settings struct {
 	UIBoldMax             int           `json:"uiBoldMax,omitempty"`             // 界面粗体字重: the heaviest text gets, 600 or 500; 0 for as designed (#1545)
 	YTQuality             int           `json:"ytQuality,omitempty"`             // MyYouTube's 固定画质, a height of ytQualities; 0 for 自动 (#128)
 	YTTheater             bool          `json:"ytTheater,omitempty"`             // MyYouTube opens videos in 剧场 (#130)
+	YTTheaterPanel        bool          `json:"ytTheaterPanel,omitempty"`        // with its comments open (#1843)
 	YTSubtitles           *bool         `json:"ytSubtitles,omitempty"`           // Subtitles for MyYouTube; nil, from before it had its own, follows that (#758)
 	YTSubTranslate        *bool         `json:"ytSubTranslate,omitempty"`        // SubTranslate for MyYouTube, nil as YTSubtitles
 	YTSubTransOnly        bool          `json:"ytSubTransOnly,omitempty"`        // MyYouTube's 仅显示译文 (#758)
@@ -508,6 +510,7 @@ func (s settings) equal(other settings) bool {
 		normalizeExtEnhance(s.ExtEnhance) == normalizeExtEnhance(other.ExtEnhance) &&
 		s.ExtLocalDefault == other.ExtLocalDefault &&
 		s.DownloadDir == other.DownloadDir &&
+		s.WebCacheClearNext == other.WebCacheClearNext &&
 		s.DownloadCover == other.DownloadCover &&
 		s.DownloadDanmakuSub == other.DownloadDanmakuSub &&
 		s.SubtitleSidebar == other.SubtitleSidebar && s.DownloadWithSubtitles == other.DownloadWithSubtitles && s.AISubAutoCache == other.AISubAutoCache &&
@@ -597,6 +600,7 @@ func (s settings) equal(other settings) bool {
 		s.UIBoldMax == other.UIBoldMax &&
 		s.YTQuality == other.YTQuality &&
 		s.YTTheater == other.YTTheater &&
+		s.YTTheaterPanel == other.YTTheaterPanel &&
 		s.YTAnonymousPlay == other.YTAnonymousPlay &&
 		eqAISub(s.AISub, other.AISub) &&
 		s.AISubAuto == other.AISubAuto &&
@@ -1067,6 +1071,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.ext.enhance = normalizeExtEnhance(s.ExtEnhance)
 	a.ext.localDefault = s.ExtLocalDefault
 	setDownloadDir(s.DownloadDir)
+	a.webCache.clearNext = s.WebCacheClearNext
 	a.dls().saveCover = s.DownloadCover
 	a.dls().saveDanmakuSub = s.DownloadDanmakuSub
 	a.subPanel.sidebar, a.subPanel.dlSubs, a.subPanel.aiCache = s.SubtitleSidebar, s.DownloadWithSubtitles, s.AISubAutoCache
@@ -1125,7 +1130,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 		}
 	}
 	a.douyinDoubleClick = s.DouyinDoubleClick
-	if a.douyinDoubleClick < doubleLike || a.douyinDoubleClick > doubleNone {
+	if a.douyinDoubleClick < doubleLike || a.douyinDoubleClick > doubleLocalBookmark {
 		a.douyinDoubleClick = doubleLike
 	}
 	a.doubleSpaceLike = s.DoubleSpaceLike == nil || *s.DoubleSpaceLike
@@ -1255,6 +1260,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 		a.ytQuality = s.YTQuality
 	}
 	a.ytTheater = s.YTTheater
+	a.ytTheaterPanel = s.YTTheaterPanel
 	a.ytAnonymous.Store(s.YTAnonymousPlay)
 	var aiSub aisub.Config
 	if s.AISub != nil {
@@ -1507,6 +1513,7 @@ func (a *app) current() settings {
 		ExtEnhance:            normalizeExtEnhance(a.ext.enhance),
 		ExtLocalDefault:       a.ext.localDefault,
 		DownloadDir:           customDownloadDir(),
+		WebCacheClearNext:     a.webCache.clearNext,
 		DownloadCover:         a.dls().saveCover,
 		DownloadDanmakuSub:    a.dls().saveDanmakuSub,
 		DownloadDanmakuFormat: a.dls().danmakuFormat,
@@ -1601,6 +1608,7 @@ func (a *app) current() settings {
 		UIBoldMax:             int(uiBoldMax.Load()),
 		YTQuality:             a.ytQuality,
 		YTTheater:             a.ytTheater,
+		YTTheaterPanel:        a.ytTheaterPanel,
 		YTAnonymousPlay:       a.ytAnonymous.Load(),
 		AISub:                 aiSubCfg,
 		AISubAuto:             a.aiSub.autoEnable,
@@ -2871,7 +2879,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 			qualityRow("douyinQuality", "视频清晰度", "视频清晰度选择", a.quality, qualityChoices, a.setQuality)
 			qualityRow("douyinLiveQuality", "直播清晰度", "直播清晰度选择", a.liveQuality, dyLiveQualityChoices, a.setLiveQuality)
 			s.row("双击视频画面", "仅影响鼠标左键，双击空格仍为点赞", func() {
-				labels := []string{doubleLike: "点赞", doubleFullscreen: "全屏", doublePlayPause: "播放/暂停", doubleNone: "无"}
+				labels := []string{doubleLike: "点赞", doubleFullscreen: "全屏", doublePlayPause: "播放/暂停", doubleNone: "无", doubleLocalBookmark: "加入本地收藏夹"}
 				s.seg("douyinDoubleClick", "双击视频画面", labels[a.douyinDoubleClick], labels, func(v string) {
 					a.douyinDoubleClick = dyDoubleClick(slices.Index(labels, v))
 				})
@@ -3207,6 +3215,28 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 			s.row("YouTube 默认剧场模式", "打开视频自动铺满窗口并收起侧栏", func() {
 				ui.Switch(c.Key("ytTheater"), &a.ytTheater).Label(tl("默认剧场模式开关"))
 			})
+			s.row("剧场模式同时展开评论区", "以剧场模式打开视频时，评论栏一并展开", func() {
+				ui.Switch(c.Key("ytTheaterPanel"), &a.ytTheaterPanel).Label(tl("剧场模式同时展开评论区开关"))
+			})
+			prefs := readYTPrefs(a.ytDir()) // before YouTube has opened
+			if a.yt != nil {
+				prefs = a.yt.prefs
+			}
+			s.row("隐藏 Shorts", "首页和订阅不显示 Shorts 短视频", func() {
+				if ui.Switch(c.Key("yt-hide-shorts"), &prefs.HideShorts).Label(tl("隐藏 Shorts 开关")).Changed() {
+					y := a.ensureYT()
+					a.ytSetPrefs(prefs)
+					if y.subs.loaded {
+						a.ytLoadSubs(true)
+					}
+				}
+			})
+			s.row("隐藏首页直播", "首页不显示直播栏目，左侧「直播」页不受影响", func() {
+				if ui.Switch(c.Key("yt-hide-live"), &prefs.HideLive).Label(tl("隐藏首页直播开关")).Changed() {
+					a.ensureYT()
+					a.ytSetPrefs(prefs)
+				}
+			})
 			s.row("播放时携带 YouTube 登录态", "Premium 会员免前贴片广告等待、可用增强画质；取流失败时自动改用匿名播放。关闭后只在 YouTube 要求验证时使用", func() {
 				signed := !a.ytAnonymous.Load()
 				if ui.Switch(c.Key("ytSignedPlay"), &signed).Label(tl("播放时携带 YouTube 登录态开关")).Changed() {
@@ -3215,10 +3245,6 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 			})
 			a.ytBlockedRow(c, s.row)
 			s.row("YouTube 空降助手", "按 SponsorBlock 社区标注跳过赞助、片头片尾，各类别的处理与 B 站空降助手共用", func() {
-				prefs := readYTPrefs(a.ytDir()) // before YouTube has opened
-				if a.yt != nil {
-					prefs = a.yt.prefs
-				}
 				if ui.Switch(c.Key("yt-sponsor"), &prefs.Sponsor).Label(tl("YouTube 空降助手开关")).Changed() {
 					a.ensureYT()
 					a.ytSetPrefs(prefs)
@@ -3754,6 +3780,9 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 	s.group("下载与媒体库", func() {
 		a.downloadDirRow(c, s.row)
 		a.portableModeRow(c, s.row)
+		if runtime.GOOS == "windows" {
+			a.webCacheRow(c, s.row)
+		}
 		s.row("下载时保存封面", "剧集与合集目录保存 poster.jpg，单视频保存同名 .jpg，适配 Emby / Jellyfin / Plex 媒体库", func() {
 			ui.Switch(c.Key("downloadCover"), &a.dls().saveCover).Label(tl("下载时保存封面开关"))
 		})

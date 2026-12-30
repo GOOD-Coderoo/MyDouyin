@@ -55,6 +55,19 @@ internal fun buildAcceptHeader(sdkInt: Int, heifEnabled: Boolean): String = buil
     append("image/webp,image/jpeg,image/png;q=0.9")
 }
 
+/**
+ * What the disk cache keeps the cover at [url] under: the picture and the format asked for, without what changes
+ * while the picture does not. Each start of the core has another token and port, and the CDN signs a cover anew in
+ * every answer, so by its whole URL no cover outlived the app and all were downloaded again (#1819).
+ */
+internal fun coverCacheKey(url: String): String {
+    val proxied = url.toHttpUrlOrNull()?.takeIf { it.encodedPath == "/api/v1/image" } ?: return url
+    val picture = proxied.queryParameter("url")?.toHttpUrlOrNull() ?: return url
+    val unsigned = if (picture.queryParameter("x-signature") == null) picture
+    else picture.newBuilder().removeAllQueryParameters("x-signature").removeAllQueryParameters("x-expires").build()
+    return listOf(proxied.queryParameter("source"), proxied.queryParameter("format"), unsigned).joinToString("|")
+}
+
 object CoverImages {
     internal val heifSupported by lazy { AtomicBoolean(probePlatformHeif()) }
 
@@ -168,14 +181,14 @@ object CoverImages {
         return ImageLoader.Builder(context)
             .components {
                 add(Interceptor { chain ->
-                    val result = chain.proceed()
                     val url = chain.request.data as? String
+                    val key = chain.request.diskCacheKey ?: url?.let(::coverCacheKey)
+                    val result = chain.withRequest(chain.request.newBuilder().diskCacheKey(key).build()).proceed()
                     if (url != null && url.contains("/api/v1/image?")) {
                         recordCover(url, (result as? ErrorResult)?.throwable)
                     }
                     // Coil commits the response before decoding. A bad body must not survive a refresh.
-                    if (result is ErrorResult && url != null) {
-                        val key = chain.request.diskCacheKey ?: url
+                    if (result is ErrorResult && key != null) {
                         withContext(Dispatchers.IO) { disk?.remove(key) }
                     }
                     result

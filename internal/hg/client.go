@@ -644,7 +644,7 @@ func (c *Client) GetSeries(ctx context.Context, seriesID string) (Series, error)
 	}
 	settleAlbum(ctx, sc, series)
 	s := mapSeriesDetail(series)
-	s.Producer, s.ProducerID = detailProducer(rc.bytes())
+	s.Producer, s.ProducerID, s.ProducerAvatar = detailProducer(rc.bytes())
 	c.noteContentType(s.ID, s.ContentType)
 	return s, nil
 }

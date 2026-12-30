@@ -102,10 +102,13 @@ class HongguoBinge935Test {
         core.await { playing(vm) == ("h0" to 0) }
 
         compose.runMain {
-            // 上下键行为 is for one drama's episodes: here ↑/↓ go on stepping dramas.
+            // 上下键行为 holds in a feed too (#1836): ↓ opens the panel, whose 下一个 steps dramas.
             vm.chooseTvUpDownKeyBehavior(TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR)
             vm.onKey(KeyInput(RemoteKey.DOWN))
         }
+        core.await { (vm.remote as? RemoteState.ShortFeed)?.phase == ShortPhase.ACTION_DOCK }
+        assertEquals("h0" to 0, playing(vm))
+        compose.onNodeWithText("下一个").performClick()
         core.await { playing(vm) == ("h1" to 0) }
         compose.runMain { vm.onKey(KeyInput(RemoteKey.MENU)) }
         compose.onNodeWithText("选集").performClick()

@@ -752,7 +752,7 @@ class ShortProgressUiTest {
         composeRule.onNodeWithContentDescription("播放进度").assertExists()
 
         // Clean screen from the share / more sheet hides it; 退出清屏 brings it back.
-        composeRule.onNodeWithContentDescription("分享和更多").performClick()
+        composeRule.onNodeWithContentDescription("播放设置").performClick()
         composeRule.onNodeWithText("清屏").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("播放进度").assertDoesNotExist()

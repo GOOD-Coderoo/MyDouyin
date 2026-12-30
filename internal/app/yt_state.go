@@ -313,7 +313,8 @@ const ytPrefsFile = "youtube-prefs.json"
 // ytPrefs are YouTube's choices kept from run to run, in the profile
 // beside its session.
 type ytPrefs struct {
-	HideShorts bool `json:"hideShorts,omitempty"` // 订阅 without Shorts
+	HideShorts bool `json:"hideShorts,omitempty"` // 首页 and 订阅 without Shorts
+	HideLive   bool `json:"hideLive,omitempty"`   // 首页 without its 直播 shelf (#1843)
 	Sponsor    bool `json:"sponsor,omitempty"`    // 空降助手 on YouTube videos (SponsorBlock)
 }
 
@@ -513,6 +514,13 @@ func (a *app) ytPop() {
 	y.stack = y.stack[:len(y.stack)-1]
 }
 
+// ytExitPlayer leaves the video for the page it was opened from, out of 剧场
+// and the full screen it took too; 默认剧场模式 stays as it is (#1843).
+func (a *app) ytExitPlayer() {
+	a.setFullScreen(false)
+	a.ytPop()
+}
+
 func (a *app) ownsYT(y *ytApp) bool {
 	if a == nil || y == nil {
 		return false
@@ -552,7 +560,7 @@ func (a *app) ytEnsureActiveLoaded() {
 		if !y.home.loaded && !y.home.loading && y.home.err == "" {
 			a.ytLoadHome(true)
 		}
-		if y.homeLive != nil && !y.homeLive.loaded && !y.homeLive.loading && y.homeLive.err == "" {
+		if !y.prefs.HideLive && y.homeLive != nil && !y.homeLive.loaded && !y.homeLive.loading && y.homeLive.err == "" {
 			if !y.homeLiveTried {
 				a.ytLoadHomeLive(true)
 			}

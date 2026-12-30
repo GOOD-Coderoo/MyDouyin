@@ -103,11 +103,12 @@ type Series struct {
 	// Producer is the 出品方. Detail gives its account, ProducerID, and the
 	// account's name (#1707); search results have only the company that holds
 	// the copyright (#1651).
-	Producer    string
-	ProducerID  string
-	Actors      []string
-	Tags        []string
-	ContentType int
+	Producer       string
+	ProducerID     string
+	ProducerAvatar string // with ProducerID
+	Actors         []string
+	Tags           []string
+	ContentType    int
 	// FollowCount is how many people 追剧 the series (video_detail's
 	// followed_cnt); only series detail carries it, zero elsewhere.
 	FollowCount int64
@@ -353,6 +354,15 @@ type Person struct {
 	// EncryptedID is 红果's encrypted_celebrity_id (e.g. "#c8662_...") when the
 	// celebrity endpoints supplied one; empty for plain UGC accounts.
 	EncryptedID string
+	// Role is what the person did in the series SeriesCast was asked about, as
+	// "饰 李青" or 导演.
+	Role string
+}
+
+// CastLister is a Service that knows who made a series, beyond the two names
+// its detail gives (#1817).
+type CastLister interface {
+	SeriesCast(ctx context.Context, seriesID string, offset, count int) ([]Person, error)
 }
 
 type Page[T any] struct {

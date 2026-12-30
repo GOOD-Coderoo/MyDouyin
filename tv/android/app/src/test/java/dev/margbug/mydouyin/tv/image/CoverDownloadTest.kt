@@ -2,6 +2,7 @@ package dev.margbug.mydouyin.tv.image
 
 import dev.margbug.mydouyin.tv.ui.runMain
 import android.content.ContentUris
+import android.media.ExifInterface
 import android.os.Environment
 import android.provider.MediaStore.Images.Media
 import android.provider.MediaStore.Video
@@ -45,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import dev.margbug.mydouyin.tv.ui.Load
 import dev.margbug.mydouyin.tv.ui.LocalIsTv
 import dev.margbug.mydouyin.tv.ui.buildContextMenu
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -167,7 +169,7 @@ class CoverDownloadTest {
     }
 
     /** Saves [playing] from the player, the core playing [saved] for it; the toast and what the album got, by name. */
-    private fun savePost(playing: PlaySession, saved: (MockWebServer) -> PlaySession, seen: MutableList<String>): Pair<String, Map<String, ByteArray>> =
+    private fun savePost(playing: PlaySession, saved: (MockWebServer) -> PlaySession, seen: MutableList<String>, addMusic: AddMusic = { _, _, _, _ -> error("no music") }): Pair<String, Map<String, ByteArray>> =
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
@@ -193,7 +195,7 @@ class CoverDownloadTest {
             compose.runMain {
                 vm.playback.applyOpenedState(playing, PlayRequest(Mode.DOUYIN, playing.id), startAtSec = 0)
                 assertTrue(canSavePost(playing))
-                vm.savePost(playing)
+                vm.savePost(playing, addMusic)
             }
             compose.waitUntil(60_000) {
                 ShadowLooper.idleMainLooper()
@@ -223,20 +225,29 @@ class CoverDownloadTest {
         assertEquals(listOf("POST /api/v1/play v1@1080P", "GET /clip.mp4", "DELETE /api/v1/play/own"), seen.toList())
     }
 
-    /** #1761: a 实况 picture is saved with its clip beside it, under one name; a clip that fails leaves the rest. */
+    /** #1837: a 实况 picture is saved as one Motion Photo, its clip under the post's music last in the file; one without a clip stays still. */
     @Test
-    fun aLivePostIsSavedAsPicturesAndClips() {
+    fun aLivePostIsSavedAsMotionPhotos() {
         val playing = PlaySession("on-screen", Mode.DOUYIN, "n1", streamUrl = "http://127.0.0.1:1/music.mp3", photos = listOf(SessionPhoto(path)))
         val (toast, files) = savePost(playing, { server ->
             val still = SessionPhoto(server.url(path).toString())
-            playing.copy(sessionId = "own", photos = listOf(still.copy(liveUrl = server.url("/clip.mp4").toString()), still, still.copy(liveUrl = server.url("/gone.mp4").toString())))
-        }, CopyOnWriteArrayList())
+            playing.copy(
+                sessionId = "own", streamUrl = server.url("/clip.mp4").toString(),
+                photos = listOf(still.copy(liveUrl = server.url("/clip.mp4").toString()), still, still.copy(liveUrl = server.url("/gone.mp4").toString())),
+            )
+        }, CopyOnWriteArrayList()) { _, clip, music, out -> out.writeBytes(clip.readBytes() + music.readBytes()) }
         assertEquals(
-            setOf("Pictures/MyDouyin/MyDouyin_T_1.png", "Movies/MyDouyin/MyDouyin_T_1.mp4", "Pictures/MyDouyin/MyDouyin_T_2.png", "Pictures/MyDouyin/MyDouyin_T_3.png"),
-            files.keys,
+            listOf("Pictures/MyDouyin/MyDouyin_T_1MP.jpg", "Pictures/MyDouyin/MyDouyin_T_2.png", "Pictures/MyDouyin/MyDouyin_T_3.png"),
+            files.keys.toList(),
         )
-        assertArrayEquals(mp4.toByteArray(), files["Movies/MyDouyin/MyDouyin_T_1.mp4"])
-        assertEquals("已保存 3 张图片和 1 段实况视频，1 个失败", toast)
+        val motion = files.values.first()
+        val clip = mp4.toByteArray() + mp4.toByteArray()
+        assertArrayEquals("the clip ends the file", clip, motion.takeLast(clip.size).toByteArray())
+        val xmp = motion.decodeToString()
+        assertTrue(xmp.contains("""GCamera:MotionPhoto="1"""") && xmp.contains("""Item:Semantic="MotionPhoto" Item:Length="${clip.size}""""))
+        val exif = ExifInterface(ByteArrayInputStream(motion))
+        assertTrue(exif.getAttribute(ExifInterface.TAG_USER_COMMENT).orEmpty().contains("oplus_"))
+        assertEquals("已保存 3 张图片到相册，其中 1 张动态照片；1 张实况没能存成动态", toast)
         assertFalse("a live room is not a post", canSavePost(playing.copy(isLive = true)))
         assertFalse("other platforms have 离线下载", canSavePost(playing.copy(source = Mode.BILI)))
         val note = PlaySession("s", Mode.of("xhs"), "v1", streamUrl = "http://127.0.0.1:1/v.mp4")

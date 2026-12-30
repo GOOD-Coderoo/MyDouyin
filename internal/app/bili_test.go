@@ -2978,9 +2978,9 @@ func TestBiliUGCSeasonAutoNextAndStep(t *testing.T) {
 				playingCount++
 			}
 		}
-		// One for P2 in 视频选集 + one for 同BV-2 in 合集 = 2 (never 3).
-		if playingCount != 2 {
-			t.Fatalf("same-BVID multi-CID active markers = %d, want 2 (1 page + 1 season row); texts=%q", playingCount, tt.Texts())
+		// One for 同BV-2 in 合集 (never 2): the 分P above it are only tinted.
+		if playingCount != 1 {
+			t.Fatalf("same-BVID multi-CID active markers = %d, want 1 season row; texts=%q", playingCount, tt.Texts())
 		}
 		if err := tt.Click("同BV-1"); err != nil {
 			t.Fatalf("click sidebar 同BV-1: %v", err)

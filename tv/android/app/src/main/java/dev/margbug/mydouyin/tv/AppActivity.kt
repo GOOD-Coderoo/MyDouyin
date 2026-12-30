@@ -111,9 +111,9 @@ class AppActivity : ComponentActivity() {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
             }
-            val ximalayaPlaying = ximalayaSession && vm.playback.isPlaying
-            LaunchedEffect(ximalayaPlaying) {
-                if (ximalayaPlaying && !isTv) {
+            val listening = ximalayaSession && vm.playback.isPlaying || vm.readerAudio.playing
+            LaunchedEffect(listening) {
+                if (listening && !isTv) {
                     maybeRequestPostNotifications()
                 }
             }

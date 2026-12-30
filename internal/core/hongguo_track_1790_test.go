@@ -71,3 +71,32 @@ func TestHongguoTrackDoesNotWaitForWholeHistory1790(t *testing.T) {
 		time.Sleep(30 * time.Second)
 	})
 }
+
+// #1819: as the app starts, 最近观看 lists this device's history without
+// waiting for the account's, which is there once the read behind it ends.
+func TestHongguoRecentAtStartDoesNotWait1819(t *testing.T) {
+	acct := slowHGAccount{&fakeHGSyncAccount{}}
+	acct.signedIn.Store(true)
+	swap(t, &newHGService, func(hg.Config) (hg.Service, error) { return &fakeHG{}, nil })
+	swap(t, &newHGAccount, func(hg.Service, string) hgAccount { return acct })
+	a, err := startCore(t, Config{}).mode(ModeHongguo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := a.(*hongguoMode)
+	if err := h.hist.RecordProgress(hg.Series{ID: "7300002", Title: "本机"}, hg.Episode{ID: "e1", Index: 1}, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		cards, err := h.trackRecent(t.Context(), true, false)
+		if took := time.Since(start); err != nil || len(cards) != 1 || took != 0 {
+			t.Errorf("at start: %d cards in %v, %v", len(cards), took, err)
+		}
+		time.Sleep(30 * time.Second)
+		if cards, err = h.trackRecent(t.Context(), true, false); err != nil || len(cards) != 11 {
+			t.Errorf("once read: %d cards, %v", len(cards), err)
+		}
+		time.Sleep(30 * time.Second)
+	})
+}

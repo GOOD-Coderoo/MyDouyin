@@ -186,6 +186,18 @@ func (h *hongguoMode) syncCloudHistory(ctx context.Context, force bool) error {
 	}
 }
 
+// historyBudget is how long a 追剧 list waits for the account's history: not
+// at all for the first read of a run when this device has a history to list.
+// Clients sync as they start, and list again once that ends (#1819).
+func (h *hongguoMode) historyBudget() time.Duration {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.cloudSyncedAt.IsZero() && len(h.hist.Recent()) > 0 {
+		return 0
+	}
+	return hgCloudHydrateBudget
+}
+
 func (h *hongguoMode) readCloudHistory(s *hgCloudSync) {
 	ctx, cancel := context.WithTimeout(context.Background(), hgCloudSyncTimeout)
 	defer cancel()
@@ -661,9 +673,7 @@ func (h *hongguoMode) actorProfile(ctx context.Context, rawKey string) (hg.Perso
 		return fallback, key
 	}
 	merge := func(p hg.Person) hg.Person {
-		if p.UserID == "" {
-			p.UserID = userID
-		}
+		p.UserID = userID // not the celebrity id the homepage has, which PersonWorks does not know
 		if p.Name == "" {
 			p.Name = fallback.Name
 		}
@@ -691,7 +701,8 @@ func (h *hongguoMode) actorProfile(ctx context.Context, rawKey string) (hg.Perso
 func (h *hongguoMode) actorWorks(ctx context.Context, userID, name, cursor string) (hg.Page[hg.Series], error) {
 	if userID != "" {
 		if g, ok := h.svc.(hgCelebrityWorksGetter); ok {
-			if page, err := g.CelebrityWorks(ctx, userID, cursor); err == nil {
+			// A director or a 漫剧's 角色 has works by the account alone (#1817).
+			if page, err := g.CelebrityWorks(ctx, userID, cursor); err == nil && len(page.Items) > 0 {
 				return page, nil
 			}
 		}
@@ -990,7 +1001,7 @@ func (h *hongguoMode) trackFavoritesWithFold(ctx context.Context, signedIn bool,
 	// Keep existing shelf progress for standalone favorites. Use the latest
 	// account history to find watched seasons beyond the shelf.
 	if signedIn && len(records) > 0 {
-		hctx, cancel := context.WithTimeout(ctx, hgCloudHydrateBudget)
+		hctx, cancel := context.WithTimeout(ctx, h.historyBudget())
 		_ = h.syncCloudHistory(hctx, false)
 		cancel()
 	}
@@ -1174,7 +1185,7 @@ func (h *hongguoMode) trackRecent(ctx context.Context, signedIn bool, foldSeason
 	if signedIn {
 		hctx, cancel := ctx, func() {}
 		if len(h.hist.Recent()) > 0 {
-			hctx, cancel = context.WithTimeout(ctx, hgCloudHydrateBudget)
+			hctx, cancel = context.WithTimeout(ctx, h.historyBudget())
 		}
 		cloudErr = h.syncCloudHistory(hctx, true)
 		cancel()
@@ -1549,6 +1560,9 @@ func hgEpisodes(eps []hg.Episode, hist hg.WatchEntry) []Episode {
 
 const hgRoute = "route-0"
 
+// hgCastMax is more people than any drama names.
+const hgCastMax = 100
+
 func (h *hongguoMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) {
 	if key, ok := strings.CutPrefix(strings.TrimSpace(q.ID), hgActorCardPrefix); ok {
 		return h.actorDetail(ctx, key)
@@ -1575,8 +1589,10 @@ func (h *hongguoMode) Detail(ctx context.Context, q DetailQuery) (Detail, error)
 		related  []MediaCard
 		seasons  []hg.Season
 		producer hg.Producer
+		cast     []CastPerson
 	)
 	if err == nil && !q.EpisodesOnly {
+		wg.Go(func() { cast = h.cast(ctx, s.ID) })
 		related, seasons, producer = h.relatedWorks(ctx, s, q.Refresh)
 	} else if err == nil {
 		seasons = h.cachedSeasons(s.ID)
@@ -1596,7 +1612,7 @@ func (h *hongguoMode) Detail(ctx context.Context, q DetailQuery) (Detail, error)
 	h.seenUpdate(s.ID, hg.EpisodeTotal(eps))
 	hist, _ := h.hist.Get(s.ID)
 	d := Detail{
-		Card: h.card(s), Description: s.Abstract, Tags: s.Tags, Actors: s.Actors,
+		Card: h.card(s), Description: s.Abstract, Tags: s.Tags, Actors: s.Actors, Cast: cast,
 		Routes:        []Route{{ID: hgRoute, Name: "选集", Episodes: hgEpisodes(eps, hist)}},
 		ResumeRouteID: hgRoute, CanCollect: true, Collected: h.isFavorited(s.ID),
 	}
@@ -1734,6 +1750,22 @@ func (h *hongguoMode) relatedWorks(ctx context.Context, s hg.Series, refresh ...
 		out = append(out, h.card(rec))
 	}
 	return out, rel.Seasons, producer
+}
+
+// cast is who made series id, nil when 红果 does not say in time.
+func (h *hongguoMode) cast(ctx context.Context, id string) []CastPerson {
+	svc, ok := h.svc.(hg.CastLister)
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, hg.DefaultRelatedTimeout)
+	defer cancel()
+	people, _ := svc.SeriesCast(ctx, id, 0, hgCastMax)
+	out := make([]CastPerson, 0, len(people))
+	for _, p := range people {
+		out = append(out, CastPerson{ID: p.UserID, Name: p.Name, Avatar: h.imageURL(p.AvatarURL), Role: p.Role})
+	}
+	return out
 }
 
 func (h *hongguoMode) seasonAdaptationCard(ad hg.Adaptation) MediaCard {
@@ -2073,6 +2105,11 @@ func (h *hongguoMode) Play(ctx context.Context, scope *PlayScope, req PlayReques
 		out.SeekPreviewEndpoint = hgSeekPreviewEndpoint(s.ID, idx)
 	}
 	out.Drama = &DramaInfo{Score: s.Score}
+	if s.ProducerID != "" {
+		out.Drama.Producer = &CastPerson{
+			ID: hgProducerID(hg.Producer{UserID: s.ProducerID, Name: s.Producer}), Name: s.Producer, Avatar: h.imageURL(s.ProducerAvatar),
+		}
+	}
 	rawQuality := strings.TrimSpace(req.Quality)
 	prefRes := h.e.settings.Get().HongguoResolution
 	legacyHEVC, _ := req.Extra["legacyHevc"].(bool)

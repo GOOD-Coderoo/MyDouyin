@@ -298,7 +298,8 @@ type biliPlayer struct {
 	pgcWantEPID int64
 	pgcEpIdx    int
 	partsList   ui.ListState
-	located     string // what 选集 or 播放列表 last scrolled to; "" while neither shows
+	pagesList   ui.ListState // the 分P above a 合集 (biliPagesAbove)
+	located     string       // what 选集 or 播放列表 last scrolled to; "" while neither shows
 	// A season opened by itself, from a card or a search (#302), picks up
 	// where it was left, once its detail and B站's word on it (pgcStatus,
 	// when signed in) are both in.
@@ -1489,7 +1490,7 @@ func (a *app) biliLoadStreamMode(bp *biliPlayer, cid int64, resume time.Duration
 			}
 			if err != nil {
 				pl.close()
-				bp.errMsg = err.Error()
+				bp.errMsg = onOff(errors.Is(err, context.DeadlineExceeded), "播放流打开超时，换过线路和清晰度仍没有画面，请重试", err.Error())
 				return
 			}
 			bp.pb = pb
@@ -3641,7 +3642,11 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float3
 				if bp.pgc != nil && len(bp.pgc.Episodes) > 0 {
 					partsLbl = fmt.Sprintf("选集 %d", len(bp.pgc.Episodes))
 				} else if len(bp.detail.Pages) > 1 {
-					partsLbl = fmt.Sprintf("选集 %d", len(bp.detail.Pages))
+					n := len(bp.detail.Pages)
+					if sn := bp.detail.Season; sn != nil && len(sn.Episodes) > 1 {
+						n = len(sn.Episodes) // what the tab mostly lists
+					}
+					partsLbl = fmt.Sprintf("选集 %d", n)
 				}
 				tabs = append(tabs, tabSpec{idx: biliDrawerTabParts, key: "parts", label: partsLbl})
 			} else if bp.drawerTab == biliDrawerTabParts {
@@ -3896,7 +3901,8 @@ func (a *app) biliPartsDrawerBody(c *ui.Context, b *biliApp, bp *biliPlayer) {
 		return
 	}
 
-	// Build unified virtualized rows for multi-P pages and/or UGC season episodes.
+	// Rows of a multi-P video's pages, or of the UGC season it is in: its
+	// pages then stay in view above them.
 	type partRow struct {
 		isHeader  bool
 		header    string
@@ -3907,28 +3913,32 @@ func (a *app) biliPartsDrawerBody(c *ui.Context, b *biliApp, bp *biliPlayer) {
 	}
 	var rows []partRow
 	activeSeasonIdx := bp.seasonEpIndex()
-	playing := -1 // the row to open at: of 分P and 合集, the longer list's
-	if len(bp.detail.Pages) > 1 {
+	playing := -1 // the row to open at
+	if sn := bp.detail.Season; sn != nil && len(sn.Episodes) > 1 {
+		if len(bp.detail.Pages) > 1 {
+			a.biliPagesAbove(c, b, bp)
+		}
+		playing = 1 + activeSeasonIdx
+		rows = append(rows, partRow{isHeader: true, header: "合集 · " + biliFirstNonEmpty(sn.Title, "视频合集"), dlSource: biliDLSourceSeason})
+		for i := range sn.Episodes {
+			ep := sn.Episodes[i]
+			rows = append(rows, partRow{pageIdx: -1, seasonIdx: i, seasonEp: &ep})
+		}
+	} else if len(bp.detail.Pages) > 1 {
 		playing = 1 + bp.partIdx
 		rows = append(rows, partRow{isHeader: true, header: fmt.Sprintf("视频选集（%d/%d）", bp.partIdx+1, len(bp.detail.Pages)), dlSource: biliDLSourcePages})
 		for i := range bp.detail.Pages {
 			rows = append(rows, partRow{pageIdx: i})
 		}
 	}
-	if sn := bp.detail.Season; sn != nil && len(sn.Episodes) > 1 {
-		rows = append(rows, partRow{isHeader: true, header: "合集 · " + biliFirstNonEmpty(sn.Title, "视频合集"), dlSource: biliDLSourceSeason})
-		if activeSeasonIdx >= 0 && len(sn.Episodes) > len(bp.detail.Pages) {
-			playing = len(rows) + activeSeasonIdx
-		}
-		for i := range sn.Episodes {
-			ep := sn.Episodes[i]
-			rows = append(rows, partRow{pageIdx: -1, seasonIdx: i, seasonEp: &ep})
-		}
-	}
 	if len(rows) == 0 {
 		return
 	}
-	bp.locate(&bp.partsList, fmt.Sprintf("parts:%s:%d", bp.video.BVID, playing), playing)
+	at := fmt.Sprintf("parts:%s:%d:%d", bp.video.BVID, bp.partIdx, playing)
+	if bp.located != at {
+		bp.pagesList.ScrollTo(bp.partIdx, ui.Center)
+	}
+	bp.locate(&bp.partsList, at, playing)
 	bp.partsList.KeepOffset = true
 	bp.partsList.Key = func(row int) any {
 		r := rows[row]
@@ -3965,6 +3975,53 @@ func (a *app) biliPartsDrawerBody(c *ui.Context, b *biliApp, bp *biliPlayer) {
 			a.biliPlayPartFor(bp, r.pageIdx)
 		}
 	}).Grow(1).Padding(4, 8, 12, 8)
+}
+
+// biliPagesAbove is the 分P of a video in a 合集, over the 合集's list, which
+// opens at the video playing and would leave them out of sight (#1840): a few
+// at a time, or folded away.
+func (a *app) biliPagesAbove(c *ui.Context, b *biliApp, bp *biliPlayer) {
+	const rowH, shown = 34, 5
+	pages := bp.detail.Pages
+	ui.Row(c.Key("bili-pages-head")).Padding(8, 18, 4, 10).Gap(6).Shrink(0).AlignItems(ui.Center).Children(func() {
+		title := fmt.Sprintf("视频选集（%d/%d）", bp.partIdx+1, len(pages))
+		fold := ui.ButtonBase(c.Key("bili-pages-fold")).Row().Height(24).PaddingX(6).Gap(5).Radius(6).Grow(1).Shrink(1).MinWidth(0).
+			AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(tl(onOff(b.pagesFolded, "展开分 P", "收起分 P")))
+		if fold.Hovered() {
+			fold.Background(pal.hover)
+		}
+		fold.Children(func() {
+			ui.Icon(c, onOff(b.pagesFolded, iconNext, iconChevronDown)).Size(11, 11).TextColor(pal.muted)
+			ui.Text(c, tl(title)).FontSize(12).FontWeight(boldWeight(600)).TextColor(pal.faint).SingleLine()
+		})
+		if fold.Clicked() {
+			b.pagesFolded = !b.pagesFolded
+		}
+		a.biliDrawerDownloadPills(c, bp, biliDLSourcePages)
+	})
+	if !b.pagesFolded {
+		ui.List(c.Key("bili-pages-list:"+bp.video.BVID), &bp.pagesList, len(pages), func(i int) {
+			pg, active := pages[i], i == bp.partIdx
+			title := fmt.Sprintf("P%d  %s", pg.Index, biliFirstNonEmpty(pg.Part, fmt.Sprintf("第%d部分", pg.Index)))
+			row := ui.ButtonBase(c.Key(fmt.Sprintf("bpage:%d", pg.CID))).Row().FillWidth().Height(rowH).PaddingX(10).Gap(10).Radius(8).
+				AlignItems(ui.Center).FocusRing(false).AccessSelected(active).Label(tl(title))
+			tc := pal.text
+			if active {
+				row.Background(pal.accent.Alpha(0.10))
+				tc = pal.accent
+			} else if row.Hovered() {
+				row.Background(pal.hover)
+			}
+			row.Children(func() {
+				ui.Text(c, tl(title)).FontSize(13).FontWeight(boldWeight(onOff(active, 600, 400))).TextColor(tc).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+				ui.Text(c, tl(biliClock(pg.Duration))).FontSize(11.5).TextColor(onOff(active, pal.accent, pal.faint)).SingleLine()
+			})
+			if row.Clicked() && !active {
+				a.biliPlayPartFor(bp, i)
+			}
+		}).Height(float32(min(len(pages), shown)*rowH)).Shrink(0).Margin(0, 8, 6, 8)
+	}
+	ui.Box(c).FillWidth().Height(1).Shrink(0).Background(pal.hairline)
 }
 
 func (a *app) biliCommentsDrawerBody(c *ui.Context, b *biliApp, bp biliCommentPanel) {

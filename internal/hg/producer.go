@@ -50,15 +50,16 @@ func askForCreators(req *sdk.Request) (*sdk.Request, error) {
 	return resign(req, seriesDetailPath, wire)
 }
 
-// detailProducer is the 出品方 a detail answer names, and its account.
-func detailProducer(raw []byte) (name, userID string) {
+// detailProducer is the 出品方 a detail answer names, its account and avatar.
+func detailProducer(raw []byte) (name, userID, avatar string) {
 	var env struct {
 		Data struct {
 			Video struct {
 				Creators []struct {
 					ID   json.RawMessage `json:"user_id"`
 					Base struct {
-						Name string `json:"user_name"`
+						Name   string `json:"user_name"`
+						Avatar string `json:"user_avatar"`
 					} `json:"base_info"`
 					Tag struct {
 						Creator int `json:"creator_type"`
@@ -70,10 +71,10 @@ func detailProducer(raw []byte) (name, userID string) {
 	_ = json.Unmarshal(raw, &env)
 	for _, u := range env.Data.Video.Creators {
 		if u.Tag.Creator == creatorProducer {
-			return strings.TrimSpace(u.Base.Name), parseRawID(u.ID)
+			return strings.TrimSpace(u.Base.Name), parseRawID(u.ID), strings.TrimSpace(u.Base.Avatar)
 		}
 	}
-	return "", ""
+	return "", "", ""
 }
 
 func profileHongguoID(raw []byte) string {

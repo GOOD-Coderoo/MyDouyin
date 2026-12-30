@@ -1175,6 +1175,11 @@ class PlaybackController(
         if (playing) {
             pausedForSleep = false
             tvAudioFocus?.playPressed()
+            // Play on a video stopped at its end plays it again, to an end of its own (#1820).
+            if (player?.playbackState == Player.STATE_ENDED) {
+                endedFired = false
+                player?.seekTo(0)
+            }
         }
         player?.playWhenReady = playing
         if (!playing) {
@@ -1183,6 +1188,15 @@ class PlaybackController(
             if (!switching && !endedFired) reportProgress(flush = true)
         }
         syncAudioService()
+    }
+
+    /** Lets a looping video end once more, for [onEnded] to follow settings changed while it looped. */
+    fun stopLooping() {
+        val p = player ?: return
+        // A 图文 post's music repeats under its pictures, which end the post themselves.
+        if (p.repeatMode != Player.REPEAT_MODE_ONE || session?.photos?.isEmpty() != true) return
+        p.repeatMode = Player.REPEAT_MODE_OFF
+        endedFired = false
     }
 
     /** Pauses playback for the sleep timer and prevents lifecycle resume from restarting audio. */
@@ -1777,6 +1791,13 @@ class PlaybackController(
         if (s.source != Mode.HONGGUO) return
         val ep = s.episodes.firstOrNull { it.index == s.currentEpisodeIndex } ?: return
         if (!ep.watched) session = s.copy(episodes = s.episodes.withWatched(setOf(ep.id)))
+    }
+
+    /** Gives [sessionId], a drama that plays without its episode list, the list it came to have (#1825). */
+    internal fun fillEpisodes(sessionId: String, episodes: List<Episode>, current: Int, description: String): Boolean {
+        val s = session?.takeIf { it.sessionId == sessionId && episodes.isNotEmpty() } ?: return false
+        session = s.copy(episodes = episodes, currentEpisodeIndex = current, description = description)
+        return true
     }
 
     /** The last progress report sent; each waits for the one before, so they land in order. */

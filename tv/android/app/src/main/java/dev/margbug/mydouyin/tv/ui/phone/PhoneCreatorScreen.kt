@@ -103,7 +103,6 @@ import dev.margbug.mydouyin.tv.core.FilterGroup
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.ModeInfo
-import dev.margbug.mydouyin.tv.core.PRODUCER_AUTHOR_PREFIX
 import dev.margbug.mydouyin.tv.core.isDynamicPostCard
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
@@ -150,13 +149,13 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
 
-/** Built-in modes with an `author:<id>` creator feed and a follow (iOS `creatorFeedSources`). */
-internal val CreatorFeedModes: Set<Mode> = setOf(Mode.DOUYIN, Mode.BILI, Mode.YOUTUBE, Mode.TIKTOK)
+/** Built-in modes with an `author:<id>` creator feed (iOS `creatorFeedSources`); 红果's are its 出品方 and actors. */
+internal val CreatorFeedModes: Set<Mode> = setOf(Mode.DOUYIN, Mode.BILI, Mode.YOUTUBE, Mode.TIKTOK, Mode.HONGGUO)
 
 /** A cast member tapped on a detail page, or a creator outside [CreatorFeedModes] without an author token, lists works by a name search. */
 internal fun creatorUsesNameSearch(ui: CreatorUi): Boolean =
     ui.authorId.startsWith(CAST_AUTHOR_PREFIX) ||
-        ui.source !in CreatorFeedModes && ui.authorToken.isEmpty() && !ui.authorId.startsWith(PRODUCER_AUTHOR_PREFIX)
+        ui.source !in CreatorFeedModes && ui.authorToken.isEmpty()
 
 private val DouyinRed = Color(0xFFFE2C55)
 private val Emerald = Color(0xFF10B981)

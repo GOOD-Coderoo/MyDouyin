@@ -42,7 +42,7 @@ func TestDetailProducer(t *testing.T) {
 		_, _ = w.Write([]byte(`{"code":0,"data":{"video_data":{"series_id_str":"7722558818290256921","series_title":"废土黑作坊","episode_cnt":1,
 			"video_list":[{"vid":"7722558818290256922","vid_index":1}],"main_creator_users":[
 			{"user_id":"3788279758730618","base_info":{"user_name":"陆轻舟"},"user_tag":{"creator_type":5}},
-			{"user_id":"1611220061525083","base_info":{"user_name":"幻漫剧场"},"user_tag":{"creator_type":2}}]}}}`))
+			{"user_id":"1611220061525083","base_info":{"user_name":"幻漫剧场","user_avatar":"https://p3.example/a.jpeg"},"user_tag":{"creator_type":2}}]}}}`))
 	}))
 	defer srv.Close()
 	c, err := New(Config{Direct: true})
@@ -57,7 +57,7 @@ func TestDetailProducer(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, err := c.GetSeries(t.Context(), "7722558818290256921")
-	if err != nil || s.Producer != "幻漫剧场" || s.ProducerID != "1611220061525083" {
+	if err != nil || s.Producer != "幻漫剧场" || s.ProducerID != "1611220061525083" || s.ProducerAvatar != "https://p3.example/a.jpeg" {
 		t.Fatalf("series = %+v, %v", s, err)
 	}
 	if params, _ := asked["biz_param"].(map[string]any); params["detail_page_version"] != 1.0 || asked["series_id"] != "7722558818290256921" {

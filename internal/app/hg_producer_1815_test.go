@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -122,4 +123,51 @@ func TestHGProducerPageAndTrackTab1815(t *testing.T) {
 		t.Fatalf("unfollowed: %+v, %q", a.hg.producers.List(), tt.Texts())
 	}
 	snap("empty")
+}
+
+type castHGService struct {
+	*stubHGService
+	cast []hg.Person
+}
+
+func (s castHGService) SeriesCast(context.Context, string, int, int) ([]hg.Person, error) {
+	return s.cast, nil
+}
+
+// A drama's page names all who made it, and one opens their works by account
+// rather than a search for the name (#1817).
+func TestHGDetailCastOpensWorksByAccount1817(t *testing.T) {
+	svc := castHGService{cast: []hg.Person{
+		{UserID: "11", Name: "吴逸迦", Role: "饰 李青"}, {UserID: "12", Name: "章铭雯", Role: "饰 徐妙云"}, {UserID: "13", Name: "王晓虎", Role: "导演"},
+	}, stubHGService: &stubHGService{
+		getSeriesFn: func(_ context.Context, id string) (hg.Series, error) {
+			return hg.Series{ID: id, Title: "洪武篇", Actors: []string{"吴逸迦", "章铭雯"}, Abstract: "李青穿越大明。"}, nil
+		},
+		personWorksFn: func(_ context.Context, id, _ string) (hg.Page[hg.Series], error) {
+			if id != "12" {
+				t.Errorf("asked for the works of %q", id)
+			}
+			return hg.Page[hg.Series]{Items: []hg.Series{{ID: "7009", Title: "极品状元"}}}, nil
+		},
+	}}
+	for i := range 24 {
+		svc.cast = append(svc.cast, hg.Person{UserID: fmt.Sprint(100 + i), Name: fmt.Sprintf("参演者%d", i), Role: "饰 路人"})
+	}
+	a, tt := newHGTestApp(t, svc)
+	a.switchMode(modeHongguo)
+	a.hgOpenDetail(hg.Series{ID: "7001", Title: "洪武篇"})
+	waitUntil(t, a, tt, "the cast", func() bool { return len(a.hg.top().cast) > 0 && !a.hg.top().loading })
+	tt.Frame()
+	if !tt.HasText("演职人员") || !tt.HasText("王晓虎") || !tt.HasText("饰 徐妙云") {
+		t.Fatalf("cast: %q", tt.Texts())
+	}
+	if dir := os.Getenv("DY_HUB_SHOT"); dir != "" {
+		shoot(t, tt, filepath.Join(dir, "1817-detail.png"))
+	}
+	hgClick(t, tt, "演员 章铭雯")
+	waitUntil(t, a, tt, "the works", func() bool { return a.hg.top().works != nil && a.hg.top().works.loaded })
+	tt.Frame()
+	if !tt.HasText("极品状元") {
+		t.Fatalf("works: %q", tt.Texts())
+	}
 }

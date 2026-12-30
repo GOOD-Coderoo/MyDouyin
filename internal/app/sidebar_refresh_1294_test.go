@@ -81,7 +81,9 @@ func TestSidebarRefresh1294_YouTube(t *testing.T) {
 
 	a.switchMode(modeYouTube)
 	waitYTPost(t, a, tt, func() bool { return tt.HasText("YT首页批1") })
-	assertNoRefreshBtn(t, tt, "YouTube home")
+	if !tt.HasText("刷新") {
+		t.Fatalf("YouTube home should render 刷新 button (#1843); texts=%q", tt.Texts())
+	}
 
 	clickDockItem(t, tt, "首页")
 	waitYTPost(t, a, tt, func() bool { return tt.HasText("YT首页批2") })

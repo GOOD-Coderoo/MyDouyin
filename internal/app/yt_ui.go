@@ -90,6 +90,9 @@ func (a *app) ytTopBar(c *ui.Context, y *ytApp) {
 				if iconButton(c.Key("yt-back"), iconBack, 18, pal.muted, "返回").Clicked() {
 					a.ytPop()
 				}
+				if top.kind == ytPagePlayer && iconButton(c.Key("yt-exit"), iconClose, 16, pal.muted, "退出播放").Clicked() {
+					a.ytExitPlayer()
+				}
 				if top.kind != ytPagePlayer {
 					ui.Text(c, tl(top.title)).FontSize(15).FontWeight(boldWeight(600)).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(240)
 				}
@@ -240,6 +243,9 @@ func (a *app) ytHomeView(c *ui.Context, y *ytApp) {
 				a.ytOpenLogin()
 			}
 		}
+		if homeRefreshPill(c, "yt-home-refresh", "刷新", y.home.loading && len(y.home.items) == 0).Clicked() {
+			a.ytRefreshKey()
+		}
 	})
 
 	l := y.home
@@ -257,11 +263,11 @@ func (a *app) ytHomeView(c *ui.Context, y *ytApp) {
 	// Keep the Shorts and 直播 shelves rich on the first screen: mixed home
 	// pages are mostly videos, so pull a few extra pages when Shorts are scarce
 	// (bounded, stops at once there are enough items or the feed runs out).
-	if l.loaded && !l.loading && l.hasMore && l.err == "" && y.homeFillPages < 8 && (len(shorts) < cols || len(normal) < cols*2) {
+	if l.loaded && !l.loading && l.hasMore && l.err == "" && y.homeFillPages < 8 && (len(shorts) < cols && !y.prefs.HideShorts || len(normal) < cols*2) {
 		y.homeFillPages++
 		a.ytLoadHome(false)
 	}
-	if y.homeLive != nil && y.homeLive.loaded && !y.homeLive.loading && y.homeLive.hasMore && y.homeLive.err == "" &&
+	if !y.prefs.HideLive && y.homeLive != nil && y.homeLive.loaded && !y.homeLive.loading && y.homeLive.hasMore && y.homeLive.err == "" &&
 		y.homeLiveFillPages < 3 && len(live) < 10 {
 		y.homeLiveFillPages++
 		a.ytLoadHomeLive(false)
@@ -295,7 +301,7 @@ func (a *app) ytHomeView(c *ui.Context, y *ytApp) {
 		add(homeRow{kind: rowHead, sec: "shorts"}, "head-shorts")
 		add(homeRow{kind: rowStrip, sec: "shorts"}, "strip-shorts")
 	}
-	if len(live) > 0 {
+	if len(live) > 0 && !y.prefs.HideLive {
 		add(homeRow{kind: rowHead, sec: "live"}, "head-live")
 		add(homeRow{kind: rowStrip, sec: "live"}, "strip-live")
 	}

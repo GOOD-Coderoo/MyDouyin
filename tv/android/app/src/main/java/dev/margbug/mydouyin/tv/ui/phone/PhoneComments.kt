@@ -286,6 +286,8 @@ internal class DanmakuTab(
     /** True while the lines are still on their way, so an empty list is not yet "none". */
     val loading: Boolean,
     val emptyText: String,
+    /** The site has no comments: the lines are all the sheet shows. */
+    val alone: Boolean = false,
     val onSeek: (Long) -> Unit,
 )
 
@@ -357,7 +359,7 @@ private fun CommentsPanel(
     val tokens = MyDouyinColors.current
     val context = LocalContext.current
     val focus = LocalFocusManager.current
-    var danmakuSelected by remember { mutableStateOf(false) }
+    var danmakuSelected by remember { mutableStateOf(danmaku?.alone == true) }
     val shownDanmaku = danmaku?.takeIf { danmakuSelected }
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
@@ -369,7 +371,7 @@ private fun CommentsPanel(
     val imageUrl: (String) -> String = remember(core, controller.target.mode) {
         { raw -> core?.imageUrl(raw, controller.target.mode) ?: raw }
     }
-    LaunchedEffect(controller) { controller.start() }
+    LaunchedEffect(controller) { if (danmaku?.alone != true) controller.start() }
     val rows = controller.rows
     LaunchedEffect(controller, listState) {
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index to listState.layoutInfo.totalItemsCount }
@@ -687,7 +689,7 @@ private fun CommentsHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            ScopeTab(
+            if (danmaku?.alone != true) ScopeTab(
                 label = if (target.hasEpisodeTab) "剧评" else "评论",
                 count = controller.countFor(CommentScope.SERIES),
                 selected = showComments && controller.activeScope == CommentScope.SERIES,

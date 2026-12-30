@@ -11,6 +11,7 @@ import {
   getServers,
   hasPassword,
   listDir,
+  listThumbs,
   mediaHeaders,
   normalizeBaseUrl,
   parseJSON,
@@ -26,9 +27,11 @@ import {
 } from "./api.ts";
 import { fetchDanmaku } from "./danmu.ts";
 import {
+  coverOf,
   Episode,
   extension,
   getIndex,
+  isImage,
   isSubtitle,
   isVideo,
   naturalCompare,
@@ -66,6 +69,7 @@ const KV_PROGRESS = "progress";
 const PROGRESS_KEPT = 600;
 const PROGRESS_WRITE_MS = 30_000; // a router's flash and a phone's need no write a second
 const WATCHED_AT = 0.92;
+const MAX_IMAGE_BYTES = 12 << 20; // the host loads no larger picture
 
 // Ids name what they open: w:<server>:<work key>, d:<server>:<folder path>,
 // f:<server>:<file path>. A file is an episode's id and its play token.
@@ -173,6 +177,24 @@ function fileCard(srv: Server, path: string, size: number, p?: Progress) {
     cover_aspect: "16:9",
     ...progressFields(p),
   };
+}
+
+function imageCard(srv: Server, path: string, size: number) {
+  const { name } = splitPath(path);
+  return {
+    id: fileId(srv, path),
+    title: stem(name),
+    content_kind: "gallery",
+    remarks: [extension(name).toUpperCase(), sizeLabel(size)].filter((s) => s !== "").join(" · "),
+    cover_aspect: "16:9",
+  };
+}
+
+// imageHeaders sign in for a picture on one of the servers, as mediaHeaders do
+// for a video. Its address stays without the password.
+export function imageHeaders(url: string): Record<string, string> {
+  const srv = getServers().find((s) => url.startsWith(s.url + "/"));
+  return srv ? mediaHeaders(srv) : {};
 }
 
 type Placed = { srv: Server; work: Work };
@@ -302,7 +324,12 @@ function paged<T>(items: T[], page: number, limit: number): { items: T[]; page: 
 }
 
 async function folderCards(srv: Server, path: string, sort: string) {
-  const entries = (await listDir(srv, path)).filter((e) => (e.dir ? !/^[.@#$]/.test(e.name) : isVideo(e.name)));
+  const all = await listDir(srv, path);
+  const images = all.filter((e) => !e.dir && isImage(e.name)).map((e) => e.name);
+  const covers = new Map(all.filter((e) => !e.dir && isVideo(e.name)).map((e) => [e.name, coverOf(e.name, images)]));
+  const thumbs = images.length > 0 || covers.size > 0 ? await listThumbs(srv, path) : {};
+  const shown = [...covers.values()]; // on their video's card, not as cards of their own
+  const entries = all.filter((e) => (e.dir ? !/^[.@#$]/.test(e.name) : covers.has(e.name) || (isImage(e.name) && !shown.includes(e.name))));
   entries.sort(
     (a, b) =>
       Number(b.dir) - Number(a.dir) || (sort === "updated" ? b.mtime - a.mtime : 0) || naturalCompare(a.name, b.name),
@@ -310,7 +337,15 @@ async function folderCards(srv: Server, path: string, sort: string) {
   const progress = getProgress();
   return entries.map((e) => {
     const child = `${path}/${e.name}`;
-    if (!e.dir) return fileCard(srv, child, e.size, progress[fileId(srv, child)]);
+    if (covers.has(e.name)) {
+      const cover = covers.get(e.name);
+      const poster_url = thumbs[cover || e.name] || (cover ? fileUrl(srv, `${path}/${cover}`) : "");
+      return { ...fileCard(srv, child, e.size, progress[fileId(srv, child)]), poster_url };
+    }
+    if (!e.dir) {
+      const poster_url = thumbs[e.name] || (e.size <= MAX_IMAGE_BYTES ? fileUrl(srv, child) : "");
+      return { ...imageCard(srv, child, e.size), poster_url };
+    }
     return { id: folderId(srv, child), title: e.name, content_kind: "list", remarks: "文件夹", cover_aspect: "16:9" };
   });
 }
@@ -419,8 +454,10 @@ export async function detail(id: string) {
     };
   }
   if (kind !== "f") throw new Error("这是一个文件夹，请从「文件夹」里打开");
-  const entry = (await siblings(srv, rest)).find((e) => e.name === splitPath(rest).name);
+  const { dir, name } = splitPath(rest);
+  const entry = (await listDir(srv, dir)).find((e) => !e.dir && e.name === name);
   if (!entry) throw new Error("文件不在这个文件夹里了，可能被移动或删除");
+  if (isImage(name)) return { card: imageCard(srv, rest, entry.size), images: [{ url: fileUrl(srv, rest) }], description: rest };
   return { card: fileCard(srv, rest, entry.size, getProgress()[id]), description: rest };
 }
 

@@ -494,7 +494,7 @@ class TvSingleModeSearchAndContextMenuTest {
         val cards = vm.feeds[vm.feedKey(Mode.DOUYIN, "recommend")]!!.load.valueOrNull!!.items
         composeRule.runMain {
             vm.intent(UiIntent.FocusedContent)
-            vm.onCardFocused(cards[1], "${vm.feedKey(Mode.DOUYIN, "recommend")}/grid/${cards[1].id}/1", cards, vm.feedKey(Mode.DOUYIN, "recommend"))
+            vm.onCardFocused(cards[1], "${vm.feedKey(Mode.DOUYIN, "recommend")}/grid/${cardKeys(cards)[1]}", cards, vm.feedKey(Mode.DOUYIN, "recommend"))
         }
         pumpFrames()
 
@@ -529,7 +529,7 @@ class TvSingleModeSearchAndContextMenuTest {
         val histCard = vm.history.valueOrNull!!.first()
         composeRule.runMain {
             vm.intent(UiIntent.FocusedContent)
-            vm.onCardFocused(histCard, "history/${histCard.source.id}/${histCard.id}/0", vm.history.valueOrNull!!, null)
+            vm.onCardFocused(histCard, "history/${cardKeys(listOf(histCard)).single()}", vm.history.valueOrNull!!, null)
             vm.onKey(KeyInput(RemoteKey.MENU, KeyPhase.DOWN))
         }
         pumpFrames()

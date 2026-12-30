@@ -672,7 +672,7 @@ func (a *app) ensureLive() *liveApp {
 		cfg.Douyin = a.c
 		cfg.DouyinGuest = func() bool { return a.hub.Pause().For(hub.Live) }
 		cfg.DouyinChat = func(ctx context.Context, webRID, text string) (dy.LiveMessage, error) {
-			return a.liveSendDouyinChat(ctx, l, webRID, text)
+			return ctx.Value(liveDouyinChat{}).(livehub.DouyinChatSender)(ctx, webRID, text)
 		}
 		l.ytSvc = a.ensureYT().svc
 	}

@@ -121,6 +121,20 @@ func TestYTHomeViewRendersGroupedSections(t *testing.T) {
 		t.Fatal("old top pill 长视频 still present")
 	}
 
+	// 隐藏 Shorts and 隐藏首页直播 take their shelves out, 刷新 loads anew (#1843).
+	shotTo(t, tt, "yt-home")
+	a.ytSetPrefs(ytPrefs{HideShorts: true, HideLive: true})
+	tt.Frame()
+	shotTo(t, tt, "yt-home-hidden")
+	if tt.HasText("HomeShortOne") || tt.HasText("HomeLiveOne") || !tt.HasText("HomeNormalOne") {
+		t.Fatalf("hidden shelves still show: %q", tt.Texts())
+	}
+	gen := a.yt.home.gen
+	if err := tt.Click("刷新"); err != nil {
+		t.Fatal(err)
+	}
+	waitYTPost(t, a, tt, func() bool { return a.yt.home.gen != gen && a.yt.home.loaded && !a.yt.home.loading })
+
 	normal, shorts, live := ytHomeSectionData(a.yt.home.items, a.yt.homeLive.items)
 	if len(normal) == 0 || len(shorts) == 0 || len(live) != 11 { // HomeLiveOne + 10 wall live
 		t.Fatalf("section counts normal=%d shorts=%d live=%d, want live=11", len(normal), len(shorts), len(live))

@@ -262,9 +262,11 @@ type page struct {
 	covered      coveredPage  // and its layout then (cover)
 	authorID     string       // an author's works, where is_top is meaningful
 	replays      bool         // this creator's 直播回放 grid
+	worksFind    string       // what is typed in an author's page's own search field
+	worksQuery   string       // the search of this author's works the page lists, "" for all of them (#1834)
 	dramas       *dyDramaList // creator or saved 短剧 poster list (#1236)
 	dramaMeta    *dy.Drama    // header metadata for a 短剧 episode list (#1236)
-	worksFeed    *sheetFeed   // TA的作品 feed backing this page, for bidirectional newer-works paging (#567)
+	worksFeed    *sheetFeed   // TA的作品 or 合集 feed backing this page, for paging upward too (#567, #1821)
 	worksDetour  bool         // stepped into from the page under it while TA的作品 showed: off that tab, a step goes back to it (#1003)
 	cameFrom     string       // an author's page: the video it was opened from, marked among the works (#1390)
 	worksGrid    worksGrid    // and where its grid keeps them, while worksFeed is set
@@ -415,6 +417,7 @@ type app struct {
 	captureMu                 sync.Mutex
 	c                         *dy.Client
 	dir                       string
+	webCache                  webCache
 	cacheDir                  string            // persistent cache root (empty in tests unless explicitly configured)
 	pages                     []*page           // the window shows the last
 	stacks                    map[*page][]*page // each root's pages, as they were when another root was shown, by root
@@ -624,6 +627,7 @@ type app struct {
 	quality         string  // the definition chosen, "" or "智能" for Douyin's pick
 	liveQuality     string  // the live room definition chosen, "" or "智能" for live default
 	ytQuality       int     // MyYouTube's 固定画质: the height each video starts at, 0 for 自动 (#128)
+	ytTheaterPanel  bool    // a video MyYouTube opens in 剧场 shows its comments too (#1843)
 	ytTheater       bool    // MyYouTube opens videos in 剧场, as its 剧场 button last left it (#130)
 	volume                float64 // 0 to maxVolume()
 	muted                 bool
@@ -3273,6 +3277,11 @@ type sheetFeed struct {
 	located    bool   // 正在播放 located the video in TA的作品: player up/down steps this feed (#499)
 	missing    string // a video 正在播放 found not among the works, no longer offered (#1187)
 
+	// 合集's: the episode its list was last brought to (locateEpisode), and
+	// the step waiting for the episodes it goes over to load (stepEpisode).
+	at   string
+	step int
+
 	// TA的作品's upward (newer) pagination after jumpWorks: prepends contiguous
 	// batches above items until the author's newest works and pinned posts are
 	// reached (#567).
@@ -3459,6 +3468,9 @@ func (a *app) showSheetTab(sh *sheet, t sheetTab) {
 	sh.findBar = nil
 	sh.tab, sh.fading, sh.draft.emojiOpen = t, false, false
 	sh.draft.closeMention()
+	if t == sheetTabMix {
+		sh.feed(t).at = "" // opened again, it shows the episode playing (#1821)
+	}
 	if t == sheetTabComments {
 		if len(sh.items) == 0 && sh.next != nil {
 			a.moreComments(sh)
@@ -3896,6 +3908,7 @@ func (a *app) prependWorks(f *sheetFeed, batch []dy.Video) int {
 		f.list.ScrollTo(1+(oldIdx+len(fresh))/3, ui.Start)
 	}
 	f.prevWaitLayout = true
+	f.at = ""
 	return len(fresh)
 }
 
@@ -3922,6 +3935,9 @@ func (a *app) moreFeed(sh *sheet, t sheetTab) {
 			f.done = true
 			return
 		}
+		if t == sheetTabMix && f.startCursor > 0 {
+			f.prev = a.earlierEpisodesPager(sh, f.startCursor)
+		}
 	}
 	f.busy = true
 	next := f.next
@@ -3934,7 +3950,7 @@ func (a *app) moreFeed(sh *sheet, t sheetTab) {
 				p.fetching = false
 			}
 			if err != nil {
-				f.msg = err.Error()
+				f.msg, f.step = err.Error(), 0
 				if errors.Is(err, tiktok.ErrVerify) {
 					f.msg = ttPostsHeldBack
 				}
@@ -3946,6 +3962,9 @@ func (a *app) moreFeed(sh *sheet, t sheetTab) {
 			f.msg, f.done = "", len(vs) == 0
 			if p == nil {
 				f.items = append(f.items, vs...)
+				if t == sheetTabMix {
+					a.stepEpisode(sh)
+				}
 				return
 			}
 			p.done = f.done
@@ -3966,7 +3985,7 @@ func (a *app) moreFeed(sh *sheet, t sheetTab) {
 // earlierEpisodes lists sh's series from its first episode, rather than
 // near the one playing.
 func (a *app) earlierEpisodes(sh *sheet) {
-	sh.mix = &sheetFeed{}
+	sh.mix = &sheetFeed{at: sh.v.ID} // at the first episode, not the one playing
 	a.moreFeed(sh, sheetTabMix)
 }
 
@@ -3997,7 +4016,7 @@ func (a *app) playSheetVideo(sh *sheet, t sheetTab, i int) {
 	}
 	switch t {
 	case sheetTabMix:
-		p.title = mixTitle + sh.v.Mix.Name
+		p.title, p.worksFeed = mixTitle+sh.v.Mix.Name, f
 	case sheetTabAuthor:
 		p.title, p.authorID, p.worksFeed = "@"+sh.worksOf().Author, sh.worksOf().AuthorID, f
 	}
@@ -4360,7 +4379,12 @@ const mixTitle = "合集："
 // author's works by date or a 合集's episodes, which 倒序连播 plays up
 // (#229); a feed has none to turn around.
 func (p *page) ordered() bool {
-	return p.authorID != "" || strings.HasPrefix(p.title, mixTitle) || strings.HasPrefix(p.title, dramaTitle)
+	return p.authorID != "" || p.ofMix()
+}
+
+// ofMix reports whether p lists the episodes of a 合集 or 短剧.
+func (p *page) ofMix() bool {
+	return strings.HasPrefix(p.title, mixTitle) || strings.HasPrefix(p.title, dramaTitle)
 }
 
 func (p *page) isWatchHistory() bool {
@@ -6166,7 +6190,7 @@ func (a *app) step(d int) {
 
 func (a *app) stepVideo(p *page, d int, now time.Time) {
 	dir := cmp.Compare(d, 0) // 连播 may go over several at once (autoStep)
-	if a.stepLocatedWorks(p, dir, now) {
+	if a.stepLocatedWorks(p, dir, now) || a.stepMix(p, dir, now) {
 		return
 	}
 	if p.worksDetour && p == a.cur() && (a.sheet == nil || a.sheet.tab != sheetTabAuthor) {
@@ -7474,6 +7498,7 @@ func Run() error {
 		a.pluginDevDirs = envPluginDevDirs()
 	}
 	a.loadSettings(settingsFile())
+	a.startWebCache()
 	a.loadTaskMgrIcon()
 	log.Printf("settings: mode=%s path=%s", runtimeProfileMode(), a.settingsFile)
 	if applySoftwareRenderEnv(runtime.GOOS, a.softwareRender) {

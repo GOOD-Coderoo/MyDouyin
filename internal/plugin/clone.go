@@ -609,6 +609,8 @@ func cloneEpisodeItem(ep EpisodeItem) EpisodeItem {
 		PositionSec:     ep.PositionSec,
 		ProgressPercent: ep.ProgressPercent,
 		Watched:         ep.Watched,
+		Locked:          ep.Locked,
+		Note:            strings.Clone(ep.Note),
 	}
 }
 

@@ -12,6 +12,7 @@ declare const host: {
 };
 
 const VIDEO_EXT = /\.(mp4|m4v|mkv|mov|webm|ts|m2ts|mts|flv|avi)$/i;
+const IMAGE_EXT = /\.(jpe?g|png|webp|gif|heic)$/i;
 const SUBTITLE_EXT = /\.(srt|ass|ssa|vtt)$/i;
 const RESCAN_AFTER_MS = 12 * 3600_000;
 // Few at a time: behind Alist each listing may be a cloud drive's API call,
@@ -62,6 +63,10 @@ export function isVideo(name: string): boolean {
   return VIDEO_EXT.test(name);
 }
 
+export function isImage(name: string): boolean {
+  return IMAGE_EXT.test(name);
+}
+
 export function isSubtitle(name: string): boolean {
   return SUBTITLE_EXT.test(name);
 }
@@ -89,6 +94,14 @@ export function naturalCompare(a: string, b: string): number {
     return x[i] < y[i] ? -1 : 1;
   }
   return x.length - y.length;
+}
+
+// coverOf is the picture kept beside a video under its name, as film.jpg or
+// Kodi's film-poster.jpg.
+export function coverOf(video: string, images: string[]): string | undefined {
+  const base = stem(video).toLowerCase();
+  const names = ["", "-thumb", "-poster", "-cover", "-fanart"].map((s) => base + s);
+  return names.map((n) => images.find((i) => stem(i).toLowerCase() === n)).find((i) => i);
 }
 
 // ---- file names ----

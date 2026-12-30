@@ -94,6 +94,34 @@ const card = { id, title, poster_url, poster_transform: { type: "aes-cbc", key: 
 
 ---
 
+## 首页大屏轮播与榜单
+
+`homeFeed` 返回的分区可以用 `type` 声明展示方式，第三方插件和官方插件一样可用：
+
+- `"hero"`：手机和平板上作为首页顶部的大屏轮播，最多 8 张。只在插件的第一个（非滑动流）频道生效，其他频道显示为普通横排。
+- `"top10"`：带名次的榜单横排，取前 10 张。
+
+不认识这两个值的客户端会照常显示为普通分区。
+
+```js
+return { sections: [
+  { id: "banner", type: "hero", title: "精选", cards },
+  { id: "week", type: "top10", title: "本周热播", cards: ranking },
+] };
+```
+
+## 自建插件市场订阅
+
+把下面格式的 `index.json` 放到任意 `http(s)` 地址，用户在「插件市场 → 插件订阅」里添加链接后，就能一键安装、更新和卸载其中的插件：
+
+```json
+{ "plugins": [
+  { "id": "my-plugin", "label": "我的插件", "version": "1.0.0", "description": "……", "downloadUrl": "https://example.com/my-plugin.mdp", "sha256": "可选" }
+] }
+```
+
+订阅里的 `official` 字段会被忽略。与官方插件同 ID 的条目会标为「会替换官方版」，不参与一键安装和更新。
+
 ## 桌面端插件首页预加载
 
 在插件的 `manifest.json` 顶层加入 `"homePreload": true`。用户向下滚动到距首页底部约一屏时，桌面端会提前调用 `homeFeed(cursor)`。默认关闭，未开启的插件仍在页尾附近自动加载。此选项不影响分类、搜索或短剧列表。
