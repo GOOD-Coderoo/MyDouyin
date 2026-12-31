@@ -1031,7 +1031,7 @@ func (p *pluginApp) initImages(a *app) {
 		Transport: tr,
 		Timeout:   15 * time.Second,
 	}
-	if pluginIsRedditTimeline(p) && !testing.Testing() {
+	if p.timelineSpec().HostTranslate && !testing.Testing() {
 		p.tl.host.svc = yt.New(yt.Config{HTTPClient: hc})
 	}
 	referer := strings.TrimSpace(p.manifest.Network.ImageReferer)

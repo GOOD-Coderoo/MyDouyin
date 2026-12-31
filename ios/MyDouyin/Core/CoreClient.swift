@@ -683,8 +683,9 @@ final class CoreClient: Sendable {
         try await get(["auth", "status"])
     }
 
-    func qrStart(mode: ModeID) async throws -> CoreQRStart {
-        try await send("POST", ["auth", mode.rawValue, "qr", "start"], body: [String: String]())
+    /// `site` is one of the mode's `qrLogins`, nil for a mode with a single QR login.
+    func qrStart(mode: ModeID, site: String? = nil) async throws -> CoreQRStart {
+        try await send("POST", ["auth", mode.rawValue, "qr", "start"], body: site.map { ["site": $0] } ?? [:])
     }
 
     func qrPoll(mode: ModeID, sessionId: String) async throws -> CoreQRPoll {

@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -57,23 +58,25 @@ var newLiveStreamClient = func(m *liveMode, p live.Platform) *http.Client {
 }
 
 const (
-	liveChLive    = "live"
-	liveChAll     = "all"
-	liveChHuya    = "huya"
-	liveChDouyu   = "douyu"
-	liveChBili    = "bilibili"
-	liveChDouyin  = "douyin"
-	liveChTwitch  = "twitch"
-	liveChKick    = "kick"
-	liveChSOOP    = "soop"
-	liveChRecBili = "rec_bili"
-	liveChRecDY   = "rec_dy"
-	liveChRecHuya = "rec_huya"
-	liveChRecDyu  = "rec_douyu"
-	liveChRecTw   = "rec_twitch"
-	liveChRecKick = "rec_kick"
-	liveChRecSOOP = "rec_soop"
-	liveGroupPref = "group:"
+	liveChLive     = "live"
+	liveChAll      = "all"
+	liveChHuya     = "huya"
+	liveChDouyu    = "douyu"
+	liveChBili     = "bilibili"
+	liveChDouyin   = "douyin"
+	liveChTwitch   = "twitch"
+	liveChKick     = "kick"
+	liveChSOOP     = "soop"
+	liveChPanda    = "pandatv"
+	liveChRecBili  = "rec_bili"
+	liveChRecDY    = "rec_dy"
+	liveChRecHuya  = "rec_huya"
+	liveChRecDyu   = "rec_douyu"
+	liveChRecTw    = "rec_twitch"
+	liveChRecKick  = "rec_kick"
+	liveChRecSOOP  = "rec_soop"
+	liveChRecPanda = "rec_pandatv"
+	liveGroupPref  = "group:"
 
 	liveH264RouteID     = "h264-fallback"
 	liveH264RoutePrefix = "h264:"
@@ -94,6 +97,10 @@ type liveMode struct {
 	hotPages      *cursorPages[live.SearchRoom]
 	hotCtx        context.Context // the hot lists', which outlive the request that starts one
 	stopHot       context.CancelFunc
+
+	qrMu                          sync.Mutex
+	qr                            *liveQR
+	huyaLoginBase, douyuLoginBase string // "" is the platforms' own; tests point them elsewhere
 }
 
 func newLiveMode(e *env) (adapter, error) {
@@ -145,6 +152,7 @@ func newLiveMode(e *env) (adapter, error) {
 	lh, err := livehub.New(livehub.Config{
 		HTTPClient:            newLiveHTTPClient(nil),
 		OverseasHTTPClient:    newLiveHTTPClient(&m.proxy),
+		PandaTVAutoProxy:      m.proxy.UsesAutoProxy,
 		FollowsPath:           followsPath,
 		HuyaCookies:           func() string { return liveCredential(e.profileDir, live.PlatformHuya) },
 		DouyuCookies:          func() string { return liveCredential(e.profileDir, live.PlatformDouyu) },
@@ -344,6 +352,8 @@ func livePlatformLabel(p live.Platform) string {
 		return "Kick"
 	case live.PlatformSOOP:
 		return "SOOP"
+	case live.PlatformPandaTV:
+		return "PandaTV"
 	default:
 		return string(p)
 	}
@@ -396,6 +406,7 @@ func (m *liveMode) Channels(context.Context) ([]ChannelTab, error) {
 		{ID: liveChTwitch, Title: "Twitch", Kind: "live"},
 		{ID: liveChKick, Title: "Kick", Kind: "live"},
 		{ID: liveChSOOP, Title: "SOOP", Kind: "live"},
+		{ID: liveChPanda, Title: "PandaTV", Kind: "live"},
 		{ID: liveChRecHuya, Title: "虎牙热门", Kind: "live"},
 		{ID: liveChRecDyu, Title: "斗鱼热门", Kind: "live"},
 		{ID: liveChRecBili, Title: "B站热门", Kind: "live"},
@@ -403,6 +414,7 @@ func (m *liveMode) Channels(context.Context) ([]ChannelTab, error) {
 		{ID: liveChRecTw, Title: "Twitch热门", Kind: "live"},
 		{ID: liveChRecKick, Title: "Kick热门", Kind: "live"},
 		{ID: liveChRecSOOP, Title: "SOOP热门", Kind: "live"},
+		{ID: liveChRecPanda, Title: "PandaTV热门", Kind: "live"},
 	}
 	if fs := m.hub.Follows(); fs != nil {
 		channels := fs.List()
@@ -439,13 +451,15 @@ func (m *liveMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		return m.feedHot(ctx, live.PlatformHuya, q.Cursor)
 	case liveChRecDyu:
 		return m.feedHot(ctx, live.PlatformDouyu, q.Cursor)
-	case liveChRecTw, liveChRecKick, liveChRecSOOP:
+	case liveChRecTw, liveChRecKick, liveChRecSOOP, liveChRecPanda:
 		p := live.PlatformTwitch
 		switch ch {
 		case liveChRecKick:
 			p = live.PlatformKick
 		case liveChRecSOOP:
 			p = live.PlatformSOOP
+		case liveChRecPanda:
+			p = live.PlatformPandaTV
 		}
 		page, err := m.feedHot(ctx, p, q.Cursor)
 		var said *Error
@@ -453,7 +467,7 @@ func (m *liveMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 			return page, ErrNeedProxy("连不上 " + livePlatformLabel(p) + "，请检查设置里的海外代理")
 		}
 		return page, err
-	case liveChLive, liveChAll, liveChHuya, liveChDouyu, liveChBili, liveChDouyin, liveChTwitch, liveChKick, liveChSOOP:
+	case liveChLive, liveChAll, liveChHuya, liveChDouyu, liveChBili, liveChDouyin, liveChTwitch, liveChKick, liveChSOOP, liveChPanda:
 		return m.feedFollowed(ctx, ch, "")
 	default:
 		if g, ok := strings.CutPrefix(ch, liveGroupPref); ok && g != "" {
@@ -538,6 +552,8 @@ func liveTabMatchesPlatform(tab string, p live.Platform) bool {
 		return p == live.PlatformKick
 	case liveChSOOP:
 		return p == live.PlatformSOOP
+	case liveChPanda:
+		return p == live.PlatformPandaTV
 	default:
 		return true
 	}
@@ -1008,6 +1024,9 @@ func (m *liveMode) Search(ctx context.Context, q, cursor string) (SearchSection,
 		if m.overseasProxy.Load() || m.hub.SOOPReachable() {
 			hubPlatforms = append(hubPlatforms, live.PlatformSOOP)
 		}
+		if m.overseasProxy.Load() || m.hub.PandaTVReachable() {
+			hubPlatforms = append(hubPlatforms, live.PlatformPandaTV)
+		}
 		hubLists = make([][]live.SearchRoom, len(hubPlatforms))
 		hubErrs = make([]error, len(hubPlatforms))
 		for i, plat := range hubPlatforms {
@@ -1386,7 +1405,7 @@ func (m *liveMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) 
 		headers["Referer"] = plan.Referer
 	}
 
-	opts := media.StreamOptions{Headers: headers, Client: newLiveStreamClient(m, p)}
+	opts := media.StreamOptions{Headers: headers, Client: cmp.Or(plan.MediaClient, newLiveStreamClient(m, p))}
 	var proxiedURL string
 	if p == live.PlatformBili && lineID == "" && len(plan.Lines) > 1 {
 		urls := make([]string, len(plan.Lines))

@@ -109,7 +109,7 @@ func (r *renrenMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	case q.Channel == rrChRank:
 		return r.rank(ctx, q)
 	case q.Channel == rrChMine:
-		return r.mine(ctx)
+		return r.mine(ctx, q.Cursor)
 	}
 	return FeedPage{}, errNotFound("未知频道：" + q.Channel)
 }
@@ -244,10 +244,22 @@ func (r *renrenMode) rank(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	return out, nil
 }
 
-// mine is 追剧: the account's favorites and its watch history.
-func (r *renrenMode) mine(ctx context.Context) (FeedPage, error) {
+// rrFavCursor and a page number is where the 我的追剧 shelf goes on.
+const rrFavCursor = "fav:"
+
+// mine is 追剧: the account's favorites and its watch history. A cursor is the
+// favorites shelf's own, and reads its next page (#1850).
+func (r *renrenMode) mine(ctx context.Context, cursor string) (FeedPage, error) {
 	if !r.svc.LoggedIn() {
 		return FeedPage{}, ErrNeedLogin("登录人人视频后查看追剧")
+	}
+	if rest, ok := strings.CutPrefix(cursor, rrFavCursor); ok {
+		page := adaptAtoi(rest)
+		favs, err := r.svc.Favorites(ctx, page, rrPageSize)
+		if err != nil {
+			return FeedPage{}, rrError(err)
+		}
+		return FeedPage{Items: r.cards(favs.Items), NextCursor: rrFavCursor + strconv.Itoa(page+1), HasMore: favs.HasMore}, nil
 	}
 	var (
 		wg   sync.WaitGroup
@@ -281,7 +293,7 @@ func (r *renrenMode) mine(ctx context.Context) (FeedPage, error) {
 		hcards = append(hcards, c)
 	}
 	return FeedPage{Shelves: []Shelf{
-		{ID: "favorites", Title: "我的追剧", Aspect: Aspect2x3, Items: r.cards(favs.Items)},
+		{ID: "favorites", Title: "我的追剧", Aspect: Aspect2x3, Items: r.cards(favs.Items), HasMore: favs.HasMore, Cursor: rrFavCursor + "2"},
 		{ID: "history", Title: "观看历史", Aspect: Aspect2x3, Items: adaptCards(hcards)},
 	}}, nil
 }
@@ -328,9 +340,26 @@ func (r *renrenMode) drama(ctx context.Context, id, quality string) (rr.DramaDet
 	if d, ok := r.details.get(key); ok {
 		return d, nil
 	}
+	// The page says nothing of the account's 收藏, the seasons or the likes: those come beside it (#1850).
+	var (
+		wg      sync.WaitGroup
+		seasons []rr.Season
+		fav     bool
+		likes   int
+		serr    error
+	)
+	wg.Go(func() {
+		sctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		seasons, fav, likes, serr = r.svc.DramaSecondary(sctx, id)
+	})
 	d, err := r.svc.DramaPage(ctx, id, quality, true)
+	wg.Wait()
 	if err != nil {
 		return d, rrError(err)
+	}
+	if serr == nil {
+		d.Seasons, d.Favorite, d.LikeCount = seasons, fav, likes
 	}
 	r.details.put(key, d)
 	return d, nil

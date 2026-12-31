@@ -17,17 +17,21 @@ import (
 
 const (
 	seriesDetailPath = "/novel/player/video_detail/v1/"
+	seriesBatchPath  = "/novel/player/multi_video_detail/player/v1"
 	profilePath      = "/reading/user/profile/get/v1/"
 	// creatorProducer is the creator_type of a 出品方, beside directors,
 	// writers and actors.
 	creatorProducer = 2
 )
 
-// askForCreators returns req, or for a drama's detail a copy asking for the
-// detail page: the SDK asks for page version 0, whose answer has no creators.
+// askForCreators returns req, or for the detail of one drama or several a copy
+// asking for the detail page: the SDK asks for page version 0, whose answer has no creators.
 func askForCreators(req *sdk.Request) (*sdk.Request, error) {
 	base, _, _ := strings.Cut(req.URL, "?")
-	if !strings.HasSuffix(base, seriesDetailPath) {
+	path := seriesDetailPath
+	if strings.HasSuffix(base, seriesBatchPath) {
+		path = seriesBatchPath
+	} else if !strings.HasSuffix(base, path) {
 		return req, nil
 	}
 	var body map[string]json.RawMessage
@@ -47,34 +51,50 @@ func askForCreators(req *sdk.Request) (*sdk.Request, error) {
 	if err != nil {
 		return nil, err
 	}
-	return resign(req, seriesDetailPath, wire)
+	return resign(req, path, wire)
 }
 
-// detailProducer is the 出品方 a detail answer names, its account and avatar.
-func detailProducer(raw []byte) (name, userID, avatar string) {
-	var env struct {
-		Data struct {
-			Video struct {
-				Creators []struct {
-					ID   json.RawMessage `json:"user_id"`
-					Base struct {
-						Name   string `json:"user_name"`
-						Avatar string `json:"user_avatar"`
-					} `json:"base_info"`
-					Tag struct {
-						Creator int `json:"creator_type"`
-					} `json:"user_tag"`
-				} `json:"main_creator_users"`
-			} `json:"video_data"`
-		} `json:"data"`
-	}
-	_ = json.Unmarshal(raw, &env)
-	for _, u := range env.Data.Video.Creators {
+// detailCreators is the part of a detail that names who made the drama.
+type detailCreators struct {
+	Video struct {
+		Creators []struct {
+			ID   json.RawMessage `json:"user_id"`
+			Base struct {
+				Name   string `json:"user_name"`
+				Avatar string `json:"user_avatar"`
+			} `json:"base_info"`
+			Tag struct {
+				Creator int `json:"creator_type"`
+			} `json:"user_tag"`
+		} `json:"main_creator_users"`
+	} `json:"video_data"`
+}
+
+// name puts the 出品方 of d, its account and avatar, on s.
+func (d detailCreators) name(s *Series) {
+	for _, u := range d.Video.Creators {
 		if u.Tag.Creator == creatorProducer {
-			return strings.TrimSpace(u.Base.Name), parseRawID(u.ID), strings.TrimSpace(u.Base.Avatar)
+			s.Producer, s.ProducerID, s.ProducerAvatar = strings.TrimSpace(u.Base.Name), parseRawID(u.ID), strings.TrimSpace(u.Base.Avatar)
+			return
 		}
 	}
-	return "", "", ""
+}
+
+func parseDetailCreators(raw []byte) detailCreators {
+	var env struct {
+		Data detailCreators `json:"data"`
+	}
+	_ = json.Unmarshal(raw, &env)
+	return env.Data
+}
+
+// parseBatchCreators is parseDetailCreators of a batch's answer, by series.
+func parseBatchCreators(raw []byte) map[string]detailCreators {
+	var env struct {
+		Data map[string]detailCreators `json:"data"`
+	}
+	_ = json.Unmarshal(raw, &env)
+	return env.Data
 }
 
 func profileHongguoID(raw []byte) string {

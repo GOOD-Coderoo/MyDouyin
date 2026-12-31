@@ -1043,8 +1043,8 @@ func (a *app) changeMainMode(next appMode, returning bool) {
 // releaseIdleWebViews destroys background WebViews that have no active eval,
 // login modal, or pinned layout so hidden windows do not keep WebContent alive.
 func (a *app) releaseIdleWebViews() {
-	if a.web.warmIdle() && !a.commentsOnPage() {
-		a.web.destroy()
+	if a.dyWeb().warmIdle() && !a.commentsOnPage() {
+		a.dyWeb().destroy()
 	}
 	if a.ttWeb.warmIdle() {
 		a.ttWeb.destroy()
@@ -1736,6 +1736,9 @@ const brandHoverLinger = 220 * time.Millisecond
 // brandSwitcher renders direct actions for one visible mode, or the top-left
 // mode switcher with sibling tabs on hover for multiple visible modes.
 func (a *app) brandSwitcher(c *ui.Context) {
+	// The logo alone where the bar has no room for the longest name and a
+	// button beside it, which would run under the search field (#1879).
+	compact := a.topLeftMax(c) < 200
 	groups := a.visibleModeGroups()
 	cluster := ui.Row(c.Key("brand-cluster")).Height(34).Gap(4).AlignItems(ui.Center)
 	if len(groups) == 1 && len(groups[0].modes) == 1 {
@@ -1782,7 +1785,7 @@ func (a *app) brandSwitcher(c *ui.Context) {
 	}
 
 	cluster.Children(func() {
-		b := ui.ButtonBase(c.Key("brand-switcher")).Row().Height(34).Padding(0, 10, 0, 6).Gap(7).Radius(10).
+		b := ui.ButtonBase(c.Key("brand-switcher")).Row().Height(34).Padding(0, onOff[float32](compact, 6, 10), 0, 6).Gap(onOff[float32](compact, 4, 7)).Radius(10).
 			AlignItems(ui.Center).FocusRing(false).Label(tl("切换模式"))
 		switch {
 		case a.brandMenuOpen:
@@ -1792,7 +1795,9 @@ func (a *app) brandSwitcher(c *ui.Context) {
 		}
 		b.Children(func() {
 			ui.Image(c, a.brandLogo()).Size(22, 22)
-			ui.Text(c, tl(a.windowTitle())).FontSize(16).FontWeight(boldWeight(700)).TextColor(pal.text).SingleLine()
+			if !compact {
+				ui.Text(c, tl(a.windowTitle())).FontSize(16).FontWeight(boldWeight(700)).TextColor(pal.text).SingleLine()
+			}
 			ui.Icon(c, iconChevronDown).Size(13, 13).TextColor(onOff(a.brandMenuOpen || b.Hovered(), pal.text, pal.muted))
 		})
 		if a.keyHint.shown {
@@ -1817,8 +1822,10 @@ func (a *app) brandSwitcher(c *ui.Context) {
 			pb.Background(onOff(pb.Hovered(), pal.press, pal.hover))
 			pb.Children(func() {
 				ui.Icon(c, iconExternalWindow).Size(13, 13).TextColor(pal.accent)
-				ui.Text(c, tl("弹出副窗")).FontSize(12).FontWeight(boldWeight(600)).
-					TextColor(onOff(pb.Hovered(), pal.strong, pal.text)).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				if !compact {
+					ui.Text(c, tl("弹出副窗")).FontSize(12).FontWeight(boldWeight(600)).
+						TextColor(onOff(pb.Hovered(), pal.strong, pal.text)).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				}
 			})
 			if pb.Clicked() {
 				a.openSplitWindow(modeLive)
@@ -1921,7 +1928,7 @@ var builtinModeAbout = [int(modePlugin)]modeAboutInfo{
 	modeRenren:   {"人人", "人人视频 · 美剧韩剧 · 弹幕"},
 	modeTVBox:    {"MyTV", "TVBox 订阅 · T4 / CMS · 直播"},
 	modeFanqie:   {"番茄", "番茄小说 · 书架 · 阅读"},
-	modeLive:     {"聚合直播", "聚合直播 · 虎牙 · 斗鱼 · B站 · 抖音 · Twitch · Kick · SOOP"},
+	modeLive:     {"聚合直播", "聚合直播 · 虎牙 · 斗鱼 · B站 · 抖音 · Twitch · Kick · SOOP · PandaTV"},
 	modeXimalaya: {"喜马拉雅", "喜马拉雅 · 有声书 · 播客 · 榜单"},
 }
 

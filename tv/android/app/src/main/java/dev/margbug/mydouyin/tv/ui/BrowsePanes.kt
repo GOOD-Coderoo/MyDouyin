@@ -73,7 +73,6 @@ import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.ModeInfo
 import dev.margbug.mydouyin.tv.core.Shelf
-import dev.margbug.mydouyin.tv.core.WebLoginSite
 import dev.margbug.mydouyin.tv.core.isHongguoReservation
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.ui.phone.LoadMoreNearEnd
@@ -642,7 +641,7 @@ private fun GridFeed(
             if (empty.showFanqieLoginActions) {
                 StatusMessage(
                     empty.message,
-                    actionLabel = if (!isTv && WebLoginSite.forMode(Mode.FANQIE) != null) "网页登录" else "登录番茄小说",
+                    actionLabel = if (!isTv && vm.modeInfo(Mode.FANQIE).webLogins.isNotEmpty()) "网页登录" else "登录番茄小说",
                     onAction = { vm.startLogin(Mode.FANQIE, preferWeb = !isTv) },
                     secondLabel = "桌面伴侣同步",
                     onSecond = { vm.showPage(Page.COMPANION) },
@@ -760,7 +759,7 @@ internal fun gridEmptyState(
     }
     if (mode == Mode.LIVE) {
         return GridEmptyState(
-            if (tabId.startsWith("rec_")) "暂时没有热门直播" else "还没有开播的关注主播\n可以去「虎牙热门」「Twitch热门」「Kick热门」「SOOP热门」等频道逛逛，或搜索主播名、直播间链接来关注",
+            if (tabId.startsWith("rec_")) "暂时没有热门直播" else "还没有开播的关注主播\n可以去「虎牙热门」「Twitch热门」「Kick热门」「SOOP热门」「PandaTV热门」等频道逛逛，或搜索主播名、直播间链接来关注",
         )
     }
     if (mode == Mode.BILI && tabId == "mine" && filter["tab"] == "collections") {

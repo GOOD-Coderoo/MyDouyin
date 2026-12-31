@@ -34,7 +34,7 @@ func TestPipComments(t *testing.T) {
 	a := pipCommentsApp(t)
 	p := a.feed
 	pt := newPipTester(a, 480, 270)
-	pt.Move(100, 80)
+	pt.Move(100, 200)
 	pt.Frame()
 	if pt.HasText("视频0的第0条评论") {
 		t.Fatal("comments shown before they are asked for")

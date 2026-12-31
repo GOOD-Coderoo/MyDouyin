@@ -2,6 +2,7 @@ package hg
 
 import (
 	"encoding/json"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -30,19 +31,24 @@ func TestSearchProducers(t *testing.T) {
 }
 
 // A detail answer names the 出品方 among the actors and writers, and the
-// request for it asks as the app's detail page does (#1707).
+// request for it, or for several, asks as the app's detail page does (#1707,
+// #1853).
 func TestDetailProducer(t *testing.T) {
 	var asked map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != seriesDetailPath {
-			http.NotFound(w, r)
-			return
-		}
 		_ = json.NewDecoder(r.Body).Decode(&asked)
-		_, _ = w.Write([]byte(`{"code":0,"data":{"video_data":{"series_id_str":"7722558818290256921","series_title":"废土黑作坊","episode_cnt":1,
+		video := `{"video_data":{"series_id_str":"7722558818290256921","series_title":"废土黑作坊","episode_cnt":1,
 			"video_list":[{"vid":"7722558818290256922","vid_index":1}],"main_creator_users":[
 			{"user_id":"3788279758730618","base_info":{"user_name":"陆轻舟"},"user_tag":{"creator_type":5}},
-			{"user_id":"1611220061525083","base_info":{"user_name":"幻漫剧场","user_avatar":"https://p3.example/a.jpeg"},"user_tag":{"creator_type":2}}]}}}`))
+			{"user_id":"1611220061525083","base_info":{"user_name":"幻漫剧场","user_avatar":"https://p3.example/a.jpeg"},"user_tag":{"creator_type":2}}]}}`
+		switch r.URL.Path {
+		case seriesDetailPath:
+			_, _ = io.WriteString(w, `{"code":0,"data":`+video+`}`)
+		case seriesBatchPath:
+			_, _ = io.WriteString(w, `{"code":0,"data":{"7722558818290256921":`+video+`}}`)
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	defer srv.Close()
 	c, err := New(Config{Direct: true})
@@ -56,11 +62,19 @@ func TestDetailProducer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := c.GetSeries(t.Context(), "7722558818290256921")
-	if err != nil || s.Producer != "幻漫剧场" || s.ProducerID != "1611220061525083" || s.ProducerAvatar != "https://p3.example/a.jpeg" {
-		t.Fatalf("series = %+v, %v", s, err)
-	}
-	if params, _ := asked["biz_param"].(map[string]any); params["detail_page_version"] != 1.0 || asked["series_id"] != "7722558818290256921" {
-		t.Fatalf("asked %v", asked)
+	for name, get := range map[string]func() (Series, error){
+		"detail": func() (Series, error) { return c.GetSeries(t.Context(), "7722558818290256921") },
+		"batch": func() (Series, error) {
+			got, err := c.GetSeriesBatch(t.Context(), []string{"7722558818290256921"})
+			return append(got, Series{})[0], err
+		},
+	} {
+		s, err := get()
+		if err != nil || s.Producer != "幻漫剧场" || s.ProducerID != "1611220061525083" || s.ProducerAvatar != "https://p3.example/a.jpeg" {
+			t.Fatalf("%s: series = %+v, %v", name, s, err)
+		}
+		if params, _ := asked["biz_param"].(map[string]any); params["detail_page_version"] != 1.0 || asked["series_id"] != "7722558818290256921" {
+			t.Fatalf("%s: asked %v", name, asked)
+		}
 	}
 }

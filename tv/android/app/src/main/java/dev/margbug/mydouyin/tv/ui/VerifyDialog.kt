@@ -96,7 +96,7 @@ fun VerifyDialog(vm: AppViewModel) {
                             webChromeClient = WebChromeClient()
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                                    request.isForMainFrame && !site.allowsNavigation(request.url.toString())
+                                    request.isForMainFrame && !site.ownsUrl(request.url.toString())
 
                                 override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) = keepCodecsUnprobed(view, url)
 
@@ -195,6 +195,6 @@ internal fun readProbe(evaluated: String): Probe? {
     )
 }
 
-private suspend fun WebView.eval(js: String): String = suspendCancellableCoroutine { cont ->
+internal suspend fun WebView.eval(js: String): String = suspendCancellableCoroutine { cont ->
     evaluateJavascript(js) { cont.resume(it ?: "null") }
 }

@@ -46,10 +46,10 @@ var (
 	bareDomainRe = regexp.MustCompile(`(?i)^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|cn|net|org|tv|io|me|cc|co|app|dev|xyz|top|vip|gov|edu|hk|tw|jp|uk|de|fr|be|ai|gg|fm|ly|im|live|video|news|wiki|info|biz|pro|site|online|club|fun)(?::\d{2,5})?(?:[/?#][^\s"'<>]*)?$`)
 	localhostRe  = regexp.MustCompile(`(?i)^(?:localhost|127\.0\.0\.1)(?::\d{2,5})?(?:[/?#][^\s"'<>]*)?$`)
 	httpURLRe    = regexp.MustCompile(`(?i)https?://[^\s"'<>，。；！]+`)
-	embeddedRe   = regexp.MustCompile(`(?i)(?:[a-z0-9-]+\.)?(?:huya\.com|douyu\.com|douyucdn\.cn|live\.bilibili\.com|bilibili\.com|b23\.tv|live\.douyin\.com|v\.douyin\.com|douyin\.com|iesdouyin\.com|webcast\.amemv\.com|kick\.com|sooplive\.co\.kr|sooplive\.com|afreecatv\.com)[^\s"'<>，。；！]*`)
+	embeddedRe   = regexp.MustCompile(`(?i)(?:[a-z0-9-]+\.)?(?:huya\.com|douyu\.com|douyucdn\.cn|live\.bilibili\.com|bilibili\.com|b23\.tv|live\.douyin\.com|v\.douyin\.com|douyin\.com|iesdouyin\.com|webcast\.amemv\.com|kick\.com|sooplive\.co\.kr|sooplive\.com|afreecatv\.com|pandalive\.co\.kr)[^\s"'<>，。；！]*`)
 	shareTitleRe = regexp.MustCompile(`【([^【】]{1,28})】`)
 	shareCleanRe = regexp.MustCompile(`(?i)的(?:斗鱼|虎牙|抖音|B站)?直播间?$`)
-	prefixCmdRe  = regexp.MustCompile(`(?i)^(huya|hy|虎牙|douyu|dy|斗鱼|bilibili|bl|b站|bili|douyin|dyin|抖音|twitch|ttv|tw|kick|soop|afreeca|숲)(?:直播间?|房间号?|房号)?(?:[\s:：/#]+([a-zA-Z0-9_.-]+)|([0-9][a-zA-Z0-9_.-]*))$`)
+	prefixCmdRe  = regexp.MustCompile(`(?i)^(huya|hy|虎牙|douyu|dy|斗鱼|bilibili|bl|b站|bili|douyin|dyin|抖音|twitch|ttv|tw|kick|soop|afreeca|숲|pandatv|pandalive)(?:直播间?|房间号?|房号)?(?:[\s:：/#]+([a-zA-Z0-9_.-]+)|([0-9][a-zA-Z0-9_.-]*))$`)
 	bareRoomIDRe = regexp.MustCompile(`^[0-9]{1,20}$`)
 
 	// Match a complete host at the start of a token, never a suffix of a lookalike domain.
@@ -283,6 +283,8 @@ func mapPrefixPlatform(rawPrefix string) Platform {
 		return PlatformKick
 	case "soop", "afreeca", "숲":
 		return PlatformSOOP
+	case "pandatv", "pandalive":
+		return PlatformPandaTV
 	default:
 		return PlatformHuya
 	}
@@ -543,6 +545,25 @@ func ParseInput(raw string, fallback Platform) ParsedInput {
 			}
 		}
 
+		if host == "pandalive.co.kr" || strings.HasSuffix(host, ".pandalive.co.kr") {
+			if roomID := pandaTVRoom(segments); roomID != "" {
+				return ParsedInput{
+					OK:            true,
+					Platform:      PlatformPandaTV,
+					RoomID:        roomID,
+					URL:           CanonicalURL(PlatformPandaTV, roomID),
+					SuggestedName: suggestedName,
+				}
+			}
+			return ParsedInput{
+				OK:            true,
+				Platform:      PlatformWeb,
+				RoomID:        BuildWebRoomID(extractedURL),
+				URL:           extractedURL,
+				SuggestedName: orFallback(suggestedName, "PandaTV"),
+			}
+		}
+
 		if host == "b23.tv" || strings.HasSuffix(host, ".b23.tv") {
 			return ParsedInput{
 				OK:                false,
@@ -728,6 +749,18 @@ func isSOOPSitePath(path string) bool {
 	default:
 		return false
 	}
+}
+
+// pandaTVRoom is the streamer a pandalive.co.kr link plays: /play/<id>, the
+// older /live/play/<id>, or their /channel/<id> pages.
+func pandaTVRoom(segments []string) string {
+	if len(segments) > 0 && strings.EqualFold(segments[0], "live") {
+		segments = segments[1:]
+	}
+	if len(segments) >= 2 && (strings.EqualFold(segments[0], "play") || strings.EqualFold(segments[0], "channel")) {
+		return strings.ToLower(segments[1])
+	}
+	return ""
 }
 
 // twitchLogin is the channel a twitch.tv link plays live: twitch.tv/<login>
@@ -1083,7 +1116,7 @@ func IsDirectLinkOrCommand(raw string) bool {
 	}
 	low := strings.ToLower(trimmed)
 	for _, pfx := range []string{
-		"hy:", "huya:", "dy:", "douyu:", "bili:", "bilibili:", "douyin:", "twitch:", "ttv:", "tw:", "kick:", "soop:", "afreeca:",
+		"hy:", "huya:", "dy:", "douyu:", "bili:", "bilibili:", "douyin:", "twitch:", "ttv:", "tw:", "kick:", "soop:", "afreeca:", "pandatv:", "pandalive:",
 		"虎牙:", "虎牙：", "斗鱼:", "斗鱼：", "b站:", "b站：", "抖音:", "抖音：", "숲:", "숲：",
 	} {
 		if strings.HasPrefix(low, pfx) {

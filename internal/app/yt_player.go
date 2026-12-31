@@ -368,6 +368,10 @@ type ytPlayer struct {
 	// Local hub timeline reporting (throttled on per-frame ticks)
 	lastHubWall time.Time
 
+	// rewoundTo is the moment of a broadcast, by the clock, to go on from in
+	// a stream opened again; zero for its live point.
+	rewoundTo time.Time
+
 	sponsor biliSponsor // YouTube's 空降助手, by video ID (yt_sponsor.go)
 	reload  midplayReload
 	stall   ytStall
@@ -424,6 +428,42 @@ func (yp *ytPlayer) duration() time.Duration {
 	}
 	if yp.video.DurationSec > 0 {
 		return time.Duration(yp.video.DurationSec) * time.Second
+	}
+	return 0
+}
+
+// ytLiveSlack is how far behind a broadcast's live point still counts as
+// live: its playlist grows a segment at a time, up to 5 s, and is read late.
+const ytLiveSlack = 15 * time.Second
+
+// span is what the bar runs over: a video, or what of a broadcast can be
+// played, on the clock at keeps; 0 to 0 for one that cannot be rewound.
+func (yp *ytPlayer) span() (start, end time.Duration) {
+	if !yp.isLive() {
+		return 0, yp.duration()
+	}
+	if w, ok := yp.pl.vp.(interface {
+		Window() (start, end time.Duration)
+	}); ok {
+		return w.Window()
+	}
+	return 0, 0
+}
+
+// rewinds tells whether yp is a broadcast whose past can be played.
+func (yp *ytPlayer) rewinds() bool {
+	_, end := yp.span()
+	return yp.isLive() && end > 0
+}
+
+// behindLive is how far in a broadcast's past yp plays, 0 at its live point.
+func (yp *ytPlayer) behindLive() time.Duration {
+	if !yp.rewinds() {
+		return 0
+	}
+	_, end := yp.span()
+	if b := end - yp.at(); b > ytLiveSlack {
+		return b
 	}
 	return 0
 }
@@ -712,6 +752,11 @@ func (a *app) ytTick(yp *ytPlayer, at, dur time.Duration) {
 			yp.releasePlayer()
 		}
 	}
+	if start, end := yp.span(); !yp.rewoundTo.IsZero() && yp.pictured && end > 0 {
+		at = max(start, end-time.Since(yp.rewoundTo))
+		yp.rewoundTo = time.Time{}
+		yp.seekMedia(at)
+	}
 	a.ytUpdatePlayback(yp, at, dur)
 }
 
@@ -763,13 +808,22 @@ func (a *app) ytSeekRelative(delta time.Duration) {
 		return
 	}
 	yp := a.yt.player
-	dur := yp.duration()
-	target := max(0, yp.at()+delta)
-	if dur > 0 && target > dur {
-		target = dur
+	start, end := yp.span()
+	target := max(start, yp.at()+delta)
+	if end > 0 && target > end {
+		target = end
 	}
 	yp.jump(target)
 	a.ytCheckpoint()
+}
+
+// ytBackToLive goes on at the broadcast's live point, playing.
+func (a *app) ytBackToLive(yp *ytPlayer) {
+	_, end := yp.span()
+	yp.jump(end)
+	if yp.paused {
+		a.ytTogglePlay()
+	}
 }
 
 func (a *app) ytOpenVideo(v yt.Video) {
@@ -881,6 +935,12 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 	}
 	keepPaused := yp.paused && (yp.pl.vp != nil || yp.loading || rejectedItag != 0)
 	pauseOnOpen := a.pauseOnStreamOpen()
+	if yp.isLive() {
+		resume = 0 // the next stream's clock starts elsewhere
+		if b := yp.behindLive(); b > 0 {
+			yp.rewoundTo = time.Now().Add(-b)
+		}
+	}
 	yp.releasePlayer()
 	ctx, cancel := context.WithCancel(context.Background())
 	yp.cancel = cancel
@@ -1208,6 +1268,11 @@ func (a *app) ytSABRSource(svc yt.Service, ws *yt.WatchSession, vFmt, aFmt *yt.F
 				ClientVersion:   nws.ClientVersion,
 			}, nil
 		},
+	}
+	// AVPlayer and Media Foundation were seen to play the past of a broadcast;
+	// GStreamer, untried, keeps the short playlist it plays today (#1863).
+	if runtime.GOOS != "linux" {
+		src.DVR = ws.DVRSegment
 	}
 	if aFmt != nil {
 		at := ytFormatToSABR(*aFmt)
@@ -1857,6 +1922,16 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, alpha float32) {
 	ui.Column(c.Key("yt-hud")).Absolute().Left(0).Right(0).Bottom(0).Padding(22, 14, 10, 14).Gap(6).
 		Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.82), 180).Opacity(alpha).ZIndex(16).Children(func() {
+		rewinds, behind := yp.rewinds(), yp.behindLive()
+		var start time.Duration // where the bar begins on at's clock
+		if rewinds {
+			var end time.Duration
+			start, end = yp.span()
+			at, dur = end-start-behind, end-start
+		}
+		if behind > 0 { // over the bar's end: the controls row is full in a narrow window
+			rawText(c, "-"+formatClock(behind)).Absolute().Right(14).Top(5).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.9)).SingleLine()
+		}
 		// Scrubber bar with chapter markers.
 		frac := float32(0)
 		if yp.dragging {
@@ -1887,7 +1962,7 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 				if yp.dragging {
 					yp.dragging = false
 					if !ev.Canceled {
-						yp.jump(time.Duration(float64(dur) * float64(f)))
+						yp.jump(start + time.Duration(float64(dur)*float64(f)))
 						a.ytCheckpoint()
 					}
 					return true
@@ -1922,6 +1997,9 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 				}
 				hoverAt := time.Duration(float64(dur) * float64(pointer))
 				text := formatClock(hoverAt)
+				if rewinds {
+					text = "-" + formatClock(dur-hoverAt)
+				}
 				if name := sponsorMarkAt(marks, pointer, w); name != "" {
 					text += " · " + tl(name)
 				}
@@ -1942,7 +2020,16 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 			if iconButton(c.Key("yt-play-btn"), playIcon, 18, white, "播放/暂停").Clicked() {
 				a.ytTogglePlay()
 			}
-			ui.Text(c, fmt.Sprintf("%s / %s", formatClock(at), formatClock(dur))).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.9)).SingleLine()
+			if rewinds {
+				if ytHudPill(c, "yt-live-btn", onOff(behind > 0, "回到直播", "LIVE"), behind == 0).Clicked() {
+					a.ytBackToLive(yp)
+				}
+				if ytHudPill(c, "yt-dvr-start", "从头播放", false).Clicked() {
+					yp.jump(start)
+				}
+			} else {
+				ui.Text(c, fmt.Sprintf("%s / %s", formatClock(at), formatClock(dur))).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.9)).SingleLine()
+			}
 			if len(yp.detail.Chapters) > 0 {
 				if curCh := ytCurrentChapter(yp.detail.Chapters, int(at.Seconds())); curCh != "" {
 					ui.Text(c, tl("· "+curCh)).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine().MaxWidth(240)

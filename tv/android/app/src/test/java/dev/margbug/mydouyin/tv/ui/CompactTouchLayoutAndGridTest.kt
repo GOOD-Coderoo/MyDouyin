@@ -165,6 +165,7 @@ class CompactTouchLayoutAndGridTest {
             isAccessible = true
             invoke(vm, CoreUi.Ready)
         }
+        vm.listWebLogins()
         vm.selectMode(mode)
         compose.setContent { CompositionLocalProvider(LocalIsTv provides isTv) { AppRoot(vm) } }
         awaitResponse { vm.feeds["${mode.id}/${vm.channelId}"]?.load is Load.Ready }

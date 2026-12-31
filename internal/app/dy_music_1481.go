@@ -150,9 +150,10 @@ func (a *app) sendMusicSaved(m dy.Music, had bool) {
 	st, turned, send := a.dyMusicState(), a.dyMusic.turned, a.setMusicSaved
 	want := turned[m.ID]
 	st.busy[m.ID] = true
+	post := a.accountPost()
 	go func() {
 		err := send(m.ID, want)
-		a.post(func() {
+		post(func() {
 			delete(st.busy, m.ID)
 			switch {
 			case err != nil:

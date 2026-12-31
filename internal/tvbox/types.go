@@ -109,11 +109,16 @@ type Subscription struct {
 	UpdatedAt time.Time `json:"updatedAt,omitempty"`
 }
 
-// Depot is one child repository entry inside a multi-repo ("urls") config.
+// Depot is one child repository entry inside a multi-repo ("urls" or
+// "storeHouse") config. URL is what LoadSubscription takes to load it; for a
+// line of a nested repository it holds both addresses.
 type Depot struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
 }
+
+// Address is where d's own config is.
+func (d Depot) Address() string { return d.URL[strings.LastIndex(d.URL, depotLineSep)+1:] }
 
 // Site is one parsed VOD source from a TVBox subscription config.
 type Site struct {
@@ -213,6 +218,12 @@ type LoadedConfig struct {
 	Notice      string
 	Wallpaper   string
 	Diag        LoadDiagnostics
+}
+
+// InDepot reports whether c was loaded from the depot url names, or from a
+// line of it.
+func (c *LoadedConfig) InDepot(url string) bool {
+	return c.ActiveDepot == url || strings.HasPrefix(c.ActiveDepot, url+depotLineSep)
 }
 
 // FilterOption is one selectable filter value inside a Filter dimension.

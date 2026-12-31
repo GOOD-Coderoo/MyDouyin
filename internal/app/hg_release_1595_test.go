@@ -274,20 +274,23 @@ func (s onlineHGService) OnlineTime(_ context.Context, id string) (time.Time, er
 	return time.Date(2026, 2, day, 9, 58, 0, 0, time.Local), nil
 }
 
-// #1833: each drama and season of 我的追剧 and 最近观看 ends in when it came
-// out, asked for once and kept through what else is noted of the series.
+// #1833, #1853, #1855: each drama of 我的追剧 and 最近观看 and its seasons name
+// their 出品方 and end in when they came out, asked for once and kept through what
+// else is noted of the series.
 func TestHGTrackSaysWhenItCameOut1833(t *testing.T) {
 	t.Parallel()
 	svc := onlineHGService{&stubHGService{}, &atomic.Int32{}}
 	svc.batchFn = func(_ context.Context, ids []string) ([]hg.Series, error) {
 		var out []hg.Series
 		for _, id := range ids {
-			out = append(out, hg.Series{ID: id, ReleaseStatus: hg.ReleaseFinished, Finished: true})
+			out = append(out, hg.Series{ID: id, ReleaseStatus: hg.ReleaseFinished, Finished: true, Producer: map[string]string{"1001": "光宇", "1002": "笔尖动漫剧场", "1003": "梦绘星界"}[id]})
 		}
 		return out, nil
 	}
 	a, tt := newHGTestApp(t, svc)
 	a.switchMode(modeHongguo)
+	// A finished drama kept before its 出品方 was is asked about once more.
+	a.hg.releases.byID["1003"] = hgRelease{Status: hg.ReleaseFinished, At: time.Now()}
 	for i, title := range []string{"逆江湖之苍生为局", "逆江湖之苍生为局第二季", "独立短剧"} {
 		s := hg.Series{ID: fmt.Sprint(1001 + i), Title: title, EpisodeCount: 5}
 		a.hgSetFavorite(s, true)
@@ -297,13 +300,18 @@ func TestHGTrackSaysWhenItCameOut1833(t *testing.T) {
 	tt.Frame()
 	for _, tab := range []string{"我的追剧 (3)", "最近观看 (3)"} {
 		hgClick(t, tt, tab)
-		if tab == "我的追剧 (3)" {
-			hgClick(t, tt, "展开 2 季")
-		}
+		hgClick(t, tt, "展开 2 季")
 		waitUntil(t, a, tt, "when each came out", func() bool {
-			first := tab != "我的追剧 (3)" || tt.HasText("上线 2026-02-01 09:58") // the season unfolded
-			return first && tt.HasText("上线 2026-02-02 09:58") && tt.HasText("上线 2026-02-03 09:58") && !a.hg.releases.busy
+			return tt.HasText("上线 2026-02-01 09:58") && tt.HasText("上线 2026-02-02 09:58") && tt.HasText("上线 2026-02-03 09:58") && !a.hg.releases.busy
 		})
+		for _, waterfall := range []bool{true, false} {
+			a.setHGTrackWaterfall(waterfall)
+			tt.Frame()
+			// 光宇 made the first season, which shows only unfolded.
+			if !tt.HasText("出品方 光宇") || !tt.HasText("出品方 笔尖动漫剧场") || !tt.HasText("出品方 梦绘星界") {
+				t.Fatalf("%s, waterfall %v: no 出品方 in %q", tab, waterfall, tt.Texts())
+			}
+		}
 		if dir := os.Getenv("DY_HUB_SHOT"); dir != "" && tab == "我的追剧 (3)" {
 			shoot(t, tt, filepath.Join(dir, "1833-list.png"))
 			a.setHGTrackWaterfall(true)

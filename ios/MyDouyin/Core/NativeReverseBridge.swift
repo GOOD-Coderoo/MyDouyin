@@ -334,7 +334,10 @@ final class NativeReverseBridge: NSObject {
     // MARK: - webview.eval
 
     private func eval(_ params: CoreWebEvalParams) async throws -> CoreWebEvalResult {
-        try await withTimeout(ms: params.timeoutMs) { @MainActor in
+        // Out of the window between calls, its page keeps its state (YouTube's BotGuard) but WebKit stops drawing it
+        // and slows its timers.
+        defer { webView?.removeFromSuperview() }
+        return try await withTimeout(ms: params.timeoutMs) { @MainActor in
             if !params.seedCookies.isEmpty, !params.blank, try await self.seed(params.seedCookies, for: params.url) {
                 self.pageKey = nil // another login: reload the page under it
             }
@@ -390,6 +393,7 @@ final class NativeReverseBridge: NSObject {
     /// when it is not the page already open: YouTube's BotGuard keeps state in the page.
     private func page(url: String, blank: Bool) async throws -> WKWebView {
         guard let target = URL(string: url) else { throw NativeBridgeError.pageFailed(url) }
+        try Task.checkCancellation() // timed out already: the page is the next call's
         let view = webView ?? makeWebView()
         attach(view)
         let key = blank ? "blank:" + url : url
@@ -422,7 +426,7 @@ final class NativeReverseBridge: NSObject {
         view.navigationDelegate = self
         view.isUserInteractionEnabled = false
         view.accessibilityElementsHidden = true
-        // Kept in a window, behind everything and all but transparent, so WebKit does not throttle its timers.
+        // In a window during a call, behind everything and all but transparent, so WebKit does not throttle its timers.
         view.alpha = 0.01
         webView = view
         return view

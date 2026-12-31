@@ -1182,6 +1182,7 @@ final class AppStore {
                 ChannelTab(id: "twitch", title: "Twitch", kind: .live),
                 ChannelTab(id: "kick", title: "Kick", kind: .live),
                 ChannelTab(id: "soop", title: "SOOP", kind: .live),
+                ChannelTab(id: "pandatv", title: "PandaTV", kind: .live),
                 ChannelTab(id: "rec_huya", title: "虎牙热门", kind: .live),
                 ChannelTab(id: "rec_douyu", title: "斗鱼热门", kind: .live),
                 ChannelTab(id: "rec_bili", title: "B站热门", kind: .live),
@@ -1189,6 +1190,7 @@ final class AppStore {
                 ChannelTab(id: "rec_twitch", title: "Twitch热门", kind: .live),
                 ChannelTab(id: "rec_kick", title: "Kick热门", kind: .live),
                 ChannelTab(id: "rec_soop", title: "SOOP热门", kind: .live),
+                ChannelTab(id: "rec_pandatv", title: "PandaTV热门", kind: .live),
             ]
         case .fanqie:
             return [

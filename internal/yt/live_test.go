@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 const liveTestCards = `[
@@ -179,5 +180,21 @@ func TestLiveWatchRecoversFromIncompleteOrRateLimitedPage(t *testing.T) {
 				t.Fatalf("fallback: session=%+v error=%v", sess, err)
 			}
 		})
+	}
+}
+
+// The player's fields as YouTube gave them on 2026-12-30: maxDvrDurationSec
+// is there with DVR and without, isLiveDvrEnabled tells (#1863).
+func TestWatchTellsWhetherABroadcastRewinds(t *testing.T) {
+	for dvr, want := range map[string]time.Duration{"true": 5 * time.Second, "false": 0} {
+		var player map[string]any
+		if err := json.Unmarshal([]byte(`{"videoDetails":{"isLive":true,"isLiveDvrEnabled":`+dvr+`},
+			"streamingData":{"adaptiveFormats":[{"itag":137,"targetDurationSec":5,"maxDvrDurationSec":43200}]}}`), &player); err != nil {
+			t.Fatal(err)
+		}
+		var s WatchSession
+		if populateWatchFromPlayer(&s, player); s.DVRSegment != want {
+			t.Errorf("isLiveDvrEnabled %s: DVRSegment %v, want %v", dvr, s.DVRSegment, want)
+		}
 	}
 }

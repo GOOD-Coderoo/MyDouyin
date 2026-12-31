@@ -158,14 +158,18 @@ var platKickPNG []byte
 //go:embed plat_soop.png
 var platSOOPPNG []byte
 
+//go:embed plat_pandatv.png
+var platPandaTVPNG []byte
+
 var (
-	platHuyaLogo   = mustDecodeBitmap(platHuyaPNG)
-	platDouyuLogo  = mustDecodeBitmap(platDouyuPNG)
-	platBiliLogo   = mustDecodeBitmap(platBiliPNG)
-	platDouyinLogo = mustDecodeBitmap(platDouyinPNG)
-	platTwitchLogo = mustDecodeBitmap(platTwitchPNG)
-	platKickLogo   = mustDecodeBitmap(platKickPNG)
-	platSOOPLogo   = mustDecodeBitmap(platSOOPPNG)
+	platHuyaLogo    = mustDecodeBitmap(platHuyaPNG)
+	platDouyuLogo   = mustDecodeBitmap(platDouyuPNG)
+	platBiliLogo    = mustDecodeBitmap(platBiliPNG)
+	platDouyinLogo  = mustDecodeBitmap(platDouyinPNG)
+	platTwitchLogo  = mustDecodeBitmap(platTwitchPNG)
+	platKickLogo    = mustDecodeBitmap(platKickPNG)
+	platSOOPLogo    = mustDecodeBitmap(platSOOPPNG)
+	platPandaTVLogo = mustDecodeBitmap(platPandaTVPNG)
 )
 
 func mustDecodeBitmap(data []byte) *ui.Bitmap {

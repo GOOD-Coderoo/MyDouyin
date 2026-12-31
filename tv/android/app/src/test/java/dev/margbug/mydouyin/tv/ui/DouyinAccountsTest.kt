@@ -12,7 +12,6 @@ import dev.margbug.mydouyin.tv.core.AuthStatus
 import dev.margbug.mydouyin.tv.core.CoreClient
 import dev.margbug.mydouyin.tv.core.CoreEndpoint
 import dev.margbug.mydouyin.tv.core.Mode
-import dev.margbug.mydouyin.tv.core.WebLoginSite
 import dev.margbug.mydouyin.tv.core.clearDouyinCookies
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import java.util.concurrent.CopyOnWriteArrayList
@@ -76,6 +75,7 @@ class DouyinAccountsTest {
             isAccessible = true
             invoke(vm, CoreUi.Ready)
         }
+        vm.listWebLogins()
         AppViewModel::class.java.getDeclaredMethod("setAuth", AuthStatus::class.java).apply {
             isAccessible = true
             invoke(vm, AuthStatus(mapOf("douyin" to AuthModeStatus(signedIn = true, account = account, multiAccount = true))))
@@ -99,7 +99,7 @@ class DouyinAccountsTest {
 
         compose.onNodeWithText("+ 添加账号").performClick()
         await { vm.webLogin != null }
-        assertEquals(WebLoginSite.DOUYIN, vm.webLogin?.site)
+        assertEquals(Mode.DOUYIN, vm.webLogin?.mode)
     }
 
     /** #1474: a login whose name was not known yet shows it once the core has listed the accounts, not 已登录 for good. */

@@ -257,11 +257,13 @@ final class DouyinCommentReplies1325Tests: XCTestCase {
         let repo = CoreMediaRepository(client: client)
         let store = AppStore(repository: MockMediaRepository.shared)
         store.attachCore(state: .running(endpoint), client: client, repository: repo)
+        ModeRegistry.shared.update(plugins: [CoreModeInfo(id: .douyin, webLogins: [CoreWebLogin(url: "about:blank", domains: ["douyin.com"], sessionCookies: ["sessionid"])])]) { _ in nil }
         let vc = CommentsSheetController(card: repo.card(CoreMediaCard(source: .douyin, id: "v1", title: "视频")), store: store)
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = vc
         window.makeKeyAndVisible()
         addTeardownBlock { @MainActor in
+            ModeRegistry.shared.reset()
             vc.presentedViewController?.dismiss(animated: false)
             window.isHidden = true
             window.rootViewController = nil

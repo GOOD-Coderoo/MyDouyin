@@ -184,6 +184,7 @@ class TvSingleModeSearchAndContextMenuTest {
             isAccessible = true
             invoke(vm, CoreUi.Ready)
         }
+        vm.listWebLogins()
         vm.selectMode(initialMode)
         return vm
     }
@@ -217,7 +218,7 @@ class TvSingleModeSearchAndContextMenuTest {
         assertEquals("one", section?.items?.single()?.id)
         composeRule.onNodeWithText("去抖音验证").performClick()
         composeRule.runMain {
-            assertEquals(Mode.DOUYIN, vm.webLogin?.site?.mode)
+            assertEquals(Mode.DOUYIN, vm.webLogin?.mode)
             val target = android.net.Uri.parse(requireNotNull(vm.webLogin).startUrl)
             assertEquals("www.douyin.com", target.host)
             assertEquals(listOf("search", "分页"), target.pathSegments)
@@ -230,6 +231,18 @@ class TvSingleModeSearchAndContextMenuTest {
             vm.clearInput()
             assertNull(vm.search.submission)
         }
+    }
+
+    /** #1876: results of 全部 already found leave out a platform hidden since. */
+    @Test
+    @Config(sdk = [35])
+    fun hidingAPlatformDropsItFromTheResultsShown() {
+        val vm = createReadyVm(Mode.BILI)
+        composeRule.runMain { vm.openGlobalSearch(); vm.submitSearch("猫", allSources = true) }
+        composeRule.awaitMain { vm.search.submission?.load?.valueOrNull?.sections?.singleOrNull()?.source == Mode.DOUYIN }
+        composeRule.runMain { vm.toggleModeVisibility(Mode.DOUYIN) }
+        composeRule.awaitMain { vm.search.submission?.load?.valueOrNull?.sections?.isEmpty() == true }
+        assertEquals(listOf("all:猫"), searchRequests)
     }
 
     @Test

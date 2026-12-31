@@ -537,7 +537,7 @@ func (a *app) pluginNoteWheel(p *pluginApp, workID string, g *pluginGallery) fun
 }
 
 func (a *app) pluginNotePanel(c *ui.Context, p *pluginApp, key string, card plugin.CatalogCard, detail *plugin.WorkDetail, cm *pluginComments, w float32) {
-	if isInsPlugin(p) {
+	if p.socialStyle() {
 		a.pluginInsNotePanel(c, p, key, card, detail, cm, w)
 		return
 	}

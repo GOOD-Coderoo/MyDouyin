@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -644,10 +645,14 @@ func (c *Client) GetSeries(ctx context.Context, seriesID string) (Series, error)
 	}
 	settleAlbum(ctx, sc, series)
 	s := mapSeriesDetail(series)
-	s.Producer, s.ProducerID, s.ProducerAvatar = detailProducer(rc.bytes())
+	parseDetailCreators(rc.bytes()).name(&s)
 	c.noteContentType(s.ID, s.ContentType)
 	return s, nil
 }
+
+// seriesBatchSize is how many series the SDK asks about in one request, whose
+// answer names their 出品方.
+const seriesBatchSize = 10
 
 // GetSeriesBatch loads several series at once, those found in the order of
 // seriesIDs. Invalid non-numeric IDs are skipped so one unexpected entry never
@@ -670,17 +675,22 @@ func (c *Client) GetSeriesBatch(ctx context.Context, seriesIDs []string) ([]Seri
 		return nil, nil
 	}
 	sc := c.sdkClient()
-	details, err := sc.GetSeriesBatch(ctx, valid)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Series, 0, len(details))
-	for _, d := range details {
-		if d.Series != nil {
-			settleAlbum(ctx, sc, d.Series)
-			s := mapSeriesDetail(d.Series)
-			c.noteContentType(s.ID, s.ContentType)
-			out = append(out, s)
+	out := make([]Series, 0, len(valid))
+	for ids := range slices.Chunk(valid, seriesBatchSize) {
+		ctx, rc := withRawCapture(ctx, seriesBatchPath)
+		details, err := sc.GetSeriesBatch(ctx, ids)
+		if err != nil {
+			return nil, err
+		}
+		creators := parseBatchCreators(rc.bytes())
+		for _, d := range details {
+			if d.Series != nil {
+				settleAlbum(ctx, sc, d.Series)
+				s := mapSeriesDetail(d.Series)
+				creators[s.ID].name(&s)
+				c.noteContentType(s.ID, s.ContentType)
+				out = append(out, s)
+			}
 		}
 	}
 	return out, nil

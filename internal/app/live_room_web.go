@@ -540,7 +540,7 @@ func (a *app) liveWritePage(ctx context.Context, wp *liveWebPage, gifts bool) (f
 		if wp.view == nil {
 			wp.view, err = newWebView(a.win, mygo.WebViewOptions{URL: liveRoomURL(wp.webRID), Page: mygo.PageOptions{
 				Untrusted: true, UserAgentSuffix: safariUA, ContentRules: []*mygo.ContentRules{rules},
-				Session:       a.hostApp().web.session.Load(), // the account in use's login
+				Session:       a.clientWeb().session.Load(), // the account in use's login
 				PreloadScript: liveBridge,
 			}})
 			if err != nil {

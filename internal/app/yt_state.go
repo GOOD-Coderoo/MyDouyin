@@ -143,6 +143,7 @@ type ytApp struct {
 	exploreList                      map[int]*ytVideoList
 	subs                             *ytVideoList
 	subsGroupFillPages               int
+	subsGroupsAsked                  int // the channels 订阅 had when its end last asked for more
 	subsFilter                       ytSubsFilter
 	stripWheels                      map[string]*ytStripWheelState
 	prefs                            ytPrefs
@@ -214,6 +215,9 @@ func (y *ytApp) initImages(a *app) {
 		im.cacheDir = filepath.Join(a.cacheDir, "yt-covers")
 	}
 	im.releasePixels = a.win != nil
+	// A 640×360 cover is 0.9 MiB: the default budget held 13, less than one
+	// screen of 订阅's shelves, and each scroll loaded them again.
+	im.keep, im.budget = 96, 56<<20
 	y.img = im
 }
 
@@ -630,8 +634,12 @@ func (a *app) ytLoadFeed(l *ytVideoList, reset bool, fetchFn func(ctx context.Co
 		if err != nil {
 			return
 		}
-		// The page shows first: the avatars come after, when the feed lacks them.
+		// The page shows first: the channels its cards leave out come after.
+		// Only 订阅 needs a Short's; elsewhere its card shows views alone.
 		owned := slices.Clone(page.Items)
+		if l != y.subs {
+			owned = slices.DeleteFunc(owned, func(v yt.Video) bool { return v.IsShort && v.Author == "" })
+		}
 		if len(owned) == 0 {
 			return
 		}
@@ -646,6 +654,7 @@ func (a *app) ytLoadFeed(l *ytVideoList, reset bool, fetchFn func(ctx context.Co
 			}
 			for i := range l.items {
 				if v, ok := byID[l.items[i].CardKey()]; ok && l.items[i].AuthorAvatar == "" {
+					l.items[i].Author = ytFirstNonEmpty(l.items[i].Author, v.Author)
 					l.items[i].AuthorAvatar = v.AuthorAvatar
 					l.items[i].ChannelID = ytFirstNonEmpty(l.items[i].ChannelID, v.ChannelID)
 				}
@@ -715,7 +724,7 @@ func (a *app) ytLoadSubs(reset bool) {
 		return
 	}
 	if reset {
-		y.subsGroupFillPages = 0
+		y.subsGroupFillPages, y.subsGroupsAsked = 0, 0
 	}
 	svc, hide, channel, kind := y.svc, y.prefs.HideShorts, y.subsFilter.channel, y.subsFilter.shownKind()
 	keep := kind.keep

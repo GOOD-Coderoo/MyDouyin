@@ -16,7 +16,8 @@ import (
 // Browser-cookie sign-in for PureWeb mode: persisted beside youtube-session.json
 // (0600 via securestore), used on WEB InnerTube endpoints instead of TV OAuth.
 
-const webCookieFilename = "youtube-web-cookie.json"
+// WebCookieFile keeps the browser-cookie sign-in in the profile directory.
+const WebCookieFile = "youtube-web-cookie.json"
 
 type persistedWebCookie struct {
 	Cookie  string    `json:"cookie"`
@@ -28,7 +29,7 @@ func (c *Client) webCookiePath() string {
 	if strings.TrimSpace(c.cfg.ProfileDir) == "" {
 		return ""
 	}
-	return filepath.Join(c.cfg.ProfileDir, webCookieFilename)
+	return filepath.Join(c.cfg.ProfileDir, WebCookieFile)
 }
 
 func (c *Client) loadWebCookie() {
@@ -113,6 +114,10 @@ func (c *Client) SetWebCookie(ctx context.Context, raw string) (Account, error) 
 	}
 	return acc, nil
 }
+
+// HasWebLogin reports whether a browser-cookie sign-in is kept: it is then the
+// account in use, whichever TV login is kept beside it.
+func (c *Client) HasWebLogin() bool { return c.hasSavedWebCookie() }
 
 // ClearWebCookie forgets the persisted browser cookie sign-in.
 func (c *Client) ClearWebCookie() error {

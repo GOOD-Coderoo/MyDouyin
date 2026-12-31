@@ -173,6 +173,20 @@ class NativeReverseBridgeTest {
     }
 
     @Test
+    @Config(sdk = [35], shadows = [CountingWebView::class])
+    fun betweenCallsThePageIsPausedAndKept() = runBlocking {
+        val bridge = NativeReverseBridge(RuntimeEnvironment.getApplication(), CoreClient(CoreEndpoint("http://localhost/", "")), this)
+        val view = bridge.loadedPage("https://www.douyin.com/user/self")
+        evalAs(bridge, "saved")
+        val page = shadowOf(view)
+        assertTrue(page.wasOnResumeCalled() && page.wasOnPauseCalled())
+        assertFalse(page.wasDestroyCalled())
+        assertSame(view, bridge.loadedPage("https://www.douyin.com/user/self"))
+        bridge.stop()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
     fun aLoginThePageRenewedOutlivesARestart() = runBlocking {
         // #1455: the core seeded the session it had saved over the one the page had renewed since.
         val context = RuntimeEnvironment.getApplication()

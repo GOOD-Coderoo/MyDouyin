@@ -131,6 +131,8 @@ func contractFixtures() map[string]any {
 			NeedsLogin:  false,
 			NeedsProxy:  false,
 		},
+		"builtinWebLogins": webLogins,
+		"liveQRLogins":     qrLogins[ModeLive],
 		"modesResponse": map[string]any{
 			"modes": []ModeInfo{
 				{
@@ -161,6 +163,13 @@ func contractFixtures() map[string]any {
 			IsPlugin:     true,
 			Layout:       plugin.LayoutWaterfall,
 			Player:       plugin.PlayerSpec{Flow: plugin.PlayerFlowVertical, Fit: plugin.PlayerFitCover, Title: plugin.PlayerTitleHidden},
+			WebLogins: []WebLogin{{
+				Title: "网页登录", Hint: "点右上角的「登录」", URL: "https://notes.example/login",
+				Domains: []string{"notes.example", "notes.test"}, PopupHosts: []string{"qq.com"},
+				SessionCookies: []string{"session"}, RequiredCookies: []string{"session", "csrf"}, VisitorSession: true, SettleSec: 3,
+				TokenJS: "localStorage.token", UserAgent: "Notes/1.0", NativeUserAgent: true, Proxied: true,
+			}},
+			QRLogins: []QRLogin{{ID: "main", Title: "主站扫码登录"}},
 		},
 		"mediaCard": card,
 		"channelsResponse": map[string]any{
@@ -281,6 +290,7 @@ func contractFixtures() map[string]any {
 			Title:             "标题",
 			Subtitle:          "第1集",
 			PubTime:           "2026-12-13",
+			PublishedAt:       1797159120,
 			IPLabel:           "广东",
 			AINotice:          "作者声明：内容由 AI 生成",
 			Author:            "UP主",
@@ -288,6 +298,7 @@ func contractFixtures() map[string]any {
 			AuthorAvatar:      "http://127.0.0.1:43210/api/v1/image?url=https%3A%2F%2Fexample.com%2Fa.jpg&source=bili",
 			Cover:             "http://127.0.0.1:43210/api/v1/image?url=https%3A%2F%2Fexample.com%2Fc.jpg&source=bili",
 			IsLive:            false,
+			LiveDVR:           true,
 			IsVertical:        false,
 			AspectRatio:       1.7777,
 			StreamURL:         "http://127.0.0.1:43211/s/xxxx/stream.m3u8",
@@ -508,6 +519,7 @@ func contractFixtures() map[string]any {
 			"lives":         []tvboxLiveView{},
 			"activeSubId":   "sub-1",
 			"tmdbKey":       "",
+			"depots":        []tvboxSubView{{ID: "https://example.com/a.json", Name: "一号仓", URL: "https://example.com/a.json", Active: true}},
 			"sites":         []tvboxSiteView{{Key: "csp_Douban", Name: "豆瓣", Type: "3", Searchable: true, Active: true}},
 			"skippedType3":  []string{},
 			"localType3":    []string{"本机站"},
@@ -549,10 +561,10 @@ func contractFixtures() map[string]any {
 				CreatedAt: "2026-12-03T18:00:00Z", UpdatedAt: "2026-12-03T18:01:00Z",
 			},
 		},
-		"companionSyncResult": syncResult{Files: 3, History: 42},
+		"companionSyncResult":  syncResult{Files: 3, History: 42},
 		"hongguoUpdatesResult": hgUpdatesResult{Checked: 4, Updated: 2, Producers: 1},
 		"companionSyncSkipped": syncResult{Files: 3, SkippedPlugins: []string{"mine（脚本有错）"}},
-		"pluginInstallResult": map[string]any{"ok": true, "plugin": PluginInfo{ID: "mine", Name: "Mine", Label: "我的插件", Version: "1.0.0"}},
+		"pluginInstallResult":  map[string]any{"ok": true, "plugin": PluginInfo{ID: "mine", Name: "Mine", Label: "我的插件", Version: "1.0.0"}},
 		"castStatus": castStatus{
 			Devices: []CastDevice{{ID: "uuid:tv", Name: "客厅电视"}},
 			Casting: &CastSession{Device: CastDevice{ID: "uuid:tv", Name: "客厅电视"}, Title: "片名 · 第1集"},
@@ -572,12 +584,22 @@ func contractFixtures() map[string]any {
 			"modes": map[Mode]AuthState{
 				ModeBili:    {SignedIn: true, Account: "user1", CanQR: true, CanImport: false},
 				ModeLive:    {SignedIn: false, Account: "", CanQR: false, CanImport: true},
+				ModeHongguo: {SignedIn: true, Account: "家人甲", CanQR: true, MultiAccount: true},
 				ModeYouTube: {SignedIn: true, Account: "Alice", CanQR: true, MultiAccount: true},
 			},
 		},
 		"authAccounts": accountsResponse{Accounts: []SavedAccount{
 			{ID: "dev-a", Name: "Alice", Handle: "@alice", Avatar: "http://127.0.0.1:43210/api/v1/image?url=a", Active: true},
 			{ID: "dev-b", Name: "Bob"},
+		}},
+		"myProfile": MyProfile{
+			ID: "MS4wself", Name: "阿岚", Handle: "alan", Signature: "看海", Avatar: "http://127.0.0.1:43210/api/v1/image?url=me", Place: "浙江",
+			Followers: 12000, Following: 36, Likes: 98000, MaxName: 20, MaxSignature: 242,
+		},
+		"profileEdited": ProfileEdited{Note: "审核通过后展示"},
+		"privacySettings": PrivacySettings{Settings: []dy.PrivacySetting{
+			{Key: "online_status", Value: 4, Options: []int{1, 4}},
+			{Key: "view_history_permission", Value: 1, Options: []int{1, 0}},
 		}},
 		"proxyUpdate": map[string]any{
 			"proxyUrl": "http://127.0.0.1:7890",
@@ -768,7 +790,7 @@ func contractFixtures() map[string]any {
 			Passphrase: new("correct horse"),
 			AutoSync:   new(true),
 		},
-		"webdavSync": map[string]any{"resumed": true},
+		"webdavSync":   map[string]any{"resumed": true},
 		"webdavResult": WebDAVResult{Logins: 3, TVBoxSubscriptions: 2},
 		"diagnosticsSnapshot": DiagnosticsSnapshot{
 			Report:    "MyDouyin 0.3.12-tv (312)\n设备  Dangbei B3\nAndroid 9  SDK=28",

@@ -197,6 +197,8 @@ struct CoreStartConfig: Codable, Sendable, Hashable {
     var deviceId: String
     var deviceName: String
     var appVersion: String
+    var platform: String = ""
+    var hostVersion: String = ""
     var systemProxy: String = ""
     var enableRemoteWeb: Bool = false
     var apiPort: Int = 0
@@ -265,6 +267,42 @@ struct CoreModeInfo: Codable, Sendable, Hashable {
     /// A plugin's manifest layout, e.g. "waterfall" for a note community.
     @Lenient var layout: String = ""
     @Lenient var player: CorePluginPlayer = CorePluginPlayer()
+    @Lenient var webLogins: [CoreWebLogin] = []
+    /// A mode's QR logins when it has one per site (MyLive); `CoreAuthState.canQr` tells of the others'.
+    @Lenient var qrLogins: [CoreQRLogin] = []
+}
+
+struct CoreQRLogin: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var title: String = ""
+}
+
+/// A site's own login page the app can show, and what tells that someone signed in there
+/// (Go `WebLogin`): built-in modes' from the core, a plugin's from its manifest.
+struct CoreWebLogin: Codable, Sendable, Hashable {
+    /// What the login methods call it; "" is 内置网页登录.
+    @Lenient var title: String = ""
+    /// Where on the page to sign in, for a site whose login page is its home page, wider than a phone.
+    @Lenient var hint: String = ""
+    @Lenient var url: String = ""
+    /// The site's own, the main one first: only their cookies are read.
+    @Lenient var domains: [String] = []
+    /// Google, QQ and others the page may go to.
+    @Lenient var popupHosts: [String] = []
+    /// Any of them means signed in. Without them and `tokenJs` only 完成 imports.
+    @Lenient var sessionCookies: [String] = []
+    @Lenient var requiredCookies: [String] = []
+    /// Visitors get a session cookie too, which the core turns down.
+    @Lenient var visitorSession: Bool = false
+    /// How long after the session cookie the site goes on writing the others the core needs.
+    @Lenient var settleSec: Int = 0
+    /// Reads the login of a site that keeps a token in the page's storage, not a cookie; "" while signed out.
+    @Lenient var tokenJs: String = ""
+    @Lenient var userAgent: String = ""
+    /// Shows the page as Safari: Google signs no one in on a page whose browser is not the one it says.
+    @Lenient var nativeUserAgent: Bool = false
+    /// Goes through the overseas proxy, where one is set.
+    @Lenient var proxied: Bool = false
 }
 
 struct CoreModesResponse: Codable, Sendable, Hashable {

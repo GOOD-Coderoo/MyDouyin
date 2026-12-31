@@ -676,6 +676,8 @@ private fun PhonePairingCard(
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var fieldFocused by remember { mutableStateOf(false) }
+    // Handed back as the input method left it: without its composing text it types the digit again (#1861).
+    var field by remember { mutableStateOf(TextFieldValue()) }
 
     BackHandler { vm.cancelPairing() }
 
@@ -728,21 +730,10 @@ private fun PhonePairingCard(
             }
 
             BasicTextField(
-                value = TextFieldValue(text = p.code, selection = TextRange(p.code.length)),
-                onValueChange = { tfv ->
-                    if (p.busy) return@BasicTextField
-                    val digits = tfv.text.filter(Char::isDigit).take(6)
-                    if (digits == p.code) return@BasicTextField
-                    var common = 0
-                    while (common < p.code.length && common < digits.length && p.code[common] == digits[common]) {
-                        common++
-                    }
-                    repeat(p.code.length - common) {
-                        vm.pairDigit("⌫")
-                    }
-                    if (digits.length > common) {
-                        vm.pairDigit(digits.substring(common))
-                    }
+                value = if (field.text == p.code) field else TextFieldValue(p.code, TextRange(p.code.length)),
+                onValueChange = {
+                    field = it
+                    vm.setPairingCode(it.text)
                 },
                 enabled = !p.busy,
                 singleLine = true,

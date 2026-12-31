@@ -266,10 +266,17 @@ internal fun jpegFallbackCoverUrl(url: String, error: Throwable): String? {
 }
 
 @Composable
-fun Cover(url: String, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Crop, alpha: Float = 1f) {
+fun Cover(
+    url: String,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    alpha: Float = 1f,
+    /** Fills the cover's place until it loads. */
+    placeholder: Color = TvColors.surfaceHigh,
+) {
     val loader = LocalImageLoader.current
     if (url.isBlank() || loader == null) {
-        Box(modifier.background(TvColors.surfaceHigh))
+        Box(modifier.background(placeholder))
         return
     }
     var activeUrl by remember(url) { mutableStateOf(url) }
@@ -286,7 +293,7 @@ fun Cover(url: String, modifier: Modifier = Modifier, contentScale: ContentScale
         contentScale = contentScale,
         alpha = alpha,
         filterQuality = FilterQuality.Low,
-        modifier = if (loaded) modifier else modifier.background(TvColors.surfaceHigh),
+        modifier = if (loaded) modifier else modifier.background(placeholder),
     )
 }
 

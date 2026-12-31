@@ -16,6 +16,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
@@ -585,8 +586,8 @@ class PlaybackController(
         resumePlaying = true
     }
 
-    fun close() {
-        if (!switching && !endedFired) reportProgress(flush = true)
+    fun close(report: Boolean = true) {
+        if (report && !switching && !endedFired) reportProgress(flush = true)
         backgroundHold?.cancel()
         backgroundHold = null
         progressJob?.cancel()
@@ -1153,8 +1154,13 @@ class PlaybackController(
     }
 
     fun togglePlayPause() {
-        val p = player ?: return
         val s = session
+        val p = player
+        if (p == null) {
+            // Freed in the background and left shut on return, for the feed being listened to (#1899).
+            if (s != null && !s.isLive && !switching) resolveVodAgain(resumeAtMs)
+            return
+        }
         // Play on a failed or stalled on-demand stream starts it again instead of toggling a dead
         // player (#735). A switch that failed to resolve leaves the old player stopped: not that one.
         val playerFailed = p.playerError != null || p.playbackState != Player.STATE_IDLE
@@ -1315,22 +1321,41 @@ class PlaybackController(
     }
 
     fun seekBy(seconds: Int) {
-        if (session?.isLive == true) return
+        if (session?.isLive == true && !rewinds) return
         clearPendingTailSeek()
         val p = player ?: return
+        if (rewinds) liveStallTracker.reset(clearCooldown = false) // the wait after a seek is no stall
         val dur = p.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
         p.seekTo((p.currentPosition + seconds * 1000L).coerceIn(0, dur))
         if (!switching && session?.source == Mode.HONGGUO) reportProgress(flush = true)
     }
 
     fun seekTo(positionMs: Long) {
-        if (session?.isLive != false) return
+        if (session?.isLive != false && !rewinds) return
         clearPendingTailSeek()
         val duration = durationMs()
         if (duration > 0) {
+            if (rewinds) liveStallTracker.reset(clearCooldown = false)
             player?.seekTo(positionMs.coerceIn(0, duration)) ?: return
             if (!switching && session?.source == Mode.HONGGUO) reportProgress(flush = true)
         }
+    }
+
+    /** A broadcast whose past can be played: [positionMs] and [durationMs] are then of what YouTube keeps of it. */
+    val rewinds: Boolean get() = session?.let { it.isLive && it.liveDvr } == true
+
+    /** How far in a broadcast's past it plays, 0 at the live point, which moves a segment at a time. */
+    fun behindLiveMs(): Long {
+        val p = player?.takeIf { rewinds && !it.currentTimeline.isEmpty } ?: return 0
+        val live = p.currentTimeline.getWindow(p.currentMediaItemIndex, Timeline.Window()).defaultPositionMs
+        return (live - p.currentPosition).takeIf { it > LIVE_SLACK_MS } ?: 0
+    }
+
+    fun backToLive() {
+        val p = player ?: return
+        liveStallTracker.reset(clearCooldown = false)
+        p.seekToDefaultPosition()
+        p.play()
     }
 
     fun setPlaybackSpeed(value: Float) {
@@ -1858,6 +1883,7 @@ class PlaybackController(
         const val DEFAULT_TARGET_BUFFER_BYTES = 32 * 1024 * 1024
         const val MAX_BEHIND_LIVE_WINDOW_RECOVERIES = 3
         const val BEHIND_LIVE_WINDOW_RESET_MS = 30_000L
+        const val LIVE_SLACK_MS = 15_000L
         /** How many times a MyTV stream that broke mid-play is resolved again within [VOD_STREAM_RECOVERY_WINDOW_MS] (#1198). */
         const val MAX_VOD_STREAM_RECOVERIES = 3
         const val VOD_STREAM_RECOVERY_WINDOW_MS = 120_000L
@@ -1903,7 +1929,8 @@ internal fun buildMediaSource(core: CoreClient, s: PlaySession): MediaSource {
             StreamType.DASH -> setMimeType(MimeTypes.APPLICATION_MPD)
             StreamType.PROGRESSIVE -> Unit
         }
-        if (s.isLive) setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(4_000).build())
+        // One to be rewound starts where its playlist says, with a few segments ahead, as each is fetched when asked for.
+        if (s.isLive && !s.liveDvr) setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(4_000).build())
     }.build()
     val video = when (s.streamKind) {
         StreamType.HLS -> HlsMediaSource.Factory(http).setAllowChunklessPreparation(true).createMediaSource(item)

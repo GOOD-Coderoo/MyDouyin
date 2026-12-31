@@ -610,17 +610,18 @@ func (a *app) playback(m appMode) (sidePlay, bool) {
 		}
 		yp := a.yt.player
 		i := yp.trackIndex() // in its playlist, whose 上一首 and 下一首 step goes to
+		start, end := yp.span()
 		sp := sidePlay{
 			target: rotationTarget{yp, 0},
 			vp:     yp.pl.vp, title: yp.video.Title, artist: yp.video.Author, err: errText(yp.pl.vp, yp.errMsg, ""), paused: yp.paused, loading: yp.loading,
-			at: yp.at(), dur: yp.duration(), toggle: a.ytTogglePlay,
+			at: yp.at() - start, dur: end - start, toggle: a.ytTogglePlay,
 			step: func(d int) {
 				if j := yp.trackIndex() + d; j >= 0 && j < len(yp.playlist.Items) {
 					a.ytStartVideo(yp.playlist.Items[j], 0, yp)
 				}
 			},
 			canPrev: i > 0, canNext: i >= 0 && i+1 < len(yp.playlist.Items),
-			seek:    func(t time.Duration) { yp.jump(max(0, t)); a.ytCheckpoint() },
+			seek:    func(t time.Duration) { yp.jump(start + max(0, t)); a.ytCheckpoint() },
 			tick:    func() { follow(yp.pl.vp); a.ytUpdatePlayback(yp, yp.at(), yp.duration()) },
 			quality: yt.QualityLabel(yp.curHeight, yp.curFPS), qualities: a.ytSideQualities(yp),
 			frames: func(time.Duration) (*images, *media.Frames) {

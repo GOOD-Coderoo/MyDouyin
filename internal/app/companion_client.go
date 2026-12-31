@@ -1197,8 +1197,10 @@ func (a *app) importPCCompanionFilesWithCleanup(files []companion.File, ds pcCom
 		case "Douyin/cookies.json":
 			_ = os.Remove(filepath.Join(profileDir, "cookies.json"))
 			if a.c != nil {
-				a.c.Logout()
-				a.signedIn = a.c.SignedIn()
+				a.withLogin(nil, func() {
+					a.c.Logout()
+					a.signedIn = a.c.SignedIn()
+				})
 			}
 		default:
 			if rest, ok := strings.CutPrefix(clean, "Douyin/"); ok {
@@ -1266,6 +1268,8 @@ func (a *app) importPCCompanionFilesWithCleanup(files []companion.File, ds pcCom
 				return n, managed, setProxy, setTTS, err
 			}
 			if a.c != nil {
+				prev := a.dyUse
+				a.useLogin(nil) // the computer's login is the default account's
 				if err := a.c.ReloadCookies(); err != nil {
 					log.Printf("companion-client: reload douyin cookies: %v", err)
 				} else {
@@ -1277,6 +1281,7 @@ func (a *app) importPCCompanionFilesWithCleanup(files []companion.File, ds pcCom
 						a.web.destroy() // the page open is the login's before
 					}
 				}
+				a.useLogin(prev)
 			}
 			managed = append(managed, rel)
 			n++

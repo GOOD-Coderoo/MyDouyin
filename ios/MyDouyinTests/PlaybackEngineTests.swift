@@ -1,3 +1,4 @@
+import AVFoundation
 import UIKit
 import XCTest
 @testable import MyDouyin
@@ -256,6 +257,50 @@ final class PlaybackEngineTests: XCTestCase {
         let fwd1 = smoother.sample(mediaTime: 23.0, rate: 1.0, hostTime: 12.0 + 6 * step)
         XCTAssertEqual(fwd0, 23.0, accuracy: 0.00001)
         XCTAssertEqual(fwd1, 23.0 + step, accuracy: 0.00001)
+    }
+
+    /// With nothing to move the display link stops; what may put a bullet elsewhere brings it back.
+    func testDanmakuDisplayLinkStopsWithNothingToMoveAndWakes() async throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let overlay = DanmakuOverlayView(frame: window.bounds)
+        window.addSubview(overlay)
+        window.layoutIfNeeded()
+        var mediaTime = 0.0
+        var rate: Float = 1
+        overlay.clock = { mediaTime }
+        overlay.playbackRate = { rate }
+        overlay.scheduler.add([item(10, "ten"), item(30, "thirty")])
+        func expect(_ done: () -> Bool, line: UInt = #line) async throws {
+            for _ in 0..<40 where !done() { try await Task.sleep(nanoseconds: 50_000_000) }
+            XCTAssertTrue(done(), line: line)
+        }
+        try await expect { overlay.isDisplayLinkPaused }
+
+        // The gap before a bullet: the player's tick wakes it in time.
+        mediaTime = 9.5
+        overlay.wake()
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertFalse(overlay.isDisplayLinkPaused)
+        mediaTime = 10
+        try await expect { overlay.subviews.count == 1 }
+
+        // Paused, it stops with the bullet still there, and a seek redraws the picture sought.
+        rate = 0
+        try await expect { overlay.isDisplayLinkPaused }
+        XCTAssertEqual(overlay.subviews.count, 1)
+        mediaTime = 20
+        overlay.wake()
+        try await expect { overlay.subviews.isEmpty && overlay.isDisplayLinkPaused }
+
+        // A live room's line, long after the last.
+        overlay.playbackRate = nil
+        overlay.scheduler.clear()
+        overlay.clock = { CACurrentMediaTime() }
+        try await expect { overlay.isDisplayLinkPaused }
+        overlay.pushLive(item(0, "live"))
+        try await expect { overlay.subviews.count == 1 }
     }
 
     func testDanmakuOverlayUsesBakedShadowTransformsAndPreservesBulletsOnPause() throws {
@@ -971,6 +1016,30 @@ final class LongPlayerControls1304Tests: XCTestCase {
         let off = player(.bili, at: 0)
         off.playbackEnded()
         XCTAssertEqual(off.playingCard.id, "v0")
+    }
+
+    /// #1854: the episode after one that played to its end plays by itself.
+    func testTheNextEpisodePlaysWhenOneEnds() async throws {
+        let harness = try DouyinHarness()
+        let clip = try await DouyinHarness.clip(width: 160, height: 90)
+        let episodes = #"[{"index":0,"id":"e1","title":"第1集"},{"index":1,"id":"e2","title":"第2集"}]"#
+        func session(at index: Int) -> Data {
+            Data(#"{"sessionId":"s\#(index)","source":"renren","id":"r1","title":"剧","streamUrl":"\#(clip.absoluteString)","streamType":"progressive","durationSec":60,"episodes":\#(episodes),"currentEpisodeIndex":\#(index),"danmaku":{},"actions":{}}"#.utf8)
+        }
+        MockURLProtocol.route("/api/v1/modes/renren/detail", 200, Data(#"{"card":{"source":"renren","id":"r1","title":"剧"},"routes":[{"id":"r","name":"选集","episodes":\#(episodes)}]}"#.utf8))
+        MockURLProtocol.route("/api/v1/play", 200, session(at: 0))
+        let card = harness.repository.card(CoreMediaCard(source: .renren, id: "r1", title: "剧", aspect: "2:3", durationSec: 60))
+        let vc = LongPlayerViewController(card: card, episodeIndex: 0, multiLive: false, store: harness.store, router: harness.router)
+        let window = harness.show(vc)
+        defer { vc.engine.close() }
+        await waitFor("the first episode", in: window, timeout: 15) { vc.engine.state.phase == .playing }
+
+        MockURLProtocol.route("/api/v1/play", 200, session(at: 1))
+        let item = try XCTUnwrap(vc.engine.videoView.playerLayer.player?.currentItem)
+        NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: item)
+        await waitFor("the second episode plays", in: window, timeout: 15) {
+            vc.engine.state.session?.sessionId == "s1" && vc.engine.state.phase == .playing
+        }
     }
 
     /// #1759: a B 站 video opens on its own 分P; 下一集 and 自动连播 go on into the 合集 beside them, before the list.

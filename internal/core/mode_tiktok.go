@@ -152,6 +152,9 @@ func (m *ttMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	if secUID, ok := strings.CutPrefix(q.Channel, "author:"); ok {
 		return m.authorFeed(ctx, strings.TrimSpace(secUID), q.Cursor)
 	}
+	if tab, ok := strings.CutPrefix(q.Channel, "me:"); ok {
+		return m.myFeed(ctx, tab, q.Cursor)
+	}
 	var start func() dy.Pager[dy.Video]
 	switch q.Channel {
 	case "", "foryou":

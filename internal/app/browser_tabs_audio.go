@@ -652,6 +652,7 @@ func (a *app) browserShutdownBackgroundTabs() {
 			return
 		}
 		seen[t] = true
+		t.ml.stopRecordings()
 		a.browserCheckpointBackgroundTab(t)
 		if (t.mode == modeDouyin || t.mode == modeTikTok) && t.short != nil && t.short.liveChat != nil && t.short.liveChat != a.liveChat {
 			chat := t.short.liveChat
@@ -720,6 +721,9 @@ func (a *app) browserTabPreview(t *browserTab) browserTabPreviewInfo {
 		playing:  a.browserTabPlaying(t),
 		muted:    t.muted,
 		sleeping: t.sleeping,
+	}
+	if acc, ok := a.tabAccount(t); ok {
+		info.platform += " · " + acc.Name
 	}
 	if t.kind == browserTabNew {
 		info.platform = ""

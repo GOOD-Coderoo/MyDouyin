@@ -495,6 +495,15 @@ try {
   }
 } catch {}
 const postCsrf = csrfToken || pageCsrf;
+// A data: URL is a picture to upload, as the web app's form has it.
+const payload = () => {
+  if (!body.startsWith("data:")) return body;
+  const form = new FormData();
+  form.append("file", new Blob([Uint8Array.from(atob(body.split(",")[1]), (c) => c.charCodeAt(0))], { type: "image/jpeg" }), "avatar.jpg");
+  form.append("source", "0"); // UserAvatar
+  return form;
+};
+const formType = body.startsWith("data:") ? "" : "application/x-www-form-urlencoded; charset=UTF-8";
 const isLogin = (goLoggedIn === "true" || pageLoggedIn || !!getCookie("sessionid"));
 addParam("WebIdLastTime", webIdTime || String(Math.floor(Date.now() / 1000)));
 addParam("channel", "tiktok_web");
@@ -536,9 +545,9 @@ const doFetch = async (targetUrl) => {
     const headers = { "accept": "application/json, text/plain, */*" };
     const opts = { method, credentials: "include", headers };
     if (method === "POST") {
-      headers["content-type"] = "application/x-www-form-urlencoded; charset=UTF-8";
+      if (formType) headers["content-type"] = formType;
       if (postCsrf) headers["tt-csrf-token"] = postCsrf;
-      opts.body = body;
+      opts.body = payload();
     }
     const r = await fetch(targetUrl, opts);
     const text = await r.text();
@@ -573,7 +582,7 @@ const doXHR = (targetUrl) => new Promise((resolve) => {
   xhr.withCredentials = true;
   xhr.setRequestHeader("Accept", "application/json, text/plain, */*");
   if (method === "POST") {
-    xhr.setRequestHeader("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
+    if (formType) xhr.setRequestHeader("Content-Type", formType);
     if (postCsrf) xhr.setRequestHeader("tt-csrf-token", postCsrf);
   }
   xhr.onload = () => {
@@ -596,7 +605,7 @@ const doXHR = (targetUrl) => new Promise((resolve) => {
     });
   };
   xhr.onerror = () => resolve({ status: 0, contentType: "", finalUrl: "", hasSDK, hasBogus: false, hasGnarly: false, msN: 0, hdr: "xhrerr", region: pageRegion, text: "" });
-  xhr.send(method === "POST" ? body : null);
+  xhr.send(method === "POST" ? payload() : null);
 });
 let anyBogus = false, anyGnarly = false, anyVerify = false, didInit = false;
 const track = (r) => {

@@ -6,12 +6,19 @@ import android.content.Context
 import android.os.Build
 import android.provider.Settings
 import dev.margbug.mydouyin.tv.BuildConfig
+import dev.margbug.mydouyin.tv.ui.detectIsTvDevice
 import dev.margbug.mydouyin.tv.player.hevcDecoders
 import java.io.File
 import java.util.TimeZone
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Outcome of starting the in-process Go core. */
 sealed interface CoreStart {
@@ -60,6 +67,31 @@ internal class StartMarker {
     }
 }
 
+/**
+ * A call into a system service that may never answer, which a coroutine's timeout alone cannot leave: the thread
+ * stays in the binder call. It runs outside the caller, and a call still stuck is waited for again, not made twice.
+ */
+internal class SystemRead<T : Any>(private val limitMs: Long, private val read: (Context) -> T?) {
+    private var running: Deferred<T?>? = null
+
+    /** Whether the last [get] gave up waiting. */
+    @Volatile var timedOut = false
+        private set
+
+    /** What [read] answers, or null once [limitMs] have passed. */
+    suspend fun get(context: Context): T? {
+        val call = synchronized(this) {
+            running?.takeIf { it.isActive } ?: scope.async { read(context) }.also { running = it }
+        }
+        timedOut = true
+        return withTimeoutOrNull(limitMs) { call.await().also { timedOut = false } }
+    }
+
+    private companion object {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    }
+}
+
 /** Starts and stops the Go core through [CoreBridge]; both calls are idempotent on the Go side. */
 object CoreRuntime {
     private val marker = StartMarker()
@@ -72,7 +104,26 @@ object CoreRuntime {
     private const val CRASH_LINES = 16
     private const val STDERR_LINES = 12
 
+    // A Xiaomi on Android 11 never got past these two, not even with the app's data cleared, as what hangs is the
+    // system's side (#1878). Without the first the core takes HEVC as playable; without the second it starts with
+    // the logins sealed on disk left alone.
+    private val decoders = SystemRead(5_000) { hevcDecoders() }
+    private val secretKey = SystemRead(10_000, CoreSecretKey::get)
+
+    /** Whether asking for the decoders hung this start: asked again, it would hang whoever asks. */
+    val decodersHang: Boolean get() = decoders.timedOut
+
+    /** The system services that did not answer the last start, for the diagnostics; null when all did. */
+    fun unanswered(): String? = listOfNotNull(
+        "解码器列表".takeIf { decoders.timedOut }, "登录密钥".takeIf { secretKey.timedOut },
+    ).joinToString("、").ifEmpty { null }
+
     fun dataDir(context: Context): File = context.filesDir.resolve("core").apply { mkdirs() }
+
+    internal fun hostPlatform(isTv: Boolean): String = if (isTv) "android_tv" else "android"
+
+    /** "0.4.22" of a versionName such as "0.4.22-tv-api22". */
+    internal fun hostVersion(versionName: String): String = versionName.substringBefore('-')
 
     suspend fun start(context: Context, systemProxy: String): CoreStart = withContext(Dispatchers.IO) {
         val dataDir = dataDir(context)
@@ -81,15 +132,7 @@ object CoreRuntime {
         try {
             CoreBridge.load(dataDir)?.let { return@withContext CoreStart.LibraryMissing(it.message ?: it.toString()) }
             marker.enter(dataDir, PHASE_CONFIG)
-            val config = CoreStartConfig(
-                deviceId = deviceId(context),
-                deviceName = deviceName(context),
-                appVersion = BuildConfig.VERSION_NAME,
-                systemProxy = systemProxy,
-                noHevc = hevcDecoders()?.isEmpty() == true,
-                utcOffsetSec = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000,
-                secretKey = CoreSecretKey.get(context),
-            )
+            val config = startConfig(context, systemProxy, decoders, secretKey)
             marker.enter(dataDir, PHASE_START)
             val raw = runCatching {
                 CoreBridge.startCore(
@@ -102,6 +145,27 @@ object CoreRuntime {
         } finally {
             marker.leave(dataDir)
         }
+    }
+
+    internal suspend fun startConfig(
+        context: Context,
+        systemProxy: String,
+        decoders: SystemRead<List<String>>,
+        secretKey: SystemRead<String>,
+    ): CoreStartConfig = coroutineScope {
+        val hevc = async { decoders.get(context) }
+        val key = async { secretKey.get(context) }
+        CoreStartConfig(
+            deviceId = deviceId(context),
+            deviceName = deviceName(context),
+            appVersion = BuildConfig.VERSION_NAME,
+            platform = hostPlatform(detectIsTvDevice(context)),
+            hostVersion = hostVersion(BuildConfig.VERSION_NAME),
+            systemProxy = systemProxy,
+            noHevc = hevc.await()?.isEmpty() == true,
+            utcOffsetSec = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000,
+            secretKey = key.await().orEmpty(),
+        )
     }
 
     /** The step to pass [crashReport] when starts keep dying, else null: start the core. */

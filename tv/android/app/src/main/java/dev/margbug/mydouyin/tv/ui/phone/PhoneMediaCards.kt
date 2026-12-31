@@ -59,6 +59,7 @@ import dev.margbug.mydouyin.tv.core.hongguoUpdateBadge
 import dev.margbug.mydouyin.tv.core.isDynamicPostCard
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.CompactTouchWidth
+import dev.margbug.mydouyin.tv.ui.DEPOT_KIND
 import dev.margbug.mydouyin.tv.ui.DynamicTextCardSurface
 import dev.margbug.mydouyin.tv.ui.LocalCoverUrl
 import dev.margbug.mydouyin.tv.ui.designsystem.ArtworkBadge
@@ -593,17 +594,17 @@ internal fun AudioRow(
 
 /** A MyTV subscription, drive or live source: tap activates it (subscriptions), long press deletes it. */
 @Composable
-internal fun BrowseSourceRow(entry: SourceEntry, kind: String, onClick: () -> Unit, onDelete: () -> Unit) {
+internal fun BrowseSourceRow(entry: SourceEntry, kind: String, onClick: () -> Unit, onDelete: (() -> Unit)?) {
     val tokens = MyDouyinColors.current
     val haptics = rememberPhoneHaptics()
     val icon: ImageVector = when (kind) {
-        "sub" -> PhoneIcons.Tv
+        "sub", DEPOT_KIND -> PhoneIcons.Tv
         "disk" -> PhoneIcons.Globe
         else -> PhoneIcons.Wifi
     }
     Row(
         Modifier.fillMaxWidth()
-            .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = { haptics.longPress(); onDelete() })
+            .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onDelete?.let { { haptics.longPress(); it() } })
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -616,7 +617,7 @@ internal fun BrowseSourceRow(entry: SourceEntry, kind: String, onClick: () -> Un
             PhoneText(entry.url, style = PhoneTypography.meta, color = tokens.textTertiary, maxLines = 1)
         }
         if (entry.active) Pill("使用中", tokens.positive)
-        Box(
+        if (onDelete != null) Box(
             Modifier.size(32.dp).clip(CircleShape).semantics { contentDescription = "删除${entry.name}" }
                 .clickable(role = Role.Button, onClick = onDelete),
             contentAlignment = Alignment.Center,

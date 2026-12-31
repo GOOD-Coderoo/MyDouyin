@@ -4880,7 +4880,7 @@ final class LongPlayerViewController: UIViewController {
         if session.danmaku.isLive {
             danmakuEngine.onReceiveLiveItem = { [weak self] item in
                 guard let self else { return }
-                self.danmakuEngine.overlay.scheduler.pushLive(item, nowSec: CACurrentMediaTime())
+                self.danmakuEngine.overlay.pushLive(item)
                 self.liveChatItems.append(item)
                 if self.liveChatItems.count > 60 {
                     self.liveChatItems.removeFirst(self.liveChatItems.count - 60)

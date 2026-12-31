@@ -208,6 +208,10 @@ func (o offloadClient) WebEval(ctx context.Context, platform, op, pageURL, js st
 func (o offloadClient) YTPrepare(ctx context.Context, req YTPrepare) (YTPrepared, error) {
 	r, err := o.c.YTPrepare(ctx, companion.YTPrepareRequest(req))
 	if err != nil {
+		// The Docker companion has no browser to sign in (#1859).
+		if p, perr := o.c.Ping(ctx); perr == nil && !slices.Contains(p.Capabilities, companion.CapYTSign) {
+			return YTPrepared{}, ErrNeedCompanion("YouTube 播放需要网页签名，已配对的伴侣（Docker 版）不提供：请在电脑上打开 MyDouyin 的「客厅伴侣服务」，再改为配对这台电脑")
+		}
 		return YTPrepared{}, err
 	}
 	return YTPrepared(r), nil
@@ -1071,7 +1075,7 @@ func (c *Core) importFilesForPlatform(platform string, companionOrigin bool, fil
 			continue
 		}
 		if pluginID, ok := companion.PluginSessionIDFromPath(rel); ok {
-			if !companion.InspectPluginSession(pluginID, f.Data).LoggedIn {
+			if !companion.InspectPluginSessionOf(c.plugins, pluginID, f.Data).LoggedIn {
 				continue
 			}
 			if err := writeFileAtomic(dest, f.Data); err != nil {

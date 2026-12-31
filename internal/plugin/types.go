@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -82,6 +83,12 @@ type RuntimeConfig struct {
 	ProfileDir string // directory holding <id>-session.json and <id>-history.json ("" for in-memory)
 	ProxyURL   string // optional outbound HTTP/SOCKS5 proxy URL
 	Direct     bool   // true bypasses ProxyURL and uses direct/system proxy
+
+	// Platform and HostVersion are what host.env() tells the script. An empty
+	// Platform is PlatformDesktop, an empty HostVersion the one SetHostVersion
+	// gave; Reconfigure keeps the earlier value of one left empty.
+	Platform    string
+	HostVersion string
 }
 
 type NetworkPolicy struct {
@@ -153,10 +160,18 @@ type OpenMatcher struct {
 }
 
 type Manifest struct {
+	// Schema points an editor at sdk/manifest.schema.json; the host ignores it.
+	Schema  string `json:"$schema,omitempty"`
 	ID      string `json:"id"`
 	Version string `json:"version,omitempty"`
 	// APIVersion is the plugin interface the plugin was written for, 0 for 1.
-	APIVersion  int      `json:"apiVersion,omitempty"`
+	APIVersion int `json:"apiVersion,omitempty"`
+	// Requires names the host features (host_api.go) the plugin cannot run
+	// without: a host lacking one refuses it. OptionalFeatures names those it
+	// does without, having asked host.supports().
+	Requires         []string `json:"requires,omitempty"`
+	OptionalFeatures []string `json:"optionalFeatures,omitempty"`
+
 	Name        string   `json:"name"`
 	Label       string   `json:"label"`
 	Aliases     []string `json:"aliases,omitempty"`
@@ -172,6 +187,8 @@ type Manifest struct {
 	// the sidebar, as bilibili.com does.
 	Layout           string         `json:"layout,omitempty"`
 	Player           PlayerSpec     `json:"player,omitzero"`
+	Timeline         *TimelineSpec  `json:"timeline,omitempty"`
+	Profile          ProfileSpec    `json:"profile,omitzero"`
 	CardAspect       string         `json:"cardAspect,omitempty"`
 	Entry            string         `json:"entry,omitempty"`
 	Icon             string         `json:"icon,omitempty"`
@@ -193,6 +210,10 @@ type Manifest struct {
 	IconBytes []byte            `json:"-"`
 	PNGBytes  []byte            `json:"-"`
 	Icons     map[string][]byte `json:"-"`
+
+	// src is the package the manifest was read from, where Verify finds
+	// manifest.json and the icon as their author wrote them.
+	src fs.FS
 }
 
 func (m Manifest) EffectiveGroup() string {
@@ -440,6 +461,7 @@ type QuotedPost struct {
 	Text               string           `json:"text,omitempty"`
 	PosterURL          string           `json:"poster_url,omitempty"`
 	PosterAspect       float64          `json:"poster_aspect,omitempty"`
+	Media              []GalleryImage   `json:"media,omitempty"` // all its pictures, shown once it is opened
 	Playable           bool             `json:"playable,omitempty"`
 	Translation        *PostTranslation `json:"translation,omitempty"`
 	Translatable       bool             `json:"translatable,omitempty"`
@@ -484,7 +506,8 @@ type CatalogCard struct {
 	AuthorVerified     string           `json:"author_verified,omitempty"`
 	AuthorAvatarSquare bool             `json:"author_avatar_square,omitempty"`
 	RepostedBy         string           `json:"reposted_by,omitempty"`
-	ReplyTo            string           `json:"reply_to,omitempty"` // "@handle" of whom a post replies to
+	ReplyTo            string           `json:"reply_to,omitempty"`    // "@handle" of whom a post replies to
+	ReplyToID          string           `json:"reply_to_id,omitempty"` // the post it replies to: under that one in a list, both stand as one thread
 	Pinned             bool             `json:"pinned,omitempty"`
 	LinkCard           *LinkCard        `json:"link_card,omitempty"`
 	TimeText           string           `json:"time_text,omitempty"`
@@ -1318,6 +1341,8 @@ type VerifyReport struct {
 	PluginID string       `json:"pluginId"`
 	OK       bool         `json:"ok"`
 	Steps    []VerifyStep `json:"steps"`
+	// Warnings are what the author should look at; they do not clear OK.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 type RegistryOptions struct {

@@ -37,6 +37,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import dev.margbug.mydouyin.tv.image.SavedPost
+import dev.margbug.mydouyin.tv.image.savedPost
 import dev.margbug.mydouyin.tv.AppActivity
 import dev.margbug.mydouyin.tv.R
 import dev.margbug.mydouyin.tv.core.InteractAction
@@ -117,7 +119,8 @@ internal fun cardSupportsCreatorMenu(card: MediaCard): Boolean =
         )
 
 internal fun AppViewModel.canShowDouyinDislike(feedKey: String?): Boolean =
-    page != Page.HISTORY && feedKey != this.feedKey(Mode.DOUYIN, "mine") && feedKey != this.feedKey(Mode.DOUYIN, "history")
+    page != Page.HISTORY && feedKey != this.feedKey(Mode.DOUYIN, "mine") && feedKey != this.feedKey(Mode.DOUYIN, "history") &&
+        feedKey?.startsWith(this.feedKey(Mode.DOUYIN, "me:")) != true
 
 private fun dislikeAction(vm: AppViewModel, card: MediaCard? = null) =
     ContextMenuAction(id = "dislike", label = "不感兴趣", leading = Glyph.Close) {
@@ -125,10 +128,10 @@ private fun dislikeAction(vm: AppViewModel, card: MediaCard? = null) =
         vm.dislikeDouyinVideo(card)
     }
 
-private fun coverAction(vm: AppViewModel, url: String) =
+private fun coverAction(vm: AppViewModel, url: String, post: SavedPost) =
     ContextMenuAction("download_cover", "下载封面", Glyph.Download) {
         vm.closeModal()
-        vm.downloadCover(url)
+        vm.downloadCover(url, post)
     }
 
 /** [historyPicks] offers 继续观看's 批量删除, which only the TV pane has (#887). */
@@ -141,7 +144,7 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState, historyPi
                     vm.closeModal()
                     vm.refreshDouyinRecommend()
                 })
-                vm.sessionCoverUrl(vm.playback.session).takeIf { it.isNotBlank() }?.let { add(coverAction(vm, it)) }
+                vm.sessionCoverUrl(vm.playback.session).takeIf { it.isNotBlank() }?.let { add(coverAction(vm, it, vm.savedPost(vm.playback.session))) }
                 if (vm.canShowDouyinDislike(vm.playbackQueue?.feedKey)) add(dislikeAction(vm))
             },
         )
@@ -156,6 +159,7 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState, historyPi
             Page.FEED -> vm.currentChannel()?.title?.let { "当前频道：$it" }.orEmpty()
             Page.SEARCH -> "搜索"
             Page.HISTORY -> "继续观看"
+            Page.ME -> "我的"
             Page.SETTINGS -> "设置"
             Page.COMPANION -> "桌面伴侣"
         }
@@ -231,7 +235,7 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState, historyPi
                     vm.dismissContextMenuForAction()
                     vm.openDetail(related)
                 })
-                if (related.cover.isNotBlank()) add(coverAction(vm, vm.coverUrl(related)))
+                if (related.cover.isNotBlank()) add(coverAction(vm, vm.coverUrl(related), vm.savedPost(related)))
             })
         }
         val card = det?.card ?: detailUi?.card
@@ -283,7 +287,7 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState, historyPi
                     )
                 }
             }
-            if (card != null && card.cover.isNotBlank()) add(coverAction(vm, vm.coverUrl(card)))
+            if (card != null && card.cover.isNotBlank()) add(coverAction(vm, vm.coverUrl(card), vm.savedPost(card)))
             add(
                 ContextMenuAction(id = "refresh", label = "刷新详情", leading = Glyph.Refresh) {
                     vm.closeModal()
@@ -351,7 +355,7 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState, historyPi
                     },
                 )
             }
-            if (card.cover.isNotBlank()) add(coverAction(vm, vm.coverUrl(card)))
+            if (card.cover.isNotBlank()) add(coverAction(vm, vm.coverUrl(card), vm.savedPost(card)))
             if (cardSupportsCreatorMenu(card) && returnTo != RemoteState.CreatorSheet) {
                 add(
                     ContextMenuAction(
@@ -528,6 +532,7 @@ internal fun buildContextMenu(vm: AppViewModel, returnTo: RemoteState, historyPi
         Page.FEED -> "${modeInfo.label} · 快捷菜单"
         Page.SEARCH -> "搜索 · 快捷菜单"
         Page.HISTORY -> "继续观看 · 快捷菜单"
+        Page.ME -> "我的 · 快捷菜单"
         Page.SETTINGS -> "设置 · 快捷菜单"
         Page.COMPANION -> "桌面伴侣 · 快捷菜单"
     }

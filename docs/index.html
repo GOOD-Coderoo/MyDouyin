@@ -16,6 +16,8 @@
   <meta name="description" content="MyDouyin 是开源原生七合一视频桌面客户端，支持 macOS 13 Ventura 及以上（Apple Silicon / Intel）与 Windows 10/11。在一个轻量窗口内集成抖音（MyDouyin）、红果短剧（MyHongguo）、TikTok（MyTikTok）、哔哩哔哩（MyBili）、YouTube（MyYouTube）、人人视频（MyRenren）与 TVBox 影视（MyTV），无需 Electron、安卓模拟器、FFmpeg 或 yt-dlp，国内平台直连、海外平台走代理。">
   <meta name="keywords" content="MyDouyin,MyHongguo,MyTikTok,MyBili,MyYouTube,MyRenren,MyTV,抖音电脑版,红果短剧电脑版,不用安卓模拟器看红果短剧,TikTok桌面客户端,B站电脑客户端,YouTube桌面客户端,人人视频电脑版,人人视频桌面客户端,TVBox电脑版,TVBox桌面客户端,alist-tvbox,双语字幕,Mac抖音客户端,原生视频桌面端">
   <meta name="theme-color" content="#f6f7fb">
+  <!-- Search Console ownership: keep, or verification is lost -->
+  <meta name="google-site-verification" content="FLIXrP7ZOVenn9okr1viN3ZgCv8j3ftLU4KwCw0RUp8">
   <link rel="canonical" href="https://mydouyin.pages.dev/">
   <link rel="icon" type="image/png" href="douyin-icon.png">
   <link rel="apple-touch-icon" href="douyin-icon.png">
@@ -149,10 +151,10 @@
           },
           {
             "@type": "Question",
-            "name": "macOS 首次打开提示「无法验证开发者」或「已损坏」怎么办？",
+            "name": "macOS 首次打开时提示无法验证开发者怎么办？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "由于开源个人构建尚未经过 Apple 官方公证，将 MyDouyin.app 拖入「应用程序」后，可在「系统设置 › 隐私与安全性」底部点击「仍要打开」，或在终端执行 xattr -dr com.apple.quarantine /Applications/MyDouyin.app 即可正常打开。"
+              "text": "MyDouyin 是个人开源项目，尚未申请 Apple 公证，因此 macOS 会在首次打开时提示。请先用 SHA256SUMS 核对从 GitHub Releases 下载的文件，再到「系统设置 › 隐私与安全性」查看提示并自行决定是否打开；完整安装说明见 GitHub README，也可以从源码自行构建。"
             }
           },
           {
@@ -367,6 +369,7 @@
       gap: 3px;
       overflow-x: auto;
       scrollbar-width: none;
+      min-width: 0;
       max-width: 100%;
     }
     .brand-switcher::-webkit-scrollbar { display: none; }
@@ -1044,8 +1047,9 @@
     }
 
     /* Keep padding/margins off hidden=until-found panels directly; place them on .mode-panel-inner */
-    .mode-panels { display: grid; }
-    .mode-panel { grid-area: 1 / 1; }
+    .mode-panels { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+    .mode-panel { grid-area: 1 / 1; position: relative; z-index: 1; }
+    .mode-panel[hidden] { pointer-events: none; z-index: 0; }
     .mode-panel-inner {
       display: flex;
       flex-direction: column;
@@ -1290,15 +1294,17 @@
       border-block-end: 2px solid var(--accent);
     }
     /* Keep padding/margins off hidden=until-found panels directly; place them on .os-pane-inner */
-    .os-panels { display: grid; }
-    .os-pane { grid-area: 1 / 1; }
+    /* minmax(0, …): long commands and URLs must not widen the column past the phone screen */
+    .os-panels { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+    .os-pane { grid-area: 1 / 1; position: relative; z-index: 1; }
+    .os-pane[hidden] { pointer-events: none; z-index: 0; }
     .os-pane-inner {
       display: grid;
-      grid-template-columns: 1.12fr 1fr;
+      grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
       gap: 24px;
       align-items: start;
     }
-    .dl-list { display: grid; gap: 10px; }
+    .dl-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
     .dl-card {
       display: flex;
       align-items: center;
@@ -1311,6 +1317,7 @@
       transition: border-color 0.2s, transform 0.2s var(--ease);
     }
     .dl-card:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .dl-card > div { min-width: 0; overflow-wrap: anywhere; }
     .dl-card strong { display: block; font-size: 14px; }
     .dl-card div span { display: block; font-size: 12px; color: var(--ink-3); font-family: var(--font-mono); }
     .dl-arrow {
@@ -1325,6 +1332,19 @@
       font-size: 15px;
       font-weight: 700;
     }
+    .indie-notice {
+      margin: 0 0 18px;
+      padding: 14px 18px;
+      border-radius: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      font-size: 13.5px;
+      line-height: 1.7;
+      color: var(--ink);
+    }
+    .indie-notice p { margin: 0 0 4px; }
+    .indie-notice a, .install-links a { font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
+    .install-links { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 12px 0 0; font-size: 13px; }
     .cmd-box { padding: 4px 0 0; }
     .cmd-head {
       display: flex;
@@ -1496,7 +1516,7 @@
     .footer-brand img { width: 22px; height: 22px; border-radius: 6px; }
     .footer-links { display: flex; flex-wrap: wrap; gap: 16px; }
     .footer-links a:hover { color: var(--ink); }
-    .disclaimer { margin-top: 16px; font-size: 12px; color: var(--ink-3); line-height: 1.65; }
+    .disclaimer { margin-top: 16px; font-size: 13px; color: var(--ink-2); line-height: 1.7; }
 
     .reveal {
       opacity: 0;
@@ -1508,23 +1528,31 @@
     @media (max-width: 960px) {
       .nav-links { display: none; }
       .spec-grid, .pillar-grid { grid-template-columns: repeat(2, 1fr); }
-      .pillar-shot, .credits-grid, .os-pane-inner { grid-template-columns: 1fr; }
+      .pillar-shot, .credits-grid, .os-pane-inner { grid-template-columns: minmax(0, 1fr); }
     }
     @media (max-width: 640px) {
       .topbar { padding: 6px 8px; gap: 6px; }
-      .brand-switcher { gap: 2px; }
-      .brand-btn { padding: 0 5px; height: 30px; }
-      .brand-btn[aria-pressed="true"] { padding: 0 5px; }
+      .brand-switcher { gap: 0; }
+      .brand-btn { padding: 0 4px; height: 30px; }
+      .brand-btn[aria-pressed="true"] { padding: 0 4px; }
       .brand-btn[aria-pressed="true"] .brand-label { display: none; }
       .brand-btn img { width: 20px; height: 20px; }
+      #langBtn { padding: 0 6px; }
+      .icon-pill.gh-link { width: 32px; padding: 0; }
+      .icon-pill.gh-link span { display: none; }
       .family-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 8px; width: 100%; overflow-x: visible; }
       .family-icon-btn { padding: 5px 4px; }
       .family-icon-btn img { width: 36px; height: 36px; border-radius: 9px; }
       .family-icon-btn span { font-size: 10.5px; }
       .spec-grid, .pillar-grid { grid-template-columns: 1fr; }
+      table.cmp { min-width: 640px; }
+      table.cmp th, table.cmp td { padding: 12px; }
+      table.cmp td:first-child { width: 96px; white-space: normal; }
+      .install-box { padding: 20px 16px; }
       .hero { padding-top: 18px; }
       .split-hint { display: none; }
       .split-tag { font-size: 11px; padding: 4px 9px; bottom: 10px; }
+      .split-tag-detail { display: none; }
       .stage-hud { display: none; }
     }
     @media (prefers-reduced-motion: reduce) {
@@ -1582,7 +1610,7 @@
         <button type="button" class="icon-pill icon-only" id="themeBtn" title="切换极净瓷白 / 纯黑黑洞主题" aria-label="切换主题">
           <span id="themeIcon" aria-hidden="true">☾</span>
         </button>
-        <a class="icon-pill gh-link" href="https://github.com/margbug01/MyDouyin" target="_blank" rel="noopener">
+        <a class="icon-pill gh-link" aria-label="GitHub" href="https://github.com/margbug01/MyDouyin" target="_blank" rel="noopener">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-2.16c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.25 5.67.42.36.79 1.07.79 2.15v3.19c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>
           <span>GitHub</span>
         </a>
@@ -1703,10 +1731,10 @@
                 </div>
                 <div class="split-hint" data-i18n="splitHint">↔ 左右拖动切幕，体验同一窗口里的原生双主题与模式切换</div>
                 <div class="split-tag left">
-                  <img src="douyin-icon.png" alt=""><span>MyDouyin · <em style="font-style:normal" data-i18n="orbitLabel">抖音引力场</em></span>
+                  <img src="douyin-icon.png" alt=""><span>MyDouyin<span class="split-tag-detail"> · <em style="font-style:normal" data-i18n="orbitLabel">抖音引力场</em></span></span>
                 </div>
                 <div class="split-tag right">
-                  <img src="hongguo-icon.png" alt=""><span>MyHongguo · <em style="font-style:normal" data-i18n="dualOrbitLabel">红果双星引力场</em></span>
+                  <img src="hongguo-icon.png" alt=""><span>MyHongguo<span class="split-tag-detail"> · <em style="font-style:normal" data-i18n="dualOrbitLabel">红果双星引力场</em></span></span>
                 </div>
               </div>
             </div>
@@ -2304,6 +2332,11 @@
           <p data-i18n="instSub">桌面端与移动端各自独立发版，安装包均由 GitHub Releases 分发，并提供国内加速线路，附带 SHA256SUMS 校验和，支持应用内一键自更新。</p>
         </div>
 
+        <div class="indie-notice" role="note">
+          <p data-i18n="noticeText">独立开源项目，非官方客户端。MyDouyin 是第三方跨平台聚合客户端，与字节跳动、抖音、TikTok、哔哩哔哩、YouTube 等任何内容平台均无官方隶属或合作关系。项目方不收集账号密码；安装包发布在 GitHub Releases，并附 SHA256SUMS 校验和。</p>
+          <a href="https://github.com/margbug01/MyDouyin" target="_blank" rel="noopener" data-i18n="noticeSrc">查看源码（Apache-2.0）</a>
+        </div>
+
         <div class="install-box reveal">
           <div class="os-tabs" role="tablist" aria-label="选择操作系统">
             <button type="button" class="os-tab" id="ostab-mac" data-os="mac" role="tab" aria-selected="true" tabindex="0">macOS 13+</button>
@@ -2355,15 +2388,17 @@
               </div>
               <div class="cmd-box">
                 <div class="cmd-head">
-                  <span data-i18n="macGateLabel">macOS 首次打开提示「无法验证开发者 / 已损坏」解决命令</span>
-                  <button type="button" class="copy-btn" data-copy="xattr -dr com.apple.quarantine /Applications/MyDouyin.app" data-i18n="copyBtn">复制命令</button>
+                  <span data-i18n="macGateLabel">macOS 安装说明</span>
                 </div>
-                <pre class="code">xattr -dr com.apple.quarantine /Applications/MyDouyin.app</pre>
                 <ol class="install-steps">
                   <li data-i18n="macS1">双击打开 .dmg，将 MyDouyin.app 拖进「应用程序」文件夹（需 macOS 13 Ventura 及以上）。</li>
-                  <li data-i18n="macS2">首次打开如被 Gatekeeper 拦截，运行上方命令或在「系统设置 › 隐私与安全性」点击「仍要打开」。</li>
+                  <li data-i18n="macS2">开源构建尚未经过 Apple 公证，系统可能在首次打开时提示确认，可在「系统设置 › 隐私与安全性」查看；详细步骤见 GitHub README。</li>
                   <li data-i18n="macS3">启动后按 ⌘1–⌘7 在抖音、红果短剧、TikTok、B站、YouTube、人人视频与 MyTV 间切换，按 ⌘⇧T 置顶窗口。</li>
                 </ol>
+                <p class="install-links">
+                  <a href="https://github.com/margbug01/MyDouyin/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>
+                  <a href="https://github.com/margbug01/MyDouyin#readme" target="_blank" rel="noopener" data-i18n="instReadme">安装与源码说明（README）</a>
+                </p>
               </div>
             </div>
           </div>
@@ -2409,15 +2444,17 @@
               </div>
               <div class="cmd-box">
                 <div class="cmd-head">
-                  <span data-i18n="winPsLabel">PowerShell 一键安装命令</span>
-                  <button type="button" class="copy-btn" id="winPsCopyBtn" data-copy="irm https://mydouyin.pages.dev/mydouyin/install.ps1 | iex" data-i18n="copyBtn">复制命令</button>
+                  <span data-i18n="winPsLabel">Windows 安装说明</span>
                 </div>
-                <pre class="code" id="winPsCode">irm https://mydouyin.pages.dev/mydouyin/install.ps1 | iex</pre>
                 <ol class="install-steps">
-                  <li data-i18n="winS1">下载安装程序运行，或解压绿色包直接启动，无需安装 FFmpeg 或 yt-dlp；看红果缺 HEVC 解码器时，在播放器里一键安装微软免费扩展。</li>
-                  <li data-i18n="winS2">首次运行若触发 SmartScreen 提示，点击「更多信息 › 仍要运行」；Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。</li>
+                  <li data-i18n="winS1">从本页下载安装程序运行，或解压绿色包直接启动，无需安装 FFmpeg 或 yt-dlp；看红果缺 HEVC 解码器时，在播放器里一键安装微软免费扩展。</li>
+                  <li data-i18n="winS2">开源构建未购买商业代码签名证书，可前往 GitHub 查看源码、SHA256SUMS 校验和与安装文档；Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。</li>
                   <li data-i18n="winS3">启动后按 Ctrl+1–Ctrl+7 切换七种模式，按 Ctrl+Shift+T 切换窗口置顶。</li>
                 </ol>
+                <p class="install-links">
+                  <a href="https://github.com/margbug01/MyDouyin/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>
+                  <a href="https://github.com/margbug01/MyDouyin#readme" target="_blank" rel="noopener" data-i18n="instReadme">安装与源码说明（README）</a>
+                </p>
               </div>
             </div>
           </div>
@@ -2470,7 +2507,7 @@
                 <ol class="install-steps">
                   <li data-i18n="andS1">Android 6.0+ 手机、平板与电视直接下载 universal.apk 即可通用安装（确认 64/32 位可选更小的 arm64-v8a / armeabi-v7a）；仅 Android 5.1 老电视需要装 API 22 独立版。</li>
                   <li data-i18n="andS2">单个 APK 同时包含手机/平板触屏界面与 Android TV 遥控器界面，安装后按设备形态自动适配，并支持应用内一键升级。</li>
-                  <li data-i18n="andS3">TCL / 雷鸟国行电视若拦截 adb 安装，请将 APK 拷贝至 U 盘通过电视「电视卫士 › 应用安装」完成安装。</li>
+                  <li data-i18n="andS3">TCL / 雷鸟国行电视若无法通过 adb 安装，可将 APK 拷贝至 U 盘，用电视自带的应用安装功能安装。</li>
                 </ol>
               </div>
             </div>
@@ -2493,7 +2530,7 @@
                   </div>
                   <span class="dl-arrow" aria-hidden="true">↗</span>
                 </a>
-                <a class="dl-card" id="dlSha3" href="https://github.com/margbug01/MyDouyin/releases/latest/download/SHA256SUMS">
+                <a class="dl-card" id="dlSha3" href="https://github.com/margbug01/MyDouyin/releases/download/mobile-latest/SHA256SUMS">
                   <div>
                     <strong data-i18n="shaName">文件完整性校验 SHA256SUMS</strong>
                     <span>SHA256SUMS</span>
@@ -2552,8 +2589,8 @@
             <p data-i18n="a6">点击右上角齿轮打开「设置 › 红果短剧 (MyHongguo)」，确认「绕过系统代理直连」处于开启状态（默认已开启）。如果匿名设备遇到限流，点击「重置匿名设备」即可重新生成匿名身份并恢复加载。</p>
           </details>
           <details class="faq-item">
-            <summary data-i18n="q7">macOS 首次打开提示「无法验证开发者」或「已损坏」怎么办？</summary>
-            <p data-i18n="a7">个人开源版本尚未申请 Apple 官方公证，macOS Gatekeeper 会默认拦截首次运行。将应用拖入「应用程序」目录后，在「系统设置 › 隐私与安全性」点击「仍要打开」，或在终端运行 xattr -dr com.apple.quarantine /Applications/MyDouyin.app 即可正常启动。</p>
+            <summary data-i18n="q7">macOS 首次打开时提示无法验证开发者怎么办？</summary>
+            <p data-i18n="a7">MyDouyin 是个人开源项目，尚未申请 Apple 公证，因此 macOS 会在首次打开时提示。请先用 SHA256SUMS 核对从 GitHub Releases 下载的文件，再到「系统设置 › 隐私与安全性」查看提示并自行决定是否打开；完整安装说明见 GitHub README，也可以从源码自行构建。</p>
           </details>
           <details class="faq-item">
             <summary data-i18n="q8">使用 MyDouyin 安全吗？七种模式的登录凭证和追剧记录存在哪里？</summary>
@@ -2629,7 +2666,7 @@
         </div>
       </div>
       <p class="disclaimer" data-i18n="disclaimer">
-        MyDouyin 是个人开源项目，与抖音（Douyin）、红果短剧（Hongguo）、TikTok、字节跳动、哔哩哔哩（bilibili）、YouTube / Google 及人人视频没有任何官方关联。软件所有数据仅在本机运行和存储，不收集任何遥测或统计信息。请仅使用个人账号合理浏览并遵守对应平台服务条款。MyTV 不内置、不提供也不推荐任何片源，内容全部来自你自己添加的订阅和服务器。
+        免责声明：MyDouyin 是独立的开源第三方跨平台聚合客户端，与字节跳动、抖音（Douyin）、红果短剧（Hongguo）、TikTok、哔哩哔哩（bilibili）、YouTube / Google、人人视频等任何内容平台均无官方隶属、授权或合作关系，相关名称与商标归各自权利人所有。本站没有登录表单，项目方不收集账号密码、遥测或统计信息，登录信息只保存在你自己的设备上。源码以 Apache-2.0 许可证公开，安装包发布在 GitHub Releases 并附 SHA256SUMS 校验和。请仅使用个人账号合理浏览并遵守对应平台服务条款。MyTV 不内置、不提供也不推荐任何片源，内容全部来自你自己添加的订阅和服务器。
       </p>
     </div>
   </footer>
@@ -2752,18 +2789,21 @@
           andAdbLabel: "ADB 安装命令（电脑传手机或电视）",
           andS1: "Android 6.0+ 手机、平板与电视直接下载 universal.apk 即可通用安装（确认 64/32 位可选更小的 arm64-v8a / armeabi-v7a）；仅 Android 5.1 老电视需要装 API 22 独立版。",
           andS2: "单个 APK 同时包含手机/平板触屏界面与 Android TV 遥控器界面，安装后按设备形态自动适配，并支持应用内一键升级。",
-          andS3: "TCL / 雷鸟国行电视若拦截 adb 安装，请将 APK 拷贝至 U 盘通过电视「电视卫士 › 应用安装」完成安装。",
+          andS3: "TCL / 雷鸟国行电视若无法通过 adb 安装，可将 APK 拷贝至 U 盘，用电视自带的应用安装功能安装。",
           iosSideLabel: "iOS 侧载安装说明（TrollStore / SideStore / AltStore / Sideloadly）",
           iosS1: "下载上方未签名 .ipa 文件（要求 iOS 17.0 及以上，原生 UIKit + AVFoundation 硬件解码与共享 Go 内核）。",
           iosS2: "使用 TrollStore 直接永久安装，或通过 SideStore / AltStore / Sideloadly / 自签证书签名安装到 iPhone 与 iPad。",
           iosS3: "所有账号会话与观看记录仅保存在本机沙盒内，零遥测，可与桌面端或 NAS 客厅伴侣局域网配对同步。",
-          macGateLabel: "macOS 首次打开提示「无法验证开发者 / 已损坏」解决命令",
+          noticeText: "独立开源项目，非官方客户端。MyDouyin 是第三方跨平台聚合客户端，与字节跳动、抖音、TikTok、哔哩哔哩、YouTube 等任何内容平台均无官方隶属或合作关系。项目方不收集账号密码；安装包发布在 GitHub Releases，并附 SHA256SUMS 校验和。",
+          noticeSrc: "查看源码（Apache-2.0）",
+          instReadme: "安装与源码说明（README）",
+          macGateLabel: "macOS 安装说明",
           macS1: "双击打开 .dmg，将 MyDouyin.app 拖进「应用程序」文件夹（需 macOS 13 Ventura 及以上）。",
-          macS2: "首次打开如被 Gatekeeper 拦截，运行上方命令或在「系统设置 › 隐私与安全性」点击「仍要打开」。",
+          macS2: "开源构建尚未经过 Apple 公证，系统可能在首次打开时提示确认，可在「系统设置 › 隐私与安全性」查看；详细步骤见 GitHub README。",
           macS3: "启动后按 ⌘1–⌘7 在抖音、红果短剧、TikTok、B站、YouTube、人人视频与 MyTV 间切换，按 ⌘⇧T 置顶窗口。",
-          winPsLabel: "PowerShell 一键安装命令",
-          winS1: "下载安装程序运行，或解压绿色包直接启动，无需安装 FFmpeg 或 yt-dlp；看红果缺 HEVC 解码器时，在播放器里一键安装微软免费扩展。",
-          winS2: "首次运行若触发 SmartScreen 提示，点击「更多信息 › 仍要运行」；Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。",
+          winPsLabel: "Windows 安装说明",
+          winS1: "从本页下载安装程序运行，或解压绿色包直接启动，无需安装 FFmpeg 或 yt-dlp；看红果缺 HEVC 解码器时，在播放器里一键安装微软免费扩展。",
+          winS2: "开源构建未购买商业代码签名证书，可前往 GitHub 查看源码、SHA256SUMS 校验和与安装文档；Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。",
           winS3: "启动后按 Ctrl+1–Ctrl+7 切换七种模式，按 Ctrl+Shift+T 切换窗口置顶。",
           faqTitle: "常见问题：七模式桌面端使用解答",
           q1: "红果短剧有电脑版吗？如何在 Mac 和 Windows 上不用安卓模拟器看红果短剧？",
@@ -2778,8 +2818,8 @@
           a5: "不需要。Windows 版直接由系统自带 Media Foundation 硬件解码，内置纯 Go YouTube SABR 解析与纯 Go h265/heic 红果封面解码器，无需 FFmpeg、Node/Deno、yt-dlp 或 HEIF 扩展。红果短剧的视频全部是 HEVC，缺解码器时在播放器里点「一键安装」，即可装上微软官方免费的 HEVC 视频扩展。仅 Windows N / KN 精简版需安装系统可选功能 Media Feature Pack。",
           q6: "红果短剧遇到地区限制、代理异常或加载不出来怎么办？",
           a6: "点击右上角齿轮打开「设置 › 红果短剧 (MyHongguo)」，确认「绕过系统代理直连」处于开启状态（默认已开启）。如果匿名设备遇到限流，点击「重置匿名设备」即可重新生成匿名身份并恢复加载。",
-          q7: "macOS 首次打开提示「无法验证开发者」或「已损坏」怎么办？",
-          a7: "个人开源版本尚未申请 Apple 官方公证，macOS Gatekeeper 会默认拦截首次运行。将应用拖入「应用程序」目录后，在「系统设置 › 隐私与安全性」点击「仍要打开」，或在终端运行 xattr -dr com.apple.quarantine /Applications/MyDouyin.app 即可正常启动。",
+          q7: "macOS 首次打开时提示无法验证开发者怎么办？",
+          a7: "MyDouyin 是个人开源项目，尚未申请 Apple 公证，因此 macOS 会在首次打开时提示。请先用 SHA256SUMS 核对从 GitHub Releases 下载的文件，再到「系统设置 › 隐私与安全性」查看提示并自行决定是否打开；完整安装说明见 GitHub README，也可以从源码自行构建。",
           q8: "使用 MyDouyin 安全吗？七种模式的登录凭证和追剧记录存在哪里？",
           a8: "代码完全开源、零遥测、不上传任何统计信息。各模式登录凭证（含 bilibili-session.json、youtube-session.json 与 0600 权限的 renren-session.json）、跨平台全局历史（hub.json）、追剧列表与播放进度只保存在本机系统配置目录中（macOS 位于 ~/Library/Application Support，Windows 位于 %APPDATA%），MyTV 的片源、收藏与观看记录存于 Douyin/tvbox 目录。覆盖安装或应用内更新均完整保留。",
           q9: "MyTV 自带片源吗？alist-tvbox 的 PG 订阅能用吗？",
@@ -2789,7 +2829,7 @@
           thPurego: "支持免 CGo 直接调用系统原生动态库。", thH265: "纯 Go HEVC / HEIC 图像解码，让 Windows 开箱显示红果封面。",
           thFongmi: "TVBox 生态的开源安卓客户端，MyTV 的订阅解密与 T4 接口调用与它保持兼容。", thAlistTvbox: "把网盘与插件源统一成 T4 接口的开源服务，是 MyTV 对接阿里、夸克与 115 网盘的推荐方式。", thXiugou: "可选安卓源引擎的上游（GPL-3.0），以独立进程运行 type 3 站点，不打包进 MyDouyin。",
           friendsHead: "友情链接", friendsIntro: "感谢交流分享与一起打磨工具的开源技术社区：", ldDesc: "真诚、友善、团结、专业的开源与技术交流社区",
-          disclaimer: "MyDouyin 是个人开源项目，与抖音（Douyin）、红果短剧（Hongguo）、TikTok、字节跳动、哔哩哔哩（bilibili）、YouTube / Google 及人人视频没有任何官方关联。软件所有数据仅在本机运行和存储，不收集任何遥测或统计信息。请仅使用个人账号合理浏览并遵守对应平台服务条款。MyTV 不内置、不提供也不推荐任何片源，内容全部来自你自己添加的订阅和服务器。"
+          disclaimer: "免责声明：MyDouyin 是独立的开源第三方跨平台聚合客户端，与字节跳动、抖音（Douyin）、红果短剧（Hongguo）、TikTok、哔哩哔哩（bilibili）、YouTube / Google、人人视频等任何内容平台均无官方隶属、授权或合作关系，相关名称与商标归各自权利人所有。本站没有登录表单，项目方不收集账号密码、遥测或统计信息，登录信息只保存在你自己的设备上。源码以 Apache-2.0 许可证公开，安装包发布在 GitHub Releases 并附 SHA256SUMS 校验和。请仅使用个人账号合理浏览并遵守对应平台服务条款。MyTV 不内置、不提供也不推荐任何片源，内容全部来自你自己添加的订阅和服务器。"
         },
         en: {
           navWhat: "Overview", navModes: "Seven Modes", navCompare: "Comparison", navInstall: "Download",
@@ -2896,18 +2936,21 @@
           andAdbLabel: "Install via ADB (PC to Phone or TV)",
           andS1: "For Android 6.0+ phones, tablets, and TVs, install universal.apk (or the smaller arm64-v8a / armeabi-v7a build if you know your ABI). Use the separate API 22 build only for Android 5.1 legacy TVs.",
           andS2: "One APK ships both the touch UI for phones/tablets and the D-pad remote UI for Android TV, adapting automatically with built-in self-updates.",
-          andS3: "On TCL / Thunderbird China Android 11+ TVs that block adb install, copy the APK to a USB drive and install from the TV file manager or TV Guard.",
+          andS3: "If adb install is unavailable on your TCL / Thunderbird TV, copy the APK to a USB drive and install it with the TV's own app installer.",
           iosSideLabel: "iOS Sideload Instructions (TrollStore / SideStore / AltStore / Sideloadly)",
           iosS1: "Download the unsigned .ipa above (requires iOS 17.0+, native UIKit + AVFoundation hardware decode with the shared Go core).",
           iosS2: "Install permanently with TrollStore, or sign and sideload to iPhone/iPad via SideStore, AltStore, Sideloadly, or your own certificate.",
           iosS3: "All sessions and history stay strictly inside the local app sandbox with zero telemetry, and can pair with desktop or NAS companion servers on LAN.",
-          macGateLabel: "Fix macOS Gatekeeper warning on first launch",
+          noticeText: "Independent open-source project, not an official client. MyDouyin is a third-party cross-platform client with no affiliation or partnership with ByteDance, Douyin, TikTok, bilibili, YouTube, or any other content platform. The project does not collect account passwords. Installers are published on GitHub Releases with SHA256SUMS checksums.",
+          noticeSrc: "View source (Apache-2.0)",
+          instReadme: "Installation and source guide (README)",
+          macGateLabel: "macOS installation",
           macS1: "Open the .dmg and drag MyDouyin.app into Applications (requires macOS 13 Ventura or later).",
-          macS2: "If macOS blocks the unnotarized build, run the command above or click Open Anyway in System Settings › Privacy & Security.",
+          macS2: "This open-source build is not notarized by Apple, so macOS may ask you to confirm the first launch. See System Settings › Privacy & Security, and the GitHub README for detailed steps.",
           macS3: "Press Cmd+1–Cmd+7 to switch across all seven modes, and Cmd+Shift+T to pin Always on Top.",
-          winPsLabel: "One-line PowerShell installer",
-          winS1: "Run the installer or extract the portable archive. No FFmpeg or yt-dlp needed. If Hongguo needs an HEVC decoder, install Microsoft's free extension with one click in the player.",
-          winS2: "Choose More info › Run anyway if SmartScreen warns; Windows N/KN editions need the OS Media Feature Pack.",
+          winPsLabel: "Windows installation",
+          winS1: "Download the installer from this page and run it, or extract the portable archive. No FFmpeg or yt-dlp needed. If Hongguo needs an HEVC decoder, install Microsoft's free extension with one click in the player.",
+          winS2: "This open-source build does not carry a commercial code-signing certificate. The source code, SHA256SUMS checksums, and installation guide are on GitHub. Windows N/KN editions need the OS Media Feature Pack.",
           winS3: "Press Ctrl+1–Ctrl+7 to switch across all seven modes, and Ctrl+Shift+T to toggle Always on Top.",
           faqTitle: "FAQ: 7-in-1 Native Desktop Client Questions",
           q1: "Is there a desktop app for Hongguo Short Dramas without using an Android emulator?",
@@ -2922,8 +2965,8 @@
           a5: "No. Windows builds decode video natively through Media Foundation, stream YouTube via pure-Go SABR (no Node/Deno/yt-dlp), and decode Hongguo HEIC covers in pure Go. Hongguo videos are all HEVC: if the decoder is missing, click One-click install in the player to add Microsoft's free HEVC Video Extension. Only Windows N/KN editions need the OS Media Feature Pack.",
           q6: "What if Hongguo fails to load behind a proxy or hits anonymous limits?",
           a6: "Open Settings › MyHongguo in the top-right corner and make sure direct connection (bypassing system proxy) is enabled (default on). Click Reset anonymous device to generate a fresh session if rate-limited.",
-          q7: "How do I open MyDouyin on macOS if Gatekeeper says it cannot be verified?",
-          a7: "Because the open-source build is not Apple-notarized yet, drag it into Applications and click Open Anyway in System Settings › Privacy & Security, or run xattr -dr com.apple.quarantine /Applications/MyDouyin.app in Terminal.",
+          q7: "What if macOS says the developer cannot be verified on first launch?",
+          a7: "MyDouyin is a personal open-source project that is not notarized by Apple yet, so macOS shows a notice on first launch. Check the file you downloaded from GitHub Releases against SHA256SUMS, then review the notice in System Settings › Privacy & Security and decide whether to open it. The GitHub README has the full installation guide, and you can also build from source.",
           q8: "Is MyDouyin safe, and where are each mode's sessions and watch lists stored?",
           a8: "The source code is fully open with zero telemetry or analytics. All sessions (including bilibili-session.json, youtube-session.json, and 0600-permission renren-session.json), cross-mode history (hub.json), favorites, and resume timestamps stay strictly in local OS config folders (~/Library/Application Support on macOS, %APPDATA% on Windows) and persist across updates. MyTV keeps its sources, favorites, and history in the Douyin/tvbox folder.",
           q9: "Does MyTV come with content? Do alist-tvbox PG subscriptions work?",
@@ -2933,7 +2976,7 @@
           thPurego: "Calling native OS libraries from Go without CGo.", thH265: "Pure-Go HEVC / HEIC decoding for Windows drama covers.",
           thFongmi: "Open-source Android client of the TVBox ecosystem. MyTV stays compatible with its config decryption and T4 calls.", thAlistTvbox: "Open-source server that exposes drives and plugin sources as a T4 API, the recommended way to use Aliyun, Quark, and 115 drives in MyTV.", thXiugou: "Upstream of the optional Android source engine (GPL-3.0). It runs type 3 sites in a separate process and is not bundled.",
           friendsHead: "Community Links", friendsIntro: "Recommended open-source and developer community:", ldDesc: "A friendly, open-source and technology community",
-          disclaimer: "MyDouyin is an independent open-source project and is not affiliated with Douyin, Hongguo, TikTok, ByteDance, bilibili, YouTube / Google, or Renren Video. All data remains locally on your machine with zero telemetry or analytics. MyTV does not include, provide, or recommend any content source; everything comes from subscriptions and servers you add yourself."
+          disclaimer: "Disclaimer: MyDouyin is an independent, open-source, third-party cross-platform client. It is not affiliated with, authorized by, or partnered with ByteDance, Douyin, Hongguo, TikTok, bilibili, YouTube / Google, Renren Video, or any other content platform. Names and trademarks belong to their respective owners. This site has no sign-in form, and the project does not collect account passwords, telemetry, or analytics; sign-in data stays on your own device. The source code is public under the Apache-2.0 license, and installers are published on GitHub Releases with SHA256SUMS checksums. Please use your own accounts and follow each platform's terms of service. MyTV does not include, provide, or recommend any content source; everything comes from subscriptions and servers you add yourself."
         }
       };
 
@@ -3235,15 +3278,10 @@
           const el = document.getElementById(elId);
           if (el) el.href = url;
         });
-        ["dlSha2", "dlSha3"].forEach((id) => {
-          const el = document.getElementById(id);
-          if (el) el.href = latestUrls.sha;
-        });
-        const psCmd = "irm https://mydouyin.pages.dev/mydouyin/install.ps1 | iex";
-        const psCode = document.getElementById("winPsCode");
-        const psCopy = document.getElementById("winPsCopyBtn");
-        if (psCode) psCode.textContent = psCmd;
-        if (psCopy) psCopy.dataset.copy = psCmd;
+        const sha2 = document.getElementById("dlSha2");
+        if (sha2) sha2.href = latestUrls.sha;
+        const sha3 = document.getElementById("dlSha3");
+        if (sha3) sha3.href = mirrorAssetUrl(assetFiles.sha, true);
         document.querySelectorAll(".mirror-btn").forEach((b) => {
           b.setAttribute("aria-pressed", String(b.dataset.mirror === currentMirror));
         });
@@ -3388,7 +3426,22 @@
         .then((rel) => {
           if (!rel) return;
           const assets = Array.isArray(rel.assets) ? rel.assets : [];
-          const find = (re) => assets.find((a) => re.test(a.name));
+          const parseVer = (name) => {
+            const m = String(name || "").match(/-(\d+(?:\.\d+)+)-/);
+            return m ? m[1].split(".").map(Number) : [0];
+          };
+          const cmpVer = (a, b) => {
+            const n = Math.max(a.length, b.length);
+            for (let i = 0; i < n; i++) {
+              const d = (a[i] || 0) - (b[i] || 0);
+              if (d !== 0) return d;
+            }
+            return 0;
+          };
+          const find = (re) =>
+            assets
+              .filter((a) => re.test(a.name))
+              .sort((a, b) => cmpVer(parseVer(b.name), parseVer(a.name)))[0];
           const uni = find(/^mydouyin-tv-[0-9.]+-universal\.apk$/i);
           const arm64 = find(/^mydouyin-tv-[0-9.]+-arm64-v8a\.apk$/i);
           const armv7 = find(/^mydouyin-tv-[0-9.]+-armeabi-v7a\.apk$/i);

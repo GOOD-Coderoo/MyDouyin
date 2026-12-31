@@ -53,7 +53,8 @@ internal object CoreSecretKey {
 
 @RequiresApi(Build.VERSION_CODES.M)
 private class KeystoreWrap : KeyWrap {
-    private val store = KeyStore.getInstance(PROVIDER).apply { load(null) }
+    // Loaded on use, inside [CoreSecretKey.get]'s catch.
+    private val store by lazy { KeyStore.getInstance(PROVIDER).apply { load(null) } }
 
     override fun wrap(key: ByteArray): ByteArray {
         val cipher = Cipher.getInstance(TRANSFORM).apply { init(Cipher.ENCRYPT_MODE, generate()) }

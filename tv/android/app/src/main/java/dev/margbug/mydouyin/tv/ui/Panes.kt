@@ -112,7 +112,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import dev.margbug.mydouyin.tv.core.TvSettings
 import dev.margbug.mydouyin.tv.core.TvUpdate
 import dev.margbug.mydouyin.tv.core.VideoScaleMode
-import dev.margbug.mydouyin.tv.core.WebLoginSite
 import dev.margbug.mydouyin.tv.core.isUserCard
 import dev.margbug.mydouyin.tv.core.pickId
 import dev.margbug.mydouyin.tv.player.DANMAKU_LINES
@@ -1628,20 +1627,15 @@ private fun LazyListScope.platformAccountSettingsItems(
                     st?.account?.takeIf { it.isNotBlank() },
                     if (st?.multiAccount == true) "切换 / 添加账号" else "管理",
                 ).joinToString(" · ")
-                m == Mode.LIVE -> "未导入 · 用手机导入虎牙/斗鱼 Cookie"
-                !isTv && WebLoginSite.forMode(m) != null -> "未登录 · 网页登录"
+                !isTv && info.webLogins.size == 1 -> "未登录 · 网页登录"
+                info.qrLogins.isNotEmpty() -> "未登录 · 扫码 / 网页登录"
+                !modeSupportsQrLogin(m, info) && info.webLogins.isNotEmpty() -> "未登录 · 网页登录 / 手机导入"
                 !modeSupportsQrLogin(m, info) -> "未登录 · 手机导入 / 桌面伴侣"
                 isTv -> "未登录 · OK 扫码"
                 else -> "未登录 · 扫码登录"
             }
             SettingRow(info.label, action) {
-                when {
-                    signedIn -> vm.openAccount(m)
-                    m == Mode.LIVE -> vm.openPhoneRemote()
-                    !isTv && WebLoginSite.forMode(m) != null -> vm.startLogin(m, preferWeb = true)
-                    !modeSupportsQrLogin(m, info) -> vm.openPhoneRemote(m)
-                    else -> vm.startLogin(m, preferWeb = !isTv)
-                }
+                if (signedIn) vm.openAccount(m) else vm.startLogin(m, preferWeb = !isTv)
             }
         }
     }

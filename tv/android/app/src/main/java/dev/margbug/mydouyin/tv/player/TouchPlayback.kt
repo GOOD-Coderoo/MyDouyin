@@ -264,6 +264,9 @@ internal fun touchPlayerView(context: Context, texture: Boolean): PlayerView {
     return view
 }
 
+/** [TouchPlayerHeader] under the status bar: a chip and the padding around it. */
+internal val TouchPlayerHeaderHeight = 52.dp
+
 /** What the landscape feed's 竖屏 pill and progress line take at the bottom. */
 private val LANDSCAPE_CONTROLS_HEIGHT = 56.dp
 

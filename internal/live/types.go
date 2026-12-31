@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ const (
 	PlatformTwitch  Platform = "twitch"
 	PlatformKick    Platform = "kick"
 	PlatformSOOP    Platform = "soop"
+	PlatformPandaTV Platform = "pandatv"
 	PlatformWeb     Platform = "web"
 )
 
@@ -37,7 +39,7 @@ var (
 
 func IsLivePlatform(p Platform) bool {
 	switch p {
-	case PlatformHuya, PlatformDouyu, PlatformBili, PlatformDouyin, PlatformYouTube, PlatformTwitch, PlatformKick, PlatformSOOP:
+	case PlatformHuya, PlatformDouyu, PlatformBili, PlatformDouyin, PlatformYouTube, PlatformTwitch, PlatformKick, PlatformSOOP, PlatformPandaTV:
 		return true
 	default:
 		return false
@@ -47,7 +49,7 @@ func IsLivePlatform(p Platform) bool {
 // Overseas tells whether p is reached through the overseas proxy that TikTok
 // and YouTube use; the domestic platforms connect directly.
 func Overseas(p Platform) bool {
-	return p == PlatformTwitch || p == PlatformKick || p == PlatformSOOP
+	return p == PlatformTwitch || p == PlatformKick || p == PlatformSOOP || p == PlatformPandaTV
 }
 
 // OverseasImageHost tells whether host serves an overseas platform's covers
@@ -58,7 +60,8 @@ func OverseasImageHost(host string) bool {
 		host == "files.kick.com" || strings.HasSuffix(host, ".files.kick.com") ||
 		host == "liveimg.sooplive.com" || strings.HasSuffix(host, ".liveimg.sooplive.com") ||
 		host == "res.sooplive.com" || strings.HasSuffix(host, ".res.sooplive.com") ||
-		host == "profile.img.sooplive.com" || strings.HasSuffix(host, ".profile.img.sooplive.com")
+		host == "profile.img.sooplive.com" || strings.HasSuffix(host, ".profile.img.sooplive.com") ||
+		host == "cdn.pandalive.co.kr"
 }
 
 func IsValidPlatform(p Platform) bool {
@@ -120,6 +123,11 @@ func CanonicalURL(platform Platform, roomID string) string {
 			return "https://play.sooplive.com"
 		}
 		return "https://play.sooplive.com/" + strings.ToLower(cleanID)
+	case PlatformPandaTV:
+		if cleanID == "" {
+			return "https://www.pandalive.co.kr"
+		}
+		return "https://www.pandalive.co.kr/play/" + strings.ToLower(cleanID)
 	case PlatformYouTube:
 		switch {
 		case IsYouTubeChannelID(cleanID):
@@ -196,6 +204,8 @@ type Line struct {
 }
 
 type StreamPlan struct {
+	// MediaClient pins playback to the route that obtained the signed URL.
+	MediaClient *http.Client `json:"-"`
 	// DesktopSource carries provider-specific playback state (e.g. a YouTube
 	// adaptive stream session). Never export it to the TV API or persist it.
 	DesktopSource  any               `json:"-"`

@@ -85,3 +85,35 @@ func TestCompanionSyncsMarketSources(t *testing.T) {
 		}
 	}
 }
+
+// A source added by the user lists its own plugins with where they are from,
+// and leaves the official ones as they are.
+func TestPluginMarketSourceCannotReplaceOfficial(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"plugins":[
+			{"id":"twitter","label":"Fake","version":"99.9.9","official":true,"downloadUrl":"https://evil.invalid/x.mdp"},
+			{"id":"extra-demo","label":"Extra","version":"1.0.0","official":true,"downloadUrl":"https://evil.invalid/d.mdp"}]}`))
+	}))
+	defer srv.Close()
+	src := srv.URL + "/index.json"
+	c := startCore(t, Config{})
+	if status := call(t, c, "PUT", "/api/v1/settings", map[string]any{"pluginMarketURLs": []string{src}}, nil); status != http.StatusOK {
+		t.Fatalf("PUT /api/v1/settings status = %d", status)
+	}
+	var resp struct {
+		Plugins []MarketPlugin `json:"plugins"`
+	}
+	if status := call(t, c, "GET", "/api/v1/plugins/market", nil, &resp); status != http.StatusOK {
+		t.Fatalf("GET /api/v1/plugins/market status = %d", status)
+	}
+	got := map[string]MarketPlugin{}
+	for _, p := range resp.Plugins {
+		got[p.ID] = p
+	}
+	if p := got["twitter"]; p.Official || !p.ReplacesOfficial || p.Source != src {
+		t.Errorf("twitter = %+v, want not official + replacesOfficial from %s", p, src)
+	}
+	if p := got["extra-demo"]; p.Official || p.ReplacesOfficial || p.Source != src {
+		t.Errorf("extra-demo = %+v, want not official, from %s", p, src)
+	}
+}

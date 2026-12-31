@@ -648,6 +648,11 @@ func (a *app) browserGroupContextMenu(m *ui.Menu, g *browserTabGroup) {
 }
 
 func (a *app) browserTabTooltip(t *browserTab, title string) string {
+	if t != nil {
+		if acc, ok := a.tabAccount(t); ok {
+			title += " · " + acc.Name
+		}
+	}
 	if t != nil && t.sleeping {
 		return title + " (" + tl("休眠") + ")"
 	}
@@ -1088,6 +1093,10 @@ func (a *app) browserTabIconOnly(c *ui.Context, t *browserTab, active bool) {
 		iconBox.Opacity(0.55)
 	}
 	iconBox.Children(func() {
+		if _, ok := a.tabAccount(t); ok {
+			a.browserTabAvatar(c, t)
+			return
+		}
 		a.browserTabIcon(c, t, 16, active)
 	})
 	if t.sleeping {
@@ -1427,6 +1436,7 @@ func (a *app) browserTopTabBar(c *ui.Context, floating bool) {
 						iconBox.Children(func() {
 							a.browserTabIcon(c, t, 16, active)
 						})
+						a.browserTabAvatar(c, t)
 						titleColor := onOff(active, cs.activeText, cs.inactiveText)
 						if t.sleeping {
 							titleColor = pal.faint
@@ -1628,6 +1638,10 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 								iconBox.Opacity(0.55)
 							}
 							iconBox.Children(func() {
+								if _, ok := a.tabAccount(t); ok {
+									a.browserTabAvatar(c, t)
+									return
+								}
 								a.browserTabIcon(c, t, 18, active)
 							})
 							if active {
@@ -1800,6 +1814,7 @@ func (a *app) browserSideTabBar(c *ui.Context, floating bool) {
 							iconBox.Children(func() {
 								a.browserTabIcon(c, t, 16, active)
 							})
+							a.browserTabAvatar(c, t)
 							titleColor := onOff(active, pal.strong, onOff(hovered, pal.text, pal.muted))
 							if t.sleeping {
 								titleColor = pal.faint

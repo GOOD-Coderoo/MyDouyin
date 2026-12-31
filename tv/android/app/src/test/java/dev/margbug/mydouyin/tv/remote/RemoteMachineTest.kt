@@ -376,6 +376,12 @@ class RemoteMachineTest {
         assertEquals(LongPhase.Playing, (liveDown.state as RemoteState.LongPlayer).phase)
         assertEquals(listOf(Effect.ChannelStep(+1)), liveDown.effects)
 
+        // A broadcast that can be rewound seeks and pauses as a video does (#1863).
+        val dvr = livePlayer.copy(rewinds = true)
+        assertTrue((RemoteMachine.onKey(dvr, KeyInput(RemoteKey.LEFT)).state as RemoteState.LongPlayer).phase is LongPhase.SeekPreview)
+        val okDown = RemoteMachine.onKey(dvr, KeyInput(RemoteKey.OK)).state
+        assertEquals(listOf(Effect.TogglePlayPause), RemoteMachine.onKey(okDown, KeyInput(RemoteKey.OK, KeyPhase.UP)).effects)
+
         // A drama in the vertical stage opens its panel too; AppViewModel leaves a feed of videos out of it.
         val drama = RemoteState.ShortFeed(RemoteState.BrowseContent)
         val panel = RemoteMachine.onKey(drama, KeyInput(DOWN), TvUpDownKeyBehavior.TOGGLE_CONTROL_BAR)

@@ -530,8 +530,16 @@ func (c *Client) Run(ctx context.Context, onEvent func(Event), onStatus func(onl
 			onStatus(false)
 		}
 		if errors.Is(err, ErrNotPaired) {
-			backoff = 5 * time.Second
-		} else if err == nil {
+			// Only a pairing change can help, and each one wakes Run.
+			select {
+			case <-ctx.Done():
+				return
+			case <-c.wake:
+				backoff = time.Second
+				continue
+			}
+		}
+		if err == nil {
 			backoff = time.Second
 		}
 		select {

@@ -1,5 +1,7 @@
 package dev.margbug.mydouyin.tv.ui.phone
 
+import dev.margbug.mydouyin.tv.R
+import dev.margbug.mydouyin.tv.image.savedPost
 import dev.margbug.mydouyin.tv.ui.commentTargetId
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -77,6 +79,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -100,6 +103,7 @@ import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.core.authorAvatarUrl
 import dev.margbug.mydouyin.tv.core.authorToken
 import dev.margbug.mydouyin.tv.core.creatorAuthorId
+import dev.margbug.mydouyin.tv.core.musicId
 import dev.margbug.mydouyin.tv.core.douyinMix
 import dev.margbug.mydouyin.tv.core.episodeIndex
 import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
@@ -122,6 +126,7 @@ import dev.margbug.mydouyin.tv.player.SidewaysZone
 import dev.margbug.mydouyin.tv.player.SpeedBoostBadge
 import dev.margbug.mydouyin.tv.player.TouchLock
 import dev.margbug.mydouyin.tv.player.TouchPlayerHeader
+import dev.margbug.mydouyin.tv.player.TouchPlayerHeaderHeight
 import dev.margbug.mydouyin.tv.player.TouchPlayerOrientation
 import dev.margbug.mydouyin.tv.player.TouchPlayerSurface
 import dev.margbug.mydouyin.tv.player.VideoOrientationStore
@@ -318,7 +323,7 @@ private fun embeddedStageSlots(vm: AppViewModel): ShortStageSlots = remember(vm)
             Box(modifier, contentAlignment = layout.alignment) {
                 val sized = layout.stageSize?.let { Modifier.padding(top = layout.topPadding).size(it) } ?: Modifier.fillMaxSize()
                 TouchPlayerSurface(pb, sized, layout.mode)
-                if (!pb.renderedFirstFrame && coverUrl.isNotBlank()) Cover(coverUrl, sized, contentScale = layout.coverScale)
+                if (!pb.renderedFirstFrame && coverUrl.isNotBlank()) Cover(coverUrl, sized, contentScale = layout.coverScale, placeholder = Color.Black)
                 val headerHidden = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE && vm.cleanScreenChromeHidden
                 // A tablet's sidebar layout has its tabs above the feed, not over it.
                 val headerOver = LocalTouchLayout.current == TouchLayout.Phone && !headerHidden
@@ -491,12 +496,12 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(this).toDp()
         }
         // The embedded feed sits under the shell's floating header.
-        val topChrome = topSafeInset + if (host.embedded) EmbeddedHeaderHeight else 52.dp
+        val topChrome = topSafeInset + if (host.embedded) EmbeddedHeaderHeight else TouchPlayerHeaderHeight
         val stageHeight = maxHeight
         val orientation by VideoOrientationStore.remember()
         val layout = resolveTouchStageLayout(vm.playingVideoScale.forVideo(pb.isLandscapeVideo), maxWidth, maxHeight, orientation.shownAspect(pb.videoAspect), topSafeInset)
         if (!portrait && !layout.fillsParent && !vm.settings.oledPureBlack && coverUrl.isNotEmpty()) {
-            Cover(coverUrl, Modifier.matchParentSize().blur(48.dp), alpha = 0.32f)
+            Cover(coverUrl, Modifier.matchParentSize().blur(48.dp), alpha = 0.32f, placeholder = Color.Black)
             Box(Modifier.matchParentSize().background(Color(0x66000000)))
         }
         if (slide.moving && page != null) {
@@ -514,7 +519,8 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 ) {
                     if (neighbor is MediaCard) {
                         val scale = vm.shortVideoScale(neighbor.source).forVideo(PlaybackController.expectedAspectFor(neighbor) > 1f)
-                        Cover(coverOf(neighbor), Modifier.fillMaxSize(), contentScale = scale.coverContentScale())
+                        // The stage is black in the light theme too, whose own placeholder is near white (#1881).
+                        Cover(coverOf(neighbor), Modifier.fillMaxSize(), contentScale = scale.coverContentScale(), placeholder = Color.Black)
                     } else {
                         EpisodeSlideCard(coverUrl, at + 1, loading = false, modifier = Modifier.fillMaxSize())
                     }
@@ -817,7 +823,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                         card = card,
                         context = context,
                         toggleClean = { setClean(!clean) },
-                        underTabs = host.embedded && LocalTouchLayout.current == TouchLayout.Phone,
+                        underHeader = !host.embedded || LocalTouchLayout.current == TouchLayout.Phone,
                         onDouyinShare = { douyinShareOpen = true },
                         onLock = ::lockScreen,
                     ),
@@ -1511,6 +1517,9 @@ private fun ListenStage(vm: AppViewModel, modifier: Modifier) {
                 ListenButton(PhoneIcons.SkipForward, "下一条", 48.dp, audio.canStepForward) { audio.skip(1) }
             }
             Spacer(Modifier.height(6.dp))
+            track.card?.takeIf { it.musicId.isNotEmpty() }?.let { card ->
+                ListenPill(stringResource(R.string.dy_same_music_open)) { vm.openMusic(card) }
+            }
             ListenPill("返回看视频", vm::stopFeedListening)
         }
     }
@@ -1627,8 +1636,8 @@ private fun moreActions(
     card: MediaCard?,
     context: Context,
     toggleClean: () -> Unit,
-    /** The feed has the tabs over it, which 弹幕位置 is about (#1744). */
-    underTabs: Boolean,
+    /** The feed has the tabs or 返回 over it, which 弹幕位置 is about (#1744, #1864). */
+    underHeader: Boolean,
     onDouyinShare: () -> Unit = {},
     onLock: () -> Unit,
 ) = ShortMoreActions(
@@ -1652,7 +1661,8 @@ private fun moreActions(
     onCaptionHidden = { hidden -> vm.phoneOverlay.updateAppearance { it.copy(captionShown = !hidden) } },
     onDownload = if (session.isLive || session.photos.isNotEmpty()) null else ({ enqueueDownload(vm, session, card) }),
     onSave = if (canSavePost(session, vm.modeInfo(session.source))) ({ vm.savePost(session) }) else null,
-    onDownloadCover = vm.sessionCoverUrl(session).takeIf { it.isNotBlank() }?.let { url -> { vm.downloadCover(url) } },
+    onDownloadCover = vm.sessionCoverUrl(session).takeIf { it.isNotBlank() }?.let { url -> { vm.downloadCover(url, vm.savedPost(session)) } },
+    onMusic = card?.takeIf { it.id == session.id && it.musicId.isNotEmpty() }?.let { { vm.openMusic(it) } },
     onShare = if (session.source == Mode.DOUYIN) onDouyinShare else ({ share(context, session, card) }),
     onRefresh = if (canDislike(session)) ({ vm.refreshDouyinRecommend() }) else null,
     onDislike = if (canDislike(session)) ({ vm.dislikeDouyinVideo() }) else null,
@@ -1662,7 +1672,7 @@ private fun moreActions(
     onCast = vm::openCastModal,
     onSleepTimer = vm::openSleepTimerModal,
     sleepLabel = sleepTimerButtonLabel(vm.sleepTimer.state),
-    danmaku = if (session.danmaku.supported) ({ DanmakuSection(vm, underTabs) }) else null,
+    danmaku = if (session.danmaku.supported) ({ DanmakuSection(vm, underHeader) }) else null,
 )
 
 /** 下载当前集 goes through the same queue as 多选 (#1068). */

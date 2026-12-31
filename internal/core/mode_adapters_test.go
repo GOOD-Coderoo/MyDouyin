@@ -325,6 +325,9 @@ func (f *fakeRR) DramaPage(_ context.Context, id, _ string, _ bool) (rr.DramaDet
 		Episodes: []rr.Episode{{SID: "101", EpisodeNo: 1}, {SID: "102", EpisodeNo: 2}},
 	}, nil
 }
+func (f *fakeRR) DramaSecondary(context.Context, string) ([]rr.Season, bool, int, error) {
+	return nil, false, 0, nil
+}
 func (f *fakeRR) DramaRecommend(context.Context, string) ([]rr.Drama, error) { return nil, nil }
 
 // ResolvePlay hands out a dead CDN first and a live one on the Alibaba

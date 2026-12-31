@@ -92,6 +92,9 @@ import dev.margbug.mydouyin.tv.ui.designsystem.overVideoSheetColor
 import dev.margbug.mydouyin.tv.ui.formatTime
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvIcons
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -119,6 +122,18 @@ internal fun shortCellMode(session: PlaySession?, card: MediaCard?, embedded: Bo
 /** When and where a short video was posted, "2026-12-13 · 广东", as iOS shows it after the author; what is unknown is left out. */
 internal fun shortPostedText(session: PlaySession): String =
     listOf(session.pubTime, session.ipLabel).filter { it.isNotBlank() }.joinToString(" · ")
+
+/** 发布时间 to the second and IP 属地, for a look when asked for (#1865); what is unknown is left out. */
+@Composable
+private fun PostedDetails(session: PlaySession, color: Color) {
+    if (session.publishedAt > 0) {
+        val at = remember(session.publishedAt) { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Date(session.publishedAt * 1000)) }
+        PhoneText(stringResource(R.string.dy_posted_at, at), style = PhoneTypography.meta, color = color, maxLines = 1)
+    }
+    if (session.ipLabel.isNotBlank()) {
+        PhoneText(stringResource(R.string.dy_posted_from, session.ipLabel), style = PhoneTypography.meta, color = color, maxLines = 1)
+    }
+}
 
 /** "01:00 / 03:00 +15s" while scrubbing. */
 internal fun scrubClockText(targetMs: Long, durationMs: Long, startMs: Long): String {
@@ -291,7 +306,7 @@ private fun CollectKey(a: PlayActions, m: ShortRailMetrics, onCollect: () -> Uni
     )
 }
 
-/** 精简右侧栏's 互动 key (#1845): a heart and a star, lit as liked and collected, that open 点赞, 收藏 and 听抖音 beside it. */
+/** 精简右侧栏's 互动 key (#1845): a heart and a star, lit as liked and collected, that open 点赞, 收藏 and 听抖音 beside it, under when and where the video was posted (#1865). */
 @Composable
 private fun RailMenu(session: PlaySession, m: ShortRailMetrics, onLike: () -> Unit, onCollect: () -> Unit, onListen: (() -> Unit)?) {
     val a = session.actions
@@ -310,13 +325,17 @@ private fun RailMenu(session: PlaySession, m: ShortRailMetrics, onLike: () -> Un
         if (open) {
             val aside = with(LocalDensity.current) { 64.dp.roundToPx() }
             ScaledPopup(Alignment.CenterEnd, IntOffset(-aside, 0), { open = false }, PopupProperties(focusable = true)) {
-                Row(
-                    Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xF01C1C1E)).padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                Column(
+                    Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xF01C1C1E)).padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    LikeKey(a, m) { open = false; onLike() }
-                    CollectKey(a, m) { open = false; onCollect() }
-                    if (onListen != null) RailButton(PhoneIcons.Headphones, "听抖音", "听抖音", m) { open = false; onListen() }
+                    PostedDetails(session, Color(0xB8FFFFFF))
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LikeKey(a, m) { open = false; onLike() }
+                        CollectKey(a, m) { open = false; onCollect() }
+                        if (onListen != null) RailButton(PhoneIcons.Headphones, "听抖音", "听抖音", m) { open = false; onListen() }
+                    }
                 }
             }
         }
@@ -658,6 +677,8 @@ internal class ShortMoreActions(
     /** Saves the post to the album (#1761, #1776). */
     val onSave: (() -> Unit)?,
     val onDownloadCover: (() -> Unit)?,
+    /** 同音乐作品 (#1886), null where the post's music is not known. */
+    val onMusic: (() -> Unit)?,
     val onShare: () -> Unit,
     val onRefresh: (() -> Unit)?,
     val onDislike: (() -> Unit)?,
@@ -675,7 +696,7 @@ internal class ShortMoreActions(
 private class SheetActionItem(val icon: ImageVector, val label: String, val onClick: () -> Unit)
 
 /**
- * Share / more: quality, speed, danmaku, picture, clean screen, offline download, cover, system share, 不感兴趣.
+ * Share / more: when and where it was posted, quality, speed, danmaku, picture, clean screen, offline download, cover, system share, 不感兴趣.
  * Portrait packs the actions four to a row; a short (landscape) screen puts them all on one smaller row,
  * and the body scrolls so 画质 and 倍速 are never cut off (#882).
  */
@@ -701,6 +722,7 @@ internal fun PhoneShortMoreSheet(
                 SheetActionItem(PhoneIcons.Download, "保存$what", it)
             },
             actions.onDownloadCover?.let { SheetActionItem(PhoneIcons.Download, "下载封面", it) },
+            actions.onMusic?.let { SheetActionItem(PhoneIcons.Music, stringResource(R.string.dy_same_music), it) },
             SheetActionItem(PhoneIcons.EyeOff, if (clean) "退出清屏" else "清屏", actions.onToggleClean),
             SheetActionItem(PhoneIcons.Lock, "锁屏", actions.onLock),
             actions.onDislike?.let { SheetActionItem(PhoneIcons.Close, "不感兴趣", it) },
@@ -714,6 +736,9 @@ internal fun PhoneShortMoreSheet(
                 .padding(horizontal = 16.dp).padding(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
         ) {
+            if (session.publishedAt > 0 || session.ipLabel.isNotBlank()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), itemVerticalAlignment = Alignment.CenterVertically) { PostedDetails(session, tokens.textSecondary) }
+            }
             items.chunked(perRow).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     row.forEach { item -> SheetAction(item.icon, item.label, compact, Modifier.weight(1f)) { sheet.dismiss(item.onClick) } }

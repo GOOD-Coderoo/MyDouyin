@@ -51,12 +51,13 @@ type TVImportFailure struct {
 // tvboxAPI is what MyTV answers beyond the shared adapter: its sources,
 // disks and live channels (contract §6, /api/v1/tvbox/*).
 type tvboxAPI interface {
-	// Sources is {subscriptions, disks, lives, activeSubId, tmdbKey}.
+	// Sources is {subscriptions, disks, lives, depots, activeSubId, tmdbKey}.
 	Sources(ctx context.Context) (any, error)
 	AddSource(ctx context.Context, in TVSourceInput) (TVSourceAdded, error)
 	ImportSources(ctx context.Context, in TVImportInput) (TVImportResult, error)
 	RemoveSource(ctx context.Context, id, kind string) error
 	ActivateSource(ctx context.Context, id string) error
+	ActivateDepot(ctx context.Context, id string) error
 	// DiskList is {entries:[{name,path,isDir,size,isVideo,url}]}.
 	DiskList(ctx context.Context, sourceID, path string) (any, error)
 	// LiveGroups is {groups:[{name,channels:[{id,name,logo,urls,group}]}]}.
@@ -143,6 +144,24 @@ func (c *Core) tvActivate(r *http.Request) (any, error) {
 		return nil, err
 	}
 	if err := t.ActivateSource(r.Context(), r.PathValue("id")); err != nil {
+		return nil, err
+	}
+	return map[string]bool{"ok": true}, nil
+}
+
+// tvActivateDepot takes the 仓 in the body, as its id is an address.
+func (c *Core) tvActivateDepot(r *http.Request) (any, error) {
+	var in struct {
+		ID string `json:"id"`
+	}
+	if err := decodeBody(r, &in); err != nil {
+		return nil, err
+	}
+	t, err := c.tvbox()
+	if err != nil {
+		return nil, err
+	}
+	if err := t.ActivateDepot(r.Context(), in.ID); err != nil {
 		return nil, err
 	}
 	return map[string]bool{"ok": true}, nil

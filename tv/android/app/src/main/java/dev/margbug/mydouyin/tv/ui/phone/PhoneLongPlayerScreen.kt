@@ -84,6 +84,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
@@ -100,6 +101,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -120,6 +122,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import dev.margbug.mydouyin.tv.image.savedPost
 import dev.margbug.mydouyin.tv.LocalPipController
 import dev.margbug.mydouyin.tv.core.CoreClient
 import dev.margbug.mydouyin.tv.core.DanmakuItem
@@ -188,6 +191,8 @@ import dev.margbug.mydouyin.tv.ui.formatTime
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.MyDouyinTvTheme
 import androidx.lifecycle.viewModelScope
+import dev.margbug.mydouyin.tv.R
+import dev.margbug.mydouyin.tv.player.rememberBehindLive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -306,6 +311,9 @@ private sealed interface LongSheet {
 private enum class SettingsSection { SPEED, SUBTITLES, DANMAKU, SKIP }
 
 private data class ScrubState(val startMs: Long, val targetMs: Long, val durationMs: Long, val chapter: String?)
+
+/** Where [shownMs] of a broadcast is, told from its newest moment. */
+private fun beforeLive(shownMs: Long, durationMs: Long) = "-" + formatTime((durationMs - shownMs).coerceAtLeast(0) / 1000)
 
 // ---------------------------------------------------------------- screen
 
@@ -617,7 +625,7 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                     if (session != null && !lock.locked) {
                         StageGestureLayer(
                             pb = pb,
-                            live = state.live,
+                            live = state.live && !pb.rewinds,
                             fullscreen = fullscreen,
                             swipes = vm.phoneOverlay.landscapeSwipes,
                             tapToPause = vm.settings.tapToPause,
@@ -656,7 +664,7 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                     pb.sponsorSkip?.let { SponsorPill("已跳过「${it.label}」", "撤销", pb::undoSponsorSkip, sponsorPill) }
                         ?: pb.sponsorOffer?.let { SponsorPill(it.label, "跳过", pb::takeSponsorOffer, sponsorPill) }
                     (scrub ?: barPreviewMs?.let { ms -> ScrubState(position.value, ms, pb.durationMs(), session?.chapters?.let { ch -> ch.getOrNull(ch.activeChapterIndex(ms))?.title }) })?.let {
-                        ScrubPill(it, seekPreview, if (fullscreen) 176.dp else 120.dp, Modifier.align(Alignment.Center))
+                        ScrubPill(it, pb.rewinds, seekPreview, if (fullscreen) 176.dp else 120.dp, Modifier.align(Alignment.Center))
                     }
                 }
                 HudFade(hud && !lock.locked) {
@@ -909,7 +917,7 @@ private fun StagePill(text: String, modifier: Modifier) {
 }
 
 @Composable
-private fun ScrubPill(s: ScrubState, preview: SeekPreview?, frameWidth: Dp, modifier: Modifier) {
+private fun ScrubPill(s: ScrubState, live: Boolean, preview: SeekPreview?, frameWidth: Dp, modifier: Modifier) {
     val diff = ((s.targetMs - s.startMs) / 1000.0).roundToLong()
     Column(
         modifier.background(Color(0xCC000000), RoundedCornerShape(14.dp)).padding(horizontal = 18.dp, vertical = 10.dp),
@@ -917,7 +925,7 @@ private fun ScrubPill(s: ScrubState, preview: SeekPreview?, frameWidth: Dp, modi
     ) {
         // B站's frame at the target, as its app shows over the scrubber (#861).
         SeekPreviewThumb(preview, s.targetMs, Modifier.padding(bottom = 8.dp), frameWidth)
-        PhoneText("${formatTime(s.targetMs / 1000)} / ${formatTime(s.durationMs / 1000)}", style = PhoneTypography.sectionTitle.copy(fontSize = 17.sp), color = Color.White)
+        PhoneText(if (live) beforeLive(s.targetMs, s.durationMs) else "${formatTime(s.targetMs / 1000)} / ${formatTime(s.durationMs / 1000)}", style = PhoneTypography.sectionTitle.copy(fontSize = 17.sp), color = Color.White)
         PhoneText((if (diff >= 0) "+" else "-") + formatTime(abs(diff)), style = PhoneTypography.meta, color = LocalAccent.current)
         s.chapter?.let { PhoneText(it, style = PhoneTypography.meta, color = Color(0xCCFFFFFF), maxLines = 1) }
     }
@@ -1009,7 +1017,7 @@ private fun BoxScope.StageGestureLayer(
                         val first = moved ?: return@awaitEachGesture
                         val start = first.position - down.position
                         val pan = classifyStagePan(
-                            start.x, start.y, xf, live || pb.session?.isLive != false,
+                            start.x, start.y, xf, live || pb.session?.isLive != false && !pb.rewinds,
                             if (isFullscreen && w > h) landscapeSwipes else LandscapeSwipes(),
                         )
                         when (pan) {
@@ -1211,14 +1219,18 @@ private fun StageBottomBar(
         else -> Modifier
     }
     var preview by remember { mutableStateOf<Long?>(null) }
-    val shown = preview ?: position.value
     val duration = pb.durationMs()
-    val time = if (s.isLive) "LIVE · 实时直连" else "${formatTime(shown / 1000)}/${formatTime(duration / 1000)}"
+    val rewinds = pb.rewinds
+    val behind = rememberBehindLive(pb, s.sessionId)
+    val shown = preview ?: position.value.let { if (rewinds && behind == 0L) duration else it }
+    val time = if (rewinds) {
+        if (preview == null && behind == 0L) "LIVE" else beforeLive(shown, duration)
+    } else if (s.isLive) "LIVE · 实时直连" else "${formatTime(shown / 1000)}/${formatTime(duration / 1000)}"
     val playIcon = if (pb.isPlaying) PhoneIcons.Pause else PhoneIcons.Play
     val play = { pb.togglePlayPause(); onPoke() }
     val scrubber: @Composable (Modifier) -> Unit = { mod ->
         val segments = vm.coloredSegments(s)
-        if (s.isLive) Spacer(mod) else StageScrubber(shown, duration, s, segments, { preview = it; onPreview(it) }, { pb.seekTo(it); onPoke() }, mod)
+        if (s.isLive && !rewinds) Spacer(mod) else StageScrubber(shown, duration, s, segments, { preview = it; onPreview(it) }, { pb.seekTo(it); onPoke() }, mod)
     }
     Column(
         modifier.fillMaxWidth()
@@ -1226,7 +1238,12 @@ private fun StageBottomBar(
             .then(insets)
             .padding(horizontal = 4.dp, vertical = 2.dp),
     ) {
+        val dvrButtons: @Composable () -> Unit = {
+            StageTextButton(stringResource(R.string.live_from_start), { pb.seekTo(0); onPoke() })
+            if (behind > 0) StageTextButton(stringResource(R.string.live_back), { pb.backToLive(); onPoke() }, active = true)
+        }
         if (!fullscreen) {
+            if (rewinds) Row(Modifier.padding(start = 4.dp)) { dvrButtons() }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StageIconButton(playIcon, if (pb.isPlaying) "暂停" else "播放", play)
                 scrubber(Modifier.weight(1f))
@@ -1242,6 +1259,7 @@ private fun StageBottomBar(
         Row(verticalAlignment = Alignment.CenterVertically) {
             StageIconButton(playIcon, if (pb.isPlaying) "暂停" else "播放", play)
             if (stepsEpisodes(s)) StageIconButton(PhoneIcons.SkipForward, "下一集", { playNextEpisode(vm); onPoke() })
+            if (rewinds) dvrButtons()
             Spacer(Modifier.weight(1f))
             if (s.danmaku.supported) {
                 StageTextButton(if (vm.settings.danmakuEnabled) "弹 开" else "弹 关", { vm.updateSettings { it.copy(danmakuEnabled = !it.danmakuEnabled) }; onPoke() }, vm.settings.danmakuEnabled)
@@ -1309,6 +1327,8 @@ private fun LiveGrid(vm: AppViewModel, pool: MultiLivePlayerPool, onAdd: () -> U
         val tile = pool.tiles.getOrNull(index - 1)
         Box(
             modifier.fillMaxSize().background(Color.Black)
+                // The other rooms play on while the main one is paused or broken.
+                .then(if (vm.sleepTimer.state.isExpired) Modifier else Modifier.keepScreenOn())
                 .border(if (active) 2.dp else 0.dp, if (active) accent else Color.Transparent)
                 .clickable {
                     when {
@@ -1684,7 +1704,7 @@ private fun MoreSheet(vm: AppViewModel, s: PlaySession, card: MediaCard?, grid: 
                 if (!s.isLive) PhoneSecondaryButton("离线下载", { enqueueLongDownload(vm, s, card); close() }, leadingIcon = PhoneIcons.Download)
                 if (canSavePost(s, vm.modeInfo(s.source))) PhoneSecondaryButton("保存视频", { vm.savePost(s); close() }, leadingIcon = PhoneIcons.Download)
                 PhoneSecondaryButton("分享", { shareSession(context, s, card); close() }, leadingIcon = PhoneIcons.Share)
-                if (s.cover.isNotBlank()) PhoneSecondaryButton("下载封面", { vm.downloadCover(vm.sessionCoverUrl(s)); close() }, leadingIcon = PhoneIcons.Download)
+                if (s.cover.isNotBlank()) PhoneSecondaryButton("下载封面", { vm.downloadCover(vm.sessionCoverUrl(s), vm.savedPost(s)); close() }, leadingIcon = PhoneIcons.Download)
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -1804,7 +1824,10 @@ internal fun DanmakuSection(vm: AppViewModel, underTabs: Boolean = false) {
     }
 }
 
-/** Live channels: switches the room that is heard (#1508), or with [addToGrid] adds one beside the rest. */
+/**
+ * Live channels, by group where there are several (#1884), opened at the one playing: switches the room
+ * that is heard (#1508), or with [addToGrid] adds one beside the rest.
+ */
 @Composable
 private fun ChannelsSheet(vm: AppViewModel, pool: MultiLivePlayerPool, addToGrid: Boolean, onDismiss: () -> Unit) {
     val tokens = MyDouyinColors.current
@@ -1822,14 +1845,15 @@ private fun ChannelsSheet(vm: AppViewModel, pool: MultiLivePlayerPool, addToGrid
             "选中的频道会放进红框窗格（第 ${pool.activeIndex + 1} 格）", Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
             style = PhoneTypography.meta, color = tokens.textTertiary,
         )
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 16.dp)) {
-            var flat = 0
-            live.groups.forEach { (group, cards) ->
-                val offset = flat
-                flat += cards.size
-                if (live.groups.size > 1) item("g:$group:$offset") {
-                    PhoneText(group.ifBlank { "全部" }, Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp), style = PhoneTypography.meta, color = tokens.textTertiary)
-                }
+        val offsets = live.groups.runningFold(0) { sum, g -> sum + g.second.size }
+        var group by rememberSaveable { mutableIntStateOf(live.groups.indices.first { live.index < offsets[it + 1] }) }
+        val gi = group.coerceIn(0, live.groups.lastIndex)
+        val offset = offsets[gi]
+        val cards = live.groups[gi].second
+        Row(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
+            if (live.groups.size > 1) PhoneLiveGroupRail(live.groups.map { it.first to it.second.size }, gi, { group = it }, 16.dp)
+            val list = key(gi) { rememberLazyListState((live.index - offset - 2).takeIf { live.index - offset in cards.indices }?.coerceAtLeast(0) ?: 0) }
+            LazyColumn(Modifier.weight(1f).fillMaxHeight(), state = list, contentPadding = PaddingValues(bottom = 16.dp)) {
                 itemsIndexed(cards, key = { i, c -> "c:${offset + i}:${c.id}" }) { i, ch ->
                     val index = offset + i
                     val inMain = main != null && ch.source == main.source && ch.id == main.id

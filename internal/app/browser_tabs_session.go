@@ -1,7 +1,6 @@
 package app
 
 import (
-	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -805,7 +804,11 @@ func (a *app) browserEnsureTabSession(t *browserTab) {
 	case modeXimalaya:
 		t.xm = a.browserNewXMInstance()
 	case modeDouyin, modeTikTok:
-		t.short = a.browserNewShortSession(t.mode)
+		if t.mode == modeTikTok {
+			t.short = a.browserNewShortSession(t.mode)
+			return
+		}
+		a.withLogin(t.login, func() { t.short = a.browserNewShortSession(t.mode) })
 	default:
 		if t.mode.isPlugin() {
 			if t.pluginID == "" {
@@ -938,7 +941,7 @@ func (a *app) browserReleaseBackgroundSlot(s *slot) {
 func (a *app) browserDetachTabVisuals(t *browserTab) {
 	a.mainVideo.hide()
 	a.mainVideo.player = nil
-	a.web.layout = false
+	a.dyWeb().layout = false
 	a.ttWeb.layout = false
 	if t == nil || t.kind != browserTabMode {
 		return
@@ -1352,16 +1355,8 @@ func (a *app) browserSwapShortPlatform(toTikTok bool) {
 		a.dySnap.mine = a.mine
 		a.dySnap.mineTab = a.mineTab
 
-		if tt := a.tt; tt != nil {
-			a.setLiked = tt.SetLiked
-			a.setSaved = func(v dy.Video, on bool) error { return tt.SetSaved(v.ID, v.AuthorID, on) }
-			a.setFollowed = tt.SetFollowed
-			a.likeComment = tt.SetCommentLiked
-			a.publishComment = tt.PublishComment
-			a.uploadCommentImage = nil
-			a.replies = tt.Replies
-			a.fetchLiveRoom = tt.LiveRoom
-			a.sendDanmaku = nil
+		if a.tt != nil {
+			a.bindTikTok()
 		}
 		if a.ttSnap != nil {
 			a.me = a.ttSnap.me
@@ -1394,12 +1389,7 @@ func (a *app) browserSwapShortPlatform(toTikTok bool) {
 		a.uploadCommentImage = a.c.UploadCommentImage
 		a.replies = a.c.Replies
 		a.fetchLiveRoom = nil
-		a.sendDanmaku = func(id string, at time.Duration, text string) error {
-			if a.me.UID == "" {
-				return errors.New("账号还没载入")
-			}
-			return a.c.SendDanmaku(id, a.me.UID, at, text)
-		}
+		a.sendDanmaku = douyinDanmaku(a.c)
 	}
 	if a.dySnap != nil {
 		a.me = a.dySnap.me
@@ -1461,6 +1451,7 @@ func (a *app) browserInstallTabPointers(t *browserTab) {
 	case modeXimalaya:
 		a.xm = t.xm
 	case modeDouyin:
+		defer a.showLogin(t.login)()
 		if s := t.short; s != nil {
 			a.pages = s.pages
 			a.stacks = s.stacks
@@ -1697,9 +1688,10 @@ func (a *app) openModeBrowserTab(m appMode, background bool) *browserTab {
 		a.setBrowserMode(true)
 	}
 	tab := &browserTab{
-		id:   a.nextBrowserTabID(),
-		kind: browserTabMode,
-		mode: m,
+		id:    a.nextBrowserTabID(),
+		kind:  browserTabMode,
+		mode:  m,
+		login: a.dyUse,
 	}
 	if m.isPlugin() {
 		tab.pluginID = a.resolvePluginID(m)
@@ -1844,6 +1836,7 @@ func (a *app) closeBrowserTab(id uint64) {
 		a.setPip(false)
 		a.browser.autoPipTabID = 0
 	}
+	closing.ml.stopRecordings()
 	wasActive := closing.id == a.browser.activeID
 	if wasActive {
 		if closing.kind == browserTabMode {
@@ -2454,6 +2447,9 @@ func (a *app) duplicateBrowserTab(id uint64) *browserTab {
 	if src.id == a.browser.activeID {
 		a.browserCaptureCurrentIntoTab(src)
 	}
+	if src.mode == modeDouyin && src.login != a.dyUse {
+		a.activateBrowserTab(src.id) // whose account the copy is on
+	}
 	dup := a.openModeBrowserTab(src.mode, false)
 	if dup == nil {
 		return nil
@@ -3059,6 +3055,7 @@ func (a *app) browserSwapTab(t *browserTab, fn, after func()) {
 	savedReplies := a.replies
 	savedFetchLive := a.fetchLiveRoom
 	savedSendDanmaku := a.sendDanmaku
+	savedLogin := a.dyUse
 	if swappedShort {
 		a.searchInline = nil
 		a.preload = nextVideo{}
@@ -3100,6 +3097,9 @@ func (a *app) browserSwapTab(t *browserTab, fn, after func()) {
 	case modeDouyin, modeTikTok:
 		if (savedMode == modeTikTok) != (t.mode == modeTikTok) {
 			a.browserSwapShortPlatform(t.mode == modeTikTok)
+		}
+		if t.mode == modeDouyin {
+			a.useLogin(t.login)
 		}
 		if s := t.short; s != nil {
 			a.pages = s.pages
@@ -3150,6 +3150,9 @@ func (a *app) browserSwapTab(t *browserTab, fn, after func()) {
 			a.clipPreload.close()
 		}
 		after()
+		if t.mode == modeDouyin {
+			a.useLogin(savedLogin)
+		}
 
 		a.mode = savedMode
 		a.activePluginID = savedPluginID
@@ -3269,6 +3272,7 @@ func (a *app) browserHandleModeSwitch(next appMode, returning bool) bool {
 	cur.kind = browserTabMode
 	cur.mode = next
 	cur.pluginID = nextPluginID
+	cur.login = a.dyUse
 	cur.customTitle = ""
 	cur.stage = modeMemory{}
 	cur.forward = nil

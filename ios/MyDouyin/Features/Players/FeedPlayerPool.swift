@@ -48,6 +48,8 @@ final class FeedPlayerPool {
     private var activeSlot: Slot?
     private var continuesInBackground = false
     private var prefetchedURLs: Set<URL> = []
+    /// The page to warm after, once the one on screen has started.
+    private var pendingWarm: (activeIndex: Int, pages: [FeedPoolEntry])?
 
     /// The rate picked for the title on screen, all its episodes included, until another title is (#1735).
     private var picked: (title: FeedPageKey, rate: Float)?
@@ -83,6 +85,9 @@ final class FeedPlayerPool {
                 self.applyVideoGravity(to: slot, state: state)
                 if slot === self.activeSlot {
                     self.onActiveStateChange?(index, state)
+                    if let pending = self.pendingWarm, pending.activeIndex == index, Self.hasStarted(state) {
+                        self.warmNextIfNeeded(activeIndex: index, pages: pending.pages)
+                    }
                 } else {
                     self.onWarmStateChange?(index, state)
                 }
@@ -190,13 +195,28 @@ final class FeedPlayerPool {
             }
         }
 
-        // 3. Warm `index + 1` on the 3rd slot so its stream resolves & decodes frame 0 ahead of swiping.
+        // 3. Warm `index + 1` on the 3rd slot, once this one has started, so it decodes frame 0 ahead of swiping.
         warmNextIfNeeded(activeIndex: index, pages: pages)
     }
 
-    /// Warms `activeIndex + 1` (if not live and not already warm) and prefetches artwork for `+1 ... +3`.
+    /// Whether the page on screen no longer needs the network and decoder to itself. Pictures with music and a sound
+    /// alone never show a frame, and a failed one never will.
+    static func hasStarted(_ state: PlaybackState) -> Bool {
+        switch state.phase {
+        case .playing, .paused, .failed: return true
+        default: return state.isReadyForDisplay
+        }
+    }
+
+    /// Warms `activeIndex + 1` (if not live and not already warm) and prefetches artwork for `+1 ... +3`. Before the
+    /// active page has started, only the artwork: the page is warmed as it starts.
     func warmNextIfNeeded(activeIndex: Int, pages: [FeedPoolEntry]) {
         prefetchUpcomingArtwork(after: activeIndex, pages: pages)
+        guard let activeSlot, Self.hasStarted(activeSlot.engine.state) else {
+            pendingWarm = (activeIndex, pages)
+            return
+        }
+        pendingWarm = nil
 
         let nextIndex = activeIndex + 1
         guard pages.indices.contains(nextIndex) else { return }
@@ -258,6 +278,7 @@ final class FeedPlayerPool {
     }
 
     func closeAll() {
+        pendingWarm = nil
         for slot in slots {
             releaseSlot(slot)
         }
@@ -290,6 +311,7 @@ final class FeedPlayerPool {
     }
 
     func shiftAfterDrop(at droppedIndex: Int) {
+        pendingWarm = nil
         for slot in slots {
             guard let idx = slot.pageIndex else { continue }
             if idx == droppedIndex {

@@ -601,11 +601,12 @@ final class PlaybackEngine: NSObject {
     }
 
     /// Reopens the current stream at another quality, route or episode, keeping the position for a quality change.
+    /// Another episode always plays: the one that just ended reads as paused (#1854).
     func reopen(_ change: (inout PlaybackRequest) -> Void, keepPosition: Bool) {
         guard var next = request else { return }
         change(&next)
         let position = keepPosition && !(state.session?.card.isLive ?? false) ? Int(currentSeconds) : nil
-        open(next, startAt: position, autoplay: state.isPlaying)
+        open(next, startAt: position, autoplay: state.isPlaying || !keepPosition)
     }
 
     /// Switches to the quality the user picked, which the platform's next videos or rooms start in too (#1577).
@@ -1327,7 +1328,14 @@ final class PlaybackEngine: NSObject {
             to: CMTime(seconds: target, preferredTimescale: 600),
             toleranceBefore: tolerance,
             toleranceAfter: tolerance
-        )
+        ) { [weak self] landed in
+            // `state` has said `target` since the call; what reads the player's own clock (danmaku) looks again now.
+            guard landed else { return }
+            Task { @MainActor in
+                guard let self else { return }
+                self.onStateChange?(self.state)
+            }
+        }
         state.currentSec = target
     }
 

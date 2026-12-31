@@ -25,7 +25,9 @@ import dev.margbug.mydouyin.tv.image.CoverImages
 import dev.margbug.mydouyin.tv.image.HeifDecodeException
 import dev.margbug.mydouyin.tv.player.PlaybackDiagnostics
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
+import java.util.concurrent.CountDownLatch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okio.Buffer
@@ -108,18 +110,29 @@ class CoverFallbackTest {
         }
     }
 
-    private fun assertLoopbackCoverLoads() {
+    /** A TV whose HEVC decoder never answers the HEIF probe still gets its covers, as JPEG (#1873). */
+    @Test fun coversLoadWhileTheHeifProbeHangs() {
+        val release = CountDownLatch(1)
+        try {
+            assertLoopbackCoverLoads { release.await(); false }
+            assertTrue(CoverImages.diagnostics().contains("HEIF 探测未返回"))
+        } finally {
+            release.countDown()
+        }
+    }
+
+    private fun assertLoopbackCoverLoads(probeHeif: () -> Boolean = { false }) {
         val context = compose.activity
         MockWebServer().use { server ->
             server.start()
             val client = CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString()))
-            val loader = CoverImages.loader(context, client)
+            val loader = CoverImages.loader(context, client, probeHeif)
             val url = server.url("/api/v1/image?source=hongguo&url=https%3A%2F%2Fcdn.test%2Fa.jpg")
             val request = ImageRequest.Builder(context).data(url.toString()).size(16, 16).build()
             val webp = Buffer().write(android.util.Base64.decode("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==", android.util.Base64.DEFAULT))
             server.enqueue(MockResponse().setHeader("Content-Type", "image/webp").setBody(webp))
             try {
-                val result = runBlocking { loader.execute(request) }
+                val result = runBlocking { withTimeout(20_000) { loader.execute(request) } }
                 assertTrue((result as? ErrorResult)?.throwable.toString(), result is SuccessResult)
                 assertEquals(1, server.requestCount)
             } finally {

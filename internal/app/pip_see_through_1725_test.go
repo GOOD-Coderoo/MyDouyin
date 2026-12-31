@@ -19,7 +19,7 @@ func TestPipSeeThrough1725(t *testing.T) {
 	ready(t, a.feed.list[0])
 	a.setPip(true)
 	pt := newPipTester(a, 480, 270)
-	pt.Move(240, 100)
+	pt.Move(240, 200)
 	pt.Frame()
 	if err := pt.RightClick("取消置顶"); err != nil {
 		t.Fatal(err)

@@ -354,9 +354,9 @@ func (a *app) liveStopInlineDouyinLogin() {
 	if a.ml != nil && a.ml.auth.dyStarted {
 		a.ml.auth.dyStarted = false
 		if a.loginOpen {
-			a.loginOpen, a.web.layout, a.login = false, false, login{}
+			a.loginOpen, a.dyWeb().layout, a.login = false, false, login{}
 			a.loginGen++
-			a.web.touch()
+			a.dyWeb().touch()
 		}
 	}
 }
@@ -1078,7 +1078,7 @@ func (a *app) liveAuthShowsWebView() bool {
 	if a.mode != modeLive || a.ml == nil {
 		return false
 	}
-	if a.loginOpen && a.login.verify && a.web.v != nil {
+	if a.loginOpen && a.login.verify && a.dyWeb().v != nil {
 		return true
 	}
 	if !a.ml.auth.open {
@@ -1097,7 +1097,7 @@ func (a *app) liveDialogs(c *ui.Context) {
 	}
 
 	plat := l.auth.platform
-	dyVerify := plat == livepkg.PlatformDouyin && a.loginOpen && a.login.verify && a.web.v != nil
+	dyVerify := plat == livepkg.PlatformDouyin && a.loginOpen && a.login.verify && a.dyWeb().v != nil
 	fullWeb := l.auth.showFullWeb && l.auth.wv != nil
 
 	w, h := c.Size()
@@ -1116,8 +1116,8 @@ func (a *app) liveDialogs(c *ui.Context) {
 			if l.auth.wv != nil && !fullWeb {
 				ui.WebView(c.Key("live-auth-wv-bg"), l.auth.wv).Absolute().Top(0).Left(0).Size(360, 360).Opacity(0).ZIndex(-3)
 			}
-			if plat == livepkg.PlatformDouyin && a.web.v != nil && !dyVerify {
-				ui.WebView(c.Key("live-auth-dy-bg"), a.web.v).Absolute().Top(0).Left(0).Size(360, 360).Opacity(0).ZIndex(-3)
+			if plat == livepkg.PlatformDouyin && a.dyWeb().v != nil && !dyVerify {
+				ui.WebView(c.Key("live-auth-dy-bg"), a.dyWeb().v).Absolute().Top(0).Left(0).Size(360, 360).Opacity(0).ZIndex(-3)
 			}
 
 			ui.Column(c).Fill().Children(func() {
@@ -1305,7 +1305,7 @@ func (a *app) liveAuthRightPane(c *ui.Context, l *liveApp, plat livepkg.Platform
 			}
 		})
 		ui.Box(c).Height(1).Background(pal.hairline)
-		ui.WebView(c.Key("live-auth-dy-wv"), a.web.v).Grow(1)
+		ui.WebView(c.Key("live-auth-dy-wv"), a.dyWeb().v).Grow(1)
 		return
 	}
 

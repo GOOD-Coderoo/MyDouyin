@@ -1850,6 +1850,9 @@ func (a *app) fqSettingsSection(
 		row("点击翻页", "翻页或双页模式下点击正文与左右滑动翻页（开启时停用正文划词）", func() {
 			choose("fqTapTurn", "点击翻页选择", a.fqTapTurnValue(), fqTapTurnModes, a.fqSetTapTurn)
 		})
+		row("正文转为繁体", "番茄小说、微信读书等的章节标题与正文以繁体字显示", func() {
+			ui.Switch(c.Key("fqTraditional"), &a.fqTraditional).Label(tl("正文转为繁体开关"))
+		})
 		cacheNote := "目录与已解锁章节的本地 LRU 缓存上限，设为关闭则不写入磁盘"
 		if a.fq != nil && a.fq.svc != nil {
 			st := a.fq.cacheStats

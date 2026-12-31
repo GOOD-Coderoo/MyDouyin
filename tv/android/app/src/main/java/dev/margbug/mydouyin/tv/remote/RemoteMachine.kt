@@ -29,7 +29,11 @@ sealed interface RemoteState {
         val returnTo: RemoteState,
         val phase: LongPhase = LongPhase.Playing,
         val pendingOk: Boolean = false,
-    ) : RemoteState
+        /** The broadcast can be rewound: ←/→ and OK work as on a video. */
+        val rewinds: Boolean = false,
+    ) : RemoteState {
+        val opensChannels: Boolean get() = live && !rewinds
+    }
     data class ShortFeed(
         val returnTo: RemoteState,
         val phase: ShortPhase = ShortPhase.FEED_PLAYING,
@@ -245,7 +249,7 @@ object RemoteMachine {
 
     private fun playerSurfaceClick(state: RemoteState): Transition = when (state) {
         is RemoteState.LongPlayer -> when (state.phase) {
-            LongPhase.Playing -> if (state.live) Transition(state.copy(phase = LongPhase.ChannelList))
+            LongPhase.Playing -> if (state.opensChannels) Transition(state.copy(phase = LongPhase.ChannelList))
                 else Transition(state.copy(pendingOk = false), listOf(Effect.TogglePlayPause))
             LongPhase.BottomDrawer, LongPhase.ChannelList -> Transition(state.copy(phase = LongPhase.Playing))
             is LongPhase.SeekPreview -> Transition(state)
@@ -293,7 +297,7 @@ object RemoteMachine {
         if (state.phase == LongPhase.Playing && key == RemoteKey.OK) {
             return when {
                 input.phase == KeyPhase.UP && state.pendingOk ->
-                    if (state.live) Transition(state.copy(phase = LongPhase.ChannelList, pendingOk = false))
+                    if (state.opensChannels) Transition(state.copy(phase = LongPhase.ChannelList, pendingOk = false))
                     else Transition(state.copy(pendingOk = false), listOf(Effect.TogglePlayPause))
                 input.phase == KeyPhase.UP -> pass(state)
                 input.repeat > 0 && state.pendingOk ->
@@ -306,7 +310,7 @@ object RemoteMachine {
             LongPhase.Playing -> onDown(state, input) {
                 when (key) {
                     RemoteKey.LEFT, RemoteKey.RIGHT ->
-                        if (state.live) Transition(state.copy(phase = LongPhase.ChannelList))
+                        if (state.opensChannels) Transition(state.copy(phase = LongPhase.ChannelList))
                         else Transition(state.copy(phase = LongPhase.SeekPreview(direction(key) * seekStepSec, key), pendingOk = false))
                     RemoteKey.UP, RemoteKey.DOWN -> when {
                         input.repeat != 0 -> Transition(state)
@@ -319,8 +323,8 @@ object RemoteMachine {
                     RemoteKey.PLAY_PAUSE -> Transition(state, listOf(Effect.TogglePlayPause))
                     RemoteKey.PLAY -> Transition(state, listOf(Effect.SetPlaying(true)))
                     RemoteKey.PAUSE -> Transition(state, listOf(Effect.SetPlaying(false)))
-                    RemoteKey.FAST_FORWARD -> Transition(state, if (state.live) emptyList() else listOf(Effect.SeekBy(SKIP_STEP_SEC)))
-                    RemoteKey.REWIND -> Transition(state, if (state.live) emptyList() else listOf(Effect.SeekBy(-SKIP_STEP_SEC)))
+                    RemoteKey.FAST_FORWARD -> Transition(state, if (state.opensChannels) emptyList() else listOf(Effect.SeekBy(SKIP_STEP_SEC)))
+                    RemoteKey.REWIND -> Transition(state, if (state.opensChannels) emptyList() else listOf(Effect.SeekBy(-SKIP_STEP_SEC)))
                     RemoteKey.CHANNEL_UP, RemoteKey.PREVIOUS ->
                         Transition(state, if (input.repeat == 0) listOf(step(state.live, -1)) else emptyList())
                     RemoteKey.CHANNEL_DOWN, RemoteKey.NEXT ->

@@ -69,7 +69,9 @@ internal fun coverCacheKey(url: String): String {
 }
 
 object CoverImages {
-    internal val heifSupported by lazy { AtomicBoolean(probePlatformHeif()) }
+    /** False until the platform has decoded the probe; the core sends JPEG till then. */
+    internal val heifSupported = AtomicBoolean(false)
+    @Volatile private var heifProbing = false
 
     private const val DISK_CACHE_DIR = "covers-v2"
 
@@ -117,6 +119,7 @@ object CoverImages {
     private const val COVER_MAX_REQUESTS = 8
 
     @Volatile private var diskUnavailable = false
+    private var started = 0
     private var successes = 0
     private var failures = 0
     private var firstError = ""
@@ -125,10 +128,16 @@ object CoverImages {
     @Synchronized
     internal fun diagnostics(): String = buildString {
         append("封面请求（本次运行）  成功 $successes  失败 $failures")
+        val open = started - successes - failures
+        if (open > 0) append("  未完成（含滑走取消） $open")
+        if (heifProbing) append("  HEIF 探测未返回")
         if (diskUnavailable) append("  磁盘缓存不可用，仅用内存")
         if (failures > 0) append("\n首次失败  $firstError")
         if (lastError != firstError) append("\n最近失败  $lastError")
     }
+
+    @Synchronized
+    private fun coverStarted() { started++ }
 
     @Synchronized
     private fun recordCover(url: String, error: Throwable?) {
@@ -161,7 +170,13 @@ object CoverImages {
      * Coil loader for posters and covers. Requests go through [CoreClient.http], so `/api/v1/image`
      * calls carry the Bearer token. Each request advertises the current HEIF capability.
      */
-    fun loader(context: Context, client: CoreClient): ImageLoader {
+    fun loader(context: Context, client: CoreClient, probeHeif: () -> Boolean = ::probePlatformHeif): ImageLoader {
+        // On a thread of its own: some TVs' HEVC decoders may never answer, and every cover waited for this (#1873).
+        heifProbing = true
+        thread(name = "heif-probe", isDaemon = true) {
+            if (probeHeif()) heifSupported.set(true)
+            heifProbing = false
+        }
         val oldDir = context.cacheDir.resolve("covers")
         thread(name = "cover-cache-cleanup", priority = Thread.MIN_PRIORITY) {
             runCatching { oldDir.deleteRecursively() }
@@ -183,8 +198,10 @@ object CoverImages {
                 add(Interceptor { chain ->
                     val url = chain.request.data as? String
                     val key = chain.request.diskCacheKey ?: url?.let(::coverCacheKey)
+                    val counted = url != null && url.contains("/api/v1/image?")
+                    if (counted) coverStarted()
                     val result = chain.withRequest(chain.request.newBuilder().diskCacheKey(key).build()).proceed()
-                    if (url != null && url.contains("/api/v1/image?")) {
+                    if (url != null && counted) {
                         recordCover(url, (result as? ErrorResult)?.throwable)
                     }
                     // Coil commits the response before decoding. A bad body must not survive a refresh.

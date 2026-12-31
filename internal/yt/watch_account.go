@@ -259,7 +259,7 @@ func (s *WatchSession) playAs(acc *WatchSession) {
 	s.PlayabilityErr, s.NeedSignIn = "", false
 	s.ServerABRURL, s.UstreamerConfig, s.HLSManifestURL = acc.ServerABRURL, acc.UstreamerConfig, acc.HLSManifestURL
 	s.Formats, s.Loudness = acc.Formats, acc.Loudness
-	s.IsLive, s.Detail.IsLive = acc.IsLive, acc.IsLive
+	s.IsLive, s.Detail.IsLive, s.DVRSegment = acc.IsLive, acc.IsLive, acc.DVRSegment
 	if s.Detail.DurationSec == 0 {
 		s.Detail.DurationSec, s.Detail.DurationText = acc.Detail.DurationSec, acc.Detail.DurationText
 	}

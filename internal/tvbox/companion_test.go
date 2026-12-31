@@ -764,6 +764,8 @@ func TestInstallOfficialEngine(t *testing.T) {
 // prints the ready line with port, and exits when stdin closes.
 func fakeJava(t *testing.T, port int, body string) (javaPath, logPath string) {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir()) // a launch cleans JNA's directory under it
+	t.Setenv("XDG_CACHE_HOME", "")
 	dir := t.TempDir()
 	logPath = filepath.Join(dir, "launches.log")
 	if body == "" {
@@ -982,6 +984,44 @@ func TestCompanionEngineHome(t *testing.T) {
 				t.Errorf("writability probe left %d files in HOME", len(entries))
 			}
 		})
+	}
+}
+
+// #1857: every engine unpacks a new JNA library and a killed one leaves it. A
+// launch clears those, but not one just unpacked or anything else there.
+func TestCompanionLaunchRemovesStaleJNA(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake java is a shell script")
+	}
+	fake := newFakeCompanion(t)
+	engine := t.TempDir()
+	writeFile(t, filepath.Join(engine, companionJar), "jar")
+	java, _ := fakeJava(t, fake.port, "")
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(cache, "JNA", "temp")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	for _, name := range []string{"jna1.tmp", "jna2.tmp", "other.tmp"} {
+		writeFile(t, filepath.Join(dir, name), "lib")
+		if name != "jna2.tmp" {
+			if err := os.Chtimes(filepath.Join(dir, name), old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	c := newCompanionClient(t, Config{})
+	c.ConfigureCompanion(engine, java, "")
+	if _, err := c.StartCompanion(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	left, _ := filepath.Glob(filepath.Join(dir, "*"))
+	if len(left) != 2 || filepath.Base(left[0]) != "jna2.tmp" || filepath.Base(left[1]) != "other.tmp" {
+		t.Fatalf("left after a launch: %v", left)
 	}
 }
 

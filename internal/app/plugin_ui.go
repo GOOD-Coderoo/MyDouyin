@@ -1723,7 +1723,7 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 					foundMsg = fmt.Sprintf("共找到 %d 个相关电台", len(l.items))
 				} else if p.hasCap(plugin.CapReader) {
 					foundMsg = fmt.Sprintf("共找到 %d 本相关书籍", len(l.items))
-				} else if isInsPlugin(p) {
+				} else if p.socialStyle() {
 					foundMsg = fmt.Sprintf("共找到 %d 条相关帖子", len(l.items))
 				} else if pluginIsWaterfall(p) {
 					foundMsg = fmt.Sprintf("共找到 %d 篇相关笔记", len(l.items))
@@ -1755,7 +1755,7 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 				searchLoad = "正在搜索漫画…"
 			} else if p.hasCap(plugin.CapReader) {
 				searchLoad = "正在搜索书籍…"
-			} else if isInsPlugin(p) {
+			} else if p.socialStyle() {
 				searchLoad = "正在搜索帖子…"
 			} else if pluginIsWaterfall(p) {
 				searchLoad = "正在搜索笔记…"
@@ -1773,7 +1773,7 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 				emptyMsg = "没有找到匹配的电台"
 			} else if p.hasCap(plugin.CapReader) {
 				emptyMsg = "没有找到相关书籍"
-			} else if isInsPlugin(p) {
+			} else if p.socialStyle() {
 				emptyMsg = "没有找到相关帖子"
 			} else if pluginIsWaterfall(p) {
 				emptyMsg = "没有找到相关笔记"
@@ -1784,7 +1784,7 @@ func (a *app) pluginSearchView(c *ui.Context, p *pluginApp, pg *pluginPage) {
 			return
 		}
 
-		if isInsPlugin(p) {
+		if p.socialStyle() {
 			a.pluginInsMasonry(c, p, prefix+"-search-grid", l, l.items, cardW*float32(cols)+pluginPosterGap*float32(cols-1), false)
 			a.pluginWaterfallFoot(c, p, prefix+":search", l, func() { a.pluginLoadSearchPage(p, pg, true) })
 			return

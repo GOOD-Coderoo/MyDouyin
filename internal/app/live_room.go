@@ -176,10 +176,11 @@ func (a *app) syncLiveRoom(p *page) {
 		}
 	}
 	if a.c != nil && !private { // it asks with the login
+		c := a.c
 		go func() {
 			call, cancel := context.WithTimeout(ctx, 3*time.Second)
 			defer cancel()
-			lottery, err := a.c.LiveLottery(call, *room)
+			lottery, err := c.LiveLottery(call, *room)
 			if err == nil && lottery.ID != 0 {
 				a.post(func() {
 					if a.liveChat == chat && chat.lottery.ID == 0 {

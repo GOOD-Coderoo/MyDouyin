@@ -28,6 +28,7 @@ const (
 	tvboxSpiderTimeout     = 45 * time.Second // a T3 engine may wait on a netdisk login
 	tvboxSpiderInitTimeout = 90 * time.Second // cold JAR download + dex2jar + unidbg init on Home
 	tvboxConfigTimeout     = 30 * time.Second
+	tvboxSourcesWait       = 5 * time.Second // for the active subscription, by the list of sources
 	tvboxSearchTimeout     = 15 * time.Second
 	tvboxSearchSites       = 24
 	tvboxCacheTTL          = 15 * time.Minute

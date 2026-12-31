@@ -1038,6 +1038,14 @@ func (a *app) biliLoadDetail(bp *biliPlayer) {
 			if detail.Owner.Name != "" {
 				bp.video.Owner = detail.Owner
 			}
+			if !detail.PubDate.IsZero() {
+				bp.video.PubDate = detail.PubDate
+			}
+			// The card's tag may be finer (小丑牌) than the detail's partition,
+			// which B站 now often leaves empty (#1896).
+			if bp.video.TName == "" {
+				bp.video.TName = detail.TName
+			}
 			bp.video.Stat = detail.Stat
 			bp.video.Desc = detail.Desc
 			cid := bp.currentCID()
@@ -3029,7 +3037,7 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 				a.biliToggleTheater(bw)
 			}
 			if show[biliBarRotate] {
-				rotation.button(c, canRotate)
+				rotation.button(c, rotateBarButton{key: "rotate-video"}, canRotate)
 			}
 			if iconButton(c.Key("bili-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.biliToggleFullScreen(bw)

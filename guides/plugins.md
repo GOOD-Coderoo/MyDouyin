@@ -4,6 +4,12 @@
 
 从 `v0.3.1` 起，MyDouyin 在桌面端、无头伴侣服务端与 Android TV 同步引入了纯 Go TypeScript 插件运行时（基于 [`moejs`](https://github.com/MoeForge/moejs)）与按需安装的 **插件市场**。未安装的第三方站点插件不会在本地运行，也不会产生任何网络请求。
 
+想自己写插件，从这里开始：
+
+- [插件开发者手册](dev/plugin-sdk.md)：上手步骤、模板选型、清单字段、`host` 接口、37 个 Hook、五端支持与发布规则。
+- [踩坑宝典](dev/plugin-pitfalls.md)：登录、媒体、跨端、图标和运行时的真实问题与正确写法。
+- [AI 写插件速查包](../sdk/AI_GUIDE.md)：单个文件，直接交给 Claude、GPT 或 Gemini。
+
 ---
 
 ## 插件市场与按需管理
@@ -22,6 +28,20 @@
 - **本地文件**：把 `manifest.json` 和脚本一起打成 `.zip`（或 `.mdp`，24 MB 以内），在「设置 → 插件市场」里选中：安卓点「从本地文件安装」，iPhone 和 iPad 点右上角「从文件安装」。卸载也在这一页（iOS 左滑插件）。
 
 两条路径都和插件市场走同一套校验：编译检查不过就不会装，并提示原因。包里的可执行文件和原生库不会运行；`layout` 这类桌面版布局在手机上按手机界面显示。
+
+---
+
+## 开发插件
+
+```sh
+mydouyin plugin init mysite --template vod --dir ./mysite   # 生成骨架
+mydouyin --plugin-dev ./mysite                              # 挂载目录，改完自动重载
+mydouyin plugin verify ./mysite --probe                     # 体检，--probe 会联网检查首页
+```
+
+- **模板**：`vod`、`short-drama`、`video`、`masonry`、`timeline`、`reader`、`comic`、`audio`，怎么选见[模板选型](dev/plugin-sdk.md#2-8-套模板选型)。
+- **体检**：`verify` 接受目录、`.zip`、`.mdp` 或已安装的插件 ID。它检查清单拼写和取值、能力与脚本是否对应、图标四角是否透明，并列出哪些端不支持用到的能力。有 `FAIL` 时退出码为 1。
+- **能力协商**：清单的 `requires` 写缺了就不能用的能力，不支持的设备会拒绝安装并说明原因。`optionalFeatures` 写有则更好的能力，脚本用 `host.supports("能力名")` 判断后降级。能力名和各端现状见[五端支持与降级](dev/plugin-sdk.md#6-五端支持与降级)。
 
 ---
 
@@ -222,8 +242,12 @@ mydouyin plugin install <URL或本地目录>
 # 卸载已安装插件
 mydouyin plugin remove xhs
 
-# 校验插件清单、频道与生命周期（可选 --probe 探测首页）
+# 生成插件骨架
+mydouyin plugin init mysite --template vod --dir ./mysite
+
+# 体检插件：清单字段、能力与脚本、图标、各端差异（可选 --probe 联网检查首页卡片）
 mydouyin plugin verify xhs --probe
+mydouyin plugin verify ./mysite.mdp
 
 # 通过 CLI 直接切到小红书并搜索
 mydouyin xhs 露营

@@ -75,6 +75,7 @@ func (s *settings) keepLocal(from settings) {
 	s.Mode = from.Mode
 	s.HGSignerToken = from.HGSignerToken
 	s.HGSourceReader = from.HGSourceReader
+	s.HGSoftDecode = from.HGSoftDecode
 	s.HGOneEngine = from.HGOneEngine
 	s.PluginSoftDecode = from.PluginSoftDecode
 	s.FQSidecarURL = from.FQSidecarURL
@@ -82,6 +83,7 @@ func (s *settings) keepLocal(from settings) {
 	s.FQSidecarChapterPath = from.FQSidecarChapterPath
 	s.ExtPlayerPath = from.ExtPlayerPath
 	s.DownloadDir = from.DownloadDir
+	s.LiveRecordDir = from.LiveRecordDir
 	s.WebCacheClearNext = from.WebCacheClearNext
 	s.ProxyURL = from.ProxyURL
 	s.Companion = from.Companion

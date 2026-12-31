@@ -71,6 +71,7 @@ type browserSavedTab struct {
 	Omnibox     string  `json:"omnibox,omitempty"`
 	Query       string  `json:"query,omitempty"`
 	TargetID    string  `json:"targetId,omitempty"`
+	Account     string  `json:"account,omitempty"` // dy.Account.SecUID, but for the default one (#1384)
 }
 
 type browserTabForwardEntry struct {
@@ -190,6 +191,7 @@ type browserTab struct {
 	omniboxBox   ui.Handle
 	focusOmni    bool
 	stage        modeMemory
+	login        *dyLogin // the Douyin account it is on, nil the default (#1384)
 
 	short  *shortTabSession
 	bili   *biliApp

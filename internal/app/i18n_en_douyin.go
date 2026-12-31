@@ -176,6 +176,9 @@ var enTextDouyin = map[string]string{
 	"评论已发送":                  "Comment sent",
 	// comment_links.go
 	"打不开这个视频：%s": "Couldn't open this video: %s",
+	"打不开这个链接：%s": "Couldn't open this link: %s",
+	"正在打开抖音链接…":   "Opening the Douyin link…",
+	"这个链接里没有能打开的抖音内容": "Nothing on Douyin to open at this link",
 	"群聊 · %s":    "Group chat · %s",
 	"群聊邀请":       "Group chat invite",
 	"关闭群聊邀请":     "Close group chat invite",

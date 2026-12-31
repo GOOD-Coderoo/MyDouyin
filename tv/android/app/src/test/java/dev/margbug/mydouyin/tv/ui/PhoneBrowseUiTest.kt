@@ -19,6 +19,8 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -258,8 +260,8 @@ class PhoneBrowseUiTest {
         compose.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
         core.await { vm.liveGroups is Load.Ready && vm.currentChannel()?.id == "live" }
 
-        compose.onNodeWithText("直播源 · 源一 (1)").performClick()
-        compose.onNodeWithText("源二 · 1 个频道").assertIsDisplayed().performClick()
+        compose.onNodeWithText("一台").assertIsDisplayed()
+        compose.onNodeWithText("源二").assertIsDisplayed().performClick()
         compose.onNodeWithText("二台").assertIsDisplayed()
     }
 
@@ -486,6 +488,35 @@ class PhoneBrowseUiTest {
         compose.onNodeWithText("抖音短片3").assertIsDisplayed()
     }
 
+    /** #1860: 同城's city is searched for in a sheet, and the next launch opens on it. */
+    @Test
+    fun nearbyCityIsSearchedPickedAndKept() {
+        core.route = { req, _ ->
+            when (req.requestUrl!!.encodedPath) {
+                "/api/v1/modes/douyin/channels" -> PhoneTestCore.json("""{"channels":[{"id":"nearby","title":"同城","kind":"grid"}]}""")
+                "/api/v1/modes/douyin/feed" -> PhoneTestCore.json(
+                    """{"items":[{"source":"douyin","id":"n1","title":"本地作品","aspect":"9:16"}],"filters":[{"key":"city","label":"城市","options":[
+                        {"value":"","label":"自动定位（安庆市）"},{"value":"310000","label":"上海市"},{"value":"340800","label":"安庆市"}]}]}""",
+                )
+                else -> null
+            }
+        }
+        fun cities() = core.requests.map { it.first.requestUrl!! }.filter { it.encodedPath == "/api/v1/modes/douyin/feed" }.map { it.toString() }
+        val vm = core.readyVm(Mode.DOUYIN)
+        compose.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
+        core.await { vm.feeds[vm.feedKey(Mode.DOUYIN, "nearby")]?.load is Load.Ready }
+        compose.onNodeWithContentDescription("切换同城城市").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("上海")
+        compose.onNodeWithText("安庆市").assertDoesNotExist()
+        compose.onNodeWithText("上海市").performClick()
+        core.await { cities().lastOrNull()?.contains("310000") == true }
+
+        val asked = cities().size
+        core.readyVm(Mode.DOUYIN)
+        core.await { cities().size > asked }
+        assertTrue(cities().last(), "310000" in cities().last())
+    }
+
     /** #1777: a swipe channel that failed to load read as one without videos, with nothing to press. */
     @Test
     fun swipeChannelThatFailsToLoadSaysWhyAndOffersTheLogin() {
@@ -497,6 +528,7 @@ class PhoneBrowseUiTest {
             }
         }
         val vm = core.readyVm(Mode.DOUYIN)
+        vm.listWebLogins()
         compose.setContent {
             CompositionLocalProvider(LocalIsTv provides false) {
                 PhoneBrowseScreen(vm, embeddedShortFeed = { _, items -> androidx.tv.material3.Text("嵌入刷视频 ${items.size}") })

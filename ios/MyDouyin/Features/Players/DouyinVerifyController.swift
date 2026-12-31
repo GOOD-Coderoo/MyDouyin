@@ -120,7 +120,7 @@ final class DouyinVerifyViewController: UIViewController, WKNavigationDelegate, 
     private let challenge: CoreVerifyChallenge
     private let store: AppStore
     private let onPassed: @MainActor () -> Void
-    private let site: WebLoginSiteSpec?
+    private let site: CoreWebLogin?
 
     private var webView: WKWebView!
     private let hintLabel = UILabel()
@@ -140,7 +140,7 @@ final class DouyinVerifyViewController: UIViewController, WKNavigationDelegate, 
         self.challenge = challenge
         self.store = store
         self.onPassed = onPassed
-        self.site = WebLoginSiteSpec.forMode(mode)
+        self.site = ModeRegistry.shared.webLogins(for: mode).first
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -154,7 +154,7 @@ final class DouyinVerifyViewController: UIViewController, WKNavigationDelegate, 
         from presenter: UIViewController, onPassed: @escaping @MainActor () -> Void
     ) {
         let page: UIViewController
-        if challenge.unsigned, let site = WebLoginSiteSpec.forMode(mode) {
+        if challenge.unsigned, let site = ModeRegistry.shared.webLogins(for: mode).first {
             page = WebLoginViewController(mode: mode, site: site, store: store, onReplaced: onPassed)
         } else {
             page = DouyinVerifyViewController(mode: mode, challenge: challenge, store: store, onPassed: onPassed)

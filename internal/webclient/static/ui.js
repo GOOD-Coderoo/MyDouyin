@@ -1,5 +1,5 @@
 const hints = {
-  need_companion: '此功能需要伴侣或浏览器签名。请在「设置」配对在线伴侣，或在「账号」导入有效 Cookie。',
+  need_companion: '请在「设置」配对在线的电脑伴侣；抖音和 TikTok 也可在「账号」导入有效 Cookie。',
   need_login: '请前往「账号」登录对应平台。',
   need_proxy: '请在「设置」检查代理。',
 }

@@ -52,6 +52,7 @@ const (
 	maxCompanionZipBytes    = 1 << 30
 	maxCompanionUnpacked    = 2 << 30
 	companionLogLines       = 20
+	jnaTempAge              = time.Minute // an engine loads the library it unpacked well within it
 )
 
 var (
@@ -718,6 +719,7 @@ func (c *Client) launch(ctx context.Context, dir, jar, javaPath string, readyTim
 	}
 	brokenUnidbg := repairsUnidbg && hasBrokenUnidbg(dir)
 	c.companion().startUnidbgRepair(dir)
+	removeStaleJNA()
 	args := []string{
 		// The JVM flags of upstream xiugou-tv's own client: converted dex
 		// bytecode is verified on load, as a bad class let through can crash
@@ -828,6 +830,23 @@ func (c *Client) launch(ctx context.Context, dir, jar, javaPath string, readyTim
 	}
 	p.health = h
 	return p, nil
+}
+
+// removeStaleJNA deletes the native libraries earlier engines left in JNA's
+// own temp directory: each unpacks a new one of some 5 MB, and a killed JVM
+// never deletes its own (#1857). A loaded library no longer needs its file on
+// Linux and macOS; Windows JVMs unpack elsewhere and JNA cleans up there.
+func removeStaleJNA() {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return
+	}
+	files, _ := filepath.Glob(filepath.Join(cache, "JNA", "temp", "jna*.tmp"))
+	for _, f := range files {
+		if fi, err := os.Stat(f); err == nil && time.Since(fi.ModTime()) > jnaTempAge {
+			_ = os.Remove(f)
+		}
+	}
 }
 
 // companionReadyWait is how long a starting engine has to print its port:

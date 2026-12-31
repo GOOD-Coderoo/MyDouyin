@@ -1028,16 +1028,17 @@ func (a *app) trayIsMuted() bool {
 }
 
 type trayMenuState struct {
-	english, canHide, muted bool
-	canPlay, playing        bool
-	xm, fq, prev, next      bool // fq: 番茄听书 behind another mode
-	title, subtitle         string
-	tipBase                 string
-	unread                  int
+	canHide, muted     bool
+	lang               string // uiLang
+	canPlay, playing   bool
+	xm, fq, prev, next bool // fq: 番茄听书 behind another mode
+	title, subtitle    string
+	tipBase            string
+	unread             int
 }
 
 func (a *app) trayState() trayMenuState {
-	s := trayMenuState{unread: a.trayDMUnread(), english: uiEnglish.Load(), canHide: !a.inTray && !a.bossHidden, muted: a.trayIsMuted(), xm: a.xmPlaying(), tipBase: a.trayToolTipBase()}
+	s := trayMenuState{unread: a.trayDMUnread(), lang: uiLang(), canHide: !a.inTray && !a.bossHidden, muted: a.trayIsMuted(), xm: a.xmPlaying(), tipBase: a.trayToolTipBase()}
 	if m, book, ok := a.backgroundBook(); ok && m == modeFanqie {
 		s.xm, s.fq, s.prev, s.next = false, true, book.canPrev, book.canNext
 		s.title, s.subtitle = book.title, book.artist
@@ -1077,8 +1078,8 @@ func (a *app) refreshTrayMenu() {
 	if a.tray == nil || a.quitting {
 		return
 	}
-	n, english, tipBase, iconID := a.trayDMUnread(), uiEnglish.Load(), a.trayToolTipBase(), taskMgrIconID(a.taskMgrIconPNG())
-	if n != a.trayDMCount || (n > 0 && english != a.trayDMEnglish) || tipBase != a.trayTipBase || iconID != a.trayIconID {
+	n, lang, tipBase, iconID := a.trayDMUnread(), uiLang(), a.trayToolTipBase(), taskMgrIconID(a.taskMgrIconPNG())
+	if n != a.trayDMCount || (n > 0 && lang != a.trayDMLang) || tipBase != a.trayTipBase || iconID != a.trayIconID {
 		if (n > 0) != (a.trayDMCount > 0) || iconID != a.trayIconID {
 			if err := a.tray.SetIcon(a.trayIcon(n > 0), false); err != nil {
 				log.Printf("douyin: tray icon: %v", err)
@@ -1089,7 +1090,7 @@ func (a *app) refreshTrayMenu() {
 			tip += " (" + fmt.Sprintf(tl("%d 条未读私信"), n) + ")"
 		}
 		a.tray.SetToolTip(tip)
-		a.trayDMCount, a.trayDMEnglish, a.trayTipBase, a.trayIconID = n, english, tipBase, iconID
+		a.trayDMCount, a.trayDMLang, a.trayTipBase, a.trayIconID = n, lang, tipBase, iconID
 	}
 	if tr, ok := a.tray.(*indicatorTray); ok && !tr.hidden {
 		tr.refresh()

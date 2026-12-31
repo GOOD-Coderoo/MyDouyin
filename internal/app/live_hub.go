@@ -52,14 +52,39 @@ const (
 	liveLayout2x1    liveGridLayout = "2x1"
 	liveLayout1Plus2 liveGridLayout = "1+2"
 	liveLayout2x2    liveGridLayout = "2x2"
+	liveLayout2x3    liveGridLayout = "2x3"
+	liveLayout3x3    liveGridLayout = "3x3"
 )
 
+const liveMaxCells = 9
+
+// allLiveLayouts go by how many panes they show.
 var allLiveLayouts = []liveGridLayout{
 	liveLayout1x1,
 	liveLayout1x2,
 	liveLayout2x1,
 	liveLayout1Plus2,
 	liveLayout2x2,
+	liveLayout2x3,
+	liveLayout3x3,
+}
+
+// liveLayoutFor is the smallest grid that shows n rooms.
+func liveLayoutFor(n int) liveGridLayout {
+	i := slices.IndexFunc(allLiveLayouts, func(ly liveGridLayout) bool { return ly.visibleCount() >= n })
+	return allLiveLayouts[i]
+}
+
+// cols is how many panes the top row has.
+func (ly liveGridLayout) cols() int {
+	switch ly {
+	case liveLayout1x2, liveLayout1Plus2, liveLayout2x2:
+		return 2
+	case liveLayout2x3, liveLayout3x3:
+		return 3
+	default:
+		return 1
+	}
 }
 
 func (ly liveGridLayout) visibleCount() int {
@@ -70,6 +95,10 @@ func (ly liveGridLayout) visibleCount() int {
 		return 3
 	case liveLayout2x2:
 		return 4
+	case liveLayout2x3:
+		return 6
+	case liveLayout3x3:
+		return 9
 	default:
 		return 1
 	}
@@ -85,6 +114,10 @@ func (ly liveGridLayout) description() string {
 		return "主副三屏 (1+2)"
 	case liveLayout2x2:
 		return "四宫格同看 (2x2)"
+	case liveLayout2x3:
+		return "六宫格同看 (2x3)"
+	case liveLayout3x3:
+		return "九宫格同看 (3x3)"
 	default:
 		return "单屏专注 (1x1)"
 	}
@@ -99,6 +132,7 @@ var livePlatforms = []livepkg.Platform{
 	livepkg.PlatformTwitch,
 	livepkg.PlatformKick,
 	livepkg.PlatformSOOP,
+	livepkg.PlatformPandaTV,
 }
 
 var liveAccountPlatforms = append(slices.Clone(livePlatforms[:4]), livepkg.PlatformYouTube, livepkg.PlatformTwitch, livepkg.PlatformSOOP)
@@ -127,6 +161,8 @@ func livePlatformLabel(p livepkg.Platform) string {
 		return "Kick"
 	case livepkg.PlatformSOOP:
 		return "SOOP"
+	case livepkg.PlatformPandaTV:
+		return "PandaTV"
 	default:
 		return "网页"
 	}
@@ -154,6 +190,8 @@ func livePlatformLogo(p livepkg.Platform) *ui.Bitmap {
 		return platKickLogo
 	case livepkg.PlatformSOOP:
 		return platSOOPLogo
+	case livepkg.PlatformPandaTV:
+		return platPandaTVLogo
 	case livepkg.PlatformYouTube:
 		return youtubeLogo
 	default:
@@ -227,6 +265,8 @@ func livePlatformColor(p livepkg.Platform) ui.Color {
 		return ui.Hex("#53FC18")
 	case livepkg.PlatformSOOP:
 		return ui.Hex("#1666FF")
+	case livepkg.PlatformPandaTV:
+		return ui.Hex("#2FBF9B")
 	default:
 		return liveAccent
 	}
@@ -311,20 +351,21 @@ type liveApp struct {
 
 	// Multi-pane stage state
 	layout                 liveGridLayout
+	layoutFixed            bool    // picked in the toolbar: closing a room leaves its pane empty (#1871)
 	colPct                 float32 // 20..80 (percent for SplitPercent; 50 = 0.5 ratio)
 	rowPct                 float32 // 20..80 (percent for SplitVerticalPercent; 50 = 0.5 ratio)
-	focusedSlot            int     // 0..3
-	maximizedSlot          int     // -1 = none, 0..3 = temporarily maximized cell
+	focusedSlot            int     // 0..8
+	maximizedSlot          int     // -1 = none, 0..8 = temporarily maximized cell
 	fullscreenRestoresGrid bool    // entering fullscreen from multi-cell grid temporarily set maximizedSlot
-	soloSlot               int     // -1 = off, 0..3 = solo audio slot
+	soloSlot               int     // -1 = off, 0..8 = solo audio slot
 	globalMuted            bool
 	autoHighest            bool
 	danmakuOn              bool
 	dmSettingsOpen         bool
 	chatOpen               bool
-	dyChat                 *liveWebPage // the signed-in Douyin room page: the focused room's, or the last send's
-	pipSlot                int          // the cell 小窗 plays, -1 for none
-	cells                  [4]*liveCell // Moving a room keeps its player and in-flight callbacks together.
+	dyChat                 *liveWebPage            // the signed-in Douyin room page: the focused room's, or the last send's
+	pipSlot                int                     // the cell 小窗 plays, -1 for none
+	cells                  [liveMaxCells]*liveCell // Moving a room keeps its player and in-flight callbacks together.
 
 	// A delete asked once: its button's key and when (liveConfirmBtn).
 	confirmKey string
@@ -651,6 +692,7 @@ func (a *app) ensureLive() *liveApp {
 	cfg := livehub.Config{
 		HTTPClient:         hc,
 		OverseasHTTPClient: l.overseasClient,
+		PandaTVAutoProxy:   l.overseasProxy.UsesAutoProxy,
 		FollowsPath:        a.liveFollowsPath(),
 		DouyinWSSign: func(ctx context.Context, _, _, stub string) (string, error) {
 			return a.signGuestLiveStub(ctx, stub)
@@ -669,7 +711,7 @@ func (a *app) ensureLive() *liveApp {
 		cfg.DouyuCookiesUpdated = a.liveMergeDouyuCookies
 		cfg.DouyuCookiesUpdatedAt = l.douyuCookiesUpdatedAt
 		cfg.Bili = a.ensureBili().svc
-		cfg.Douyin = a.c
+		cfg.Douyin = a.defaultClient()
 		cfg.DouyinGuest = func() bool { return a.hub.Pause().For(hub.Live) }
 		cfg.DouyinChat = func(ctx context.Context, webRID, text string) (dy.LiveMessage, error) {
 			return ctx.Value(liveDouyinChat{}).(livehub.DouyinChatSender)(ctx, webRID, text)
@@ -974,7 +1016,7 @@ func (a *app) liveKeys(c *ui.Context) {
 	if l == nil || l.inputFocused(c) || c.FocusTakesText() {
 		return
 	}
-	soloKeys := [4]ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4}
+	soloKeys := [liveMaxCells]ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9}
 	for idx, k := range soloKeys {
 		slotIdx := idx
 		c.OnShortcut(0, k, func() {
@@ -991,6 +1033,16 @@ func (a *app) liveKeys(c *ui.Context) {
 	c.OnShortcut(0, ui.KeyR, func() {
 		if !c.ShortcutRepeated() {
 			a.liveReloadCell(l.focusedSlot)
+		}
+	})
+	c.OnShortcut(liveRotateKey.mods, liveRotateKey.key, func() {
+		if !c.ShortcutRepeated() && a.livePlaying() && !a.pipOn {
+			a.liveRotateCell(l.cells[l.focusedPlaySlot()])
+		}
+	})
+	c.OnShortcut(liveResetRotationKey.mods, liveResetRotationKey.key, func() {
+		if !c.ShortcutRepeated() && a.livePlaying() && !a.pipOn {
+			a.liveResetCellRotation(l.cells[l.focusedPlaySlot()])
 		}
 	})
 	c.OnShortcut(0, ui.KeyTab, func() {

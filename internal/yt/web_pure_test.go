@@ -98,7 +98,7 @@ func TestSetWebCookieVerifyPersistReloadAndLogout(t *testing.T) {
 	if !c.HasSession() || c.CurrentAccount().Name != "Web Alice" {
 		t.Fatalf("after SetWebCookie HasSession=%v account=%+v", c.HasSession(), c.CurrentAccount())
 	}
-	if _, err := os.Stat(filepath.Join(dir, webCookieFilename)); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, WebCookieFile)); err != nil {
 		t.Fatalf("persisted cookie file missing: %v", err)
 	}
 

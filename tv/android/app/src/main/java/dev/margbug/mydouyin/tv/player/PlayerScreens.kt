@@ -120,6 +120,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -146,6 +147,9 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import dev.margbug.mydouyin.tv.R
+import dev.margbug.mydouyin.tv.image.SavedPost
+import dev.margbug.mydouyin.tv.image.savedPost
 import dev.margbug.mydouyin.tv.core.Comment
 import dev.margbug.mydouyin.tv.core.CommentReply
 import dev.margbug.mydouyin.tv.core.Episode
@@ -172,6 +176,7 @@ import dev.margbug.mydouyin.tv.remote.RemoteState
 import dev.margbug.mydouyin.tv.remote.ShortPhase
 import dev.margbug.mydouyin.tv.remote.TvUpDownKeyBehavior
 import dev.margbug.mydouyin.tv.remote.UiIntent
+import dev.margbug.mydouyin.tv.LocalPipController
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.BottomScrim
 import dev.margbug.mydouyin.tv.ui.Cover
@@ -183,6 +188,8 @@ import dev.margbug.mydouyin.tv.ui.Load
 import dev.margbug.mydouyin.tv.ui.LocalCoverUrl
 import dev.margbug.mydouyin.tv.ui.LocalImageLoader
 import dev.margbug.mydouyin.tv.ui.LocalIsTv
+import dev.margbug.mydouyin.tv.ui.LocalTouchLayout
+import dev.margbug.mydouyin.tv.ui.TouchLayout
 import dev.margbug.mydouyin.tv.ui.PillButton
 import dev.margbug.mydouyin.tv.ui.ReplyThread
 import dev.margbug.mydouyin.tv.ui.VideoDownload
@@ -223,6 +230,8 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -346,6 +355,9 @@ internal fun danmakuLanes(heightPx: Float, lineHeightPx: Float, maxLines: Int): 
 /** Danmaku text at 字号 100%: one size for every phone and tablet player, so 字号 means the same in each (#1500). */
 internal fun danmakuBaseSp(isTv: Boolean): Float = if (isTv) 22f else 14.5f
 
+/** Danmaku skip a display frame sooner than this after the last: 120 Hz draws 60 a second, 60 and 90 Hz every frame. */
+private const val DANMAKU_FRAME_NANOS = 10_000_000L
+
 /**
  * Canvas danmaku in the top [TvSettings.danmakuArea] of the video; only draw invalidates per frame.
  * [paused] holds the bullets still.
@@ -366,20 +378,30 @@ fun DanmakuLayer(
     val measurer = rememberTextMeasurer(cacheSize = 256)
     val held by rememberUpdatedState(paused && !live)
     LaunchedEffect(session.sessionId, live) {
-        // Every display frame (120 Hz where the screen runs it) on a smoothed clock, as iOS's engine.
+        // On a smoothed clock, as iOS's engine, and no frames at all while nothing moves.
         val smoother = DanmakuClockSmoother()
+        var drawnNanos = 0L
         while (true) {
-            val frameNanos = withFrameNanos { it }
-            val pos = when {
-                live -> SystemClock.uptimeMillis()
-                held -> pb.positionMs().also { smoother.reset() }
-                else -> {
-                    val rate = if (pb.isPlaying) pb.player?.playbackParameters?.speed ?: 1f else 0f
-                    smoother.sample(pb.positionMs(), rate, frameNanos)
-                }
+            if (held) {
+                smoother.reset()
+                bullets = pb.danmaku.tick(pb.positionMs(), paused = true)
+                withTimeoutOrNull(250) { snapshotFlow { held }.first { !it } } // playing on, they move at once
+                continue
             }
-            if (!held) now = pos
-            bullets = pb.danmaku.tick(pos, held)
+            if (bullets.isEmpty() && !pb.danmaku.hasWork(if (live) SystemClock.uptimeMillis() else pb.positionMs(), aheadMs = 600)) {
+                smoother.reset()
+                delay(150) // well within the 600 ms at 3x
+                continue
+            }
+            val frameNanos = withFrameNanos { it }
+            if (frameNanos - drawnNanos < DANMAKU_FRAME_NANOS) continue
+            drawnNanos = frameNanos
+            val pos = if (live) SystemClock.uptimeMillis() else {
+                val rate = if (pb.isPlaying) pb.player?.playbackParameters?.speed ?: 1f else 0f
+                smoother.sample(pb.positionMs(), rate, frameNanos)
+            }
+            now = pos
+            bullets = pb.danmaku.tick(pos)
         }
     }
     val baseSp = danmakuBaseSp(LocalIsTv.current) * settings.danmakuFontScale
@@ -748,6 +770,19 @@ private fun rememberPlaybackPosition(pb: PlaybackController, sessionId: String):
     return pos
 }
 
+/** [PlaybackController.behindLiveMs] as it grows, which it does paused too, with the position standing still. */
+@Composable
+internal fun rememberBehindLive(pb: PlaybackController, sessionId: String): Long {
+    var behind by remember(sessionId) { mutableLongStateOf(pb.behindLiveMs()) }
+    LaunchedEffect(sessionId) {
+        while (pb.rewinds) {
+            behind = pb.behindLiveMs()
+            delay(250)
+        }
+    }
+    return behind
+}
+
 private data class PlaybackProgress(val positionMs: Long, val durationMs: Long)
 
 @Composable
@@ -1045,8 +1080,10 @@ private fun PlayerChrome(
     onPointerSeek: (Long?) -> Unit,
 ) {
     val pb = vm.playback
-    val pos = rememberPlaybackPosition(pb, s.sessionId)
     val dur = pb.durationMs()
+    val rewinds = pb.rewinds
+    val behind = rememberBehindLive(pb, s.sessionId)
+    val pos = rememberPlaybackPosition(pb, s.sessionId).let { if (rewinds && behind == 0L) dur else it }
     val preview = (state.phase as? LongPhase.SeekPreview)?.offsetSec
     val seekPreview by rememberSeekPreview(vm.client, s.seekPreviewEndpoint)
     Box(Modifier.fillMaxSize()) {
@@ -1063,7 +1100,7 @@ private fun PlayerChrome(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(BottomScrim)
                 .padding(start = TvDims.overscanH, end = TvDims.overscanH, bottom = TvDims.overscanV, top = 40.dp),
         ) {
-            if (s.isLive) {
+            if (s.isLive && !rewinds) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("直播中", color = TvColors.danger, style = MaterialTheme.typography.titleSmall)
                     if (vm.sleepTimer.state.isActive) {
@@ -1082,7 +1119,7 @@ private fun PlayerChrome(
                 }
                 if (preview != null) {
                     Text(
-                        "${if (preview >= 0) "+" else ""}${preview}s › ${formatTime(shown / 1000)}",
+                        "${if (preview >= 0) "+" else ""}${preview}s › ${if (rewinds) "-" + formatTime((dur - shown) / 1000) else formatTime(shown / 1000)}",
                         style = MaterialTheme.typography.headlineSmall,
                         color = LocalAccent.current,
                     )
@@ -1104,7 +1141,12 @@ private fun PlayerChrome(
                     if (lit) drawCircle(accent, 8.dp.toPx(), Offset(size.width * fraction, center.y))
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${formatTime(shown / 1000)} / ${formatTime(dur / 1000)}", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                    if (rewinds && behind == 0L) {
+                        Text("直播中", color = TvColors.danger, style = MaterialTheme.typography.titleSmall)
+                    } else {
+                        val time = if (rewinds) "-" + formatTime((dur - shown) / 1000) else "${formatTime(shown / 1000)} / ${formatTime(dur / 1000)}"
+                        Text(time, style = MaterialTheme.typography.labelLarge, color = Color.White)
+                    }
                     s.chapters.getOrNull(s.chapters.activeChapterIndex(shown))?.let {
                         Text(" · ${it.title}", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -1116,7 +1158,11 @@ private fun PlayerChrome(
                 }
             }
             Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                if (s.isLive) {
+                if (rewinds) {
+                    KeyHint("左/右", "快退快进 · 按住加速")
+                    KeyHint("OK", if (pb.isPlaying) "暂停" else "继续播放") { vm.onKey(KeyInput(RemoteKey.PLAY_PAUSE)) }
+                    KeyHint("长按 OK / 菜单", "${stringResource(R.string.live_from_start)} · ${stringResource(R.string.live_back)}") { vm.onKey(KeyInput(RemoteKey.MENU)) }
+                } else if (s.isLive) {
                     if ((vm.liveList?.flat?.size ?: 0) > 1) KeyHint("上/下", "换台")
                     KeyHint("OK / 左右", "频道列表") { vm.onKey(KeyInput(RemoteKey.LEFT)) }
                     KeyHint("长按 OK / 菜单", "播放设置") { vm.onKey(KeyInput(RemoteKey.MENU)) }
@@ -1472,6 +1518,10 @@ private fun BottomDrawer(
                     )
                 }
             }
+            if (pb.rewinds) {
+                item(key = "dvr-start") { PillButton(stringResource(R.string.live_from_start), { pb.seekTo(0); picked() }) }
+                item(key = "dvr-live") { PillButton(stringResource(R.string.live_back), { pb.backToLive(); picked() }) }
+            }
             if (s.isLive) {
                 item(key = "reconnect-live") {
                     PillButton("刷新重连", { vm.reconnectLive(); picked() })
@@ -1673,7 +1723,7 @@ private fun BottomDrawer(
                             item { PillButton("进入作者主页", { vm.openCurrentPlayerCreator() }, leading = Glyph.User) }
                         }
                         if (s.cover.isNotBlank()) {
-                            item { PillButton("下载封面", { vm.downloadCover(vm.sessionCoverUrl(s)) }, leading = Glyph.Download) }
+                            item { PillButton("下载封面", { vm.downloadCover(vm.sessionCoverUrl(s), vm.savedPost(s)) }, leading = Glyph.Download) }
                         }
                         if (!isTv && sessionShareUrl(s) != null) {
                             item { PillButton("分享", vm::shareCurrentVideo, leading = Glyph.Share) }
@@ -1850,7 +1900,7 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                         feedStepButtons, bookmarked, session, pb.cues != null, cleanScreen, pb.speed, relatedCount, sleepState, canOpenCreator, canOpenDetail,
                         danmakuEnabled, liveSidebarToggleState, scale,
                     ) {
-                        shortDrawerButtons(session, pb.cues != null) + feedStepButtons + shortFeedButtons(
+                        shortDrawerButtons(session, pb.cues != null, pb.speed) + feedStepButtons + shortFeedButtons(
                             session = session,
                             clean = cleanScreen,
                             speed = pb.speed,
@@ -2056,9 +2106,17 @@ private fun ShortVideoStage(
         // A TV's feed lays its danmaku over the whole screen instead.
         if (!isTv) {
             val captions = pb.cues != null && vm.settings.subtitlesEnabled
+            // Below 返回 / 方向 / 横屏 (#1864), and there while they are hidden too, so that lines in flight stay put.
+            // A phone in landscape gives danmaku the whole height (#1458), and a picture-in-picture window has no header.
+            val landscapePhone = LocalTouchLayout.current == TouchLayout.Phone &&
+                LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val underHeader = !vm.settings.danmakuBehindHeader && !landscapePhone && LocalPipController.current?.inPip != true
             DanmakuLayer(
                 pb, vm.settings, session?.isLive == true,
-                Modifier.align(Alignment.TopCenter).touchDanmakuArea(captionInset = subtitleInset.takeIf { captions }),
+                Modifier.align(Alignment.TopCenter).touchDanmakuArea(
+                    header = if (underHeader) TouchPlayerHeaderHeight else 0.dp,
+                    captionInset = subtitleInset.takeIf { captions },
+                ),
             )
         }
         SubtitleLayer(
@@ -2555,7 +2613,7 @@ private fun CommentsListContent(
                                     comment, threads[replyThreadKey(i, comment)],
                                     toggleReplies = { vm.toggleCommentReplies(i, comment) },
                                     loadMoreReplies = { vm.loadCommentReplies(i, comment) },
-                                    saveImages = vm::downloadImages,
+                                    saveImages = { vm.downloadImages(it, SavedPost(vm.savedPost(vm.playback.session).platform, title = "评论图片")) },
                                     verifyReplies = { challenge ->
                                         vm.playback.session?.source?.let { source ->
                                             vm.startVerification(source, challenge) { vm.loadCommentReplies(i, comment) }
@@ -2836,6 +2894,8 @@ internal sealed interface DockAction {
     data object ToggleDanmaku : DockAction
     data object ToggleLiveDanmakuSidebar : DockAction
     data object PlaybackOptions : DockAction
+    /** The next of [PlaybackController.SPEEDS], the panel staying open: a drama's speed without the picker (#1852). */
+    data object NextSpeed : DockAction
     data object SleepTimer : DockAction
     data object ToggleClean : DockAction
     data object SwitchMode : DockAction
@@ -2863,12 +2923,13 @@ internal fun playbackOptionsText(s: PlaySession, speed: Float, videoScale: Video
 }
 
 /** What the side drawer holds, first in the panel since ←/→ seek (#1796): 菜单 then OK opens the comments or episodes. */
-internal fun shortDrawerButtons(s: PlaySession?, hasCues: Boolean): List<DockButton> = buildList {
+internal fun shortDrawerButtons(s: PlaySession?, hasCues: Boolean, speed: Float): List<DockButton> = buildList {
     if (s == null || s.isLive) return@buildList
     if (s.episodes.size > 1) {
         add(DockButton("选集", DockAction.OpenDrawer(ShortDrawerTab.EPISODES)))
         add(DockButton("上一集", DockAction.StepEpisode(-1), Glyph.Rewind))
         add(DockButton("下一集", DockAction.StepEpisode(+1), Glyph.FastForward))
+        add(DockButton("倍速", DockAction.NextSpeed, selected = speed != 1f, text = "倍速 ${speedText(speed)}"))
     }
     if (s.episodes.size <= 1 || ShortDrawerTab.COMMENTS in shortDrawerTabs(s, hasCues, hasRelated = false)) {
         val text = if (s.source == Mode.TIKTOK && hasCues) "双语文案" else commentTabLabel(s.actions.commentCount)
@@ -2972,7 +3033,7 @@ private fun AppViewModel.pressDock(
     }
     is DockAction.Interact -> if (action.action == InteractAction.COLLECT) collectFromPlayer() else interact(action.action)
     DockAction.LocalBookmark -> togglePlayerBookmark()
-    DockAction.DownloadCover -> downloadCover(sessionCoverUrl(playback.session))
+    DockAction.DownloadCover -> downloadCover(sessionCoverUrl(playback.session), savedPost(playback.session))
     DockAction.ShareVideo -> shareCurrentVideo()
     DockAction.DownloadVideo -> toggleVideoDownload()
     DockAction.RefreshDouyin, DockAction.DislikeDouyin -> {
@@ -2989,6 +3050,7 @@ private fun AppViewModel.pressDock(
         Unit
     }
     DockAction.PlaybackOptions -> intent(UiIntent.OpenPlaybackOptions)
+    DockAction.NextSpeed -> PlaybackController.SPEEDS.let { playback.setPlaybackSpeed(it[(it.indexOf(playback.speed) + 1) % it.size]) }
     DockAction.SleepTimer -> openSleepTimerModal()
     DockAction.ToggleClean -> toggleClean()
     DockAction.SwitchMode -> openModePickerFromContextMenu()

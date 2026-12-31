@@ -190,8 +190,13 @@ class LandscapeDanmaku1458Test {
 
     @Test
     @Config(qualifiers = "sw390dp-w390dp-h844dp-port-xhdpi")
-    fun uprightFullScreenIsAsItWas() {
-        open(area = 1f, fullScreen = true)
+    fun uprightFullScreenFliesUnderItsHeaderUnlessSetToTheTop() {
+        val vm = open(area = 1f, fullScreen = true)
+        assertLayer(top = 52f, height = 844f - 52f)
+        val back = compose.onNodeWithText("‹ 返回").getUnclippedBoundsInRoot()
+        assertTrue("clear of 返回 (#1864)", back.bottom <= layer().top)
+        compose.runMain { vm.updateSettings { it.copy(danmakuBehindHeader = true) } }
+        settle()
         assertLayer(top = 0f, height = 844f)
     }
 }

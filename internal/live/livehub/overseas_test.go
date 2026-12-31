@@ -36,6 +36,8 @@ func (h *hostLog) RoundTrip(req *http.Request) (*http.Response, error) {
 		return answer(`{"slug":"tester","user":{"username":"tester"},"livestream":{"is_live":false}}`)
 	case "api-live.sooplive.com":
 		return answer(`{"code":0,"data":{"isBroadcasting":false,"bjId":"sooptester","bjNick":"SOOPTester"}}`)
+	case "api.pandalive.co.kr":
+		return answer(`{"result":true,"media":[],"bjInfo":{"id":"pandatester","nick":"PandaTester"}}`)
 	case "usher.ttvnw.net":
 		return answer("#EXTM3U\n" +
 			`#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID="chunked",NAME="1080p60 (source)"` + "\n" +
@@ -82,10 +84,13 @@ func TestTwitchUsesOverseasClientDomesticUsesDirect(t *testing.T) {
 	if _, err := h.CheckStatus(ctx, live.PlatformSOOP, "sooptester"); err != nil {
 		t.Fatalf("SOOP CheckStatus: %v", err)
 	}
+	if _, err := h.CheckStatus(ctx, live.PlatformPandaTV, "pandatester"); err != nil {
+		t.Fatalf("PandaTV CheckStatus: %v", err)
+	}
 
 	// The set of hosts: Usher's connection is opened while GraphQL answers
 	// (#1025), so it is asked twice and not in a fixed order.
-	want := []string{"api-live.sooplive.com", "gql.twitch.tv", "irc-ws.chat.twitch.tv", "kick.com", "usher.ttvnw.net"}
+	want := []string{"api-live.sooplive.com", "api.pandalive.co.kr", "gql.twitch.tv", "irc-ws.chat.twitch.tv", "kick.com", "usher.ttvnw.net"}
 	got := overseas.seen()
 	slices.Sort(got)
 	slices.Sort(want)

@@ -16,7 +16,7 @@ import (
 // H5E-encrypted at the H.264 NAL layer ("cdrm"). Their video packets are valid
 // H.264 whose slice data is TEA/G-obfuscated, so a normal player decodes a
 // flat grey picture while the audio plays. A platform layer running the
-// official module (the desktop app uses a hidden WebView) installs the
+// official module (a hidden WebView, the desktop's or the phone's) installs the
 // decryptor here. Nothing else in media needs to know where it runs.
 var (
 	h5eHookMu sync.RWMutex

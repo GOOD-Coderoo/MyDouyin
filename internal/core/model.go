@@ -69,6 +69,10 @@ type ModeInfo struct {
 	Layout       string   `json:"layout,omitempty"` // plugin.Manifest.Layout, e.g. "waterfall"
 	// Player is how the plugin asks for its works to be played.
 	Player plugin.PlayerSpec `json:"player,omitzero"`
+	// WebLogins are the login pages a client can show for the mode.
+	WebLogins []WebLogin `json:"webLogins,omitempty"`
+	// QRLogins are a mode's QR logins when it has one per site; AuthState.CanQR tells of the others'.
+	QRLogins []QRLogin `json:"qrLogins,omitempty"`
 }
 
 // Aspect is a card's shape.
@@ -415,9 +419,11 @@ type PlaySession struct {
 	Cover               string            `json:"cover"`
 	Description         string            `json:"description,omitempty"` // the uploader's description (Bili videos)
 	PubTime             string            `json:"pubTime,omitempty"`     // the day a short video was posted, as 2026-12-13
+	PublishedAt         int64             `json:"publishedAt,omitempty"` // when it was posted, in Unix seconds; 0 where the site gave no time
 	IPLabel             string            `json:"ipLabel,omitempty"`     // the region it was posted from, as 广东, where the site names one
 	AINotice            string            `json:"aiNotice,omitempty"`    // 抖音's words that AI made it or may have, as 作者声明：内容由 AI 生成
 	IsLive              bool              `json:"isLive"`
+	LiveDVR             bool              `json:"liveDvr,omitempty"` // the live stream's playlist holds its past, to seek in
 	IsVertical          bool              `json:"isVertical"`
 	AspectRatio         float64           `json:"aspectRatio"`
 	StreamURL           string            `json:"streamUrl"`

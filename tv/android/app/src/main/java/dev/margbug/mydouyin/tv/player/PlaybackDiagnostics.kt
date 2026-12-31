@@ -204,6 +204,7 @@ internal class PlaybackDiagnostics(private val currentSession: () -> PlaySession
         appendLine("ABI  ${runningAbi(context).orEmpty()}")
         appendLine("支持的 ABI  ${Build.SUPPORTED_ABIS.joinToString()}")
         appendLine("Android ${Build.VERSION.RELEASE}  SDK=${Build.VERSION.SDK_INT}  lowRamDevice=${am?.isLowRamDevice}")
+        CoreRuntime.unanswered()?.let { appendLine("启动时系统没有应答  $it") }
         appendLine(CoverImages.diagnostics())
         appendLine("\n最近播放")
         appendLine(summary)
@@ -211,7 +212,7 @@ internal class PlaybackDiagnostics(private val currentSession: () -> PlaySession
         appendLine("视频输出  $videoOutput")
         appendLine("音频解码器  $audioDecoder")
         appendLine("音轨  $audioTracks")
-        appendLine("本机 HEVC 解码器  ${hevcDecoders()?.joinToString()?.ifEmpty { "无" } ?: "未知"}")
+        appendLine("本机 HEVC 解码器  ${(if (CoreRuntime.decodersHang) null else hevcDecoders())?.joinToString()?.ifEmpty { "无" } ?: "未知"}")
         appendLine("分辨率  $resolution")
         appendLine("累计掉帧  $dropped")
         appendLine("缓冲  $buffer")

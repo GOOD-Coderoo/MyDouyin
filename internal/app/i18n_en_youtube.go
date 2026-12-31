@@ -214,4 +214,6 @@ var enTextYouTube = map[string]string{
 	"翻译失败，重试": "Translation failed. Retry",
 	// yt_web_login.go
 	"YouTube 网页登录成功：%s": "Signed in to YouTube web: %s",
+	// yt_player.go: a broadcast that can be rewound (#1863)
+	"回到直播": "Back to live",
 }

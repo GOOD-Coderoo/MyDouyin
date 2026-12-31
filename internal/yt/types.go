@@ -228,6 +228,7 @@ type WatchSession struct {
 	YTCfgRaw       string
 	BgChallenge    *BotGuardChallenge
 	IsLive         bool
+	DVRSegment     time.Duration // the length of a broadcast's segments when its past can be played too, 0 when not
 	PlayabilityErr string
 	NeedSignIn     bool               // YouTube wants a sign-in and no web sign-in got past it
 	Loudness       media.LoudnessMeta // the track's integrated loudness from playerConfig.audioConfig

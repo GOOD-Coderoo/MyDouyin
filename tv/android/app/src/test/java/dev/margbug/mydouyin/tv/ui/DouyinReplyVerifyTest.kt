@@ -149,6 +149,7 @@ class DouyinReplyVerifyTest {
             isAccessible = true
             invoke(vm, CoreUi.Ready)
         }
+        vm.listWebLogins()
         return vm
     }
 
@@ -267,11 +268,11 @@ class DouyinReplyVerifyTest {
         tapHeldBackReplies(vm, "本机重新登录")
         composeRule.runOnIdle {
             assertNull(vm.verification)
-            assertEquals(Mode.DOUYIN, vm.webLogin?.site?.mode)
+            assertEquals(Mode.DOUYIN, vm.webLogin?.mode)
         }
 
         CookieManager.getInstance().setCookie("https://www.douyin.com/", "sessionid=tablet; Domain=.douyin.com; Path=/")
-        composeRule.runOnIdle { vm.finishWebLogin("sessionid=tablet") }
+        composeRule.runOnIdle { vm.finishWebLogin { readWebLogin(vm.webLogin!!, null, "") } }
         waitFor { replyRequests.size == 2 && runCatching { composeRule.onNodeWithText("楼中楼").assertIsDisplayed() }.isSuccess }
         composeRule.onNodeWithText("楼中楼").assertIsDisplayed()
     }

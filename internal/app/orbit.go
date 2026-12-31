@@ -488,13 +488,13 @@ func (a *app) orbitView(c *ui.Context) {
 	ui.Box(c.Key("orbit-root")).Fill().Children(func() {
 		canvas := ui.Box(c.Key("orbit-canvas")).Fill().DragWindow().HandleInput(a.handleOrbitScroll)
 		switch {
-		case a.web.v != nil && a.web.layout, pal.dark:
+		case a.dyWeb().v != nil && a.dyWeb().layout, pal.dark:
 			canvas.Background(pal.bg)
 		default:
 			canvas.RadialGradient(ui.RadialGradient{Center: ui.Point{X: 0.5, Y: 0.46}, Oklab: true, Stops: pal.veil})
 		}
 		canvas.Children(func() {
-			if pal.dark && !(a.web.v != nil && a.web.layout) {
+			if pal.dark && !(a.dyWeb().v != nil && a.dyWeb().layout) {
 				// A faint sheen ringing the black center.
 				ui.Box(c.Key("orbit-singularity")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 					RadialGradient(ui.RadialGradient{Center: ui.Point{X: 0.5, Y: 0.5}, Radius: min(w, h) * 0.62, Oklab: true, Stops: pal.veil}).
@@ -847,7 +847,14 @@ func (a *app) relationsFoot(c *ui.Context, l *relationList) {
 // would otherwise be retried every frame the card is open.
 func (a *app) warmLikes() {
 	p := a.mine["喜欢"]
-	if p == nil || p.next == nil || len(p.list) > 0 || p.fetching || p.done || p.msg != "" {
+	if p == nil || p.next == nil || p.fetching || p.playing {
+		return
+	}
+	if p.restart != nil && (len(a.pages) == 0 || a.cur() != p) &&
+		(p.dirty || (!p.loadedAt.IsZero() && a.clockNow().Sub(p.loadedAt) >= mineListStaleAfter)) {
+		a.empty(p)
+	}
+	if len(p.list) > 0 || p.done || p.msg != "" {
 		return
 	}
 	a.more(p)
@@ -960,15 +967,16 @@ func (a *app) topRight(c *ui.Context) {
 	}
 	row := ui.Row(c.Key("top-right")).Absolute().Top(11).Right(right).Gap(6).AlignItems(ui.Center).ZIndex(30)
 	w, _ := a.roomSize(c)
+	x, _ := a.browserChromeInset(c) // as topLeft
 	if b := row.Bounds(); b.W > 0 {
-		measured(c, &a.topRightX, b.X)
+		measured(c, &a.topRightX, b.X-x)
 	} else if a.topRightX <= 0 {
 		measured(c, &a.topRightX, w-right)
 	}
 	sv := c.Services()
 	row.Draw(func(_ *ui.Painter, r ui.Rect) {
 		if r.W > 0 {
-			measuredServices(sv, &a.topRightX, r.X)
+			measuredServices(sv, &a.topRightX, r.X-x)
 		}
 	})
 	availW := w - right

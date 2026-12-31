@@ -225,7 +225,8 @@ func (a *app) toggleStealth() {
 		a.toast = "隐身模式已关闭"
 		return
 	}
-	a.toast = "隐身模式已开启：鼠标移出窗口就隐藏并暂停，移回来就恢复"
+	a.toast = onOff(a.isShortVideo(), "隐身模式已开启：鼠标移出窗口就隐藏并暂停，移回来就恢复；停在画面上半部分只看画面",
+		"隐身模式已开启：鼠标移出窗口就隐藏并暂停，移回来就恢复")
 	if a.win == nil { // a test's view
 		return
 	}

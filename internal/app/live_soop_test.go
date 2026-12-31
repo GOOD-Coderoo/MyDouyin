@@ -15,6 +15,7 @@ func TestLivePlatformLogosTransparentCorners(t *testing.T) {
 	}{
 		{"plat_kick.png", platKickPNG},
 		{"plat_soop.png", platSOOPPNG},
+		{"plat_pandatv.png", platPandaTVPNG},
 	} {
 		img, err := png.Decode(bytes.NewReader(tc.raw))
 		if err != nil {

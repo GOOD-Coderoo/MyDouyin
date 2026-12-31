@@ -19,6 +19,7 @@ import (
 
 	"douyin/internal/dy"
 	"douyin/internal/fq"
+	"douyin/internal/hant"
 )
 
 const (
@@ -331,6 +332,8 @@ type fqReaderState struct {
 
 	// Typography local option (default false => indent CJK paragraphs with 2em)
 	noIndent bool
+	// 正文转为繁体, as trimmedParas are; fqReaderView sets it.
+	traditional bool
 
 	// Progress restore & debounced checkpointing
 	pendingPara         int
@@ -793,6 +796,26 @@ func (f *fqApp) fqTTSArmedFor(sourceID, bookID, itemID string) bool {
 		f.tts.autoStartItem == itemID
 }
 
+// text is s of the book as the reader shows it: in Traditional characters
+// with 正文转为繁体 on (#1866).
+func (rd *fqReaderState) text(s string) string {
+	if rd.traditional {
+		return hant.Convert(s)
+	}
+	return s
+}
+
+// setTraditional converts the chapters at hand to or from Traditional.
+func (rd *fqReaderState) setTraditional(on bool) {
+	for _, r := range []*fqReaderState{rd, rd.next, rd.prev} {
+		if r != nil {
+			r.traditional = on
+			r.prepareChapter(r.chapter)
+		}
+	}
+	rd.matchItemID = "" // the search looks again
+}
+
 func (rd *fqReaderState) prepareChapter(ch *fq.ChapterContent) {
 	if ch == nil {
 		rd.preparedItemID = ""
@@ -818,7 +841,7 @@ func (rd *fqReaderState) prepareChapter(ch *fq.ChapterContent) {
 	words := 0
 	clear(rd.inlineAt)
 	for i, raw := range ch.Paragraphs {
-		t := strings.TrimSpace(raw)
+		t := rd.text(strings.TrimSpace(raw))
 		if strings.Contains(t, fqInlineMark) {
 			// A picture in the text takes an ideographic space, one character
 			// wide and the same three bytes, which fqReaderInlinePictures covers.
@@ -1042,7 +1065,7 @@ func (a *app) fqReaderPrefetchNext(f *fqApp, ch *fq.ChapterContent) {
 	if srcID == fq.BuiltinSourceID && nb.nextKnownPaid && !sidecarEnabled {
 		return
 	}
-	next := &fqReaderState{sourceID: srcID, bookID: bookID, itemID: nb.nextID, order: nb.nextOrder, loading: true}
+	next := &fqReaderState{sourceID: srcID, bookID: bookID, itemID: nb.nextID, order: nb.nextOrder, loading: true, traditional: rd.traditional}
 	rd.next = next
 	svc := f.svc
 	go func() {
@@ -1663,7 +1686,7 @@ func (rd *fqReaderState) ensureChapterMatches() {
 	for i, p := range rd.trimmedParas {
 		lo := len(rd.matches)
 		if p != "" {
-			for _, sp := range fqFindMatches(p, q) {
+			for _, sp := range fqFindMatches(p, rd.text(q)) {
 				rd.matches = append(rd.matches, fqSearchMatch{paraIdx: i, start: sp.start, end: sp.end})
 			}
 		}
@@ -1705,6 +1728,9 @@ func (rd *fqReaderState) ensureCachedBookHits(svc *fq.Service) {
 	rd.bookHitsScroll = ui.ScrollState{}
 	if svc == nil || rd.bookID == "" || q == "" {
 		return
+	}
+	if rd.traditional { // the cache is as the book came
+		q = hant.Simplify(q)
 	}
 	hits, err := svc.SearchCachedBook(rd.sourceID, rd.bookID, q, fqCachedSearchMaxHits)
 	if err != nil {
@@ -2056,6 +2082,9 @@ func (a *app) fqReaderView(c *ui.Context) {
 		rightInset += windowTitleBarRight(c)
 	}
 
+	if rd.traditional != a.fqTraditional {
+		rd.setTraditional(a.fqTraditional)
+	}
 	if rd.chapter != nil && (rd.preparedItemID != rd.chapter.ItemID || rd.preparedParaLen != len(rd.chapter.Paragraphs)) {
 		rd.prepareChapter(rd.chapter)
 	}
@@ -2436,14 +2465,14 @@ func (a *app) fqReaderTopBar(c *ui.Context, f *fqApp, rd *fqReaderState, rp fqRe
 		// Chapter title + book name
 		ui.Row(c.Key("fq-reader-title-wrap")).Gap(8).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 			if rd.chapter != nil && strings.TrimSpace(rd.chapter.Title) != "" {
-				rawText(c, rd.chapter.Title).FontSize(14).FontWeight(boldWeight(600)).TextColor(rp.strong).
+				rawText(c, rd.text(rd.chapter.Title)).FontSize(14).FontWeight(boldWeight(600)).TextColor(rp.strong).
 					SingleLine().Shrink(1).MinWidth(0)
 			} else {
 				ui.Text(c, tl("阅读")).FontSize(14).FontWeight(boldWeight(600)).TextColor(rp.strong).SingleLine()
 			}
 			if showBook {
 				ui.Text(c, "·").FontSize(12).TextColor(rp.faint).SingleLine().Shrink(0)
-				rawText(c, rd.chapter.BookName).FontSize(12).TextColor(rp.muted).
+				rawText(c, rd.text(rd.chapter.BookName)).FontSize(12).TextColor(rp.muted).
 					SingleLine().MaxWidth(180).Shrink(1).MinWidth(0)
 			}
 		})
@@ -2643,7 +2672,7 @@ func (a *app) fqReaderChapterText(c *ui.Context, f *fqApp, rd *fqReaderState, rp
 				ui.Text(c, tl(eyebrow)).FontSize(11.5).FontWeight(boldWeight(600)).TextColor(rp.accent).SingleLine()
 			}
 			if strings.TrimSpace(ch.Title) != "" {
-				t := rawText(c, ch.Title).FontSize(fontSize + 7).FontWeight(boldWeight(700)).TextColor(rp.strong).LineHeight(1.32)
+				t := rawText(c, rd.text(ch.Title)).FontSize(fontSize + 7).FontWeight(boldWeight(700)).TextColor(rp.strong).LineHeight(1.32)
 				if customFont != "" {
 					t.Font(customFont)
 				}
@@ -2652,14 +2681,14 @@ func (a *app) fqReaderChapterText(c *ui.Context, f *fqApp, rd *fqReaderState, rp
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 					hasPrev := false
 					if ch.BookName != "" {
-						rawText(c, ch.BookName).FontSize(12).TextColor(rp.muted).SingleLine()
+						rawText(c, rd.text(ch.BookName)).FontSize(12).TextColor(rp.muted).SingleLine()
 						hasPrev = true
 					}
 					if ch.Author != "" {
 						if hasPrev {
 							ui.Text(c, "·").FontSize(11).TextColor(rp.faint).SingleLine()
 						}
-						rawText(c, ch.Author).FontSize(12).TextColor(rp.muted).SingleLine()
+						rawText(c, rd.text(ch.Author)).FontSize(12).TextColor(rp.muted).SingleLine()
 						hasPrev = true
 					}
 					if rd.chapterWordLabel != "" {
@@ -3165,7 +3194,7 @@ func (a *app) fqReaderTypoPopover(c *ui.Context, rd *fqReaderState, rp fqReaderP
 				a.fqFontSize = fqDefaultFontSize
 				a.fqLineHeightPct = fqDefaultLineHeightPct
 				a.fqPageWidth = fqDefaultPageWidth
-				rd.noIndent = false
+				rd.noIndent, a.fqTraditional = false, false
 				a.fqBookPaper = false
 				a.fqSetParaBubblesOff(false)
 				a.fqSetCommentsLayout(fqDefaultCommentsLayout)
@@ -3286,6 +3315,9 @@ func (a *app) fqReaderTypoPopover(c *ui.Context, rd *fqReaderState, rp fqReaderP
 		if isFQPagedMode(curMode) {
 			choose("animation", "翻页动画", a.fqPageAnimation, fqPageAnimations, func(v string) { a.fqPageAnimation = v })
 			choose("tapturn", "点击翻页", a.fqTapTurnValue(), fqTapTurnModes, a.fqSetTapTurn)
+		}
+		if fqReaderToggleRow(c, rp, "traditional", "正文转为繁体", "正文转为繁体开关", a.fqTraditional) {
+			a.fqTraditional = !a.fqTraditional
 		}
 		a.fqReaderCloudAutoSyncRow(c, a.fq, rp)
 	})
@@ -3467,7 +3499,7 @@ func (a *app) fqReaderTOCDrawer(c *ui.Context, f *fqApp, rd *fqReaderState, rp f
 						vb.Children(func() {
 							ui.Icon(c, onOff(r.volExpanded, iconChevronDown, iconNext)).Size(11.5, 11.5).TextColor(rp.muted)
 							if r.volName != "" {
-								rawText(c, r.volName).FontSize(12.5).FontWeight(boldWeight(600)).TextColor(rp.strong).
+								rawText(c, rd.text(r.volName)).FontSize(12.5).FontWeight(boldWeight(600)).TextColor(rp.strong).
 									SingleLine().Grow(1).Shrink(1).MinWidth(0)
 							} else {
 								ui.Text(c, tl("正文")).FontSize(12.5).FontWeight(boldWeight(600)).TextColor(rp.strong).
@@ -3505,7 +3537,7 @@ func (a *app) fqReaderTOCDrawer(c *ui.Context, f *fqApp, rd *fqReaderState, rp f
 						case isRead:
 							titleColor = rp.muted
 						}
-						rawText(c, fqFirstNonEmpty(ch.Title, ch.ItemID)).FontSize(12.5).
+						rawText(c, rd.text(fqFirstNonEmpty(ch.Title, ch.ItemID))).FontSize(12.5).
 							FontWeight(boldWeight(onOff(isCurrent, 600, 400))).TextColor(titleColor).
 							SingleLine().Grow(1).Shrink(1).MinWidth(0)
 						if isLocked {
@@ -3699,17 +3731,17 @@ func (a *app) fqReaderSearchBar(c *ui.Context, f *fqApp, rd *fqReaderState, rp f
 						row.Background(onOff(row.Hovered(), rp.hover, ui.Transparent))
 						row.Children(func() {
 							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								rawText(c, fqFirstNonEmpty(hit.ChapterTitle, hit.ItemID)).FontSize(11.5).FontWeight(boldWeight(600)).
+								rawText(c, rd.text(fqFirstNonEmpty(hit.ChapterTitle, hit.ItemID))).FontSize(11.5).FontWeight(boldWeight(600)).
 									TextColor(onOff(hit.ItemID == rd.itemID, rp.accent, rp.strong)).
 									SingleLine().Grow(1).Shrink(1).MinWidth(0)
 								ui.Text(c, tl(fmt.Sprintf("第 %d 段", hit.ParagraphIndex+1))).FontSize(10).TextColor(rp.faint).SingleLine()
 							})
-							snipSpans := fqSnippetHighlightSpans(hit.Snippet, rd.searchQuery, rp)
+							snipSpans := fqSnippetHighlightSpans(rd.text(hit.Snippet), rd.text(rd.searchQuery), rp)
 							if len(snipSpans) > 0 {
 								rawRichText(c, snipSpans...).FontSize(11.5).LineHeight(1.4).TextColor(rp.muted).
 									MaxLines(2).Label(rawStr(hit.Snippet))
 							} else {
-								rawText(c, hit.Snippet).FontSize(11.5).LineHeight(1.4).TextColor(rp.muted).MaxLines(2)
+								rawText(c, rd.text(hit.Snippet)).FontSize(11.5).LineHeight(1.4).TextColor(rp.muted).MaxLines(2)
 							}
 						})
 						if row.Clicked() {
@@ -3783,7 +3815,7 @@ func (a *app) fqReaderBookmarksDrawer(c *ui.Context, f *fqApp, rd *fqReaderState
 					ui.Icon(c, fqIconBM).Size(12.5, 12.5).TextColor(rp.accent)
 					ui.Text(c, tl(fmt.Sprintf("第 %d 段", curPara+1))).FontSize(11).FontWeight(boldWeight(600)).TextColor(rp.accent).SingleLine()
 					if rd.chapter.Title != "" {
-						rawText(c, rd.chapter.Title).FontSize(11).TextColor(rp.muted).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+						rawText(c, rd.text(rd.chapter.Title)).FontSize(11).TextColor(rp.muted).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 					}
 				})
 				if excerpt != "" {
@@ -3838,12 +3870,12 @@ func (a *app) fqReaderBookmarksDrawer(c *ui.Context, f *fqApp, rd *fqReaderState
 						Label(rawStr(fqFirstNonEmpty(bm.Snippet, bm.ChapterTitle, bm.ItemID)))
 					jump.Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							rawText(c, fqFirstNonEmpty(bm.ChapterTitle, bm.ItemID)).FontSize(12).FontWeight(boldWeight(600)).
+							rawText(c, rd.text(fqFirstNonEmpty(bm.ChapterTitle, bm.ItemID))).FontSize(12).FontWeight(boldWeight(600)).
 								TextColor(onOff(isHere, rp.accent, rp.strong)).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 							ui.Text(c, tl(fmt.Sprintf("第 %d 段", bm.ParagraphIndex+1))).FontSize(10.5).TextColor(rp.faint).SingleLine()
 						})
 						if bm.Snippet != "" {
-							rawText(c, bm.Snippet).FontSize(12).LineHeight(1.42).TextColor(rp.text).MaxLines(2)
+							rawText(c, rd.text(bm.Snippet)).FontSize(12).LineHeight(1.42).TextColor(rp.text).MaxLines(2)
 						}
 						if strings.TrimSpace(bm.Note) != "" {
 							ui.Row(c).Gap(6).AlignItems(ui.Stretch).Children(func() {

@@ -63,50 +63,9 @@ func pluginCoreDirectClient() *http.Client {
 	return pluginCoreDirectInst
 }
 
-func isDomesticPluginMediaHost(rawURL string) bool {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
-	if host == "" || host == "localhost" {
-		return false
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return false
-	}
-	if host == "cn" || strings.HasSuffix(host, ".cn") {
-		return true
-	}
-	for _, suf := range []string{
-		"qingting.fm",
-		"myalicdn.com",
-		"hndt.com",
-		"xmcdn.com",
-		"ximalaya.com",
-		"fm891.net",
-		"alicdn.com",
-	} {
-		if host == suf || strings.HasSuffix(host, "."+suf) {
-			return true
-		}
-	}
-	return false
-}
-
 func isLoopbackPluginMediaURL(rawURL string) bool {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
-	if host == "localhost" {
-		return true
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return true
-	}
-	return false
+	return err == nil && plugin.IsLoopbackHost(strings.ToLower(strings.TrimSpace(u.Hostname())))
 }
 
 func openPluginCoreStream(ctx context.Context, scope *PlayScope, rawURL string, headers map[string]string, transform *media.ResponseTransform, base *http.Client, seekable bool) (string, error) {
@@ -116,7 +75,7 @@ func openPluginCoreStream(ctx context.Context, scope *PlayScope, rawURL string, 
 	}
 	direct := pluginCoreDirectClient()
 	var clients []*http.Client
-	if isDomesticPluginMediaHost(rawURL) {
+	if plugin.IsDomesticMediaURL(rawURL) {
 		clients = []*http.Client{direct}
 		if base != nil && base != direct {
 			clients = append(clients, base)
@@ -1162,10 +1121,7 @@ func pluginCardEpisode(eps []plugin.EpisodeItem, id string) int {
 func pluginEpisodes(items []plugin.EpisodeItem, watched map[string]bool) []Episode {
 	out := make([]Episode, 0, len(items))
 	for i, ep := range items {
-		title := strings.TrimSpace(ep.Title)
-		if title == "" {
-			title = plugin.EpisodeRef{Number: max(ep.Number, i+1)}.Short()
-		}
+		title := plugin.EpisodeLabel(ep, max(ep.Number, i+1))
 		extra := map[string]any{
 			"token":     ep.Token,
 			"episodeId": ep.ID,
@@ -2164,14 +2120,12 @@ func (p *pluginMode) resolveAndOpenStream(ctx context.Context, scope *PlayScope,
 		if ctx.Err() != nil || attempts >= maxAttempts {
 			break
 		}
-		if triedProvider != "" && strings.EqualFold(strings.TrimSpace(ln.ProviderID), triedProvider) && ln.ResolveRequired {
-			if triedLabel == "" || strings.TrimSpace(ln.Label) == "" || strings.EqualFold(strings.TrimSpace(ln.Label), triedLabel) {
-				continue
-			}
+		if triedProvider != "" && ln.ResolveRequired && plugin.MatchesLine(ln, triedProvider, triedLabel) {
+			continue
 		}
 		cand := ln
 		if ln.ResolveRequired {
-			ticket := strings.TrimPrefix(strings.TrimSpace(ln.URL), "resolve://")
+			ticket := plugin.LineTicket(ln)
 			if ticket == "" {
 				continue
 			}
@@ -2180,14 +2134,7 @@ func (p *pluginMode) resolveAndOpenStream(ctx context.Context, scope *PlayScope,
 			if rerr != nil || strings.TrimSpace(resolved.URL) == "" {
 				continue
 			}
-			if resolved.ProviderID == "" {
-				resolved.ProviderID = ln.ProviderID
-			}
-			if resolved.Label == "" {
-				resolved.Label = ln.Label
-			}
-			resolved.MediaTransform = cmp.Or(resolved.MediaTransform, ln.MediaTransform)
-			cand = resolved
+			cand = plugin.FillResolvedLine(resolved, ln)
 		} else {
 			if strings.TrimSpace(cand.URL) == "" || strings.TrimSpace(cand.URL) == triedURL {
 				continue
@@ -2577,14 +2524,11 @@ func (p *pluginMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest
 			Endpoint:  p.danmakuEndpoint(variantID, realEpID, idx),
 		}
 	}
-	for i := idx + 1; i < len(eps); i++ {
-		if !eps[i].Locked {
-			next := p.catalogCard(card)
-			next.Episode = i + 1
-			next.Subtitle = eps[i].Title
-			sess.NextCard = &next
-			break
-		}
+	if i := plugin.StepPlayableEpisodeIndex(bundle.Episodes, idx, 1); i >= 0 {
+		next := p.catalogCard(card)
+		next.Episode = i + 1
+		next.Subtitle = eps[i].Title
+		sess.NextCard = &next
 	}
 	p.startPlayProgressSession(scope, variantID, realEpID, token, res, resumePos, sess.DurationSec, isLive)
 	return sess, nil

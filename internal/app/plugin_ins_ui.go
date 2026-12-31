@@ -26,10 +26,14 @@ var (
 	insRingTo   = ui.Hex("#D62976")
 )
 
-func isInsPlugin(p *pluginApp) bool {
-	return p != nil && p.id == "ins"
+// socialStyle reports whether the plugin's pages are a photo network's, not
+// those of a site of notes.
+func (p *pluginApp) socialStyle() bool {
+	return p != nil && p.manifest.SocialStyle()
 }
 
+// insCoverCacheKey is what a cover is kept by: on Instagram's CDN the address
+// without its signature, which changes each time it is listed.
 func insCoverCacheKey(raw string) string {
 	if !strings.Contains(raw, "cdninstagram.com/") && !strings.Contains(raw, "fbcdn.net/") {
 		return raw
@@ -92,7 +96,7 @@ func pluginCardRingColors(p *pluginApp, card plugin.CatalogCard) (ui.Color, ui.C
 		}
 		return ui.Transparent, ui.Transparent, false
 	}
-	if isInsPlugin(p) {
+	if p.socialStyle() {
 		return insRingFrom, insRingTo, true
 	}
 	return ui.Transparent, ui.Transparent, false
@@ -327,7 +331,7 @@ func pluginCardMetaSubline(p *pluginApp, card plugin.CatalogCard) string {
 			return strings.Join(parts, " · ")
 		}
 	}
-	if isInsPlugin(p) {
+	if p.socialStyle() {
 		return insCardMetaSubline(card)
 	}
 	var parts []string
@@ -438,7 +442,7 @@ func (a *app) pluginRenderCardBadges(c *ui.Context, p *pluginApp, card plugin.Ca
 		}
 		return
 	}
-	if isInsPlugin(p) {
+	if p.socialStyle() {
 		if insCardIsMulti(card) {
 			ui.Row(c).Absolute().Top(8).Right(8).Height(22).PaddingX(8).Gap(4).Radius(11).
 				AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.58)).PassThrough().Children(func() {

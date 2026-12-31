@@ -92,8 +92,6 @@ final class MainShellController: UIViewController {
     // Regular layout views
     private let regularContainerView = UIView()
     private let sidebarView = UIView()
-    private let sidebarBlurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
-    private let sidebarTintOverlay = UIView()
     private let sidebarHairline = UIView()
     private let sidebarScrollView = UIScrollView()
     private let sidebarStack = UIStackView()
@@ -450,9 +448,7 @@ final class MainShellController: UIViewController {
         }
 
         sidebarView.overrideUserInterfaceStyle = immersive ? .dark : .unspecified
-        sidebarTintOverlay.backgroundColor = immersive
-            ? UIColor(white: 0.05, alpha: 0.86)
-            : Theme.surface.withAlphaComponent(0.84)
+        sidebarView.backgroundColor = immersive ? UIColor(white: 0.06, alpha: 1) : Theme.surface
         view.backgroundColor = immersive ? .black : Theme.canvas
         regularContainerView.backgroundColor = immersive ? .black : Theme.canvas
         regularContentHost.backgroundColor = immersive ? .black : Theme.canvas
@@ -581,17 +577,10 @@ final class MainShellController: UIViewController {
         regularContainerView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(regularContainerView)
 
-        sidebarView.backgroundColor = .clear
+        sidebarView.backgroundColor = Theme.surface
         sidebarView.translatesAutoresizingMaskIntoConstraints = false
         regularContainerView.addSubview(sidebarView)
         regularContainerView.addGestureRecognizer(sidebarEdgePan)
-
-        sidebarBlurView.translatesAutoresizingMaskIntoConstraints = false
-        sidebarView.addSubview(sidebarBlurView)
-
-        sidebarTintOverlay.backgroundColor = Theme.surface.withAlphaComponent(0.84)
-        sidebarTintOverlay.translatesAutoresizingMaskIntoConstraints = false
-        sidebarView.addSubview(sidebarTintOverlay)
 
         sidebarHairline.backgroundColor = Theme.hairline
         sidebarHairline.translatesAutoresizingMaskIntoConstraints = false
@@ -731,16 +720,6 @@ final class MainShellController: UIViewController {
             sidebarLeadingConstraint,
             sidebarView.bottomAnchor.constraint(equalTo: regularContainerView.bottomAnchor),
             sidebarView.widthAnchor.constraint(equalToConstant: Self.sidebarWidth),
-
-            sidebarBlurView.topAnchor.constraint(equalTo: sidebarView.topAnchor),
-            sidebarBlurView.leadingAnchor.constraint(equalTo: sidebarView.leadingAnchor),
-            sidebarBlurView.trailingAnchor.constraint(equalTo: sidebarView.trailingAnchor),
-            sidebarBlurView.bottomAnchor.constraint(equalTo: sidebarView.bottomAnchor),
-
-            sidebarTintOverlay.topAnchor.constraint(equalTo: sidebarView.topAnchor),
-            sidebarTintOverlay.leadingAnchor.constraint(equalTo: sidebarView.leadingAnchor),
-            sidebarTintOverlay.trailingAnchor.constraint(equalTo: sidebarView.trailingAnchor),
-            sidebarTintOverlay.bottomAnchor.constraint(equalTo: sidebarView.bottomAnchor),
 
             sidebarHairline.topAnchor.constraint(equalTo: sidebarView.topAnchor),
             sidebarHairline.trailingAnchor.constraint(equalTo: sidebarView.trailingAnchor),

@@ -159,6 +159,10 @@ data class ModeInfo(
     val isPlugin: Boolean = false,
     val layout: String = "",
     val player: PluginPlayer = PluginPlayer(),
+    /** Its own login pages to show in a WebView: MyLive has one per platform. */
+    val webLogins: List<WebLogin> = emptyList(),
+    /** Its QR logins when it has one per site: MyLive. */
+    val qrLogins: List<QrLogin> = emptyList(),
 ) {
     val isFeedLayout: Boolean get() = layout.equals(LAYOUT_FEED, ignoreCase = true)
 
@@ -560,11 +564,15 @@ data class PlaySession(
     val description: String = "",
     /** The day a short video was posted, as "2026-12-13" (#1467). */
     val pubTime: String = "",
+    /** When it was posted, in Unix seconds; 0 where the site gave no time (#1865). */
+    val publishedAt: Long = 0,
     /** The region it was posted from, as "广东"; empty where the site names none. */
     val ipLabel: String = "",
     /** 抖音's words that AI made it or may have, as "作者声明：内容由 AI 生成"; empty for none (#1685). */
     val aiNotice: String = "",
     val isLive: Boolean = false,
+    /** The live stream's playlist holds its past, to seek in (YouTube's DVR, #1863). */
+    val liveDvr: Boolean = false,
     val isVertical: Boolean = false,
     val aspectRatio: Float = 16f / 9f,
     val streamUrl: String,
@@ -1056,6 +1064,13 @@ val MediaCard.isPhotoNote: Boolean
     get() = extra["contentKind"]?.jsonPrimitive?.contentOrNull.equals("gallery", ignoreCase = true)
 
 /** Creator identifier (`sec_uid` for Douyin) carried by a video, live, or user card. */
+/** The 抖音 music a post uses, "" where its list does not say (#1886). */
+internal val MediaCard.musicId: String
+    get() = (extra["musicId"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+
+internal val MediaCard.musicTitle: String
+    get() = (extra["musicTitle"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+
 val MediaCard.creatorAuthorId: String
     get() = authorId.ifEmpty { if (id.startsWith("user:")) id.removePrefix("user:") else "" }
 
@@ -1222,6 +1237,8 @@ data class TvboxSources(
     val subscriptions: List<SourceEntry> = emptyList(),
     val disks: List<SourceEntry> = emptyList(),
     val lives: List<SourceEntry> = emptyList(),
+    /** The 仓 (and their 线路) of an active subscription that lists several (#1849). */
+    val depots: List<SourceEntry> = emptyList(),
     val activeSubId: String = "",
     val tmdbKey: String = "",
     val skippedType3: List<String> = emptyList(),
@@ -1405,6 +1422,41 @@ data class SavedAccount(
 @Serializable
 data class AccountsResponse(val accounts: List<SavedAccount> = emptyList())
 
+/** The signed-in user's own page (`GET /modes/{mode}/me`); its lists are the feeds `me:posts`, `me:likes`, `me:collect`. */
+@Serializable
+data class MyProfile(
+    val id: String = "",
+    val name: String = "",
+    val handle: String = "",
+    val signature: String = "",
+    val avatar: String = "",
+    val place: String = "",
+    val followers: Long = 0,
+    val following: Long = 0,
+    val likes: Long = 0,
+    /** How long a name and a bio the platform takes. */
+    val maxName: Int = 20,
+    val maxSignature: Int = 80,
+)
+
+/** `POST /modes/{mode}/me`: null leaves a part as it is; [avatar] is a square JPEG in Base64. */
+@Serializable
+data class ProfileEdit(val name: String? = null, val signature: String? = null, val avatar: String? = null)
+
+/** What the platform says of an edit it took, such as that it shows once reviewed. */
+@Serializable
+data class ProfileEdited(val note: String = "")
+
+/** A privacy setting the platform lets this account change here, its values as the platform numbers them. */
+@Serializable
+data class PrivacySetting(val key: String, val value: Int = 0, val options: List<Int> = emptyList())
+
+@Serializable
+data class PrivacySettings(val settings: List<PrivacySetting> = emptyList())
+
+@Serializable
+data class PrivacyChange(val key: String, val value: Int)
+
 @Serializable
 data class AuthStatus(val modes: Map<String, AuthModeStatus> = emptyMap())
 
@@ -1521,7 +1573,7 @@ data class TvSettings(
     val danmakuArea: Float = 0.35f,
     /** Most rows danmaku use inside [danmakuArea]; 0 fills the area (#748). */
     val danmakuLines: Int = 0,
-    /** The danmaku of a phone's 推荐 start at the top of the screen, behind its top tabs, rather than under them (#1639, #1700). */
+    /** Short videos' danmaku start at the top of the screen, behind the tabs or 返回 there, rather than under them (#1639, #1700, #1864). */
     val danmakuBehindHeader: Boolean = false,
     /** 抖音's notice that AI made a video shows under its caption (#1698). */
     val showAINotice: Boolean = false,
@@ -1779,6 +1831,8 @@ data class CoreStartConfig(
     val deviceId: String,
     val deviceName: String,
     val appVersion: String,
+    val platform: String = "",
+    val hostVersion: String = "",
     val systemProxy: String = "",
     val enableRemoteWeb: Boolean = true,
     val apiPort: Int = 0,

@@ -44,6 +44,9 @@ func (h *Hub) Search(ctx context.Context, keyword string, platform live.Platform
 		if h.SOOPReachable() {
 			targets = append(targets, live.PlatformSOOP)
 		}
+		if h.PandaTVReachable() {
+			targets = append(targets, live.PlatformPandaTV)
+		}
 		if h.providers[live.PlatformYouTube] != nil {
 			targets = append(targets, live.PlatformYouTube)
 		}

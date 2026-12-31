@@ -1,4 +1,5 @@
 import os
+import WebKit
 import XCTest
 @testable import MyDouyin
 
@@ -23,6 +24,13 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(plugin.layout, "waterfall")
         XCTAssertEqual(plugin.player, CorePluginPlayer(flow: "vertical", fit: "cover", title: "hidden"))
         XCTAssertEqual(modes[0].player, CorePluginPlayer(), "a built-in mode asks for nothing")
+        XCTAssertEqual(plugin.webLogins, [CoreWebLogin(
+            title: "网页登录", hint: "点右上角的「登录」", url: "https://notes.example/login",
+            domains: ["notes.example", "notes.test"], popupHosts: ["qq.com"],
+            sessionCookies: ["session"], requiredCookies: ["session", "csrf"], visitorSession: true, settleSec: 3,
+            tokenJs: "localStorage.token", userAgent: "Notes/1.0", nativeUserAgent: true, proxied: true
+        )])
+        XCTAssertEqual(plugin.qrLogins, [CoreQRLogin(id: "main", title: "主站扫码登录")])
 
         let channels = try decode(CoreChannelsResponse.self, "channelsResponse").channels
         XCTAssertEqual(channels.map(\.kind), ["shelves", "live"])
@@ -760,6 +768,23 @@ final class CoreContractTests: XCTestCase {
         )
         XCTAssertEqual(second.error, "")
         XCTAssertEqual(second.result?["value"], .string(#"{"n":42,"s":"https://www.youtube.com"}"#))
+
+        // Between calls the web view is out of the window; the page keeps its state (YouTube's BotGuard) and a
+        // later call still runs, timers and all.
+        func eval(_ js: String) async throws -> JSONValue? {
+            let request = CoreBridgeRequest(id: "s", method: "webview.eval", params: .object([
+                "url": .string("https://www.youtube.com/robots.txt"), "js": .string(js),
+                "timeoutMs": .int(15_000), "blank": .bool(true),
+            ]))
+            let reply = await bridge.handle(String(decoding: try CoreJSON.encoder().encode(request), as: UTF8.self))
+            return try CoreJSON.decoder().decode(CoreBridgeReply.self, from: Data(reply.utf8)).result?["value"]
+        }
+        _ = try await eval("window.__minter = () => 'kept'")
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        XCTAssertFalse(windows.contains { $0.subviews.contains { $0 is WKWebView } })
+        try await Task.sleep(nanoseconds: 3_000_000_000)
+        let kept = try await eval("new Promise(r => setTimeout(() => r(window.__minter()), 50))")
+        XCTAssertEqual(kept, .string("kept"))
 
         let thrown = CoreBridgeRequest(id: "req-3", method: "webview.eval", params: .object([
             "url": .string("https://www.youtube.com/robots.txt"), "js": .string("Promise.reject(new Error('boom'))"),

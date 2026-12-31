@@ -13,8 +13,6 @@ import {
   listDir,
   listThumbs,
   mediaHeaders,
-  normalizeBaseUrl,
-  parseJSON,
   removeServer,
   SEC_TMDB_KEY,
   Server,
@@ -48,6 +46,8 @@ import {
   worksOf,
 } from "./library.ts";
 import { forgetMeta, keptMeta, loadCredits, loadMeta, Meta, metaKey } from "./tmdb.ts";
+import { normalizeBaseUrl } from "mydouyin:kit/http";
+import { parseJSON } from "mydouyin:kit/text";
 
 declare const host: {
   kvGet(key: string): string | undefined;
@@ -65,6 +65,8 @@ const FIRST_SCAN_MS = 8000;
 const RESCAN_MS = 3000;
 const SERVER_DOWN_MS = 60_000;
 const SHELF_CARDS = 18;
+const POSTERS_MS = 4000; // a page waits no longer for thumbnails
+const POSTERS_PARALLEL = 3;
 const KV_PROGRESS = "progress";
 const PROGRESS_KEPT = 600;
 const PROGRESS_WRITE_MS = 30_000; // a router's flash and a phone's need no write a second
@@ -197,6 +199,42 @@ export function imageHeaders(url: string): Record<string, string> {
   return srv ? mediaHeaders(srv) : {};
 }
 
+// Filmed is a card and the video it is of, with the picture kept beside that.
+type Filmed<T> = { card: T; srv: Server; path: string; cover?: string };
+
+// withPosters gives the cards TMDB has no poster for what a folder's cards
+// show: the picture kept beside the video, else the drive's own thumbnail,
+// asked for a folder at a time.
+async function withPosters<T extends object>(items: Filmed<T>[]) {
+  const posterOf = (card: T) => (card as { poster_url?: string }).poster_url;
+  const folders = new Map<string, { srv: Server; dir: string; thumbs: Record<string, string> }>();
+  const folderOf = (it: Filmed<T>) => it.srv.id + splitPath(it.path).dir;
+  for (const it of items) {
+    if (!posterOf(it.card) && !it.cover) folders.set(folderOf(it), { srv: it.srv, dir: splitPath(it.path).dir, thumbs: {} });
+  }
+  const queue = [...folders.values()];
+  const deadline = host.nowMillis() + POSTERS_MS;
+  const load = async () => {
+    const f = queue.shift();
+    if (f && host.nowMillis() < deadline) f.thumbs = await listThumbs(f.srv, f.dir);
+  };
+  await load(); // alone, as it may sign in
+  await Promise.all(
+    Array.from({ length: POSTERS_PARALLEL }, async () => {
+      while (queue.length > 0) await load();
+    }),
+  );
+  return items.map((it) => ({
+    ...it.card,
+    poster_url:
+      posterOf(it.card) || (it.cover ? fileUrl(it.srv, it.cover) : folders.get(folderOf(it))!.thumbs[splitPath(it.path).name] || ""),
+  }));
+}
+
+function filmed<T>(card: T, srv: Server, ep: Episode): Filmed<T> {
+  return { card, srv, path: ep.files[0], cover: ep.cover };
+}
+
 type Placed = { srv: Server; work: Work };
 
 function allWorks(): Placed[] {
@@ -206,7 +244,7 @@ function allWorks(): Placed[] {
 
 async function workCards(placed: Placed[]) {
   const metas = await loadMeta(placed.map((p) => p.work), getPrefs());
-  return placed.map(({ srv, work }) => workCard(srv, work, metas[metaKey(work)]));
+  return withPosters(placed.map(({ srv, work }) => filmed(workCard(srv, work, metas[metaKey(work)]), srv, work.episodes[0])));
 }
 
 // ---- browsing ----
@@ -269,12 +307,12 @@ async function scanLibrary(): Promise<boolean> {
   return unfinished;
 }
 
-function resumeCards() {
+function resumeCards(): Filmed<object>[] {
   const all = getProgress();
   const servers = new Map(enabledServers().map((s) => [s.id, s]));
   const metas = keptMeta();
   const seen = new Set<string>();
-  const cards = [];
+  const cards: Filmed<object>[] = [];
   for (const [id, p] of Object.entries(all).sort((a, b) => b[1].at - a[1].at)) {
     const srv = servers.get(id.split(":")[1]);
     if (!srv || seen.has(p.work)) continue;
@@ -285,17 +323,18 @@ function resumeCards() {
     const work = p.work.startsWith("w:") ? worksOf(srv).find((w) => workId(srv, w) === p.work) : undefined;
     const ep = work?.episodes.find((e) => e.files.includes(path));
     if (!work || !ep) {
-      cards.push(card);
+      cards.push({ card, srv, path });
       continue;
     }
     const meta = metas[metaKey(work)];
-    cards.push({
+    const episode = {
       ...workCard(srv, work, meta),
       ...progressFields(p),
       poster_url: meta?.backdrop || meta?.poster || "",
       cover_aspect: "16:9",
       remarks: work.series ? host.episodeLabel(ep.season, ep.number, ep.name) : "",
-    });
+    };
+    cards.push({ card: episode, srv, path, cover: ep.cover });
   }
   return cards;
 }
@@ -309,7 +348,7 @@ export async function homeFeed(cursor: string) {
   const cards = await workCards([...series.slice(0, SHELF_CARDS), ...movies.slice(0, SHELF_CARDS)]);
   const seriesShown = Math.min(series.length, SHELF_CARDS);
   const sections = [
-    { id: "resume", title: "继续观看", more: "resume", card_aspect: "16:9", cards: cursor ? [] : resumeCards().slice(0, SHELF_CARDS) },
+    { id: "resume", title: "继续观看", more: "resume", card_aspect: "16:9", cards: cursor ? [] : await withPosters(resumeCards().slice(0, SHELF_CARDS)) },
     { id: "series", title: "最近更新的剧集", more: "series", card_aspect: "2:3", cards: cards.slice(0, seriesShown) },
     { id: "movies", title: "最近添加的电影", more: "movies", card_aspect: "2:3", cards: cards.slice(seriesShown) },
   ].filter((s) => s.cards.length > 0);
@@ -378,7 +417,7 @@ export async function browseCatalog(q: {
   }
   if (!term && list === "resume") {
     const p = paged(resumeCards(), page, limit);
-    return { cards: p.items, page, has_more: p.has_more, card_aspect: "16:9" };
+    return { cards: await withPosters(p.items), page, has_more: p.has_more, card_aspect: "16:9" };
   }
 
   const metas = keptMeta();
@@ -437,8 +476,9 @@ export async function detail(id: string) {
     const prefs = getPrefs();
     const meta = (await loadMeta([work], prefs))[metaKey(work)];
     const credits = await loadCredits(work, meta, prefs);
+    const [posted] = await withPosters([filmed(workCard(srv, work, meta), srv, work.episodes[0])]);
     const card = {
-      ...workCard(srv, work, meta),
+      ...posted,
       genres: credits?.genres,
       area: credits?.area,
       directors: credits?.directors,
@@ -455,10 +495,13 @@ export async function detail(id: string) {
   }
   if (kind !== "f") throw new Error("这是一个文件夹，请从「文件夹」里打开");
   const { dir, name } = splitPath(rest);
-  const entry = (await listDir(srv, dir)).find((e) => !e.dir && e.name === name);
+  const files = (await listDir(srv, dir)).filter((e) => !e.dir);
+  const entry = files.find((e) => e.name === name);
   if (!entry) throw new Error("文件不在这个文件夹里了，可能被移动或删除");
   if (isImage(name)) return { card: imageCard(srv, rest, entry.size), images: [{ url: fileUrl(srv, rest) }], description: rest };
-  return { card: fileCard(srv, rest, entry.size, getProgress()[id]), description: rest };
+  const cover = coverOf(name, files.map((e) => e.name).filter(isImage));
+  const [card] = await withPosters([{ card: fileCard(srv, rest, entry.size, getProgress()[id]), srv, path: rest, cover: cover && `${dir}/${cover}` }]);
+  return { card, description: rest };
 }
 
 function seasonName(ep: Episode, series: boolean): string {
@@ -765,7 +808,7 @@ export function settingsSchema() {
       key: "roots",
       kind: "text",
       label: "影视目录（可选）",
-      description: "只整理这些目录，多个用逗号分开；留空整理全部。网盘很大时建议填写",
+      description: "只整理这些目录，多个用逗号分开；留空整理全部。网盘很大时建议填写。放有 .nomedia 文件的文件夹不进影视库，仍可在「文件夹」里浏览",
       placeholder: "/电影, /剧集",
       value: draft.roots || "",
       action_id: "set_roots",

@@ -21,14 +21,20 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
 	maxConfigBytes       = 32 << 20
 	maxDepotDepth        = 3
+	depotTryTimeout      = 10 * time.Second
 	maxSkipNames         = 12
 	configFetchUserAgent = "okhttp/3.15"
 )
+
+// depotLineSep parts a 仓's address from its 线路's in the URL of a Depot that
+// is one line of a nested 仓.
+const depotLineSep = "\n"
 
 // depotError marks failures after a multi-repo subscription's top-level JSON
 // already parsed, so loadConfig does not re-fetch the parent URL with a
@@ -229,11 +235,12 @@ func (c configLoader) parseConfig(ctx context.Context, text, subURL, finalURL, d
 		return nil, ErrNotSubscription
 	}
 
+	rc.URLs = append(rc.URLs, rc.Stores...)
 	if len(rc.URLs) > 0 && len(rc.Sites) == 0 {
 		childAllowLocal := allowLocal && !isHTTP(finalURL)
 		depots := make([]Depot, 0, len(rc.URLs))
 		for _, d := range rc.URLs {
-			u := strings.TrimSpace(string(d.URL))
+			u := strings.TrimSpace(firstNonEmpty(string(d.URL), string(d.SourceURL)))
 			if u == "" {
 				continue
 			}
@@ -244,7 +251,7 @@ func (c configLoader) parseConfig(ctx context.Context, text, subURL, finalURL, d
 			if !childAllowLocal && !isHTTP(resolved) {
 				continue
 			}
-			depots = append(depots, Depot{Name: strings.TrimSpace(string(d.Name)), URL: resolved})
+			depots = append(depots, Depot{Name: strings.TrimSpace(firstNonEmpty(string(d.Name), string(d.SourceName))), URL: resolved})
 		}
 		if len(depots) == 0 {
 			return nil, &depotError{fmt.Errorf("tvbox: multi-repo subscription has no depot urls")}
@@ -252,16 +259,39 @@ func (c configLoader) parseConfig(ctx context.Context, text, subURL, finalURL, d
 		if depth >= maxDepotDepth {
 			return nil, &depotError{fmt.Errorf("tvbox: multi-repo nesting deeper than %d", maxDepotDepth)}
 		}
-		active := depots[0].URL
-		if depotURL != "" && slices.ContainsFunc(depots, func(d Depot) bool { return d.URL == depotURL }) {
-			active = depotURL
+		store, line, _ := strings.Cut(depotURL, depotLineSep)
+		picked := max(0, slices.IndexFunc(depots, func(d Depot) bool { return d.URL == store }))
+		load := func(i int, line string) (*LoadedConfig, error) {
+			ctx := ctx
+			if store == "" { // none picked yet: one that hangs leaves time for the next
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, depotTryTimeout)
+				defer cancel()
+			}
+			return c.loadConfig(ctx, depots[i].URL, line, customUA, depth+1, childAllowLocal)
 		}
-		child, err := c.loadConfig(ctx, active, "", customUA, depth+1, childAllowLocal)
+		at := picked
+		child, err := load(at, line)
+		// Few 多仓 lists have every 仓 alive: where the picked one is not, the first that is stands in (#1849).
+		for i := 0; err != nil && depth == 0 && i < len(depots) && ctx.Err() == nil; i++ {
+			if i != picked {
+				at = i
+				child, err = load(i, "")
+			}
+		}
 		if err != nil {
-			return nil, &depotError{fmt.Errorf("tvbox: load depot %s: %w", active, err)}
+			return nil, &depotError{fmt.Errorf("tvbox: load depot %s: %w", depots[at].URL, err)}
 		}
-		child.Depots = depots
-		child.ActiveDepot = active
+		active := depots[at]
+		if len(child.Depots) > 0 { // a 仓 of several 线路: they stand in its place
+			lines := make([]Depot, len(child.Depots))
+			for i, d := range child.Depots {
+				lines[i] = Depot{Name: strings.Trim(active.Name+" · "+d.Name, " ·"), URL: active.URL + depotLineSep + d.URL}
+			}
+			depots = slices.Replace(depots, at, at+1, lines...)
+			active.URL += depotLineSep + child.ActiveDepot
+		}
+		child.Depots, child.ActiveDepot = depots, active.URL
 		return child, nil
 	}
 
@@ -450,6 +480,7 @@ func bareSiteName(t SiteType, rawURL string) string {
 // rawConfig mirrors the subset of a TVBox config MyDouyin understands.
 type rawConfig struct {
 	URLs      []rawDepot        `json:"urls"`
+	Stores    []rawDepot        `json:"storeHouse"`
 	Sites     []rawSite         `json:"sites"`
 	Lives     []json.RawMessage `json:"lives"`
 	Parses    []rawParse        `json:"parses"`
@@ -464,9 +495,13 @@ type rawConfig struct {
 	Msg       json.RawMessage   `json:"msg"`
 }
 
+// rawDepot is an entry of "urls" (name, url) or 影视仓's "storeHouse"
+// (sourceName, sourceUrl).
 type rawDepot struct {
-	Name flexString `json:"name"`
-	URL  flexString `json:"url"`
+	Name       flexString `json:"name"`
+	URL        flexString `json:"url"`
+	SourceName flexString `json:"sourceName"`
+	SourceURL  flexString `json:"sourceUrl"`
 }
 
 type rawSite struct {

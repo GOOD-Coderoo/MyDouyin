@@ -6,6 +6,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"errors"
@@ -30,13 +31,19 @@ import (
 	"douyin/internal/plugin"
 	"douyin/internal/securestore"
 	"douyin/internal/tvbox"
+	"douyin/internal/yt"
 )
 
 // Config is startCore's configJson.
 type Config struct {
-	DeviceID        string `json:"deviceId"`
-	DeviceName      string `json:"deviceName"`
-	AppVersion      string `json:"appVersion"`
+	DeviceID   string `json:"deviceId"`
+	DeviceName string `json:"deviceName"`
+	AppVersion string `json:"appVersion"`
+	// Platform and HostVersion are what plugins read from host.env(): one of
+	// plugin.Platform*, empty for the build's own, and the app's version,
+	// empty for AppVersion.
+	Platform        string `json:"platform"`
+	HostVersion     string `json:"hostVersion"`
 	SystemProxy     string `json:"systemProxy"`
 	EnableRemoteWeb bool   `json:"enableRemoteWeb"`
 	APIPort         int    `json:"apiPort"`
@@ -184,6 +191,12 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 	settings := openSettings(filepath.Join(dataDir, "tv-settings.json"))
 	log.SetPause(settings.Get().incognitoPause())
 	netproxy.SetReleaseSource(settings.Get().ReleaseSource)
+	if cfg.Platform != "" {
+		plugin.SetHostPlatform(cfg.Platform)
+	}
+	if v := cmp.Or(cfg.HostVersion, cfg.AppVersion); v != "" {
+		plugin.SetHostVersion(v)
+	}
 	reg := cfg.Plugins
 	ownsPlugins := false
 	if reg == nil {
@@ -565,6 +578,7 @@ func (c *Core) Stop() {
 }
 
 func (c *Core) onBridgeConnect() {
+	media.SetH5EDecryptNals(c.env.bridge.decryptH5E)
 	if ep := c.env.activeWebProxyEndpoint(); ep != "" {
 		c.pushWebProxy(ep, false)
 	}
@@ -725,7 +739,9 @@ func (c *Core) modeMetaOf(m Mode) ModeInfo {
 	if pm, ok := c.pluginManifest(m); ok {
 		return pluginModeInfo(pm)
 	}
-	return modeMeta[m]
+	info := modeMeta[m]
+	info.WebLogins, info.QRLogins = webLogins[m], qrLogins[m]
+	return info
 }
 
 func (c *Core) snapshotLazyModes() []*lazyMode {
@@ -804,7 +820,11 @@ func (c *Core) signInMode(m Mode) adapter {
 	if !ok {
 		return nil
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(c.env.profileDir), filepath.FromSlash(f))); err != nil {
+	saved := func(f string) bool {
+		_, err := os.Stat(filepath.Join(filepath.Dir(c.env.profileDir), filepath.FromSlash(f)))
+		return err == nil
+	}
+	if !saved(f) && (m != ModeYouTube || !saved("Douyin/"+yt.WebCookieFile)) {
 		return nil
 	}
 	a, _ := c.modeLocked(m)

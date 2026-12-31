@@ -30,9 +30,12 @@ type hgRelease struct {
 	Status hg.ReleaseStatus `json:"status,omitempty"`
 	At     time.Time        `json:"at"`
 	Online time.Time        `json:"online,omitzero"` // when it came out (#1833)
+	// Producer is its 出品方, "" for one Hongguo names none of and nil until
+	// asked, as in a record from before it was kept (#1853).
+	Producer *string `json:"producer,omitempty"`
 }
 
-// hgReleases keeps the status of the series 追剧 shows, followed or only
+// hgReleases keeps the status and 出品方 of the series 追剧 shows, followed or only
 // watched. Neither the shelf nor the history has it, so hgLoadReleases asks
 // for those not known.
 type hgReleases struct {
@@ -86,11 +89,11 @@ func (h *hgApp) noteReleases(ids []string, got []hg.Series, now time.Time) {
 		h.releases.byID = map[string]hgRelease{}
 	}
 	for _, id := range ids {
-		h.releases.byID[id] = hgRelease{At: now, Online: h.releases.byID[id].Online}
+		h.releases.byID[id] = hgRelease{At: now, Online: h.releases.byID[id].Online, Producer: new(string)}
 	}
 	for _, s := range got {
 		if s.ID != "" {
-			h.releases.byID[s.ID] = hgRelease{Status: hgSerialStatus(s), At: now, Online: h.releases.byID[s.ID].Online}
+			h.releases.byID[s.ID] = hgRelease{Status: hgSerialStatus(s), At: now, Online: h.releases.byID[s.ID].Online, Producer: &s.Producer}
 		}
 	}
 	h.releases.save()
@@ -142,7 +145,7 @@ func (a *app) hgLoadReleases(c *ui.Context, h *hgApp, lists ...[]hgTrackEntry) {
 	asked := map[string]bool{}
 	for _, e := range slices.Concat(lists...) {
 		known, ok := r.byID[e.SeriesID]
-		if e.SeriesID == "" || asked[e.SeriesID] || ok && (known.Status == hg.ReleaseFinished || now.Sub(known.At) < hgReleaseRecheck) {
+		if e.SeriesID == "" || asked[e.SeriesID] || ok && known.Producer != nil && (known.Status == hg.ReleaseFinished || now.Sub(known.At) < hgReleaseRecheck) {
 			continue
 		}
 		if len(ids) == hgReleasePass {
@@ -215,6 +218,13 @@ func (a *app) hgOnlineText(h *hgApp, id string) string {
 func (a *app) hgOnlineLabel(c *ui.Context, h *hgApp, id string, size float32) {
 	if text := a.hgOnlineText(h, id); text != "" {
 		ui.Text(c, tl(text)).FontSize(size).TextColor(pal.faint).SingleLine()
+	}
+}
+
+// producerLabel says the 出品方 of series id beside its title in 追剧 (#1853).
+func (h *hgApp) producerLabel(c *ui.Context, id string, size float32) {
+	if name := h.releases.byID[id].Producer; name != nil && *name != "" {
+		ui.Text(c, tl("出品方 "+*name)).FontSize(size).TextColor(pal.muted).SingleLine().MaxWidth(200)
 	}
 }
 

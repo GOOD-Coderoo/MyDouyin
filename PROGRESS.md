@@ -1,5 +1,21 @@
 # PROGRESS
 
+## 手机、平板、电视在本机登录各平台（2026-12-30，内核 + iOS + 安卓）
+
+- **登录页由内核下发**：`/api/v1/modes` 每个平台带 `webLogins`（`internal/core/web_login.go`），iOS 和安卓不再各写一份表。内置平台写在那张 Go 表里；插件从自己的 `manifest.json` 来，有 `cookie_auth` 和 https 的 `loginUrl` 就能在手机上网页登录，不用改 App。
+- **插件清单新字段**（`auth` 下）：`sessionCookies`、`requiredCookies`、`visitorSession`、`nativeUserAgent`。不写 `sessionCookies` 也能登录，只是要用户自己点「完成」。同时能扫码的插件必须写了 `sessionCookies` 才有网页登录，因为这类插件的 `loginUrl` 可能是接口（微信读书）。
+- **修复**：`/api/v1/auth/status` 以前对没打开过的平台什么都不说，新装的 iPad 上红果、微信读书、YouTube 只提示去桌面伴侣登录。现在没打开过也报告能扫码。
+- **虎牙、斗鱼原生扫码**：`/modes` 的 `qrLogins` 列出一个平台有几个扫码登录，`qr/start` 带 `site` 选一个（`internal/core/mode_live_qr.go`）。斗鱼的扫码代码从 Docker 伴侣搬到 `internal/live/douyu/qrlogin.go`，两边共用。手机、平板、电视都有。
+- **iOS 登录页走海外代理**：`webLogins` 标了 `proxied` 的站点用一份单独的网站数据，只给它设代理；代理设在整份数据上，和抖音共用会让抖音也走代理。代理没开时自动直连。
+- **YouTube 网页登录（iOS）**：排在设备码后面，好处是播放时能带上网页登录态（Premium 免广告）。网页登录保留期间它就是当前账号；改用设备码登录或切到设备码账号时清掉它，退出时只退它自己。
+- **安卓补齐**：B 站、小红书、知乎、Reddit、人人视频、虎牙、斗鱼的网页登录，电视上也有。
+- **已知局限**：
+  - iOS 17 以下的登录页不走应用里填的海外代理，要靠系统 VPN。TikTok 的隐藏页和验证页仍不走代理。
+  - YouTube 的网页登录不随伴侣和 WebDAV 同步。用真账号输入密码之后的步骤没有试过。安卓没有这个入口，因为 Google 拒绝安卓 WebView。
+  - 安卓只有一个 WebView，靠弹窗回传结果的 Google、Apple 登录可能走不完。
+  - 电视上的网页登录要手动点「完成登录」。
+  - 模拟器里打开过全部 13 个登录页：12 个正常，Instagram 对测试用的代理出口返回 429。没有用真实账号走完登录。
+
 ## 标签页按模式分开、点视频新开标签页（#1731，2026-12-29，桌面）
 
 两个开关都在「设置 › 外观与窗口 › 浏览器标签页模式」，默认关闭，关着时和以前一样。

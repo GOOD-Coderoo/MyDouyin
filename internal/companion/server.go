@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math/big"
 	"net"
 	"net/http"
@@ -664,8 +665,18 @@ func (s *Server) engine(w http.ResponseWriter, r *http.Request) {
 			s.grantFrom(device, resp, false)
 			return nil
 		},
+		ErrorHandler: proxyError,
 	}
 	rp.ServeHTTP(w, r)
+}
+
+// proxyError is ReverseProxy's own, but for a device that hung up: a player
+// does so at every seek and change of episode (#1858).
+func proxyError(w http.ResponseWriter, r *http.Request, err error) {
+	if r.Context().Err() == nil {
+		log.Printf("http: proxy error: %v", err)
+	}
+	w.WriteHeader(http.StatusBadGateway)
 }
 
 func randomHex(n int) string {

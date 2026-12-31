@@ -608,6 +608,9 @@ final class ShortFeedViewController: UIViewController {
             }
             self.collectionView.setContentOffset(CGPoint(x: 0, y: CGFloat(savedIndex) * targetSize.height), animated: false)
             self.applyLayoutInsetsToVisibleCells(force: true)
+        } completion: { _ in
+            // Turned upright under open comments, the video goes above them again.
+            if self.presentedViewController is CommentsSheetController { self.startFollowingComments() }
         }
     }
 
@@ -1271,8 +1274,8 @@ final class ShortFeedViewController: UIViewController {
         }
         if state.currentSec > 0 {
             elapsedByIndex[index] = Int(state.currentSec)
-            danmakuEngine.positionDidChange(state.currentSec)
         }
+        danmakuEngine.positionDidChange(state.currentSec)
         guard index == currentIndex, let cell = activeCell else { return }
         fitCover(of: cell, at: index)
         let duration = state.durationSec > 0 ? Int(state.durationSec) : pages[index].durationSec
@@ -1642,10 +1645,7 @@ final class ShortFeedViewController: UIViewController {
         guard let comments, comments.presentingViewController == nil else { return }
         comments.leavesAboveClear = showsVideoAboveComments
         router.presentComments(comments, from: self)
-        liftLink?.invalidate()
-        let link = CADisplayLink(target: self, selector: #selector(followComments))
-        link.add(to: .main, forMode: .common)
-        liftLink = link
+        startFollowingComments()
     }
 
     // MARK: - The video above its comments (#1686)
@@ -1655,9 +1655,18 @@ final class ShortFeedViewController: UIViewController {
         view.bounds.height > view.bounds.width && traitCollection.horizontalSizeClass == .compact
     }
 
+    private func startFollowingComments() {
+        liftLink?.invalidate()
+        liftLink = nil
+        guard showsVideoAboveComments else { return }
+        let link = CADisplayLink(target: self, selector: #selector(followComments))
+        link.add(to: .main, forMode: .common)
+        liftLink = link
+    }
+
     /// Every frame while the comments are up: UIKit does not tell where a sheet is as it opens, is dragged and closes.
     @objc private func followComments() {
-        guard let sheet = presentedViewController as? CommentsSheetController else {
+        guard showsVideoAboveComments, let sheet = presentedViewController as? CommentsSheetController else {
             liftLink?.invalidate()
             liftLink = nil
             stageLift = .identity
@@ -1669,11 +1678,12 @@ final class ShortFeedViewController: UIViewController {
         // The keyboard may push the sheet further up; the video stays where the open sheet left it.
         let covered = min(max(0, height - stage.convert(shown.bounds, from: shown).minY), height * 0.7)
         let picture = pool.activeEngine?.videoView.videoRect.height ?? 0
-        stageLift = showsVideoAboveComments ? Self.stageLift(
+        let lift = Self.stageLift(
             covered: covered, stageHeight: height,
             pictureHeight: picture > 0 && activeCell?.showsPhotos != true ? min(picture, height) : height,
             topInset: view.safeAreaInsets.top
-        ) : .identity
+        )
+        if lift != stageLift { stageLift = lift }
     }
 
     /// Fits a picture centered on the stage between `topInset` and what a sheet has `covered` of its bottom. At 0 it

@@ -69,37 +69,11 @@ func pluginURLHost(rawURL string) string {
 }
 
 func isLoopbackURLHost(host string) bool {
-	if host == "" || host == "localhost" {
-		return true
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return true
-	}
-	return false
+	return host == "" || plugin.IsLoopbackHost(host)
 }
 
 func isDomesticRadioHost(rawURL string) bool {
-	host := pluginURLHost(rawURL)
-	if host == "" || isLoopbackURLHost(host) {
-		return false
-	}
-	if host == "cn" || strings.HasSuffix(host, ".cn") {
-		return true
-	}
-	for _, suf := range []string{
-		"qingting.fm",
-		"myalicdn.com",
-		"hndt.com",
-		"xmcdn.com",
-		"ximalaya.com",
-		"fm891.net",
-		"alicdn.com",
-	} {
-		if host == suf || strings.HasSuffix(host, "."+suf) {
-			return true
-		}
-	}
-	return false
+	return plugin.IsDomesticMediaURL(rawURL)
 }
 
 func pluginLiveStreamClients(rawURL string, base *http.Client) []*http.Client {
@@ -826,12 +800,7 @@ func (pl *pluginPlayer) seekMedia(t time.Duration) {
 // playableFrom is the episode delta on from the one playing, past those
 // locked (#1830), or -1 for none.
 func (pl *pluginPlayer) playableFrom(delta int) int {
-	for i := pl.epIdx + delta; i >= 0 && i < len(pl.episodes); i += delta {
-		if !pl.episodes[i].Locked {
-			return i
-		}
-	}
-	return -1
+	return plugin.StepPlayableEpisodeIndex(pl.episodes, pl.epIdx, delta)
 }
 
 func (pl *pluginPlayer) canPrev() bool {
@@ -856,10 +825,7 @@ func pluginEpisodeNum(ep plugin.EpisodeItem, idx int) int {
 }
 
 func pluginEpisodeLabel(ep plugin.EpisodeItem, idx int) string {
-	if t := strings.TrimSpace(ep.Title); t != "" {
-		return t
-	}
-	return plugin.EpisodeRef{Number: pluginEpisodeNum(ep, idx)}.Short()
+	return plugin.EpisodeLabel(ep, pluginEpisodeNum(ep, idx))
 }
 
 func pluginEpisodeShort(ep plugin.EpisodeItem, idx int) string {
@@ -910,12 +876,7 @@ func pluginIsLineActive(pl *pluginPlayer, l plugin.LineOption) bool {
 	if u := strings.TrimSpace(pl.stream.StreamURL); u != "" && strings.TrimSpace(l.URL) != "" && u == strings.TrimSpace(l.URL) {
 		return true
 	}
-	if p := strings.TrimSpace(pl.stream.ProviderID); p != "" && strings.EqualFold(p, strings.TrimSpace(l.ProviderID)) {
-		curLbl := strings.TrimSpace(pl.stream.Label)
-		optLbl := strings.TrimSpace(l.Label)
-		return curLbl == "" || optLbl == "" || strings.EqualFold(curLbl, optLbl)
-	}
-	return false
+	return strings.TrimSpace(pl.stream.ProviderID) != "" && plugin.MatchesLine(l, pl.stream.ProviderID, pl.stream.Label)
 }
 
 func (a *app) pluginPlaying() bool {
@@ -1757,11 +1718,9 @@ func (a *app) pluginResolveAndPlay(p *pluginApp, pl *pluginPlayer, episodeToken,
 						if ctx.Err() != nil || attempts >= maxAttempts {
 							break
 						}
-						if triedProv != "" && strings.EqualFold(strings.TrimSpace(ln.ProviderID), triedProv) && ln.ResolveRequired {
-							if triedLbl == "" || strings.TrimSpace(ln.Label) == "" || strings.EqualFold(strings.TrimSpace(ln.Label), triedLbl) {
-								tried[pluginLineKey(ln)] = true
-								continue
-							}
+						if triedProv != "" && ln.ResolveRequired && plugin.MatchesLine(ln, triedProv, triedLbl) {
+							tried[pluginLineKey(ln)] = true
+							continue
 						}
 						label := pluginLineOptionLabel(ln)
 						a.postTab(p, func() {
@@ -1771,7 +1730,7 @@ func (a *app) pluginResolveAndPlay(p *pluginApp, pl *pluginPlayer, episodeToken,
 						})
 						cand := ln
 						if ln.ResolveRequired {
-							ticket := strings.TrimPrefix(strings.TrimSpace(ln.URL), "resolve://")
+							ticket := plugin.LineTicket(ln)
 							if ticket == "" {
 								continue
 							}
@@ -1783,15 +1742,7 @@ func (a *app) pluginResolveAndPlay(p *pluginApp, pl *pluginPlayer, episodeToken,
 							if rerr != nil || strings.TrimSpace(resolved.URL) == "" {
 								continue
 							}
-							if resolved.ProviderID == "" {
-								resolved.ProviderID = ln.ProviderID
-							}
-							if resolved.Label == "" {
-								resolved.Label = ln.Label
-							}
-							resolved.Transcoded = resolved.Transcoded || ln.Transcoded
-							resolved.MediaTransform = cmp.Or(resolved.MediaTransform, ln.MediaTransform)
-							cand = resolved
+							cand = plugin.FillResolvedLine(resolved, ln)
 						} else {
 							if strings.TrimSpace(cand.URL) == triedURL {
 								tried[pluginLineKey(ln)] = true
@@ -2093,7 +2044,7 @@ func (a *app) pluginSwitchLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 		case !line.ResolveRequired && strings.TrimSpace(line.URL) != "":
 			targetLine.URL = strings.TrimSpace(line.URL)
 		case line.ResolveRequired && strings.TrimSpace(line.URL) != "" && inst != nil:
-			ticket := strings.TrimPrefix(strings.TrimSpace(line.URL), "resolve://")
+			ticket := plugin.LineTicket(line)
 			rctx, rcancel := context.WithTimeout(ctx, pluginRequestTimeout)
 			resolved, rerr := inst.ResolveLine(rctx, ticket)
 			if errors.Is(rerr, plugin.ErrUnsupported) && tok != "" {
@@ -2119,7 +2070,7 @@ func (a *app) pluginSwitchLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 					newLines = epRes.Lines
 					for _, fresh := range epRes.Lines {
 						if pluginLineKey(fresh) == lineKey && strings.TrimSpace(fresh.URL) != "" {
-							ftk := strings.TrimPrefix(strings.TrimSpace(fresh.URL), "resolve://")
+							ftk := plugin.LineTicket(fresh)
 							if ftk != "" && ftk != ticket {
 								resolved, rerr = inst.ResolveLine(rctx, ftk)
 							}
@@ -2135,14 +2086,10 @@ func (a *app) pluginSwitchLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 				if resolved.ID == "" {
 					resolved.ID = line.ID
 				}
-				if resolved.ProviderID == "" {
-					resolved.ProviderID = line.ProviderID
-				}
 				if resolved.Label == "" {
 					resolved.Label = lbl
 				}
-				resolved.Transcoded = resolved.Transcoded || line.Transcoded
-				targetLine = resolved
+				targetLine = plugin.FillResolvedLine(resolved, line)
 				cacheTicket = true
 			}
 		case tok != "" && inst != nil:
@@ -2327,9 +2274,7 @@ func pluginStreamMatchesPreference(stream plugin.ResolvedStream, pref string) bo
 		return true
 	}
 	for _, ln := range stream.Lines {
-		if strings.EqualFold(strings.TrimSpace(ln.ID), pref) &&
-			strings.EqualFold(strings.TrimSpace(ln.ProviderID), strings.TrimSpace(stream.ProviderID)) &&
-			(strings.TrimSpace(ln.Label) == "" || strings.TrimSpace(stream.Label) == "" || strings.EqualFold(strings.TrimSpace(ln.Label), strings.TrimSpace(stream.Label))) {
+		if strings.EqualFold(strings.TrimSpace(ln.ID), pref) && plugin.MatchesLine(ln, stream.ProviderID, stream.Label) {
 			return true
 		}
 	}
@@ -3515,17 +3460,16 @@ func pluginStagePosterBitmap(p *pluginApp, pl *pluginPlayer, posterURL string) *
 	if p == nil || p.img == nil || pl == nil {
 		return nil
 	}
-	if isInsPlugin(p) {
-		if pl.card.PosterURL != "" {
-			if bmp := p.img.getKeyed(insCoverCacheKey(pl.card.PosterURL), pl.card.PosterURL, insGridCoverEdge); bmp != nil {
+	// The covers the waterfall keeps by another key than their address.
+	for _, u := range []string{pl.card.PosterURL, posterURL} {
+		if key := insCoverCacheKey(u); key != u {
+			if bmp := p.img.getKeyed(key, u, insGridCoverEdge); bmp != nil {
 				return bmp
 			}
 		}
-		if posterURL != "" && posterURL != pl.card.PosterURL {
-			if bmp := p.img.getKeyed(insCoverCacheKey(posterURL), posterURL, insGridCoverEdge); bmp != nil {
-				return bmp
-			}
-		}
+	}
+	if posterURL != "" && pluginIsTimeline(p) { // the list has it already
+		return timelinePicture(p.img, posterURL, true)
 	}
 	if posterURL != "" {
 		if bmp := p.img.get(posterURL); bmp != nil {

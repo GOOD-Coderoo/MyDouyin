@@ -358,7 +358,7 @@ async function liveLines(authorId: string, preferredProviderID: string): Promise
   const lines = parseLiveRepresentations(response).map(liveLineFor);
   const preferred = (preferredProviderID || "").trim().toLowerCase();
   const chosen = lines.find((line) =>
-    [line.provider_id, line.id, line.quality, line.label].some((value) => value.toLowerCase() === preferred)
+    [line.provider_id, line.id, line.quality, line.label].some((value) => (value || "").toLowerCase() === preferred)
   ) || lines[0];
   return { chosen, lines };
 }
@@ -505,7 +505,7 @@ async function recommendationFeed(page: number, sortField: string, _limit: numbe
   return { cards, hasMore };
 }
 
-function categoryForQuery(q: BrowseQuery): { title: string; channelId: string } {
+function categoryForQuery(q: BrowseQuery): { id: string; title: string; channelId: string } {
   const raw = (q.filters?.channel || q.kind || "home").trim().toLowerCase();
   if (CHANNELS[raw]) return CHANNELS[raw];
   for (const item of Object.values(CHANNELS)) {

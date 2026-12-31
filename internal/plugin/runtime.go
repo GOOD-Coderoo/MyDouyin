@@ -148,6 +148,10 @@ func (s *scriptInstance) Reconfigure(cfg RuntimeConfig) error {
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = s.manifest.Network.BaseURL
 	}
+	s.net.mu.RLock()
+	cfg.Platform = cmp.Or(cfg.Platform, s.net.cfg.Platform)
+	cfg.HostVersion = cmp.Or(cfg.HostVersion, s.net.cfg.HostVersion)
+	s.net.mu.RUnlock()
 	if err := s.net.applyConfig(cfg); err != nil {
 		return err
 	}
@@ -560,6 +564,13 @@ func jsArgToString(r *moejs.Realm, args []moejs.Value, idx int) (string, error) 
 	return str.GoString(), nil
 }
 
+// hostEnv is the platform and app version the script runs on.
+func (s *scriptInstance) hostEnv() (platform, version string) {
+	s.net.mu.RLock()
+	defer s.net.mu.RUnlock()
+	return cmp.Or(s.net.cfg.Platform, PlatformDesktop), cmp.Or(s.net.cfg.HostVersion, currentHostVersion())
+}
+
 func (s *scriptInstance) hostGlobals(w *runtimeWorker) map[string]any {
 	return map[string]any{
 		"config": moejs.NativeFunc(func(r *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
@@ -577,6 +588,23 @@ func (s *scriptInstance) hostGlobals(w *runtimeWorker) map[string]any {
 				cfg["cctvH5E"] = media.H5EAvailable()
 			}
 			return r.FromGo(cfg)
+		}),
+		"env": moejs.NativeFunc(func(r *moejs.Realm, _ moejs.Value, _ []moejs.Value) (moejs.Value, error) {
+			platform, version := s.hostEnv()
+			return r.FromGo(map[string]any{
+				"apiVersion":  APIVersion,
+				"hostVersion": version,
+				"platform":    platform,
+				"features":    hostFeatureNames(platform),
+			})
+		}),
+		"supports": moejs.NativeFunc(func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+			name, err := jsArgToString(r, args, 0)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			platform, _ := s.hostEnv()
+			return moejs.Bool(hostSupports(name, platform)), nil
 		}),
 		"hmacSHA256Hex": moejs.NativeFunc(func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 			secret, err := jsArgToString(r, args, 0)
@@ -1563,6 +1591,19 @@ func (s *scriptInstance) CollectToBoard(ctx context.Context, workID, boardID str
 	}, nil)
 }
 
+func (s *scriptInstance) imageHeaders(ctx context.Context, rawURL string) (map[string]string, error) {
+	if !s.compiled.hooks.imageHeaders.ok {
+		return nil, ErrUnsupported
+	}
+	var headers map[string]string
+	if err := s.callHook(ctx, s.compiled.hooks.imageHeaders, func(*moejs.Runtime) ([]moejs.Value, error) {
+		return []moejs.Value{moejs.String(rawURL)}, nil
+	}, &headers); err != nil {
+		return nil, err
+	}
+	return headers, nil
+}
+
 // FetchImage implements ImageFetcher for a plugin whose user's own server wants
 // a login for its pictures too (#1846): an imageHeaders hook gives the headers
 // for one there. Every other picture is left to the host.
@@ -1571,10 +1612,8 @@ func (s *scriptInstance) FetchImage(ctx context.Context, rawURL string) ([]byte,
 	if err != nil || !s.compiled.hooks.imageHeaders.ok || !s.IsConfiguredOrigin(u) {
 		return nil, "", false, nil
 	}
-	var headers map[string]string
-	if err := s.callHook(ctx, s.compiled.hooks.imageHeaders, func(*moejs.Runtime) ([]moejs.Value, error) {
-		return []moejs.Value{moejs.String(rawURL)}, nil
-	}, &headers); err != nil {
+	headers, err := s.imageHeaders(ctx, rawURL)
+	if err != nil {
 		return nil, "", true, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)

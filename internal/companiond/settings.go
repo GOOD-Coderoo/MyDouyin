@@ -341,6 +341,7 @@ var machineLocalSettingsKeys = []string{
 	"fqSidecarChapterPath",
 	"hgSignerToken",
 	"hgSourceReader",
+	"hgSoftDecode",
 	"pluginSoftDecode",
 }
 

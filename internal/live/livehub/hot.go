@@ -36,7 +36,7 @@ func (p *biliProvider) HotRooms(ctx context.Context, page int) ([]live.SearchRoo
 
 var hotPlatforms = []live.Platform{
 	live.PlatformHuya, live.PlatformDouyu, live.PlatformBili, live.PlatformDouyin,
-	live.PlatformTwitch, live.PlatformKick, live.PlatformSOOP, live.PlatformYouTube,
+	live.PlatformTwitch, live.PlatformKick, live.PlatformSOOP, live.PlatformPandaTV, live.PlatformYouTube,
 }
 
 const (
@@ -204,3 +204,5 @@ func (h *Hub) TwitchReachable() bool { return h.reachable(live.PlatformTwitch) }
 func (h *Hub) KickReachable() bool { return h.reachable(live.PlatformKick) }
 
 func (h *Hub) SOOPReachable() bool { return h.reachable(live.PlatformSOOP) }
+
+func (h *Hub) PandaTVReachable() bool { return h.reachable(live.PlatformPandaTV) }

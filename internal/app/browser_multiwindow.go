@@ -111,8 +111,8 @@ func (a *app) openWindow(r mygo.Rectangle) *app {
 	h := a.hostApp()
 	w := &app{
 		host: h, hgOpenAhead: h.hgOpenAhead, hgOneEngine: h.hgOneEngine,
-		c: h.c, dir: h.dir, cacheDir: h.cacheDir, settingsFile: h.settingsFile,
-		pluginReg: h.pluginReg, hub: h.hub, accounts: h.accounts,
+		c: h.defaultClient(), dir: h.dir, cacheDir: h.cacheDir, settingsFile: h.settingsFile,
+		pluginReg: h.pluginReg, hub: h.hub,
 		img: h.img, photos: h.photos,
 		now: h.now, appActive: h.appActive, posted: h.posted,
 		openExternalURL: h.openExternalURL, quit: h.quit,
@@ -120,7 +120,7 @@ func (a *app) openWindow(r mygo.Rectangle) *app {
 	}
 	w.web.a, w.ttWeb.a, w.ytWeb.a = w, w, w
 	if h.c != nil {
-		w.bindDouyin(h.c)
+		w.bindDouyin(w.c)
 		w.web.session.Store(h.web.session.Load())
 	}
 	s := h.current().clone()
@@ -202,6 +202,12 @@ func (a *app) letGo() {
 	}
 	a.ytWeb.closed, a.guestSigner.closed = true, true
 	a.ytWeb.destroy()
+	for _, l := range h.dyLogins {
+		if w := l.page.Load(); w.a == a {
+			w.destroy()
+			w.a = h
+		}
+	}
 	a.destroyGuestLiveSigner()
 	a.followAway(false)
 	if a.awake != nil {
@@ -247,7 +253,7 @@ func (a *app) stashTabs() {
 			continue
 		}
 		closed := &browserTab{
-			id: h.nextBrowserTabID(), kind: browserTabMode, mode: t.mode, pluginID: t.pluginID,
+			id: h.nextBrowserTabID(), kind: browserTabMode, mode: t.mode, pluginID: t.pluginID, login: t.login,
 			muted: t.muted, volumeScale: t.volumeScale, volume: t.volume, volumeSet: t.volumeSet, customTitle: t.customTitle, noAutoSleep: t.noAutoSleep, omnibox: t.omnibox,
 		}
 		browserSetRestoredContext(h, closed, saved.Query, saved.TargetID)
@@ -704,8 +710,18 @@ func (a *app) loginOn(tt bool) (dy.User, bool) {
 func (a *app) adoptAccounts() {
 	h := a.host
 	for i, tt := range []bool{false, true} {
+		if !tt && a.dyUse != nil { // on an account of its tab's own
+			continue
+		}
 		me, in := h.loginOn(tt)
-		key := fmt.Sprint(in, h.acctGen, me.UID)
+		gen := h.acctGen
+		if s := h.dyAside[nil]; s != nil {
+			gen = s.gen
+			if !tt {
+				me, in = s.me, s.signedIn
+			}
+		}
+		key := fmt.Sprint(in, gen, me.UID)
 		if a.hostAccount[i] == key {
 			continue
 		}

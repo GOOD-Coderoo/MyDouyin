@@ -286,7 +286,7 @@ func (a *app) downloadUpdate(silent bool) {
 			u.checkedAt = time.Now()
 			u.ready = true
 			if u.dialogOpen && !silent { // waited for in the dialog
-				a.relaunchUpdated()
+				a.relaunch()
 				return
 			}
 			a.toast = "v" + r.Version + " 已下载好，点右上角「重启更新」完成更新"
@@ -298,14 +298,17 @@ func (a *app) downloadUpdate(silent bool) {
 // hub's timeline, by its Key, at where it stopped.
 const resumeFlag = "--resume="
 
-// relaunchApp starts the updated build; tests may replace it to observe
+// relaunchApp starts the app anew; tests may replace it to observe
 // pre-relaunch flushing without spawning a subprocess.
 var relaunchApp = mygo.App.Relaunch
 
-// relaunchUpdated starts the installed update, which opens the video the
-// window plays again. Flush pending debounced settings before relaunching so
-// a quick exit or stopGrace timeout cannot drop recent changes (#504).
-func (a *app) relaunchUpdated() {
+const relaunchNote = "画面卡住、花屏或绿屏时可用，重启后回到正在看的长视频和进度"
+
+// relaunch restarts the app, into the update if one is installed, and opens
+// the video the window plays again (#1869). Flush pending debounced settings
+// before relaunching so a quick exit or stopGrace timeout cannot drop recent
+// changes (#504).
+func (a *app) relaunch() {
 	if err := a.flushSettings(); err != nil {
 		log.Printf("settings: flush before relaunch: %v", err)
 	}
@@ -535,7 +538,7 @@ func (a *app) updateDialog(c *ui.Context) {
 			})
 			if primary.Clicked() {
 				if u.ready {
-					a.relaunchUpdated()
+					a.relaunch()
 				} else {
 					a.installUpdate()
 				}

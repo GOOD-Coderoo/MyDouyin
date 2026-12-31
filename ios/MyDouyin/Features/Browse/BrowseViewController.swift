@@ -607,6 +607,13 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
 
     /// Fades a tab strip's edge where titles run on past it, so a cut title reads as "more this way".
     private func updateEdgeFade(_ strip: UICollectionView) {
+        let width = max(strip.bounds.width, 1)
+        let clippedLeft = strip.contentOffset.x > 1
+        let clippedRight = strip.contentOffset.x + width < strip.contentSize.width - 1
+        guard clippedLeft || clippedRight else {
+            strip.layer.mask = nil // a mask costs an offscreen pass
+            return
+        }
         let mask: CAGradientLayer
         if let existing = strip.layer.mask as? CAGradientLayer {
             mask = existing
@@ -616,10 +623,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
             mask.endPoint = CGPoint(x: 1, y: 0.5)
             strip.layer.mask = mask
         }
-        let width = max(strip.bounds.width, 1)
         let fade = min(18 / width, 0.25)
-        let clippedLeft = strip.contentOffset.x > 1
-        let clippedRight = strip.contentOffset.x + width < strip.contentSize.width - 1
         let solid = UIColor.black.cgColor
         mask.colors = [clippedLeft ? UIColor.clear.cgColor : solid, solid, solid, clippedRight ? UIColor.clear.cgColor : solid]
         mask.locations = [0, NSNumber(value: fade), NSNumber(value: 1 - fade), 1]
@@ -2678,7 +2682,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
     private func presentAddLiveRoom() {
         let alert = UIAlertController(
             title: "添加主播",
-            message: "粘贴虎牙、斗鱼、B 站、抖音、Twitch、Kick、SOOP 的直播间链接、分享口令或房间号（如 hy:660000、kick:xqc、soop:bj_id）",
+            message: "粘贴虎牙、斗鱼、B 站、抖音、Twitch、Kick、SOOP、PandaTV 的直播间链接、分享口令或房间号（如 hy:660000、kick:xqc、soop:bj_id、pandatv:主播ID）",
             preferredStyle: .alert
         )
         alert.addTextField { field in
@@ -4820,7 +4824,7 @@ private final class BrowseStatusView: UIView {
         case .noLiveRooms:
             (spinning, message, actionTitle) = (
                 false,
-                "还没有开播的关注主播\n粘贴虎牙、斗鱼、B 站、抖音、Twitch、Kick、SOOP 的直播间链接或房间号来关注，或到「虎牙热门」「Twitch热门」「Kick热门」「SOOP热门」等频道逛逛",
+                "还没有开播的关注主播\n粘贴虎牙、斗鱼、B 站、抖音、Twitch、Kick、SOOP、PandaTV 的直播间链接或房间号来关注，或到「虎牙热门」「Twitch热门」「Kick热门」「SOOP热门」「PandaTV热门」等频道逛逛",
                 "粘贴链接添加主播"
             )
         case .noComicSources(let text):
@@ -5099,7 +5103,7 @@ private final class MultiLiveBannerControl: UIControl {
 private final class BrowseSourceRowCell: UICollectionViewCell {
     static let reuseId = "BrowseSourceRowCell"
 
-    private let cardContainer = UIView()
+    private let cardContainer = CardSurfaceView()
     private let iconBadge = UIView()
     private let iconView = UIImageView()
     private let titleLabel = UILabel()
