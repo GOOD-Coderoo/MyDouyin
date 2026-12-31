@@ -72,6 +72,10 @@ function signedHeaders(method: string, url: URL, secret: string): Record<string,
   return {
     "User-Agent": USER_AGENT,
     Accept: "application/json",
+    Referer: url.origin + "/",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors",
+    "Sec-Fetch-Dest": "empty",
     "X-AI-Movie-Site-Host": url.host,
     "x-ai-movie-timestamp": timestamp,
     "x-ai-movie-nonce": nonce,
@@ -100,6 +104,12 @@ async function send(origin: string, method: string, path: string, body: string |
   const url = new URL(origin + path);
   const secret = await signingSecret(origin, signal);
   const headers = signedHeaders(method, url, secret);
+  // The host cookie jar is domain-scoped. Only forward the session to a selected
+  // mirror, never to parallel probes or to danmaku/media hosts.
+  if (origin !== entryOrigin() && LINES.includes(url.hostname) && path !== "/v1/sites/home-address") {
+    const session = host.getCookieHeader(entryOrigin() + "/v1/").split(/;\s*/).find((c) => c.startsWith("ai_movie_session="));
+    if (session) headers.Cookie = session;
+  }
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const resp = await fetch(url.href, { method, headers, body, signal });
   const data = parseJSON(await resp.text());
@@ -132,6 +142,10 @@ async function findLine(dead: string): Promise<string> {
 
 async function sendAnyLine(method: string, path: string, body?: string): Promise<Reply> {
   const origin = currentOrigin();
+  // These enrich an already successful login or playback. Don't hold it up for mirror discovery.
+  if (path.startsWith("/v1/users/me/history?") || path.startsWith("/v1/users/me/quota?")) {
+    return send(origin, method, path, body, AbortSignal.timeout(1500));
+  }
   let cause: any;
   try {
     return await send(origin, method, path, body, AbortSignal.timeout(REQUEST_TIMEOUT_MS));

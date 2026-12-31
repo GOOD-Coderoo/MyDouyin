@@ -30,18 +30,19 @@ var reASSOverride = regexp.MustCompile(`\{[^}]*\}`)
 
 func init() {
 	entries := map[string]string{
-		"已保存密钥（留空保持不变）":              "Saved secret (leave empty to keep)",
-		"打开插件设置":                     "Open Plugin Settings",
-		"请先完成插件配置":                   "Plugin setup required",
+		"已保存密钥（留空保持不变）": "Saved secret (leave empty to keep)",
+		"打开插件设置":        "Open Plugin Settings",
+		"请先完成插件配置":      "Plugin setup required",
 		"当前暂无可浏览内容，打开插件设置填写服务器地址或偏好后即可加载。": "Nothing to browse yet. Open Plugin Settings to configure the server or preferences.",
-		"进度同步":                       "Progress sync",
-		"已看":                         "Watched",
-		"标记已看":                       "Mark as watched",
-		"媒体库":                        "Library",
-		"切换音轨":                       "Switch audio track",
-		"正在切换音轨…":                    "Switching audio track…",
-		"切换音轨失败：%s":                  "Failed to switch audio track: %s",
-		"字幕：%s":                      "Subtitles: %s",
+		"进度同步":      "Progress sync",
+		"已看":        "Watched",
+		"标记已看":      "Mark as watched",
+		"媒体库":       "Library",
+		"切换音轨":      "Switch audio track",
+		"正在切换音轨…":   "Switching audio track…",
+		"切换音轨失败":    "Failed to switch audio track",
+		"切换音轨失败：%s": "Failed to switch audio track: %s",
+		"字幕：%s":     "Subtitles: %s",
 	}
 	for zh, en := range entries {
 		if _, exists := enText[zh]; !exists {
@@ -173,6 +174,7 @@ func (pl *pluginPlayer) resetTrackState() {
 	pl.subPicture = subtitlePicture{}
 	pl.audioTracks = nil
 	pl.activeAudioID = ""
+	pl.nativeAudio = nil
 	pl.previewSpec = nil
 	pl.previewFrames = nil
 	pl.previewFramesDur = 0
@@ -210,6 +212,36 @@ func (pl *pluginPlayer) activeSubtitle(at time.Duration) string {
 		return tiktok.ActiveSubtitle(pl.subCues, at)
 	}
 	return ""
+}
+
+type nativeAudioSelector interface {
+	NativeAudioTracks() ([]media.AudioTrack, uint64)
+	SelectNativeAudio(uint64) bool
+}
+
+// The player item owns these options. Refresh them when switching file versions.
+func (pl *pluginPlayer) initNativeAudio(p *pluginApp) {
+	pl.nativeAudio = nil
+	if p == nil || pl.isLive() || len(pl.stream.AudioTracks) != 0 {
+		return
+	}
+	pl.audioTracks, pl.activeAudioID = nil, ""
+	native, ok := any(pl.pl.live).(nativeAudioSelector)
+	if !ok || pl.pl.live == nil || len(pl.mkvAudioTracks) != 0 {
+		return
+	}
+	tracks, active := native.NativeAudioTracks()
+	if len(tracks) < 2 {
+		return
+	}
+	pl.nativeAudio = native
+	for _, tr := range tracks {
+		id := fmt.Sprint(tr.TrackNum)
+		pl.audioTracks = append(pl.audioTracks, plugin.AudioTrack{ID: id, Index: int(tr.TrackNum), Label: tr.Label})
+		if tr.TrackNum == active {
+			pl.activeAudioID = id
+		}
+	}
 }
 
 func (pl *pluginPlayer) hasAudioTracks() bool {
@@ -438,6 +470,7 @@ func (a *app) pluginInitStreamTracks(p *pluginApp, pl *pluginPlayer, stream plug
 	}
 	a.pluginInitSeekPreview(p, pl, stream)
 	a.pluginSyncMKVTracks(p, pl)
+	pl.initNativeAudio(p)
 }
 
 func (a *app) pluginSyncMKVTracks(p *pluginApp, pl *pluginPlayer) {
@@ -775,6 +808,14 @@ func (a *app) pluginSelectMKVAudioTrack(p *pluginApp, pl *pluginPlayer, trackNum
 
 func (a *app) pluginSelectPluginAudioTrack(p *pluginApp, pl *pluginPlayer, tr plugin.AudioTrack) {
 	if p == nil || pl == nil || pl.isLive() || strings.TrimSpace(tr.ID) == "" || tr.ID == pl.activeAudioID {
+		return
+	}
+	if pl.nativeAudio != nil {
+		if pl.nativeAudio.SelectNativeAudio(uint64(tr.Index)) {
+			pl.activeAudioID = tr.ID
+		} else {
+			a.toast = "切换音轨失败"
+		}
 		return
 	}
 	swapPos := pl.currentPos()

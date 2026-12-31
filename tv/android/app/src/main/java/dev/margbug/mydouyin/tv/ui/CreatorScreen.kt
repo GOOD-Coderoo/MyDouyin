@@ -146,7 +146,7 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
             else Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp),
         ) {
             val columns = if (isTv) {
-                if (aspect == Aspect.LANDSCAPE) 4 else 6
+                tvGridColumns(aspect, LocalUiSize.current)
             } else {
                 tabletColumns(maxWidth - 12.dp, cardWidth(aspect), 14.dp).coerceAtLeast(3)
             }

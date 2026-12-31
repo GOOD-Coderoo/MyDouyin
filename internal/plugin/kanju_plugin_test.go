@@ -448,6 +448,64 @@ func TestKanjuDanmaku(t *testing.T) {
 	}
 }
 
+func TestKanjuAccountAndProgress(t *testing.T) {
+	ctx := context.Background()
+	site, inst := openKanju(t, map[string]http.HandlerFunc{
+		"/v1/users/me": func(w http.ResponseWriter, r *http.Request) {
+			if ck, err := r.Cookie("ai_movie_session"); err == nil && ck.Value == "member" {
+				fmt.Fprint(w, `{"authenticated":true,"id":"u1","display_name":"影迷"}`)
+				return
+			}
+			fmt.Fprint(w, `{"authenticated":false}`)
+		},
+		"/v1/users/me/quota":       kanjuJSON(`{"used_tokens":20,"limit_tokens":100}`),
+		"/v1/users/me/history":     kanjuJSON(`{"items":[{"episode_id":"other","position_seconds":90},{"episode_id":"ep1","position_seconds":42}]}`),
+		"/v1/playback/resolve/tok": kanjuJSON(`{"current_episode":{"id":"ep1","token":"tok"},"line_options":[{"url":"https://cdn.example/1.mp4"}]}`),
+		"/v1/users/me/library/sync": func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Ops []struct {
+					ID      string `json:"op_id"`
+					Type    string
+					Payload map[string]any
+				}
+			}
+			if json.NewDecoder(r.Body).Decode(&body) != nil || len(body.Ops) != 1 {
+				t.Error("missing operation")
+				return
+			}
+			op := body.Ops[0]
+			if op.ID == "" || op.Type != "history_upsert" || op.Payload["variant_id"] != "av_1" || op.Payload["episode_id"] != "ep1" || op.Payload["position_seconds"] != float64(51) {
+				t.Error("wrong episode checkpoint")
+			}
+			fmt.Fprintf(w, `{"accepted_op_ids":[%q]}`, op.ID)
+		},
+	})
+	for _, value := range []string{"guest", "member"} {
+		if err := inst.ImportCookie("ai_movie_session=" + value); err != nil {
+			t.Fatal(err)
+		}
+		info, err := inst.AuthStatus(ctx)
+		if err != nil || info.SignedIn != (value == "member") || info.SignedIn && (info.Nickname != "影迷" || info.QuotaUsed != 20 || info.QuotaMax != 100) {
+			t.Fatalf("account %+v %v", info, err)
+		}
+	}
+	st, err := inst.ResolvePlayable(ctx, "tok", "")
+	if err != nil || st.ResumePositionSec != 42 {
+		t.Fatalf("resume %v %v", st.ResumePositionSec, err)
+	}
+	ev := PlayProgressEvent{Event: PlayEventStop, WorkID: "av_1", EpisodeID: "ep1", EpisodeToken: "tok", PositionSec: 51.5, PlaySessionID: st.PlaySessionID}
+	rep := inst.(PlayProgressReporter)
+	if err := rep.ReportPlayProgress(ctx, ev); err != nil {
+		t.Fatal(err)
+	}
+	if err := inst.Logout(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := rep.ReportPlayProgress(ctx, ev); err != nil || len(site.requests("/library/sync")) != 1 {
+		t.Fatal("progress must only sync while signed in", err)
+	}
+}
+
 func TestKanjuOpensItsLinks(t *testing.T) {
 	t.Parallel()
 	m, _, ok := embeddedSeedPlugin("kanju", "")

@@ -528,7 +528,26 @@ func (a *app) ytConfig() yt.Config {
 		WebCookies: a.ytWebSignIn,
 
 		AnonymousFirst: a.ytAnonymous.Load,
+		Locale:         a.ytContentLocale,
 	}
+}
+
+func (a *app) ytContentLocale() (language, region string) {
+	if l := a.ytLocale.Load(); l != nil {
+		return l[0], l[1]
+	}
+	return "", ""
+}
+
+// ytSetLocale stores what the settings picked, 自动 for codes not offered.
+func (a *app) ytSetLocale(language, region string) {
+	if !yt.HasLocale(yt.Languages, language) {
+		language = ""
+	}
+	if !yt.HasLocale(yt.Regions, region) {
+		region = ""
+	}
+	a.ytLocale.Store(&[2]string{language, region})
 }
 
 // ensureYT lazily creates the MyYouTube state and pure-Go YouTube client on
@@ -1742,7 +1761,7 @@ func (a *app) brandSwitcher(c *ui.Context) {
 	groups := a.visibleModeGroups()
 	cluster := ui.Row(c.Key("brand-cluster")).Height(34).Gap(4).AlignItems(ui.Center)
 	if len(groups) == 1 && len(groups[0].modes) == 1 {
-		a.brandHoverAt = time.Time{}
+		a.brandQuickOpen = false
 		cluster.Children(func() {
 			a.brandActions(c, true)
 			if a.split.on && a.split.detached {
@@ -1765,25 +1784,6 @@ func (a *app) brandSwitcher(c *ui.Context) {
 		break
 	}
 
-	now := c.Now()
-	_, _, clusterOver := cluster.PointerPosition()
-	showSibs := false
-	if !a.brandMenuOpen && len(sibs) > 0 {
-		if cluster.Hovered() || clusterOver {
-			a.brandHoverAt = now
-			showSibs = true
-		} else if !a.brandHoverAt.IsZero() {
-			if left := brandHoverLinger - now.Sub(a.brandHoverAt); left > 0 {
-				c.After(left)
-				showSibs = true
-			} else {
-				a.brandHoverAt = time.Time{}
-			}
-		}
-	} else {
-		a.brandHoverAt = time.Time{}
-	}
-
 	cluster.Children(func() {
 		b := ui.ButtonBase(c.Key("brand-switcher")).Row().Height(34).Padding(0, onOff[float32](compact, 6, 10), 0, 6).Gap(onOff[float32](compact, 4, 7)).Radius(10).
 			AlignItems(ui.Center).FocusRing(false).Label(tl("切换模式"))
@@ -1803,16 +1803,13 @@ func (a *app) brandSwitcher(c *ui.Context) {
 		if a.keyHint.shown {
 			keyBadgeText(c, b, "modes", modeKeysName)
 		}
-		if b.Hovered() && !a.brandMenuOpen && len(sibs) > 0 {
-			a.brandHoverAt = now
-			showSibs = true
-		}
 		if b.Clicked() {
 			a.brandMenuOpen = !a.brandMenuOpen
-			if a.brandMenuOpen {
-				a.brandHoverAt = time.Time{}
-				showSibs = false
-			}
+			a.brandQuickOpen = false
+		} else if !a.brandMenuOpen && len(sibs) > 0 {
+			a.brandQuickModes(c, b, sibs)
+		} else {
+			a.brandQuickOpen = false
 		}
 
 		if a.mode == modeLive && !(a.split.on && a.split.detached && a.split.side == modeLive) {
@@ -1836,26 +1833,58 @@ func (a *app) brandSwitcher(c *ui.Context) {
 			a.brandSplitWindowBadge(c)
 		}
 		a.backgroundBookBadge(c)
+	})
+}
 
-		if showSibs {
-			for _, sib := range sibs {
-				sb := ui.ButtonBase(c.Key("brand-sib:"+sib.String())).Row().Height(30).Padding(0, 8).Gap(5).Radius(8).
-					AlignItems(ui.Center).FocusRing(false).Label(tl("切换到 "+a.modeTitle(sib))).Border(1, pal.hairline)
-				sb.Background(onOff(sb.Hovered(), pal.press, pal.hover))
-				sb.Children(func() {
-					ui.Image(c, a.modeLogo(sib)).Size(16, 16)
-					ui.Text(c, tl(a.modeAboutOf(sib).short)).FontSize(12.5).FontWeight(boldWeight(600)).
-						TextColor(onOff(sb.Hovered(), pal.strong, pal.text)).SingleLine()
-				})
-				if sb.Hovered() {
-					a.brandHoverAt = now
-				}
-				if sb.Clicked() {
-					a.brandHoverAt = time.Time{}
-					a.switchMode(sib)
-				}
+func (a *app) brandQuickModes(c *ui.Context, button ui.Element, sibs []appMode) {
+	now := c.Now()
+	if button.Hovered() {
+		a.brandQuickOpen = true
+	}
+	if !a.brandQuickOpen {
+		return
+	}
+	w, h := c.Size()
+	const gap, padding, maxCell = 6, 8, 112
+	const inset = 2 * (padding + 1) // panel padding and border
+	available := max(1, w-a.brandMenuLeft()-inset-10)
+	cols := min(len(sibs), 4, max(1, int((available+gap)/(maxCell+gap))))
+	cell := min(float32(maxCell), (available+gap)/float32(cols)-gap)
+	ui.Overlay(c, func() {
+		panel := ui.Scroll(c.Key("brand-quick")).AttachTo(button, ui.AnchorBottomLeft, ui.AnchorTopLeft)
+		if _, _, over := panel.PointerPosition(); over || button.Hovered() {
+			a.brandQuickCloseAt = time.Time{}
+		} else {
+			if a.brandQuickCloseAt.IsZero() {
+				a.brandQuickCloseAt = now.Add(brandHoverLinger)
 			}
+			if !now.Before(a.brandQuickCloseAt) {
+				a.brandQuickOpen = false
+				return
+			}
+			c.After(a.brandQuickCloseAt.Sub(now))
 		}
+		panel.Margin(8, 0, 0, 0).Width(float32(cols)*(cell+gap)+inset-gap).MaxHeight(max(48, h-68)).Padding(padding).Radius(14).
+			Background(pal.popover.Alpha(1)).Border(1, pal.popoverBd).Shadow(0, 10, 26, -6, pal.cardShadow)
+		panel.Children(func() {
+			ui.Row(c).Wrap().Gap(gap).Children(func() {
+				for _, sib := range sibs {
+					sb := ui.ButtonBase(c.Key("brand-sib:"+sib.String())).Row().Width(cell).Height(32).Padding(0, 8).Gap(5).Radius(8).
+						AlignItems(ui.Center).FocusRing(false).Label(tl("切换到 "+a.modeTitle(sib))).Border(1, pal.hairline)
+					sb.Background(onOff(sb.Hovered(), pal.press, pal.hover))
+					sb.Children(func() {
+						ui.Image(c, a.modeLogo(sib)).Size(16, 16)
+						ui.Text(c, tl(a.modeAboutOf(sib).short)).FontSize(12.5).FontWeight(boldWeight(600)).
+							TextColor(onOff(sb.Hovered(), pal.strong, pal.text)).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+					})
+
+					if sb.Clicked() {
+						a.brandQuickOpen = false
+						a.switchMode(sib)
+					}
+				}
+			})
+		})
 	})
 }
 

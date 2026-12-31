@@ -160,6 +160,7 @@ func (c *Core) routes() http.Handler {
 	mode("GET /api/v1/fanqie/audio/tones", c.fqAudioTones)
 	mode("GET /api/v1/fanqie/audio/play", c.fqAudioPlay)
 	mode("POST /api/v1/fanqie/audio/stream", c.fqAudioStream)
+	mode("GET /api/v1/hongguo/reservations", c.hgReservations)
 	mode("DELETE /api/v1/hongguo/reservations", c.hgDeleteReservation)
 	mode("POST /api/v1/hongguo/reservations", c.hgCreateReservation)
 	mode("POST /api/v1/hongguo/sync", c.hgSync)

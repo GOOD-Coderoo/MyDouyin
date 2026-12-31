@@ -1105,6 +1105,11 @@ val MediaCard.hongguoUpdateBadge: String
 val MediaCard.hongguoUpdateSeriesId: String
     get() = if (source == Mode.HONGGUO) extra["updateSeriesId"]?.jsonPrimitive?.contentOrNull.orEmpty() else ""
 
+/** The series ids a 追剧 card stands for: every season folded into it, else its own. */
+internal val MediaCard.seasonIds: List<String>
+    get() = (extra["trackedSeasons"] as? JsonArray).orEmpty()
+        .mapNotNull { ((it as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull }.ifEmpty { listOf(id) }
+
 /** True when this card came from Hongguo's 我的预约 tab (已上线 or 待上线). */
 val MediaCard.isHongguoReservation: Boolean
     get() = source == Mode.HONGGUO && extra["isReservation"]?.jsonPrimitive?.booleanOrNull == true

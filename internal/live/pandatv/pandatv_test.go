@@ -15,7 +15,7 @@ import (
 const onAirMedia = `{"code":"1_a","title":" 방송 ","userId":"tester","userNick":"테스터","category":"music","user":12,"isLive":true,"onAirType":"live","thumbUrl":"https://cdn.pandalive.co.kr/t.jpg","userImg":"https://cdn.pandalive.co.kr/u.png"}`
 
 // site answers as PandaTV does. play is /live/play's status and body.
-func site(t *testing.T, media string, playStatus int, play string) *Client {
+func site(t *testing.T, media string, playStatus int, play string, wantCookie ...string) *Client {
 	t.Helper()
 	mux := http.NewServeMux()
 	srv := httptest.NewServer(mux)
@@ -31,6 +31,9 @@ func site(t *testing.T, media string, playStatus int, play string) *Client {
 	mux.HandleFunc("POST /live/play", func(w http.ResponseWriter, r *http.Request) {
 		if r.FormValue("action") != "watch" || r.FormValue("userId") != "tester" {
 			t.Errorf("play form = %v", r.Form)
+		}
+		if len(wantCookie) > 0 && r.Header.Get("Cookie") != wantCookie[0] {
+			t.Error("direct play lost the account cookie")
 		}
 		w.WriteHeader(playStatus)
 		fmt.Fprint(w, strings.ReplaceAll(play, "SRV", srv.URL))
@@ -61,6 +64,9 @@ func site(t *testing.T, media string, playStatus int, play string) *Client {
 		fmt.Fprint(w, "<html>blocked</html>")
 	})
 	mux.HandleFunc("GET /single.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Cookie") != "" {
+			t.Error("account cookie leaked to CDN")
+		}
 		fmt.Fprint(w, "#EXTM3U\n#EXTINF:2.0,\nseg.ts\n")
 	})
 	c := NewClient(srv.Client())
@@ -69,12 +75,16 @@ func site(t *testing.T, media string, playStatus int, play string) *Client {
 }
 
 func TestPandaTVAutoProxyBlock(t *testing.T) {
-	c := site(t, onAirMedia, 200, `{"result":true,"PlayList":{"hls":[{"url":"SRV/single.m3u8"}]}}`)
+	c := site(t, onAirMedia, 200, `{"result":true,"PlayList":{"hls":[{"url":"SRV/single.m3u8"}]}}`, "sessKey=member")
+	c.Cookies = func() string { return "sessKey=member" }
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/member/bj":
 			fmt.Fprintf(w, `{"result":true,"media":%s,"bjInfo":{"id":"tester"}}`, onAirMedia)
 		case "/live/play":
+			if r.Header.Get("Cookie") != "sessKey=member" {
+				t.Error("proxy play lost the account cookie")
+			}
 			w.WriteHeader(http.StatusForbidden)
 			fmt.Fprint(w, `{"result":false,"errorData":{"code":"block"}}`)
 		default:

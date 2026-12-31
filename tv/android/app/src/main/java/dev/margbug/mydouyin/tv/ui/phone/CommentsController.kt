@@ -286,7 +286,7 @@ internal class CommentsController(
         val t = threads.getValue(scope)
         return when {
             t.total > 0 -> t.total
-            scope == CommentScope.SERIES && !target.hasEpisodeTab && target.seedCount > 0 -> target.seedCount
+            scope == CommentScope.SERIES && !target.hasEpisodeTab && target.seedCount > 0 -> maxOf(target.seedCount, t.items.size.toLong())
             else -> t.items.size.toLong()
         }
     }
@@ -337,6 +337,8 @@ internal class CommentsController(
                         loadedOnce = true,
                         total = when {
                             page.total > 0 -> page.total
+                            // More to come and no total: the page loaded is not the whole, so countFor counts on (#1863).
+                            page.hasMore && page.nextCursor.isNotEmpty() -> t.total
                             // A plugin's page says no total: the video's own count beats the one page loaded (#1484).
                             reset && t.total == 0L -> maxOf(items.size.toLong(), if (target.hasEpisodeTab) 0 else target.seedCount)
                             else -> t.total
@@ -571,7 +573,7 @@ internal class CommentsController(
             return
         }
         update(scope) { t ->
-            t.copy(items = listOf(posted.copy(timeText = posted.timeText.ifEmpty { "刚刚" })) + t.items, total = maxOf(t.total + 1, t.items.size + 1L))
+            t.copy(items = listOf(posted.copy(timeText = posted.timeText.ifEmpty { "刚刚" })) + t.items, total = if (t.total == 0L && t.hasMore) 0 else maxOf(t.total + 1, t.items.size + 1L))
         }
         sortByTime = true
     }

@@ -402,7 +402,7 @@ private fun EditorialFeed(vm: AppViewModel, tab: ChannelTab) {
         null, Load.Loading -> return StatusMessage("加载中…")
         is Load.Failed -> {
             val prevFilters = state.previous?.filters.orEmpty()
-            if (vm.isComicMode(vm.mode) && prevFilters.isNotEmpty()) {
+            if ((vm.mode == Mode.LIVE || vm.isComicMode(vm.mode)) && prevFilters.isNotEmpty()) {
                 Column(Modifier.fillMaxSize().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     FilterChipBar(prevFilters, state.filter, filtersExpanded, { filtersExpanded = !filtersExpanded }, collapsible = false, onSelect = vm::setFilter)
                     Box(Modifier.weight(1f).fillMaxWidth()) { ErrorPane(vm, load.error) { vm.reloadFeed() } }
@@ -447,7 +447,7 @@ private fun EditorialFeed(vm: AppViewModel, tab: ChannelTab) {
                 )
             }
             // Filters sit under the banner, or on top when the channel has none.
-            val heroFirst = sections.firstOrNull() is PhoneBrowseSection.Hero
+            val heroFirst = mode != Mode.LIVE && sections.firstOrNull() is PhoneBrowseSection.Hero
             val filters: () -> Unit = {
                 if (page.filters.isNotEmpty()) item(key = "filters") {
                     if (mode == Mode.DOUYIN && tab.id == DOUYIN_NEARBY) NearbyCityPicker(page.filters.first(), state.filter["city"].orEmpty(), vm::setFilter)
@@ -456,7 +456,7 @@ private fun EditorialFeed(vm: AppViewModel, tab: ChannelTab) {
                         state.filter,
                         filtersExpanded,
                         { filtersExpanded = !filtersExpanded },
-                        collapsible = mode != Mode.YOUTUBE && !vm.isComicMode(mode),
+                        collapsible = mode != Mode.LIVE && mode != Mode.YOUTUBE && !vm.isComicMode(mode),
                         onSelect = vm::setFilter,
                     )
                 }

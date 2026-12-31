@@ -2,6 +2,7 @@ package livehub
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -52,6 +53,7 @@ type Config struct {
 	DouyuCookies          func() string
 	TwitchToken           func() string
 	SOOPCookies           func() string
+	PandaTVCookies        func() string
 	DouyuCookiesUpdated   func([]*http.Cookie)
 	DouyuCookiesUpdatedAt func() time.Time
 	Bili                  bili.Service
@@ -127,6 +129,7 @@ func New(cfg Config) (*Hub, error) {
 	h.twitch.AuthToken = cfg.TwitchToken
 	h.soop.Cookies = cfg.SOOPCookies
 	h.pandatv.AutoProxy = cfg.PandaTVAutoProxy
+	h.pandatv.Cookies = cfg.PandaTVCookies
 	h.providers = map[live.Platform]live.Provider{
 		live.PlatformHuya:    hyProv,
 		live.PlatformDouyu:   &douyuProvider{c: dyuCli},
@@ -220,6 +223,20 @@ func OverseasLogin(p live.Platform, cookies []dy.Cookie) ([]dy.Cookie, string) {
 			if ck.Name == "auth-token" && (domain == "" || domain == "twitch.tv" || domain == "www.twitch.tv") {
 				return []dy.Cookie{ck}, ck.Value
 			}
+		case live.PlatformPandaTV:
+			if domain != "" && domain != "pandalive.co.kr" && domain != "api.pandalive.co.kr" && domain != "www.pandalive.co.kr" {
+				continue
+			}
+			// login_info sets sessKey and a companion cookie with a 64-hex name.
+			if ck.Name == "sessKey" {
+				authenticated = true
+			} else if len(ck.Name) != 64 {
+				continue
+			} else if _, err := hex.DecodeString(ck.Name); err != nil {
+				continue
+			}
+			tickets = append(tickets, ck)
+			pairs = append(pairs, ck.Name+"="+ck.Value)
 		case live.PlatformSOOP:
 			if domain != "" && domain != "sooplive.com" && domain != "api-live.sooplive.com" {
 				continue
@@ -464,6 +481,7 @@ func (h *Hub) CheckStatuses(ctx context.Context, channels []live.Channel) map[st
 								Cover:      info.Cover,
 								Avatar:     faces[info.UID],
 								State:      mapBiliLiveState(info.LiveStatus),
+								StartedAt:  live.StartClock(info.LiveTime, 8),
 								CheckedAt:  now,
 							}
 							continue
@@ -565,6 +583,7 @@ func (p *douyuProvider) CheckStatus(ctx context.Context, roomID string) (live.Ro
 		Cover:      st.Cover,
 		Avatar:     st.Avatar,
 		State:      mapStateString(st.State),
+		StartedAt:  st.StartedAt,
 		CheckedAt:  st.CheckedAt,
 	}, nil
 }
@@ -681,6 +700,7 @@ func (p *biliProvider) CheckStatus(ctx context.Context, roomID string) (live.Roo
 		Cover:      rm.Cover,
 		Avatar:     rm.Face,
 		State:      mapBiliLiveState(rm.LiveStatus),
+		StartedAt:  live.StartClock(rm.LiveTime, 8),
 		CheckedAt:  time.Now(),
 	}, nil
 }
@@ -947,8 +967,21 @@ func (p *douyinProvider) CheckStatus(ctx context.Context, roomID string) (live.R
 		Cover:      v.Cover,
 		Avatar:     v.Avatar,
 		State:      live.StateLive,
+		StartedAt:  douyinStartedAt(realID),
 		CheckedAt:  time.Now(),
 	}, nil
+}
+
+// douyinStartedAt is when a Douyin broadcast began. The web API leaves its
+// create_time 0, but each broadcast is a room of its own, whose ID holds the
+// second it was made in its upper half: 7 to 73 s before the create_time the
+// share page gives, on ten rooms on air (2026-12-31).
+func douyinStartedAt(roomID string) time.Time {
+	id, _ := strconv.ParseInt(roomID, 10, 64)
+	if sec := id >> 32; sec > 1_400_000_000 { // not a web_rid, nor a made-up ID
+		return time.Unix(sec, 0)
+	}
+	return time.Time{}
 }
 
 func (p *douyinProvider) ResolveStream(ctx context.Context, req live.StreamRequest) (live.StreamPlan, error) {

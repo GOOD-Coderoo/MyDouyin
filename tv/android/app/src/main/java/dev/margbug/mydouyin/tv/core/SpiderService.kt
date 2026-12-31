@@ -31,7 +31,7 @@ import kotlinx.serialization.json.put
 
 /**
  * Runs this thread's looper in the place of the one that called, and goes on after a message throws. Plugins
- * post dialogs to the main thread, which fail for want of an Activity and would end the process (#1611).
+ * post dialogs to the main thread, where one that fails, as without [SpiderActivity], would end the process (#1611).
  */
 internal fun surviveCrashes(onCrash: (Throwable) -> Unit) {
     while (true) {
@@ -73,6 +73,7 @@ class SpiderService : Service() {
     override fun onDestroy() {
         scope.cancel()
         spider.close()
+        SpiderScreen.close()
         super.onDestroy()
     }
 }

@@ -208,6 +208,25 @@ func (c *Client) CurrentAccount() Account {
 	return c.session.Account
 }
 
+// setLocale puts the content language and region picked in the settings into
+// an InnerTube client block. With no region picked a signed-in request names
+// none, and YouTube goes by where it comes from, as on its own site (#1863).
+// /player keeps the defaults: wantsSignIn reads its reasons.
+func (c *Client) setLocale(client map[string]any, path string, signedIn bool) {
+	if c.cfg.Locale == nil || path == "player" {
+		return
+	}
+	lang, region := c.cfg.Locale()
+	if lang != "" {
+		client["hl"] = lang
+	}
+	if region != "" {
+		client["gl"] = region
+	} else if signedIn {
+		delete(client, "gl")
+	}
+}
+
 func (c *Client) webContext() map[string]any {
 	c.mu.RLock()
 	ver := c.clientVersion
@@ -245,6 +264,7 @@ func (c *Client) postWebAs(ctx context.Context, path string, body map[string]any
 	if cookie != "" {
 		delete(asMap(webCtx["client"]), "visitorData")
 	}
+	c.setLocale(asMap(webCtx["client"]), path, cookie != "")
 	body["context"] = webCtx
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -311,12 +331,17 @@ func (c *Client) postWebAs(ctx context.Context, path string, body map[string]any
 // page that ends the home, sometimes an empty one, goes on through related
 // videos. When none are new the first page comes back as it is, so a refresh
 // never blanks the feed.
+//
+// All that is for the TV home. Signed in on the web, the home is YouTube's
+// own, in its order and to its own end (#1863).
 func (c *Client) Home(ctx context.Context, continuation string) (FeedPage, error) {
 	if continuation != "" {
 		p, err := c.dropHidden(c.home(ctx, continuation))
 		if err == nil {
 			c.hydrateAvatars(ctx, p.Items, nil)
-			c.servedHome(p, false)
+			if !c.nativeHome(continuation) {
+				c.servedHome(p, false)
+			}
 		}
 		return p, err
 	}
@@ -335,6 +360,19 @@ func (c *Client) Home(ctx context.Context, continuation string) (FeedPage, error
 	first, err := c.dropHidden(c.home(ctx, ""))
 	if err != nil {
 		return first, err
+	}
+	if c.nativeHome(first.Continuation) {
+		// Hidden videos can leave a first page too short to scroll.
+		for try := 0; try < homeInitialTries && len(first.Items) < homeInitialMinCards && first.HasMore; try++ {
+			p, err := c.dropHidden(c.home(ctx, first.Continuation))
+			if err != nil {
+				break
+			}
+			p.Items = append(first.Items, p.Items...)
+			first = p
+		}
+		c.hydrateAvatars(ctx, first.Items, nil)
+		return first, nil
 	}
 	out := FeedPage{Items: c.unseenHome(first.Items)}
 	next := first.Continuation
@@ -367,6 +405,13 @@ func (c *Client) Home(ctx context.Context, continuation string) (FeedPage, error
 	c.hydrateAvatars(ctx, out.Items, nil)
 	c.servedHome(out, true)
 	return out, nil
+}
+
+// nativeHome tells whether the page that goes on at continuation is of the web
+// account's own home, rather than of the TV's or of the topic wall that stands
+// in for an empty one.
+func (c *Client) nativeHome(continuation string) bool {
+	return c.hasWebCookie() && !strings.HasPrefix(continuation, relatedSeedPrefix) && !strings.HasPrefix(continuation, relatedNextPrefix)
 }
 
 // homeRecs is what the home of the session (gen) showed lately, so a home
@@ -461,7 +506,10 @@ func (c *Client) home(ctx context.Context, continuation string) (FeedPage, error
 	if len(items) == 0 && continuation == "" {
 		return c.topicWall(ctx)
 	}
-	// The home runs out after a few pages; it carries on through related
+	if c.hasWebCookie() {
+		return FeedPage{Items: items, Continuation: cont, HasMore: cont != ""}, nil
+	}
+	// The TV home runs out after a few pages; it carries on through related
 	// videos, as a topic's wall does, so a refresh always has more to read.
 	return withRelatedTail(items, cont), nil
 }

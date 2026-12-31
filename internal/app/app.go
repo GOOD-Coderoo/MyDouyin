@@ -985,7 +985,8 @@ type app struct {
 	brandMenuDown         bool
 	brandMenuHover        map[string]bool // by modeGroup.key
 	quitConfirmOpen       bool
-	brandHoverAt          time.Time               // last pointer hover over brand-cluster for quick sibling tab linger
+	brandQuickOpen        bool
+	brandQuickCloseAt     time.Time
 	groupLast             map[string]appMode      // the mode last used of each group, by modeGroup.key
 	modes                 modeLayout              // their order, their groups and the ones hidden from the lists (#197, #1737)
 	groupNaming           string                  // what 频道顺序与显示 takes a group name for: a modeGroup.key
@@ -1119,6 +1120,9 @@ type app struct {
 	// ytAnonymous has MyYouTube play without its logins until YouTube wants
 	// one: 播放时携带 YouTube 登录态 off (#1349). Watch reads it off the UI thread.
 	ytAnonymous atomic.Bool
+	// ytLocale is the content language and region YouTube is asked for, read
+	// off the UI thread too (#1863).
+	ytLocale atomic.Pointer[[2]string]
 
 	newYTService  func(yt.Config) yt.Service // test hook for lazy YouTube service creation
 	openYTStream  func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
@@ -6534,6 +6538,8 @@ func (a *app) awayPlaybackActive() bool {
 	case a.pluginPlaying():
 		p := a.activePlugin()
 		return p != nil && p.player != nil && !p.player.paused && !p.player.finished
+	case a.mode == modeLive && a.ml != nil:
+		return slices.ContainsFunc(a.ml.cells[:], func(cell *liveCell) bool { return cell.hasRoom() && cell.playbackActive() })
 	case a.mode == modeXimalaya:
 		return a.xmPlaying()
 	}
@@ -6625,6 +6631,11 @@ func (a *app) followVideo() {
 			follow(pl.pl.vp)
 			a.pluginTick(p, pl, pl.at(), pl.duration())
 		}
+	case a.mode == modeLive:
+		// Unless Live.Sync goes on taking the pictures due, a room minimized
+		// for a minute comes back all but frozen on Windows, and after some
+		// 6.5 minutes Media Foundation stops it for good (#1916).
+		a.liveTick(nil)
 	case a.mode == modeXimalaya && a.xmPlaying():
 		a.xmTick()
 	case a.isShortVideo() && !a.paused && len(a.pages) > 0:

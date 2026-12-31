@@ -16,7 +16,6 @@ import (
 // liveHot is 热门, the sidebar's list of the most watched rooms on air of
 // the platform chosen in the filter, or of all of them (#1494).
 type liveHot struct {
-	open     bool
 	platform livepkg.Platform
 	next     dy.Pager[livepkg.SearchRoom]
 	rooms    []livepkg.SearchRoom
@@ -36,7 +35,7 @@ func (a *app) liveOpenHot() {
 	l.leaveDiscover()
 	l.sidebarCollapsed = false
 	h := &l.hot
-	h.open = true
+	l.shelf = liveDockHot
 	if h.platform != l.platformFilter || h.next == nil || !h.busy && a.clockNow().Sub(h.at) > liveHotFresh {
 		a.liveReloadHot(l)
 	}
@@ -53,7 +52,7 @@ func (a *app) liveReloadHot(l *liveApp) {
 
 // liveListRooms starts h over with the rooms next pages through.
 func (a *app) liveListRooms(h *liveHot, p livepkg.Platform, next dy.Pager[livepkg.SearchRoom]) {
-	*h = liveHot{open: h.open, platform: p, gen: h.gen + 1, next: next}
+	*h = liveHot{platform: p, gen: h.gen + 1, next: next}
 	a.liveMoreHot(h)
 }
 
@@ -86,7 +85,7 @@ func (a *app) livePlatformPicked(l *liveApp, p livepkg.Platform) {
 	switch {
 	case l.discoverOpen && l.discoverKeyword != "":
 		a.liveRunSearch(l.discoverKeyword)
-	case l.hot.open && l.hot.platform != p:
+	case l.shelf == liveDockHot && l.hot.platform != p:
 		a.liveReloadHot(l)
 	}
 }
@@ -98,13 +97,13 @@ func (a *app) liveDockState(l *liveApp) func(dockSpec) dockState {
 			return dockState{on: l.platformFilter == plat, click: func() { a.livePlatformPicked(l, plat) }}
 		}
 		if sp.root == liveDockHot {
-			return dockState{on: l.hot.open, click: a.liveOpenHot}
+			return dockState{on: l.shelf == liveDockHot, click: a.liveOpenHot}
 		}
-		return dockState{on: !l.hot.open, click: func() { l.hot.open = false }}
+		return dockState{on: l.shelf == sp.root, click: func() { l.shelf = sp.root }}
 	}
 }
 
-// liveListTabs switch the sidebar between the subscriptions and 热门.
+// liveListTabs switch the sidebar between the subscriptions, 热门 and 历史.
 func (a *app) liveListTabs(c *ui.Context, l *liveApp) {
 	tabs := slices.DeleteFunc(a.shownDock(modeLive, modeDockCatalogs[modeLive], a.liveDockState(l)), func(it dockItem) bool { return !it.isPage })
 	if len(tabs) == 1 && tabs[0].on {

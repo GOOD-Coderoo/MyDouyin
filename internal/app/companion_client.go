@@ -1106,7 +1106,7 @@ func classifyPCTouchedPath(rel string, tm *pcTouchedModes) {
 		tm.hg = true
 	case strings.HasPrefix(rel, "Douyin/ximalaya"), rel == "Douyin/ximalaya-session.json":
 		tm.xm = true
-	case rel == "Douyin/huya-cookies.json", rel == "Douyin/douyu-cookies.json", rel == "Douyin/twitch-cookies.json", rel == "Douyin/soop-cookies.json":
+	case rel == "Douyin/huya-cookies.json", rel == "Douyin/douyu-cookies.json", rel == "Douyin/twitch-cookies.json", rel == "Douyin/soop-cookies.json", rel == "Douyin/pandatv-cookies.json":
 		tm.live = true
 	case strings.HasPrefix(rel, "Douyin/tvbox/"):
 		tm.tv = true

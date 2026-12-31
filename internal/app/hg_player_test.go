@@ -472,7 +472,7 @@ func TestHGPlayerSwipeResumeAndClose(t *testing.T) {
 	a.hgStepEpisode(1)
 	opened(1, 0).setPos(34 * time.Second)
 	a.hgStepEpisode(-1)
-	opened(0, 23).setPos(87 * time.Second)
+	opened(0, 23).setPos(89 * time.Second)
 	a.hgStepEpisode(1)
 	opened(1, 34)
 	a.hgStepEpisode(-1)

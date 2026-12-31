@@ -73,6 +73,7 @@ type ytMode struct {
 	mu       sync.Mutex
 	devCodes map[string]string // QR session → device code
 	comments tokenCache        // video → its comments' first token
+	totals   tokenCache        // video → how many comments its page says it has
 	replies  tokenCache        // comment ID → its replies' first token
 	channels []yt.SubChannel   // the subscribed channels, 订阅's channel filter
 	tokens   tokenCache        // video → its card's feedback token (yt.Video.FeedbackToken)
@@ -112,6 +113,10 @@ func newYTMode(e *env) (adapter, error) {
 		PreferH264: !av1,
 
 		AnonymousFirst: func() bool { return !e.settings.Get().YouTubeSignedPlay },
+		Locale: func() (string, string) {
+			s := e.settings.Get()
+			return s.YouTubeLanguage, s.YouTubeRegion
+		},
 	}
 	svc := newYTService(cfg)
 	return &ytMode{
@@ -556,13 +561,16 @@ func (m *ytMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) {
 	if d.ID == "" {
 		d.ID = q.ID
 	}
-	m.noteComments(d.ID, d.CommentsToken)
+	m.noteComments(d.ID, d)
 	card := m.cardWithCover(d.Video, d.Video.Cover)
 	if d.SubCountText != "" {
 		card.Extra["authorFans"] = d.SubCountText
 	}
 	if likes := parseCountText(d.LikesText); likes > 0 {
 		card.Extra["likeCount"] = likes
+	}
+	if n := parseCountText(d.CommentsText); n > 0 {
+		card.Extra["commentCount"] = n
 	}
 	signed := m.svc.HasSession()
 	var tags []string
@@ -592,13 +600,15 @@ func (m *ytMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) {
 	}, nil
 }
 
-func (m *ytMode) noteComments(id, token string) {
-	if token == "" {
-		return
-	}
+func (m *ytMode) noteComments(id string, d yt.VideoDetail) {
 	m.mu.Lock()
-	m.comments.put(id, token, 200)
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+	if d.CommentsToken != "" {
+		m.comments.put(id, d.CommentsToken, 200)
+	}
+	if d.CommentsText != "" {
+		m.totals.put(id, d.CommentsText, 200)
+	}
 }
 
 func (m *ytMode) noteReplyToken(commentID, token string) {
@@ -624,7 +634,7 @@ func (m *ytMode) Comments(ctx context.Context, id, cursor string) (CommentPage, 
 				return CommentPage{}, m.err(err)
 			}
 			token = d.CommentsToken
-			m.noteComments(id, token)
+			m.noteComments(id, d)
 		}
 		if token == "" {
 			return CommentPage{Items: []Comment{}}, nil
@@ -639,6 +649,11 @@ func (m *ytMode) Comments(ctx context.Context, id, cursor string) (CommentPage, 
 		Total:      parseCountText(p.TotalText),
 		NextCursor: p.Continuation,
 		HasMore:    p.Continuation != "",
+	}
+	if cursor == "" && out.Total == 0 {
+		m.mu.Lock()
+		out.Total = parseCountText(m.totals.m[id])
+		m.mu.Unlock()
 	}
 	for _, c := range p.Items {
 		m.noteReplyToken(c.ID, c.ReplyToken)
@@ -714,9 +729,9 @@ func (m *ytMode) TranslateTexts(ctx context.Context, texts []string) ([]string, 
 // countText is the first number of a count's text: its digits, thousands set
 // apart by commas or spaces, a fraction, and a unit. A letter unit is not
 // one that begins a word, as in 12 Kommentare.
-var countText = regexp.MustCompile(`(\d+(?:[, \x{a0}\x{202f}]\d{3})*)(?:[.,](\d+))?[ \x{a0}\x{202f}]*(?:([KkMmBb])(?:\P{Latin}|$)|([万萬亿億]))?`)
+var countText = regexp.MustCompile(`(\d+(?:[, \x{a0}\x{202f}]\d{3})*)(?:[.,](\d+))?[ \x{a0}\x{202f}]*(?:([KkMmBb])(?:\P{Latin}|$)|([万萬亿億천만억]))?`)
 
-var countUnits = map[string]float64{"": 1, "K": 1e3, "M": 1e6, "B": 1e9, "万": 1e4, "萬": 1e4, "亿": 1e8, "億": 1e8}
+var countUnits = map[string]float64{"": 1, "K": 1e3, "M": 1e6, "B": 1e9, "万": 1e4, "萬": 1e4, "亿": 1e8, "億": 1e8, "천": 1e3, "만": 1e4, "억": 1e8}
 
 // parseCountText reads a count as sites print it, whatever words go with it:
 // 1234, 1.2K, 3.4M, 1.2万 条评论, 4,532 Comments; 0 for text with none.
@@ -842,7 +857,7 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 		return PlaySession{}, ErrUnsupported("YouTube 提示：" + ws.PlayabilityErr)
 	}
 	d := ws.Detail
-	m.noteComments(id, d.CommentsToken)
+	m.noteComments(id, d)
 	var segments func() []SkipSegment
 	if !ws.IsLive {
 		segments = m.skipSegments(id)
@@ -855,7 +870,7 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 		Subtitle: joinNonEmpty(" · ", d.ViewText, d.PublishText),
 		Actions: PlayActions{
 			CanLike: signed, Liked: d.Liked, CanCollect: signed, CanFollow: signed && d.ChannelID != "",
-			Followed: d.Subscribed, LikeCount: parseCountText(d.LikesText),
+			Followed: d.Subscribed, LikeCount: parseCountText(d.LikesText), CommentCount: parseCountText(d.CommentsText),
 		},
 		Qualities: []Quality{}, Routes: []RouteRef{}, Episodes: []Episode{}, Subtitles: []Subtitle{},
 	}

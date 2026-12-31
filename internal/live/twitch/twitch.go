@@ -79,9 +79,10 @@ type gqlChannel struct {
 	DisplayName string `json:"displayName"`
 	Avatar      string `json:"profileImageURL"`
 	Stream      *struct {
-		Title   string `json:"title"`
-		Viewers int64  `json:"viewersCount"`
-		Game    *struct {
+		Title     string    `json:"title"`
+		CreatedAt time.Time `json:"createdAt"`
+		Viewers   int64     `json:"viewersCount"`
+		Game      *struct {
 			DisplayName string `json:"displayName"`
 		} `json:"game"`
 		Preview string `json:"previewImageURL"`
@@ -95,7 +96,7 @@ type gqlChannel struct {
 }
 
 const channelFields = `login displayName profileImageURL(width:150) ` +
-	`stream{title viewersCount game{displayName} previewImageURL(width:640,height:360)} ` +
+	`stream{title createdAt viewersCount game{displayName} previewImageURL(width:640,height:360)} ` +
 	`broadcastSettings{title game{displayName}}`
 
 func (ch gqlChannel) title() string {
@@ -230,7 +231,12 @@ func (c *Client) CheckStatus(ctx context.Context, roomID string) (live.RoomStatu
 		return live.RoomStatus{}, err
 	}
 	login := strings.ToLower(ch.Login)
+	var started time.Time
+	if ch.Stream != nil {
+		started = ch.Stream.CreatedAt
+	}
 	return live.RoomStatus{
+		StartedAt:  started,
 		Platform:   live.PlatformTwitch,
 		RoomID:     login,
 		RealRoomID: login,
@@ -292,10 +298,34 @@ func (c *Client) SearchRooms(ctx context.Context, keyword string, limit int) ([]
 // refuses the cursor of a next page to clients without its integrity token
 // (seen 2026-12-24), so there is only page 1.
 func (c *Client) HotRooms(ctx context.Context, page int) ([]live.SearchRoom, bool, error) {
+	return c.AreaRooms(ctx, "", page)
+}
+
+func (c *Client) Areas(ctx context.Context) ([]live.Area, error) {
+	var data struct {
+		Games struct {
+			Edges []struct {
+				Node struct{ ID, DisplayName string }
+			}
+		}
+	}
+	if err := c.gql(ctx, `query{games(first:20){edges{node{id displayName}}}}`, nil, &data); err != nil {
+		return nil, err
+	}
+	var areas []live.Area
+	for _, edge := range data.Games.Edges {
+		if game := edge.Node; game.ID != "" && game.DisplayName != "" {
+			areas = append(areas, live.Area{ID: game.ID, Name: game.DisplayName})
+		}
+	}
+	return areas, nil
+}
+
+func (c *Client) AreaRooms(ctx context.Context, area string, page int) ([]live.SearchRoom, bool, error) {
 	if page > 1 {
 		return nil, false, nil
 	}
-	var data struct {
+	type directory struct {
 		Streams *struct {
 			Edges []struct {
 				Node *struct {
@@ -304,8 +334,18 @@ func (c *Client) HotRooms(ctx context.Context, page int) ([]live.SearchRoom, boo
 			} `json:"edges"`
 		} `json:"streams"`
 	}
-	if err := c.gql(ctx, `query{streams(first:30){edges{node{broadcaster{`+channelFields+`}}}}}`, nil, &data); err != nil {
-		return nil, false, err
+	const streams = `streams(first:30){edges{node{broadcaster{` + channelFields + `}}}}`
+	var data directory
+	if area == "" {
+		if err := c.gql(ctx, `query{`+streams+`}`, nil, &data); err != nil {
+			return nil, false, err
+		}
+	} else {
+		var reply struct{ Game directory }
+		if err := c.gql(ctx, `query($id:ID!){game(id:$id){`+streams+`}}`, map[string]any{"id": area}, &reply); err != nil {
+			return nil, false, err
+		}
+		data = reply.Game
 	}
 	if data.Streams == nil {
 		return nil, false, errors.New("twitch: gql: no streams")

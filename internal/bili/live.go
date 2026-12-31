@@ -268,6 +268,7 @@ func (c *Client) LiveRoomInfo(ctx context.Context, roomID int64) (LiveRoom, erro
 		Keyframe       string    `json:"keyframe"`
 		Online         flexInt64 `json:"online"`
 		LiveStatus     flexInt64 `json:"live_status"`
+		LiveTime       string    `json:"live_time"`
 		AreaName       string    `json:"area_name"`
 		ParentAreaName string    `json:"parent_area_name"`
 	}
@@ -291,6 +292,7 @@ func (c *Client) LiveRoomInfo(ctx context.Context, roomID int64) (LiveRoom, erro
 		ParentAreaName: strings.TrimSpace(payload.ParentAreaName),
 		Online:         int64(payload.Online),
 		LiveStatus:     int(payload.LiveStatus),
+		LiveTime:       payload.LiveTime,
 	}, nil
 }
 
@@ -387,6 +389,7 @@ func (c *Client) LiveRoomStatusesBatch(ctx context.Context, roomIDs []int64) (ma
 				ShortID        flexInt64 `json:"short_id"`
 				UID            flexInt64 `json:"uid"`
 				LiveStatus     flexInt64 `json:"live_status"`
+				LiveTime       string    `json:"live_time"`
 				Title          string    `json:"title"`
 				UName          string    `json:"uname"`
 				Cover          string    `json:"cover"`
@@ -425,6 +428,7 @@ func (c *Client) LiveRoomStatusesBatch(ctx context.Context, roomIDs []int64) (ma
 				ParentAreaName: strings.TrimSpace(r.ParentAreaName),
 				Online:         int64(r.Online),
 				LiveStatus:     liveStatus,
+				LiveTime:       r.LiveTime,
 				Status:         status,
 			}
 			if info.RoomID > 0 {

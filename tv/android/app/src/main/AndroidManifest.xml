@@ -250,6 +250,14 @@
             android:exported="false"
             android:process=":tvbox_dex" />
 
+        <!-- The window T3 plugins show their dialogs in, in the process that runs them (#1943). -->
+        <activity
+            android:name=".core.SpiderActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density"
+            android:exported="false"
+            android:process=":tvbox_dex"
+            android:theme="@style/Theme.MyDouyinTV.Spider" />
+
         <service
             android:name=".player.AudioPlaybackService"
             android:exported="false"

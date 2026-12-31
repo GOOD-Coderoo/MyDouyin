@@ -162,7 +162,30 @@ type RoomStatus struct {
 	Cover      string    `json:"cover,omitempty"`
 	Avatar     string    `json:"avatar,omitempty"`
 	State      LiveState `json:"state"`
-	CheckedAt  time.Time `json:"checkedAt"`
+	// StartedAt is when the room on air went live, zero where the platform
+	// does not say.
+	StartedAt time.Time `json:"startedAt,omitzero"`
+	CheckedAt time.Time `json:"checkedAt"`
+}
+
+// StartUnix is a RoomStatus.StartedAt a platform gives in Unix seconds, zero
+// for none.
+func StartUnix(sec int64) time.Time {
+	if sec <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(sec, 0)
+}
+
+// StartClock is one given as a site's wall clock, "2026-12-31 11:43:32", in
+// its zone, hours east of UTC. What is no such time, as Bilibili's
+// "0000-00-00 00:00:00" for a room off air, is none.
+func StartClock(s string, zone int) time.Time {
+	t, err := time.ParseInLocation(time.DateTime, strings.TrimSpace(s), time.FixedZone("", zone*3600))
+	if err != nil {
+		return time.Time{}
+	}
+	return t
 }
 
 // FollowSync is what came of asking one platform's account for the rooms it

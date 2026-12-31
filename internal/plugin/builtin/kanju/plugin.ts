@@ -1,4 +1,6 @@
 import type {
+  AuthInfo,
+  PlayProgressEvent,
   BrowsePage,
   BrowseQuery,
   CalendarDay,
@@ -325,6 +327,63 @@ export async function resolveLine(ticket: string): Promise<LineOption> {
   return line;
 }
 
+export function logout(): void {
+  host.kvSet("accountScope", null);
+  host.clearCookies();
+}
+
+export function importCookie(raw: string): void {
+  if (!raw.includes("=")) throw new Error("请粘贴看剧AI 的完整 Cookie");
+  logout();
+  host.importCookie(raw, host.config().baseUrl);
+}
+
+export async function authStatus(): Promise<AuthInfo> {
+  const guest = { signed_in: false, is_guest: true };
+  if (host.kvGet("__session_authenticated") !== "true") return guest;
+  let me;
+  try {
+    me = await api("GET", "/v1/users/me");
+  } catch (e) {
+    if (!(e instanceof SiteError && e.status === 401)) throw e;
+  }
+  if (me?.authenticated !== true || !trimStr(me.id)) {
+    host.kvSet("accountScope", null);
+    return guest;
+  }
+  if (!host.kvGet("accountScope")) host.kvSet("accountScope", host.randomHex(16));
+  const quota = await api("GET", "/v1/users/me/quota?view=summary").catch(() => null);
+  return {
+    signed_in: true, user_id: me.id, nickname: firstText(me.display_name, me.id),
+    quota_used: toInt(quota?.used_tokens), quota_max: toInt(quota?.limit_tokens),
+  };
+}
+
+async function resumeSeconds(episode: EpisodeResolve): Promise<number> {
+  const history = await api("GET", "/v1/users/me/history?limit=24&update_view=text");
+  const item = list(history?.items).find((h) =>
+    episode.episode_id && h.episode_id ? h.episode_id === episode.episode_id : h.episode_token === episode.episode_token,
+  );
+  return toInt(item?.position_seconds);
+}
+
+export async function reportPlayProgress(ev: PlayProgressEvent): Promise<void> {
+  const position = Math.trunc(ev.position_sec || 0);
+  if (!ev.work_id || !ev.episode_id || position <= 0 || ev.event === "start") return;
+  const scope = host.kvGet("accountScope");
+  if (!scope || ev.play_session_id !== scope) return;
+  const op = {
+    op_id: host.randomHex(16), type: "history_upsert",
+    payload: {
+      variant_id: ev.work_id, episode_id: ev.episode_id, episode_token: ev.episode_token,
+      position_seconds: position, duration_seconds: ev.duration_sec ? Math.trunc(ev.duration_sec) : undefined,
+      watched_at: new Date(host.nowMillis()).toISOString(),
+    },
+  };
+  const result = await api("POST", "/v1/users/me/library/sync", { ops: [op] });
+  if (!list(result?.accepted_op_ids).includes(op.op_id)) throw new Error("看剧AI 未接受观看进度");
+}
+
 export async function resolvePlayable(token: string, preferred: string): Promise<ResolvedStream> {
   const episode = await resolveEpisode(token);
   const want = trimStr(preferred).toLowerCase();
@@ -347,7 +406,10 @@ export async function resolvePlayable(token: string, preferred: string): Promise
         continue;
       }
     }
+    const scope = trimStr(host.kvGet("accountScope"));
     return {
+      play_session_id: scope,
+      resume_position_sec: scope ? await resumeSeconds(episode).catch(() => 0) : 0,
       stream_url: line.url,
       url_kind: line.url_kind,
       provider_id: candidate.provider_id,

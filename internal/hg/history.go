@@ -212,8 +212,10 @@ func PlayedThrough(pos, dur time.Duration) bool {
 
 // restartTail is how near its end an episode left there starts over. It is
 // shorter than EpisodeTail: the last seconds of a one-minute episode are still
-// worth going back to, though the episode counts as watched (#1895).
-const restartTail = 3 * time.Second
+// worth going back to, though the episode counts as watched (#1895, #1921).
+// One played to its end has no position left to go back to (FinishEpisode);
+// this is for a record of its end from elsewhere, or one left on its last frames.
+const restartTail = time.Second
 
 // StartsOver reports whether an episode dur long, left at pos, plays from its
 // start when opened again.

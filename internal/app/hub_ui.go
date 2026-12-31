@@ -1060,12 +1060,18 @@ func (a *app) hubClearControl(c *ui.Context) {
 	})
 	if b.Clicked() {
 		u.clearAsk = false
-		a.hub.Clear(u.filter)
-		u.items = a.hub.Visible(u.items)
-		u.itemsRev++
-		if u.loading { // a load under way read the history before the clear
-			a.refreshHubHistory()
-		}
+		a.clearHubHistory(u.filter)
+	}
+}
+
+// clearHubHistory empties src's watch history, every source's when "".
+func (a *app) clearHubHistory(src hub.Source) {
+	a.hub.Clear(src)
+	u := &a.hubUI
+	u.items = a.hub.Visible(u.items)
+	u.itemsRev++
+	if u.loading { // a load under way read the history before the clear
+		a.refreshHubHistory()
 	}
 }
 

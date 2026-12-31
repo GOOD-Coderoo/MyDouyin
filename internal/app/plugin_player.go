@@ -173,6 +173,7 @@ type pluginPlayer struct {
 	subLoadedURL    string
 	subLoading      bool
 	subGen          int
+	nativeAudio     nativeAudioSelector
 	mkvAudioTracks  []media.AudioTrack
 	mkvAudioNum     uint64
 	wantMKVAudioNum uint64
@@ -2234,6 +2235,7 @@ func (a *app) pluginSwitchLine(p *pluginApp, pl *pluginPlayer, line plugin.LineO
 			pl.errMsg = ""
 			pl.finished = false
 			a.pluginSyncMKVTracks(p, pl)
+			pl.initNativeAudio(p)
 
 			if pl.isLive() {
 				pl.lastAt = 0

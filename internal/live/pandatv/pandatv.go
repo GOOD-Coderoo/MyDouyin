@@ -29,7 +29,7 @@ const (
 var (
 	ErrRoomNotFound = errors.New("没有找到这个 PandaTV 主播")
 	ErrIPBlocked    = errors.New("PandaTV 限制了当前网络出口的 IP，无法播放")
-	ErrNeedLogin    = errors.New("该直播间需要登录 PandaTV 或完成成人认证，暂不支持播放")
+	ErrNeedLogin    = errors.New("该直播间需要登录 PandaTV 或完成成人认证")
 	ErrNeedPassword = errors.New("该直播间设有密码，暂不支持播放")
 	ErrNeedPay      = errors.New("该直播间仅限粉丝或付费观众，暂不支持播放")
 	ErrNeedCaptcha  = errors.New("PandaTV 要求人机验证，请稍后再试")
@@ -42,6 +42,7 @@ type Client struct {
 	hc        *http.Client
 	APIURL    string
 	AutoProxy func(string) bool
+	Cookies   func() string
 }
 
 var _ live.Provider = (*Client)(nil)
@@ -77,6 +78,7 @@ type media struct {
 	Category  string `json:"category"`
 	Viewers   int64  `json:"user"`
 	IsLive    bool   `json:"isLive"`
+	StartTime string `json:"startTime"` // Korea's clock
 	OnAirType string `json:"onAirType"` // "live", or "rec" for a rerun on air
 	Thumb     string `json:"thumbUrl"`
 	Avatar    string `json:"userImg"`
@@ -127,6 +129,14 @@ func (c *Client) post(ctx context.Context, path string, form url.Values, out any
 	req.Header.Set("User-Agent", live.DesktopUA)
 	req.Header.Set("Origin", originURL)
 	req.Header.Set("Referer", originURL+"/")
+	if path == "/member/login_info" {
+		req.Header.Set("X-Device-Info", `{"t":"webPc","v":"1.0","ui":0}`)
+	}
+	if c.Cookies != nil && (path == "/live/play" || path == "/live/bookmark" || path == "/member/login_info") {
+		if cookie := c.Cookies(); cookie != "" {
+			req.Header.Set("Cookie", cookie)
+		}
+	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		return err
@@ -139,6 +149,75 @@ func (c *Client) post(ctx context.Context, path string, form url.Values, out any
 		return fmt.Errorf("pandatv: %s status %d: %w", path, resp.StatusCode, err)
 	}
 	return nil
+}
+
+// Visitors also receive sessKey and result=true, so check the account before saving.
+func (c Client) VerifyLogin(ctx context.Context, cookie string) error {
+	if cookie == "" {
+		return errors.New("缺少 PandaTV 会话 Cookie")
+	}
+	c.Cookies = func() string { return cookie }
+	var data struct {
+		reply
+		LoginInfo struct {
+			UserInfo struct {
+				IsLogin bool `json:"isLogin"`
+			} `json:"userInfo"`
+		} `json:"loginInfo"`
+	}
+	if err := c.post(ctx, "/member/login_info", url.Values{"loginYN": {"Y"}}, &data); err != nil {
+		return errors.New("无法验证 PandaTV 登录状态，请稍后再试")
+	}
+	if !data.Result || !data.LoginInfo.UserInfo.IsLogin {
+		return errors.New("PandaTV 未登录或会话已过期")
+	}
+	return nil
+}
+
+func (c *Client) AccountFollows(ctx context.Context) live.AccountFollows {
+	if c.Cookies == nil || c.Cookies() == "" {
+		return live.AccountFollows{Sync: live.FollowSignedOut}
+	}
+	out := live.AccountFollows{Sync: live.FollowSynced}
+	for offset := 0; offset < 10*pageSize; {
+		var data struct {
+			reply
+			List []struct {
+				UserID   string `json:"userId"`
+				UserNick string `json:"userNick"`
+				Avatar   string `json:"userImg"`
+				Media    media  `json:"media"`
+			} `json:"list"`
+			Page struct {
+				Total int `json:"total"`
+			} `json:"page"`
+		}
+		form := url.Values{"offset": {strconv.Itoa(offset)}, "limit": {strconv.Itoa(pageSize)}, "isLive": {"Y"}, "hideOnly": {"N"}}
+		if err := c.post(ctx, "/live/bookmark", form, &data); err != nil {
+			return live.AccountFollows{Err: err}
+		}
+		if !data.Result {
+			return live.AccountFollows{Err: errors.New("无法读取 PandaTV 关注列表")}
+		}
+		for _, item := range data.List {
+			id, ok := normalizeID(item.UserID)
+			if !ok {
+				continue
+			}
+			m := item.Media
+			out.Rooms = append(out.Rooms, live.RoomStatus{
+				Platform: live.PlatformPandaTV, RoomID: id, RealRoomID: m.Code,
+				Anchor: item.UserNick, Avatar: item.Avatar, Title: m.Title, Category: m.category(), Cover: m.Thumb,
+				State: live.StateLive, StartedAt: live.StartClock(m.StartTime, 9), CheckedAt: time.Now(),
+			})
+		}
+		offset += len(data.List)
+		if len(data.List) == 0 || offset >= data.Page.Total {
+			return out
+		}
+	}
+	out.Partial = true
+	return out
 }
 
 func (c *Client) CheckStatus(ctx context.Context, roomID string) (live.RoomStatus, error) {
@@ -177,6 +256,7 @@ func (c *Client) CheckStatus(ctx context.Context, roomID string) (live.RoomStatu
 		Cover:      m.Thumb,
 		Avatar:     data.BJInfo.Thumb,
 		State:      m.state(),
+		StartedAt:  live.StartClock(m.StartTime, 9),
 		CheckedAt:  time.Now(),
 	}, nil
 }
@@ -234,7 +314,7 @@ func (c *Client) ResolveStream(ctx context.Context, req live.StreamRequest) (liv
 		// Only retry an IP block on an automatically selected proxy. The HLS
 		// master and segments need the same exit as the second play request.
 		direct := NewClient(&http.Client{Transport: directMedia.Transport, Timeout: c.hc.Timeout})
-		direct.APIURL = c.APIURL
+		direct.APIURL, direct.Cookies = c.APIURL, c.Cookies
 		plan.MediaClient = directMedia
 		err = direct.play(ctx, req, &plan)
 	}

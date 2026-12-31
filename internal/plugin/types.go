@@ -471,6 +471,7 @@ type CatalogCard struct {
 	ID          string   `json:"id"`
 	WorkID      string   `json:"work_id,omitempty"`
 	Title       string   `json:"title"`
+	Tooltip     string   `json:"tooltip,omitempty"`
 	ContentKind string   `json:"content_kind,omitempty"`
 	KindLabel   string   `json:"kind_label,omitempty"` // the type to show, where ContentKind alone does not say it
 	Year        int      `json:"year,omitempty"`

@@ -196,6 +196,7 @@ type liveAuthUI struct {
 	qrExpired   bool
 	qrSlow      bool
 	pollGen     int
+	verifyGen   int
 	pasteOpen   bool
 	cookieDraft string
 	cookieBox   ui.Handle
@@ -397,7 +398,7 @@ func (a *app) liveSelectAuthPlatform(p livepkg.Platform) {
 		} else if q := l.auth.huya; !q.loading && (q.bmp == nil || q.expired) {
 			a.liveStartHuyaQR()
 		}
-	case livepkg.PlatformDouyu, livepkg.PlatformTwitch, livepkg.PlatformSOOP:
+	case livepkg.PlatformDouyu, livepkg.PlatformTwitch, livepkg.PlatformSOOP, livepkg.PlatformPandaTV:
 		if l.auth.wv == nil || l.auth.wvPlatform != p {
 			a.liveStartWebLogin(p)
 		}
@@ -487,6 +488,8 @@ func liveAuthURLAndSite(p livepkg.Platform) (loginURL, domain string) {
 		return douyuLoginURL, "douyu.com"
 	case livepkg.PlatformTwitch:
 		return "https://www.twitch.tv/login", "twitch.tv"
+	case livepkg.PlatformPandaTV:
+		return "https://www.pandalive.co.kr/", "pandalive.co.kr"
 	case livepkg.PlatformSOOP:
 		return "https://login.sooplive.com/afreeca/login.php", "sooplive.com"
 	default:
@@ -651,7 +654,7 @@ func (a *app) liveStartWebLogin(p livepkg.Platform) {
 	l.auth.pollGen++
 	gen := l.auth.pollGen
 	startedAt := time.Now()
-	var authSeenAt time.Time
+	var authSeenAt, nextCheck time.Time
 
 	go func() {
 		ticker := time.NewTicker(650 * time.Millisecond)
@@ -675,6 +678,16 @@ func (a *app) liveStartWebLogin(p livepkg.Platform) {
 				return
 			}
 			parsed := dyCookies(list)
+			if p == livepkg.PlatformPandaTV {
+				_, cookie := livehub.OverseasLogin(p, parsed)
+				if cookie == "" || time.Now().Before(nextCheck) {
+					continue
+				}
+				nextCheck = time.Now().Add(5 * time.Second)
+				if l.hub.PandaTV().VerifyLogin(context.Background(), cookie) != nil {
+					continue
+				}
+			}
 			if hasLiveAuthCookies(p, parsed) {
 				if authSeenAt.IsZero() {
 					authSeenAt = time.Now()
@@ -763,7 +776,33 @@ func (a *app) liveFinishWebLoginNow(p livepkg.Platform) {
 		l.auth.errMsg = "尚未检测到登录 Cookie，请先完成扫码或登录"
 		return
 	}
+	if p == livepkg.PlatformPandaTV {
+		a.liveVerifyPandaLogin(parsed)
+		return
+	}
 	a.liveFinishWebLogin(p, parsed)
+}
+
+func (a *app) liveVerifyPandaLogin(list []dy.Cookie) {
+	const p = livepkg.PlatformPandaTV
+	l := a.ml
+	_, cookie := livehub.OverseasLogin(p, list)
+	l.auth.errMsg = "正在验证 PandaTV 登录状态…"
+	l.auth.verifyGen++
+	gen, verify := l.auth.pollGen, l.auth.verifyGen
+	go func() {
+		err := l.hub.PandaTV().VerifyLogin(context.Background(), cookie)
+		a.post(func() {
+			if a.ml != l || l.auth.pollGen != gen || l.auth.verifyGen != verify || l.auth.platform != p || !l.auth.open {
+				return
+			}
+			if err != nil {
+				l.auth.errMsg = err.Error()
+				return
+			}
+			a.liveFinishWebLogin(p, list)
+		})
+	}()
 }
 
 func (a *app) liveFinishWebLogin(p livepkg.Platform, parsed []dy.Cookie) {
@@ -774,6 +813,7 @@ func (a *app) liveFinishWebLogin(p livepkg.Platform, parsed []dy.Cookie) {
 	}
 	a.liveDestroyAuthWebView()
 	l.auth.errMsg = ""
+	l.auth.pasteOpen, l.auth.cookieDraft = false, ""
 	a.toast = "已保存 " + livePlatformLabel(p) + " 登录状态"
 	a.liveReloadPlatformCells(p)
 	a.liveSignedIn(p)
@@ -797,6 +837,10 @@ func (a *app) liveImportCookieText(p livepkg.Platform, raw string) {
 		l.auth.errMsg = "无法识别粘贴的 Cookie 格式"
 		return
 	}
+	if p == livepkg.PlatformPandaTV {
+		a.liveVerifyPandaLogin(list)
+		return
+	}
 	if err := a.liveSaveCookies(p, list); err != nil {
 		l.auth.errMsg = "保存 Cookie 失败：" + err.Error()
 		return
@@ -818,8 +862,11 @@ func (a *app) liveSaveCookies(p livepkg.Platform, list []dy.Cookie) error {
 	}
 	var header string
 	switch p {
-	case livepkg.PlatformTwitch, livepkg.PlatformSOOP:
+	case livepkg.PlatformTwitch, livepkg.PlatformSOOP, livepkg.PlatformPandaTV:
 		list, header = livehub.OverseasLogin(p, list)
+		if header == "" && p == livepkg.PlatformPandaTV {
+			return errors.New("缺少 PandaTV 会话 Cookie")
+		}
 		if header == "" {
 			return errors.New(onOff(p == livepkg.PlatformTwitch, "缺少有效的 auth-token", "缺少有效的 AuthTicket"))
 		}
@@ -844,7 +891,7 @@ func (a *app) liveSaveCookies(p livepkg.Platform, list []dy.Cookie) error {
 	case livepkg.PlatformDouyu:
 		l.douyuCookieStr, l.douyuLoggedIn = header, true
 		l.douyuCookieUpdatedAt = time.Now()
-	case livepkg.PlatformTwitch, livepkg.PlatformSOOP:
+	case livepkg.PlatformTwitch, livepkg.PlatformSOOP, livepkg.PlatformPandaTV:
 		l.overseas[p] = list
 	}
 	l.cookieMu.Unlock()
@@ -973,7 +1020,7 @@ func (a *app) liveLogoutPlatform(p livepkg.Platform) {
 	case livepkg.PlatformDouyu:
 		l.douyuCookieStr, l.douyuLoggedIn = "", false
 		l.douyuCookieUpdatedAt = time.Time{}
-	case livepkg.PlatformTwitch, livepkg.PlatformSOOP:
+	case livepkg.PlatformTwitch, livepkg.PlatformSOOP, livepkg.PlatformPandaTV:
 		delete(l.overseas, p)
 	}
 	l.cookieMu.Unlock()
@@ -1102,7 +1149,7 @@ func (a *app) liveDialogs(c *ui.Context) {
 
 	w, h := c.Size()
 	panelW := min(float32(onOff(fullWeb || dyVerify, 780, 620)), w-40)
-	panelH := min(float32(onOff(fullWeb || dyVerify, 600, 470)), h-40)
+	panelH := min(float32(onOff(fullWeb || dyVerify, 600, 520)), h-40)
 
 	open := l.auth.open
 	ui.DialogBase(c.Key("live-auth-dlg"), &open, func(back, panel ui.Element) {
@@ -1207,6 +1254,8 @@ func (a *app) liveAuthRightPane(c *ui.Context, l *liveApp, plat livepkg.Platform
 				desc = "已解锁原画蓝光直播流与互动弹幕发送"
 			} else if plat == livepkg.PlatformDouyin {
 				desc = "已解锁高码率直播流与纯净实时弹幕"
+			} else if plat == livepkg.PlatformPandaTV {
+				desc = "使用此账号播放，自动显示已关注的开播主播，暂不支持弹幕"
 			} else if overseas {
 				desc = "使用此账号获取直播流，弹幕只读，关注请在本地添加"
 			}

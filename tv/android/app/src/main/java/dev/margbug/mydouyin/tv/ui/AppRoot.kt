@@ -337,8 +337,13 @@ private fun ReadyRoot(vm: AppViewModel) {
             ModalKind.CONTEXT_MENU -> ContextMenuModal(vm, remote.returnTo)
             ModalKind.DYNAMIC_POST -> DynamicPostModal(vm)
             ModalKind.COLLECT_FOLDERS -> CollectFoldersModal(vm)
+            ModalKind.HONGGUO_RESERVATION -> HongguoReservationModal(vm)
+            ModalKind.HONGGUO_RELEASE -> HongguoReleaseModal(vm)
         }
     }
+    // A reserved drama that came out waits for the lists or a detail page: it never covers a video or another dialog (#1942).
+    val idle = (remote is RemoteState.Browse || remote == RemoteState.DetailSheet) && !pageBlocked && vm.verification == null && !vm.diagnosticsOpen
+    if (isTv && idle && vm.hongguoReservations.due.isNotEmpty()) LaunchedEffect(Unit) { vm.hongguoReservations.announce() }
     PlatformUnlockSheet(vm)
     WebLoginDialog(vm)
     VerifyDialog(vm)
@@ -519,7 +524,7 @@ private fun ModePickerOverlay(vm: AppViewModel) {
         PhoneModeDeckSheet(vm) { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
         return
     }
-    TvModePickerOverlay(vm)
+    ZoomedWithText { TvModePickerOverlay(vm) }
 }
 
 @Composable
@@ -778,11 +783,12 @@ internal fun OverlayFrame(
  * changes, so a list that loads late or loses its focused row still hands the remote a place to be.
  */
 @Composable
-private fun ModalFrame(
+internal fun ModalFrame(
     title: String,
     onClose: () -> Unit,
     initialFocus: FocusRequester? = null,
     focusKey: Any? = Unit,
+    closeLabel: String = "关闭",
     content: @Composable () -> Unit,
 ) {
     val close = remember { FocusRequester() }
@@ -799,7 +805,7 @@ private fun ModalFrame(
         ) {
             Text(title, style = MaterialTheme.typography.headlineSmall, color = TvColors.text)
             content()
-            PillButton("关闭", onClose, Modifier.focusRequester(close))
+            PillButton(closeLabel, onClose, Modifier.focusRequester(close))
         }
     }
     if (isTv) LaunchedEffect(focusKey) {

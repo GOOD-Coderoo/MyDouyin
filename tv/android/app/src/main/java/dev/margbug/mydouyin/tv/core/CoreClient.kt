@@ -235,12 +235,13 @@ class CoreClient(
     suspend fun shareDouyinVideo(request: DouyinShareRequest): DouyinShareResult =
         post(v1("douyin", "share"), request)
 
+    /** 红果's 追剧 is asked for with a drama's seasons folded into one card, as on iOS (#1920). */
     suspend fun feed(mode: Mode, channel: String, cursor: String = "", filter: Map<String, String> = emptyMap()): FeedPage =
         get(
             v1("modes", mode.id, "feed")
                 .addQueryParameter("channel", channel)
                 .addQueryParameter("cursor", cursor)
-                .addQueryParameter("filter", encodeFilter(filter)),
+                .addQueryParameter("filter", encodeFilter(if (mode == Mode.HONGGUO && channel == "track") filter + ("fold" to "1") else filter)),
         )
 
     suspend fun detail(card: MediaCard, refresh: Boolean = false): Detail =
@@ -580,6 +581,13 @@ class CoreClient(
         post<Map<String, String>, ComicShelfPayload>(v1("modes", mode.id, "comic", "shelf", "check-updates"), emptyMap()).items
 
     // --- Hongguo ---
+
+    /** The signed-in account's whole 我的预约; it fails rather than leave some out. */
+    suspend fun hongguoReservations(): List<MediaCard> = get<FeedPage>(v1("hongguo", "reservations")).items
+
+    suspend fun createHongguoReservation(seriesId: String) {
+        post<Map<String, String>, Unit>(v1("hongguo", "reservations"), mapOf("seriesId" to seriesId))
+    }
 
     suspend fun deleteHongguoReservation(itemId: String, seriesId: String, online: Boolean) {
         send<Unit>(

@@ -351,11 +351,14 @@ func (t *tvboxMode) engineError(sites []tvbox.Site, skippedDex int, search bool)
 func localT3Err(why *tvbox.AndroidSpiderError) *Error {
 	msg := "本机解析 T3 失败，请稍后重试或更换兼容的 DEX 片源"
 	if why == nil {
-		return ErrUpstream(errors.New("本机解析 T3 没有得到结果，请稍后重试。需要弹窗或扫码登录的片源不能在本机解析，可改用桌面客厅伴侣或切换其他源"))
+		return ErrUpstream(errors.New("本机解析 T3 没有得到结果，请稍后重试，或切换其他源"))
 	}
 	switch why.Stage {
 	case "ui":
-		msg = "这个片源需要弹窗或扫码登录，不能在本机静默解析。请改用桌面客厅伴侣，或切换其他源"
+		msg = "这个片源需要弹窗，但本机没能显示出来。请回到 MyDouyin 前台重试，还不行就改用桌面客厅伴侣或切换其他源"
+	case "scan", "dismissed":
+		return &Error{Status: http.StatusBadGateway, Code: "upstream", Action: ActionRetry,
+			Message: "片源要先扫码登录网盘。重试时请用对应的网盘 App 扫描屏幕上弹出的二维码；没有弹出时，可改用桌面客厅伴侣或切换其他源"}
 	case "loading":
 		return ErrUpstream(errors.New("本机还在下载或加载这个片源的 JAR，请稍等片刻再重试"))
 	case "busy":
@@ -366,6 +369,9 @@ func localT3Err(why *tvbox.AndroidSpiderError) *Error {
 		msg = "这个片源连续让本机 T3 引擎崩溃，已暂停运行 1 小时，请更换片源"
 	case "process":
 		msg = "这个片源的原生代码让本机 T3 引擎崩溃了，请重试或更换片源"
+	}
+	if strings.HasSuffix(why.Reason, "UnsatisfiedLinkError") {
+		msg = "这个片源的原生库不支持这台设备，仅桌面客厅伴侣可用。请连接伴侣，或切换其他源"
 	}
 	detail := why.Stage
 	if why.Reason != "" && why.Reason != why.Stage {
@@ -525,7 +531,7 @@ func (t *tvboxMode) siteErr(site tvbox.Site, err error) error {
 		return &Error{Status: http.StatusBadGateway, Code: codeNeedLocalT3, Message: err.Error(), Action: ActionCompanion}
 	}
 	if site.Type == tvbox.SiteSpider && unscanned(err) && t.localOnly() {
-		return localT3Err(&tvbox.AndroidSpiderError{Stage: "ui"})
+		return localT3Err(&tvbox.AndroidSpiderError{Stage: "scan"})
 	}
 	if site.Type == tvbox.SiteSpider && (errors.Is(err, tvbox.ErrUnsupportedType3) || !t.svc.CompanionStatus().Running) {
 		return t.engineError([]tvbox.Site{site}, 0, false)

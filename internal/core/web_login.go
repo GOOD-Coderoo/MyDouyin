@@ -81,6 +81,10 @@ var webLogins = map[Mode][]WebLogin{
 			Domains: []string{"douyu.com"}, PopupHosts: qqAndWeibo,
 			SessionCookies: []string{"acf_auth", "wan_auth37wan"},
 		},
+		{
+			Title: "PandaTV 网页登录", URL: "https://www.pandalive.co.kr/", Domains: []string{"pandalive.co.kr"},
+			SessionCookies: []string{"sessKey"}, VisitorSession: true, Proxied: true,
+		},
 	},
 	ModeRenren: {{
 		Hint: topRightLogin, URL: "https://mh.yichengwlkj.com/pc", Domains: []string{"yichengwlkj.com"},

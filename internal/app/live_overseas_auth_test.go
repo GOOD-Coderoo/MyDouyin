@@ -37,7 +37,7 @@ func TestMyLiveNarrowToolbarAccounts(t *testing.T) {
 			env.settle()
 			pop, ok := env.tt.Find(tl("弹出副窗"))
 			side, found := env.tt.Find(tl("收起订阅栏"))
-			if !ok || !found || pop.X+pop.W > side.X || !env.tt.HasText(onOff(signedIn, "1/7", "0/7")) {
+			if !ok || !found || pop.X+pop.W > side.X || !env.tt.HasText(onOff(signedIn, "1/8", "0/8")) {
 				t.Fatalf("%s signedIn=%v popout=%v sidebar=%v texts=%q", lang, signedIn, pop, side, env.tt.Texts())
 			}
 		}
@@ -63,8 +63,57 @@ func TestMyLiveYouTubeAccountRailAndFocusedEntry(t *testing.T) {
 			t.Fatalf("account rail is missing %s", platform)
 		}
 	}
-	if !env.tt.HasText(tl("已登录 0/7 平台")) || !env.tt.HasText(tl("YouTube 账号")) || !env.tt.HasText(tl("与 YouTube 模式共用登录状态")) {
+	if !env.tt.HasText(tl("已登录 0/8 平台")) || !env.tt.HasText(tl("YouTube 账号")) || !env.tt.HasText(tl("与 YouTube 模式共用登录状态")) {
 		t.Fatalf("YouTube account pane/count not rendered: %q", env.tt.Texts())
+	}
+}
+
+func TestMyLivePandaTVAccount(t *testing.T) {
+	env := newLiveAccountEnv(t, &stubYTService{})
+	a, l := env.a, env.a.ml
+	l.svc = l.hub
+	const p = livepkg.PlatformPandaTV
+	if !liveHasAccount(p) {
+		t.Fatal("PandaTV missing from accounts")
+	}
+	l.overseasClient.Transport = startupTransport(func(r *http.Request) (*http.Response, error) {
+		body := `{"result":true,"list":[]}`
+		if r.URL.Path == "/v1/live/bookmark" && r.Header.Get("Cookie") == "sessKey=member" && r.FormValue("isLive") == "Y" {
+			body = `{"result":true,"list":[{"userId":"tester","userNick":"主播","media":{"title":"直播中"}}],"page":{"total":1}}`
+		}
+		if r.URL.Path == "/v1/member/login_info" {
+			body = `{"result":true,"loginInfo":{"userInfo":{"isLogin":false}}}`
+			if r.Header.Get("Cookie") == "sessKey=member" {
+				body = `{"result":true,"loginInfo":{"userInfo":{"isLogin":true,"id":"tester"}}}`
+			}
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	a.liveOpenAuthDialog(p)
+	env.settle()
+	shotTo(t, env.tt, "1922-login")
+	a.liveImportCookieText(p, "sessKey=guest")
+	drainPostedUntil(t, a, giveUp, func() bool { return l.auth.errMsg == "PandaTV 未登录或会话已过期" })
+	if a.liveLoggedInCount(l) != 0 || localFileExists(a.liveCookiePath(p)) {
+		t.Fatal("guest session persisted")
+	}
+	a.liveImportCookieText(p, "sessKey=member; partner=ignored")
+	drainPostedUntil(t, a, giveUp, func() bool { return a.livePlatformLoggedIn(l, p) && !l.checking })
+	a.liveOpenAuthDialog(p)
+	env.settle()
+	shotTo(t, env.tt, "1922-account")
+	if !env.tt.HasText("已登录 1/8 平台") || !env.tt.HasText("退出登录") || !localFileExists(a.liveCookiePath(p)) {
+		t.Fatal("missing saved PandaTV account")
+	}
+	if !a.liveHasFollowAccount(l) {
+		t.Fatal("PandaTV alone should enable followed room polling")
+	}
+	if len(l.account.channels) != 1 || l.account.channels[0].RoomID != "tester" || l.account.channels[0].Platform != p {
+		t.Fatal("missing live PandaTV bookmark")
+	}
+	a.liveLogoutPlatform(p)
+	if localFileExists(a.liveCookiePath(p)) || a.livePlatformLoggedIn(l, p) || len(l.account.channels) != 0 {
+		t.Fatal("PandaTV logout kept credentials or follows")
 	}
 }
 
@@ -87,7 +136,7 @@ func TestMyLiveOverseasLogin1771(t *testing.T) {
 	a.liveImportCookieText(livepkg.PlatformSOOP, `Cookie: AuthTicket=login; UserTicket=user; other=ignore`)
 	a.liveOpenAuthDialog(livepkg.PlatformSOOP)
 	env.settle()
-	if !env.tt.HasText(tl("已登录 2/7 平台")) || !env.tt.HasText(tl("退出登录")) || !strings.Contains(a.liveAccountsSummary(), "2 / 7") {
+	if !env.tt.HasText(tl("已登录 2/8 平台")) || !env.tt.HasText(tl("退出登录")) || !strings.Contains(a.liveAccountsSummary(), "2 / 8") {
 		t.Fatal("account panel and settings must reflect both sign-ins")
 	}
 	shotTo(t, env.tt, "1771-signed-in")
@@ -141,8 +190,8 @@ func TestMyLiveYouTubeSharedAccountNameCountAndLogout(t *testing.T) {
 	}
 	a.liveOpenAuthDialog(livepkg.PlatformYouTube)
 	env.settle()
-	if !env.tt.HasText("Shared YouTube Account") || !env.tt.HasText(tl("已登录 1/7 平台")) {
-		t.Fatal("shared YouTube account identity or seven-platform count missing")
+	if !env.tt.HasText("Shared YouTube Account") || !env.tt.HasText(tl("已登录 1/8 平台")) {
+		t.Fatal("shared YouTube account identity or platform count missing")
 	}
 	a.liveLogoutPlatform(livepkg.PlatformYouTube)
 	waitYTPost(t, a, env.tt, func() bool {

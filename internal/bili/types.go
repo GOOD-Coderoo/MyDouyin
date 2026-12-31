@@ -640,7 +640,8 @@ type LiveRoom struct {
 	AreaName       string
 	ParentAreaName string
 	Online         int64
-	LiveStatus     int // 0=offline, 1=live, 2=round/replay
+	LiveStatus     int    // 0=offline, 1=live, 2=round/replay
+	LiveTime       string // when it went on air, 2026-12-31 11:43:32 in Beijing
 }
 
 // LiveRoomBaseInfo holds batch room status and metadata returned by
@@ -656,6 +657,7 @@ type LiveRoomBaseInfo struct {
 	ParentAreaName string
 	Online         int64
 	LiveStatus     int    // 1=live, 2=round/replay, 0=offline
+	LiveTime       string // as LiveRoom's
 	Status         string // "live", "replay", or "offline"
 }
 

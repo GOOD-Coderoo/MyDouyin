@@ -1152,7 +1152,7 @@ func (a *app) hgPlayEpisode(idx int) {
 
 	hp.clearDanmaku()
 	hp.dmGen++
-	hp.epComments = newHGCommentFeed(hp.series.ID, ep.ID)
+	hp.showEpisodeComments(ep.ID)
 	if hp.seriesComments == nil || hp.seriesComments.seriesID != hp.series.ID {
 		hp.seriesComments = newHGCommentFeed(hp.series.ID, "")
 	}

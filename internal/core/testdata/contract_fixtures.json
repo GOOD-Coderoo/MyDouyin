@@ -193,6 +193,18 @@
           "acf_auth",
           "wan_auth37wan"
         ]
+      },
+      {
+        "title": "PandaTV 网页登录",
+        "url": "https://www.pandalive.co.kr/",
+        "domains": [
+          "pandalive.co.kr"
+        ],
+        "sessionCookies": [
+          "sessKey"
+        ],
+        "visitorSession": true,
+        "proxied": true
       }
     ],
     "renren": [

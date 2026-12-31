@@ -361,6 +361,7 @@ type hotBroadcast struct {
 	BroadThumb     string `json:"broadThumb"`
 	CurrentViewCnt int64  `json:"currentViewCnt"`
 	CategoryName   string `json:"categoryName"`
+	CategoryID     string `json:"broadCateNo"`
 }
 
 func (b hotBroadcast) room() live.SearchRoom {
@@ -383,7 +384,42 @@ func absoluteImageURL(raw string) string {
 	return raw
 }
 
+// Areas lists categories represented on SOOP's popular page, in viewer order.
+func (c *Client) Areas(ctx context.Context) ([]live.Area, error) {
+	list, _, err := c.broadcasts(ctx, "", 1)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []live.Area
+	for _, b := range list {
+		if b.CategoryID != "" && b.CategoryName != "" && !seen[b.CategoryID] {
+			seen[b.CategoryID] = true
+			out = append(out, live.Area{ID: b.CategoryID, Name: b.CategoryName})
+		}
+	}
+	return out, nil
+}
+
 func (c *Client) HotRooms(ctx context.Context, page int) ([]live.SearchRoom, bool, error) {
+	return c.AreaRooms(ctx, "", page)
+}
+
+func (c *Client) AreaRooms(ctx context.Context, area string, page int) ([]live.SearchRoom, bool, error) {
+	list, more, err := c.broadcasts(ctx, area, page)
+	if err != nil {
+		return nil, false, err
+	}
+	rooms := make([]live.SearchRoom, 0, len(list))
+	for _, b := range list {
+		if b.UserID != "" {
+			rooms = append(rooms, b.room())
+		}
+	}
+	return rooms, more, nil
+}
+
+func (c *Client) broadcasts(ctx context.Context, area string, page int) ([]hotBroadcast, bool, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -393,6 +429,10 @@ func (c *Client) HotRooms(ctx context.Context, page int) ([]live.SearchRoom, boo
 		"orderType":   {"view_cnt"},
 		"pageNo":      {strconv.Itoa(page)},
 		"lang":        {"ko_KR"},
+	}
+	if area != "" {
+		q.Set("selectType", "cate")
+		q.Set("selectValue", area)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.APIURL, "/")+"/broadcast-main-list?"+q.Encode(), nil)
 	if err != nil {
@@ -411,13 +451,7 @@ func (c *Client) HotRooms(ctx context.Context, page int) ([]live.SearchRoom, boo
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBodyBytes)).Decode(&env); err != nil {
 		return nil, false, fmt.Errorf("soop: hot: %w", err)
 	}
-	rooms := make([]live.SearchRoom, 0, len(env.Data.Broadcasts))
-	for _, b := range env.Data.Broadcasts {
-		if b.UserID != "" {
-			rooms = append(rooms, b.room())
-		}
-	}
-	return rooms, env.Data.Count > 0 && page*env.Data.Count < env.Data.TotalCount, nil
+	return env.Data.Broadcasts, env.Data.Count > 0 && page*env.Data.Count < env.Data.TotalCount, nil
 }
 
 type searchRow struct {

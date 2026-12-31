@@ -579,6 +579,7 @@ export interface CatalogCard {
   id: string;
   work_id?: string;
   title: string;
+  tooltip?: string;
   /** gallery 按图集打开，list 打开一个列表，episode 是单独一集；其余按作品打开。 */
   content_kind?: string;
   kind_label?: string;

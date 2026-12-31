@@ -627,7 +627,7 @@ internal fun LocalT3SwitchRow(vm: AppViewModel) {
         PhoneIcons.ShieldCheck,
         "本机 T3 DEX 引擎（实验）",
         on,
-        subtitle = if (on) "仅支持含 classes.dex 的 JAR，请只用可信订阅；要扫码登录的网盘源仍需桌面伴侣" else "桌面伴侣未配对或断开时，由本机在独立进程运行 TVBox 的 JAR 源",
+        subtitle = if (on) "仅支持含 classes.dex 的 JAR，请只用可信订阅；网盘源要登录时会弹出二维码" else "桌面伴侣未配对或断开时，由本机在独立进程运行 TVBox 的 JAR 源",
     ) { enabled -> vm.updateSettings { it.copy(tvboxLocalT3 = enabled) } }
 }
 

@@ -645,6 +645,7 @@ type pluginApp struct {
 	homePreload   pluginHomePreload
 
 	catFilters         map[string]string
+	catalogSort        map[string]string
 	catalog            *pluginCardList
 	dynChannels        []plugin.ChannelSpec
 	dynChannelsLoaded  bool
@@ -881,6 +882,9 @@ func (p *pluginApp) resetCatalogFiltersForChannel(ch plugin.ChannelSpec) {
 	for _, fg := range ch.Filters {
 		if len(fg.Options) > 0 {
 			p.catFilters[fg.Key] = fg.Options[0].Value
+		}
+		if sort := p.catalogSort[ch.ID]; fg.Key == "sort" && sort != "" && slices.ContainsFunc(fg.Options, func(o plugin.FilterOption) bool { return o.Value == sort }) {
+			p.catFilters[fg.Key] = sort
 		}
 	}
 }
