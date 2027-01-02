@@ -1210,6 +1210,13 @@ func (bw *biliWindow) registerShortcuts(c *ui.Context, root ui.Element, blocked 
 		}
 	}
 
+	if bp.drawerOpen && bp.drawerTab == biliDrawerTabComments && bp.comments != nil {
+		a.commentPageKeys(c, &bp.comments.windowScroll)
+	}
+	bind(actImmersive, func() {
+		a.toggleImmersive()
+		bw.indicate("沉浸播放", a.immersiveState())
+	})
 	bind(actFullscreen, bw.toggleFullScreen)
 	bind(actBiliFullscreen, bw.toggleFullScreen)
 	bind(actTheater, bw.toggleTheater)

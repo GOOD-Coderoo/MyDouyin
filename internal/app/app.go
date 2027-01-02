@@ -652,7 +652,8 @@ type app struct {
 	globalMute      bool // 全局静音 (#981): every player silent, its own volume and mute kept for after
 	clear           bool // 清屏: the video alone, without its text, rail or bullet comments
 	clearDanmaku    bool // 清屏时保留弹幕: Douyin's bullet comments keep flying in 清屏 (#902)
-	keepOverlay     bool // 沉浸播放 off: Douyin's bar, caption and rail stay while it plays (#143)
+	keepOverlay     bool // 沉浸播放 off: the players' controls, Douyin's caption and rail stay while it plays (#143)
+	immersiveAt     time.Time // when 沉浸播放's key went down; zero while it is up (#2093)
 	revealOnSwitch  bool // 切换视频时显示文案: in 沉浸播放 a switch shows the caption and bar until they idle out again (#765)
 	hideMusic       bool // 音乐标签 off: the caption names no music (#1804)
 	keepIdleCaption bool // 空闲时保留标题: in 沉浸播放 keep a single unshaded author + title line after controls hide (#795)
@@ -685,6 +686,8 @@ type app struct {
 	videoMuteAppliedKey string
 
 	dockLabels     bool          // 侧栏显示文字: the dock's names stay under its icons (#151)
+	dockKeep       bool          // 侧边栏自动收起 off: the dock stays open, or folded by dockFolded (#2087)
+	dockFolded     bool
 	theater        bool          // 网页全屏: the video fills the window, the dock and bars away
 	theaterPrev    bool          // theater as it was when full screen came on, which leaving it by toggle restores (#24)
 	tookScreen     bool          // the player made the window full screen, and takes it out again; false for one the user made so (#1544)

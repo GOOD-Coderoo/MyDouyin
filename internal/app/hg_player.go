@@ -2712,7 +2712,7 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 		px, py, over := box.PointerPosition()
 		overBar := over && bounds.H > 0 && py >= bounds.H-72
 		overOverlay := over && !a.clear && hp.hud.overlayHovered
-		pinned := hp.paused || hp.dragging ||
+		pinned := !a.clear && a.overlaysKept() || hp.paused || hp.dragging ||
 			(len(hp.episodes) == 0 && (hp.series.IsUpcoming() || hp.listLoaded)) ||
 			hp.errInfo.Kind != hg.ErrKindNone || hp.listErr.Kind != hg.ErrKindNone ||
 			hp.qualityOpen || hp.speedOpen || hp.volumeOpen || hp.subtitleOpen || hp.moreOpen || hp.dmSettingsOpen ||
@@ -3203,6 +3203,7 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 					a.setPip(!a.pipOn)
 				}
 			})
+			place(hgBarImmersive, func() { a.immersiveButton(c, "hg-immersive") })
 			place(hgBarStealth, func() {
 				if iconButton(c.Key("hg-stealth"), iconEyeOff, 16, onOff(a.stealth.on, vid.accent, white), onOff(a.stealth.on, "关闭隐身模式", "隐身模式")).Clicked() {
 					a.toggleStealth()
@@ -3269,13 +3270,14 @@ const (
 	hgBarDownload // 下载这一集 (#315), also in 选集 and on V
 	hgBarStealth  // 隐身模式 (#370), gives way on narrow stages before 弹幕 input
 	hgBarRotate
+	hgBarImmersive // 沉浸播放 (#2093), also on its key
 	hgBarItems
 )
 
 // hgBarWidth is how much of the bar each takes with the gap before it, as
 // laid out (measured 2026-11-29; the definition's as barWidth's, 1080P; the
 // 弹幕 input as Douyin's barInput).
-var hgBarWidth = [hgBarItems]float32{70, 49, 36, 36, 36, 49, 36, 49, 76, 49, 34, 73, 36, 270, 36, 36, 36, rotationButtonSize + 4}
+var hgBarWidth = [hgBarItems]float32{70, 49, 36, 36, 36, 49, 36, 49, 76, 49, 34, 73, 36, 270, 36, 36, 36, rotationButtonSize + 4, 36}
 
 // hgBarBase is what the bar always shows: padding, play, the time, the
 // volume, the two fills, gaps, the least room between.

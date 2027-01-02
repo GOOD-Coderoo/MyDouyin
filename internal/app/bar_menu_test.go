@@ -99,6 +99,7 @@ func TestBarMenuEscapeBeforeFullScreen(t *testing.T) {
 	a, tt := wheelFeedApp(t)
 	a.toggleFullScreen()
 	tt.Frame()
+	tt.Frame() // the bar lays out for the stage's new width
 	hoverOver(tt, barTarget(t, tt, "倍速：倍速"))
 	if !a.speedOpen {
 		t.Fatal("hovering 倍速 did not open its menu")

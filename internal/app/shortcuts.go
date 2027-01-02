@@ -43,6 +43,7 @@ const (
 	scopeBrowser                    // the window in 浏览器标签页模式 (#1209)
 	scopePanel                      // the window, where a side panel shows its tabs (#1047)
 	scopeNormal                     // the window outside 浏览器标签页模式 (#1254)
+	scopeComments                   // the window, where a video's comments show (#2095)
 )
 
 func (s keyScope) overlaps(o keyScope) bool {
@@ -54,15 +55,20 @@ func (s keyScope) overlaps(o keyScope) bool {
 	if s == scopeBrowser && o == scopePanel || s == scopePanel && o == scopeBrowser {
 		return false
 	}
+	// Comments showing take the keys they share with B 站's 上一集 / 下一集,
+	// and leave them to it once closed. 番茄's reader has no such panel.
+	if s == scopeComments && (o == scopeBili || o == scopeFanqie) || o == scopeComments && (s == scopeBili || s == scopeFanqie) {
+		return false
+	}
 	// Window shortcuts active only outside Browser Tab Mode share defaults
 	// with browser tab shortcuts (e.g. ⌘⇧T, ⌘⇧[ / ]) without clashing (#1254).
 	if s == scopeBrowser && o == scopeNormal || s == scopeNormal && o == scopeBrowser {
 		return false
 	}
-	if s == scopeBrowser || s == scopePanel || s == scopeNormal {
+	if s == scopeBrowser || s == scopePanel || s == scopeNormal || s == scopeComments {
 		s = scopeWindow
 	}
-	if o == scopeBrowser || o == scopePanel || o == scopeNormal {
+	if o == scopeBrowser || o == scopePanel || o == scopeNormal || o == scopeComments {
 		o = scopeWindow
 	}
 	if s == o || s == scopeGlobal || o == scopeGlobal || s == scopeWindow || o == scopeWindow {
@@ -89,6 +95,7 @@ const (
 	actSeekForward
 	actSeekStart
 	actClear
+	actImmersive
 	actFullscreen
 	actTheater
 	actVolumeUp
@@ -99,6 +106,8 @@ const (
 	actLike
 	actComments
 	actCommentFind
+	actCommentPageUp
+	actCommentPageDown
 	actCollect
 	actAuthor
 	actFollow
@@ -247,6 +256,8 @@ var keyActions = [actCount]keyAction{
 			a.biliCloseChapters()
 		}
 	}},
+	// playerKeys takes it: pressed it switches, held it switches until let go of (#2093).
+	actImmersive:  {"immersive", scopePlayer, "进入 / 退出沉浸播放，按住临时切换", key1(ui.KeyI), nil},
 	actFullscreen: {"fullscreen", scopePlayer, "全屏", key1(ui.KeyH), func(a *app, _ *slot) { a.toggleFullScreen() }},
 	actTheater:    {"theater", scopePlayer, "网页全屏", key1(ui.KeyY), func(a *app, _ *slot) { a.toggleTheater() }},
 	actVolumeUp:   {"volumeUp", scopePlayer, "增大音量", []keyCombo{{ui.Shift, ui.KeyEqual}}, func(a *app, _ *slot) { a.nudgeVolume(a.volumeKeyDelta()) }},
@@ -394,6 +405,10 @@ var keyActions = [actCount]keyAction{
 	actFQParaBubbles: {"fq_para_bubbles", scopeFanqie, "开启/关闭段评气泡", []keyCombo{{ui.Shift, ui.KeyC}}, nil},
 
 	actCommentFind: {"commentFind", scopeDouyinOnly, "评论区查找", []keyCombo{{ui.Alt, ui.KeyD}}, nil},
+	// #2095: commentPageKeys takes them, while comments show.
+	actCommentPageUp:   {"commentPageUp", scopeComments, "评论区向上翻页（评论区打开时）", key1(ui.KeyPageUp), nil},
+	actCommentPageDown: {"commentPageDown", scopeComments, "评论区向下翻页（评论区打开时）", key1(ui.KeyPageDown), nil},
+
 	actFocusSearch: {"focusSearch", scopeSearch, "聚焦搜索栏", []keyCombo{{ui.Cmd, ui.KeyF}}, nil},
 	actCycleMode:   {"cycleMode", scopeWindow, "循环切换模式", key1(ui.KeyM), nil},
 	actSplit:       {"split", scopeWindow, "分屏：打开；主栏在播长视频时固定到分屏，否则退出分屏", key1(ui.KeyT), nil},
@@ -520,7 +535,7 @@ var keyGroups = []struct {
 	{"播放", []fixedKey{
 		{"?", "快捷键列表"},
 		{onOff(runtime.GOOS == "darwin", "⌘ + 滚轮", "Ctrl + 滚轮"), "缩放画面（抖音与直播），放大后左键拖动画面"},
-	}, []keyActionID{actPrev, actNext, actPlayPause, actSeekBack, actSeekForward, actBoostHold, actSeekStart, actClear, actFullscreen, actTheater, actVolumeUp, actVolumeDown, actSpeedUp, actSpeedDown, actSpeedReset, actRotateVideo, actResetRotation, actMirrorH, actMirrorV}},
+	}, []keyActionID{actPrev, actNext, actPlayPause, actSeekBack, actSeekForward, actBoostHold, actSeekStart, actClear, actImmersive, actFullscreen, actTheater, actVolumeUp, actVolumeDown, actSpeedUp, actSpeedDown, actSpeedReset, actRotateVideo, actResetRotation, actMirrorH, actMirrorV, actCommentPageUp, actCommentPageDown}},
 	{"静音", nil, []keyActionID{actVideoMute, actTabMute, actAppMute, actGlobalMute}},
 	{quickModeGroup, nil, quickModeActionIDs[:]},
 	{"窗口", nil, []keyActionID{
@@ -762,6 +777,7 @@ func resolveKeys(overrides map[string]string) keyBindings {
 		actBrowserTab1, actBrowserTab2, actBrowserTab3, actBrowserTab4, actBrowserTab5, actBrowserTab6, actBrowserTab7, actBrowserTab8, actBrowserTab9,
 		actModeGroup1, actModeGroup2, actModeGroup3, actModeGroup4, actModeGroup5, actModeGroup6,
 		actWindowPin, actSeeThroughDown, actSeeThroughUp, actZoomIn, actZoomOut, actZoomReset, actPipThrough, actOpenSettings, actPip,
+		actImmersive, actCommentPageUp, actCommentPageDown,
 	} {
 		act := keyActions[id]
 		if _, configured := overrides[act.id]; !configured {
@@ -1468,8 +1484,12 @@ var xmVideoOnlyActs = map[keyActionID]bool{
 func (a *app) clearHeldPlayerKey() {
 	boosted := a.fwd.boosted
 	a.fwd = forward{}
+	held := !a.immersiveAt.IsZero()
+	a.immersiveAt = time.Time{}
 	if boosted {
 		a.applyRate()
+	}
+	if boosted || held {
 		a.redraw()
 	}
 }
@@ -1675,6 +1695,9 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 		a.applyRate()
 		a.redraw()
 	}
+	if !pip {
+		a.immersiveRelease(c)
+	}
 	if keysBlocked {
 		return
 	}
@@ -1711,6 +1734,9 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 	}
 	if !pip && !slices.Contains(a.keyHintTriggers(), questionKey) { // else keyHintKeys takes it (#1004)
 		c.OnShortcut(questionKey.mods, questionKey.key, func() { a.openSettings(settingsKeys) })
+	}
+	if !pip && !live && !xmAudio {
+		a.immersiveKeys(c)
 	}
 	if s != nil && len(s.photos()) > 1 { // the seek keys go through a 图文 post's pictures
 		for id, d := range map[keyActionID]int{actSeekBack: -1, actSeekForward: 1} {

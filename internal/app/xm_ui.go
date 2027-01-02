@@ -3833,6 +3833,7 @@ func (a *app) xmCommentsPanel(c *ui.Context, x *xmApp) {
 	}
 	more := func() { a.xmLoadComments(cm.trackID, false) }
 	loadOnListEnd(&cm.list, len(cm.items) > 0 && cm.hasMore && !cm.loading && cm.err == "", more)
+	a.scrollables.addComments(&cm.list)
 	ui.List(c.Key("xm-cm-list:"+cm.trackID), &cm.list, total, func(row int) {
 		if row == len(cm.items) {
 			a.fqListFooter(c, "xm-cm", cm.loading, cm.loaded, len(cm.items), cm.hasMore, cm.err, "暂无评论", more, more)

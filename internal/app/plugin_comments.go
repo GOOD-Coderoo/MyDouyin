@@ -35,6 +35,7 @@ type pluginComments struct {
 	auto      autoPager // a note's next page of comments loads as its end shows
 	sending   bool
 	postErr   string
+	scroll    ui.ScrollState     // the panel they are in: a podcast's or a note's (#2095)
 	trans     pluginCommentTrans // 一键翻译 and 自动双语 (comment_bilingual_1510.go)
 }
 

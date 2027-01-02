@@ -1851,7 +1851,7 @@ func (a *app) rrStage(c *ui.Context, r *rrApp, rp *rrPlayer, attachFooter bool) 
 		px, py, over := box.PointerPosition()
 		overBar := over && bounds.H > 0 && py >= bounds.H-96
 		overOverlay := over && !a.clear && rp.hud.overlayHovered
-		pinned := rp.paused || rp.dragging || rp.errMsg != "" ||
+		pinned := !a.clear && a.overlaysKept() || rp.paused || rp.dragging || rp.errMsg != "" ||
 			rp.skip.open || rp.qualityOpen || rp.speedOpen || rp.volumeOpen || rp.subtitleOpen || rp.dmSettingsOpen || overBar || overOverlay
 		wantControls, hideIn := rp.hud.want(now, px, py, over, pinned)
 		a.clearStage = true
@@ -2028,6 +2028,7 @@ const (
 	rrPlayerBarDanmakuSet
 	rrPlayerBarClear
 	rrPlayerBarRotate
+	rrPlayerBarImmersive // 沉浸播放 (#2093), also on its key
 )
 
 const rrPlayerBarBase = 20 + 32 + 110 + 33 + 32 + 32 + 5*4 + 8
@@ -2055,6 +2056,7 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 		rrPlayerBarClear:      73,
 		rrPlayerBarRotate:     onOff(a.canShowRotateButton(), float32(rotationButtonSize+4), 0),
 		rrPlayerBarDownload:   onOff(!rp.playingTrailer, float32(36), 0),
+		rrPlayerBarImmersive:  36,
 	})
 	col := ui.Column(c.Key("rr-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
@@ -2125,6 +2127,9 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 			a.rrVolumeButton(c, rp)
 			a.fitButton(c, "rr-fit", fit)
 
+			if show[rrPlayerBarImmersive] {
+				a.immersiveButton(c, "rr-immersive")
+			}
 			if show[rrPlayerBarExt] {
 				a.extPlayerButton(c, "rr-ext", a.rrHandoff)
 			}
@@ -2746,6 +2751,7 @@ func (a *app) rrCommentsDrawerBody(c *ui.Context, r *rrApp, rp *rrPlayer) {
 		return rrFirstNonEmpty(f.items[row].ID, fmt.Sprintf("rrcm:%d", row))
 	}
 
+	a.scrollables.addComments(&f.list)
 	ui.List(c.Key(fmt.Sprintf("rr-cm-list:%s:%s", f.dramaID, f.sort)), &f.list, totalRows, func(row int) {
 		if row >= nItems-2 && f.hasMore && !f.loading && f.err == "" {
 			a.rrLoadComments(f, false)

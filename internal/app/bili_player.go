@@ -2606,7 +2606,7 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 		}
 		bp.clearWas = clear
 		inlineDM := !attachFooter
-		pinned := bp.paused || bp.dragging || bp.errMsg != "" ||
+		pinned := !clear && a.overlaysKept() || bp.paused || bp.dragging || bp.errMsg != "" ||
 			bp.audioOpen || bp.qualityOpen || bp.speedOpen || bp.volumeOpen || bp.dmSettingsOpen || bp.subtitleOpen || bp.moreOpen || bp.chaptersOpen || bp.epsOpen || bp.coinOpen || bp.favOpen ||
 			(inlineDM && (c.Focused(bp.dmInputBox) || bp.dmSending)) ||
 			overBar || overOverlay ||
@@ -2945,6 +2945,7 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 		biliBarSponsor:      onOff(strings.TrimSpace(a.sponsor.server) != "", float32(49), 0),
 		biliBarAccel:        onOff(!bp.audioOnly && bp.pb.DASH != nil, float32(49), 0),
 		biliBarRotate:       onOff(canRotate, float32(rotationButtonSize+4), 0),
+		biliBarImmersive:    36,
 	}
 	epsFit := onOff(bp.drawerOpen, biliBarEpisodesSpare, biliBarEpisodes)
 	if bp.hasCollection() && !hides(biliBarIDEpisodes) {
@@ -3107,6 +3108,8 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 					if inMain && iconButton(c.Key("bili-stealth"), iconEyeOff, 16, onOff(a.stealth.on, vid.accent, white), onOff(a.stealth.on, "关闭隐身模式", "隐身模式")).Clicked() {
 						a.toggleStealth()
 					}
+				case biliBarIDImmersive:
+					a.immersiveButton(c, "bili-immersive")
 				case biliBarIDExt:
 					a.extPlayerButton(c, "bili-ext", func() { a.biliHandoffFor(bp) })
 				case biliBarIDSplit:
@@ -3210,6 +3213,7 @@ const (
 	biliBarSponsor       // 空降 (#278), once a server is set
 	biliBarStealth       // 隐身模式 (#370)
 	biliBarEpisodesSpare // 选集 while the side panel, which has it too, is open
+	biliBarImmersive     // 沉浸播放 (#2093), also on its key
 	biliBarItems
 )
 
@@ -4259,7 +4263,7 @@ func (a *app) biliCommentsDrawerBody(c *ui.Context, b *biliApp, bp biliCommentPa
 	if bp.player != nil && bp.player.owner != nil {
 		list.TrackScroll(&f.windowScroll)
 	} else {
-		a.scrollables.addList(&f.list)
+		a.scrollables.addComments(&f.list)
 	}
 	composer()
 }

@@ -610,6 +610,9 @@ func (a *app) view(c *ui.Context) {
 			a.hgPickerKeys(c) // before ↑/↓, the seek keys and Escape, which it takes while 选集 picks
 		}
 	}
+	if s := a.scrollables.comments; s != nil && !modalOpen && !textFocused {
+		a.commentPageKeys(c, s)
+	}
 	if !modalOpen && !textFocused {
 		if step, upDown := a.playerStep(), a.upDownMode(); step != nil || upDown == pluginInputVolume {
 			a.stepKeys(c, upDown, step)
@@ -2745,13 +2748,14 @@ func (a *app) stage(c *ui.Context, p *page) {
 		// With 沉浸播放 off the bar stays through playback: it sits under the
 		// picture, not over the bottom of it where subtitles are (#901). In
 		// 沉浸播放 it comes and goes, and the picture keeps the whole stage.
-		if a.keepOverlay && !a.clear && !s.v.IsAlbum() {
+		// Its key held shows the bar over the picture, which does not shrink for it.
+		if a.keepOverlay && a.overlaysKept() && !a.clear && !s.v.IsAlbum() {
 			picture.Bottom(barH)
 			ui.Box(c.Key("bar-dock")).Absolute().Left(0).Right(0).Bottom(0).Height(barH).Background(ui.RGB(0, 0, 0)).PassThrough()
 		}
 		overBar := over && bounds.H > 0 && py >= bounds.H-barH-6
 		overOverlay := over && !a.clear && a.stageHUD.overlayHovered
-		pinned := (!a.clear && (a.keepOverlay || s.descOpen)) || a.paused || a.dragging || a.listen || a.pipOn || a.liveFullscreenCompose ||
+		pinned := (!a.clear && (a.overlaysKept() || s.descOpen)) || a.paused || a.dragging || a.listen || a.pipOn || a.liveFullscreenCompose ||
 			a.qualityOpen || a.speedOpen || a.volumeOpen || a.dmSettingsOpen || a.subtitleOpen || a.chaptersOpen || a.scaleOpen || a.barMoreOpen || a.moreOpen || a.shareOpen ||
 			a.collectFolders != nil && a.collectFolders.open || a.lv.catOpen ||
 			c.Focused(a.dmBox) || a.theater && c.Focused(a.searchBox) || overBar || overOverlay
@@ -3527,6 +3531,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 		}
 		fitDirect := reserve(fit.width())
 		extras := reserve(160)
+		immersive := reserve(32 + gap) // after the rest: short of room it alone goes
 		var extra []func()
 		place := func(direct bool, draw func()) {
 			if single && !direct {
@@ -3704,6 +3709,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 					}
 					a.extPlayerButton(c, "dy-ext", a.dyHandoff)
 				})
+				place(immersive, func() { a.immersiveButton(c, "immersive") })
 			})
 			if single && s.v.Music.ID != "" { // always in 更多, which windowButtons draws
 				extra = append(extra, func() {
@@ -6408,7 +6414,7 @@ func (a *app) commentList(c *ui.Context, sh *sheet) {
 	}
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		listFoot(c)
-		a.scrollables.addList(&sh.list)
+		a.scrollables.addComments(&sh.list)
 		ui.List(c.Key("comment-list"), &sh.list, len(sh.rows), func(i int) {
 			r := sh.rows[i]
 			switch r.kind {
@@ -8355,6 +8361,7 @@ var (
 	iconMouseThrough   = strokeIcon(`<path d="m9 9 5 12 1.8-5.2L21 14z"/><path d="M7.2 2.2 8 5.1"/><path d="m5.1 8-2.9-.8"/><path d="M14 4.1 12 6"/><path d="m6 12-1.9 2"/>`)
 	iconVolume         = strokeIcon(`<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>`)
 	iconMuted          = strokeIcon(`<path d="M11 5 6 9H3v6h3l5 4z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/>`)
+	iconImmersive      = strokeIcon(`<path d="M4 8V5h3"/><path d="M20 8V5h-3"/><path d="M4 16v3h3"/><path d="M20 16v3h-3"/><path d="m10 9 5 3-5 3z"/>`) // the picture alone
 	iconFillWindow     = strokeIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 10V8h2"/><path d="M16 14v2h-2"/>`)
 	iconUnfill         = strokeIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 8v2H8"/><path d="M14 16v-2h2"/>`)
 	iconExpand         = strokeIcon(`<path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/>`)

@@ -1777,7 +1777,7 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 		now := c.Now()
 		px, py, over := box.PointerPosition()
 		overBar := over && bounds.H > 0 && py >= bounds.H-72
-		pinned := yp.paused || yp.dragging || yp.errMsg != "" ||
+		pinned := !a.clear && a.overlaysKept() || yp.paused || yp.dragging || yp.errMsg != "" ||
 			yp.qualityOpen || yp.speedOpen || yp.volumeOpen || yp.subtitleOpen || yp.audioOpen || yp.moreOpen || overBar
 		wantControls, hideIn := yp.hud.want(now, px, py, over, pinned)
 		if hideIn > 0 {
@@ -2072,6 +2072,7 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 				clear
 				folder
 				ext
+				immersive
 			)
 			room := ui.Box(c.Key("yt-bar-room")).Grow(1).Bounds().W + yp.barTook
 			widths := []float32{
@@ -2080,6 +2081,8 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 				clear:  onOff(uiEnglish.Load(), float32(124), 81),
 				folder: onOff(a.hub != nil, float32(ytBarIcon), 0),
 				ext:    ytBarIcon,
+
+				immersive: ytBarIcon,
 			}
 			show := fitBar(max(room, 1), 8, widths)
 			more := barMoreFits(max(room, 1), 8, show, widths, 0, -1)
@@ -2169,6 +2172,7 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 			if a.theater && ytHudPill(c, "yt-drawer-btn", onOff(yp.drawerOpen, "收起栏", "展开栏"), yp.drawerOpen).Clicked() {
 				yp.drawerOpen = !yp.drawerOpen
 			}
+			place(immersive, func() { a.immersiveButton(c, "yt-immersive") })
 			place(ext, func() { a.extPlayerButton(c, "yt-ext", a.ytHandoff) })
 			place(split, func() { a.splitButton(c) })
 			place(rotate, func() { a.rotateVideoButton(c) })
@@ -2532,7 +2536,7 @@ func (a *app) ytDrawerComments(c *ui.Context, y *ytApp, yp *ytPlayer) {
 	a.ytCommentTransBar(c, yp)
 	n := len(cf.items)
 	cf.list.KeepOffset = true
-	a.scrollables.addList(&cf.list)
+	a.scrollables.addComments(&cf.list)
 	ui.List(c.Key("yt-cm-list"), &cf.list, n+1, func(i int) {
 		if i >= n-2 && cf.hasMore && !cf.loading && cf.err == "" && cf.cont != "" {
 			a.ytLoadComments(yp, false)

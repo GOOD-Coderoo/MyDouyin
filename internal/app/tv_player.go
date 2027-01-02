@@ -2266,7 +2266,7 @@ func (a *app) tvStage(c *ui.Context, t *tvApp, tp *tvPlayer) {
 		bounds := box.Bounds()
 		px, py, over := box.PointerPosition()
 		overBar := over && bounds.H > 0 && py >= bounds.H-96
-		pinned := tp.paused || tp.dragging || tp.errMsg != "" || tp.detailErr != "" ||
+		pinned := !a.clear && a.overlaysKept() || tp.paused || tp.dragging || tp.errMsg != "" || tp.detailErr != "" ||
 			tp.menuOpen() || overBar || tp.hud.overlayHovered
 		wantControls, hideIn := tp.hud.want(c.Now(), px, py, over, pinned)
 		a.clearStage = true
@@ -2535,6 +2535,7 @@ const (
 	tvBarSplit // 分屏 (#166)
 	tvBarExt
 	tvBarRotate
+	tvBarImmersive // 沉浸播放 (#2093), also on its key
 )
 
 const tvBarBase = 20 + 32 + 110 + 32 + 32 + 32 + 5*4 + 8
@@ -2562,6 +2563,8 @@ func (a *app) tvControls(c *ui.Context, tp *tvPlayer, at, dur time.Duration, w, 
 		tvBarSkip:    onOff(!tp.live, dramaSkipWidth(), 0),
 		tvBarExt:     110,
 		tvBarRotate:  onOff(a.canShowRotateButton(), float32(rotationButtonSize+4), 0),
+
+		tvBarImmersive: 36,
 	})
 	col := ui.Column(c.Key("tv-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.65), 180)
@@ -2631,6 +2634,9 @@ func (a *app) tvControls(c *ui.Context, tp *tvPlayer, at, dur time.Duration, w, 
 			}
 			a.tvVolumeButton(c, tp)
 			a.fitButton(c, "tv-fit", fit)
+			if show[tvBarImmersive] {
+				a.immersiveButton(c, "tv-immersive")
+			}
 			if show[tvBarSplit] {
 				a.splitButton(c)
 			}

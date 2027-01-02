@@ -399,6 +399,7 @@ const (
 	// dockEdgeW the strip along the window's left edge that brings it back.
 	dockAwayLeft = float32(16)
 	dockEdgeW    = float32(10)
+	dockFoldSize = float32(22)
 )
 
 type dockAwayMode string
@@ -433,7 +434,38 @@ func (a *app) dockAway() bool {
 
 // pageLeft is where a page's content starts: right of the dock at rest, or
 // near the window's edge while the dock is away.
-func (a *app) pageLeft() float32 { return onOff(a.dockAway(), dockAwayLeft, contentLeft) }
+func (a *app) pageLeft() float32 {
+	return onOff(a.dockAway(), dockAwayLeft, contentLeft+a.dockRestW()-dockCollapsedW)
+}
+
+// dockOpen reports whether the dock stays open at rest: 侧边栏自动收起 is off
+// and the button on its edge has not folded it (#2087).
+func (a *app) dockOpen() bool { return a.dockKeep && !a.dockFolded }
+
+// dockRestW is how wide the dock is with the pointer away from it.
+func (a *app) dockRestW() float32 { return onOff(a.dockOpen(), dockOpenW(), dockCollapsedW) }
+
+// dockOpenW is how wide the dock opens: English has longer names, as New
+// releases and Watch history.
+func dockOpenW() float32 { return onOff(uiEnglish.Load(), dockExpandedW+36, dockExpandedW) }
+
+// orbitShift is how far right 引力场 is centered, clear of a dock kept open.
+func (a *app) orbitShift() float32 { return max(0, a.pageLeft()-contentLeft) }
+
+// dockFoldButton folds or opens the dock by hand, astride its right edge.
+func (a *app) dockFoldButton(c *ui.Context, key string) ui.Element {
+	label := onOff(a.dockFolded, "展开侧边栏", "收起侧边栏")
+	b := ui.ButtonBase(c.Key(key+"-fold")).Absolute().Size(dockFoldSize, dockFoldSize).Radius(dockFoldSize/2).Center().
+		FocusRing(false).Label(tl(label)).Tooltip(tl(label)).ZIndex(36).
+		Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 3, 8, -2, pal.dockShadow)
+	b.Children(func() {
+		ui.Icon(c, onOff(a.dockFolded, iconNext, iconBack)).Size(12, 12).TextColor(onOff(b.Hovered(), pal.strong, pal.muted))
+	})
+	if b.Clicked() {
+		a.dockFolded = !a.dockFolded
+	}
+	return b
+}
 
 // orbitFrame is the area 引力场's covers are drawn for: the window's at its
 // usual size, less the dock at rest on the left and as much on the right. A
@@ -500,13 +532,16 @@ func (a *app) orbitView(c *ui.Context) {
 					RadialGradient(ui.RadialGradient{Center: ui.Point{X: 0.5, Y: 0.5}, Radius: min(w, h) * 0.62, Oklab: true, Stops: pal.veil}).
 					HitTest(func(float32, float32, ui.Rect) bool { return false })
 			}
-			if !a.orbit.hidden {
-				a.orbitCards(c, w, h)
-			}
+			shift := a.orbitShift()
+			ui.Box(c.Key("orbit-field")).Absolute().Top(0).Left(shift).Right(0).Bottom(0).Children(func() {
+				if !a.orbit.hidden {
+					a.orbitCards(c, w-shift, h)
+				}
+				a.orbitCenterHub(c, w-shift, h)
+			})
 			ui.Box(c.Key("orbit-brand")).Absolute().Top(11).Left(brandBarLeft()).ZIndex(30).Children(func() {
 				a.brandSwitcher(c)
 			})
-			a.orbitCenterHub(c, w, h)
 		})
 		if a.notes != nil || a.dms != nil {
 			ui.Box(c.Key("orbit-side-panel")).Absolute().Top(60).Right(18).Bottom(18).ZIndex(40).Children(func() {
@@ -1288,7 +1323,7 @@ const (
 // When the dock is taller than the safe vertical band in shorter windows,
 // its height is capped and its container becomes vertically scrollable.
 func (a *app) dockFrame(c *ui.Context, key string, winH float32, rows, divs int) (ui.Element, dockLook) {
-	look := dockLook{stacked: a.dockLabels}
+	look := dockLook{stacked: a.dockLabels && !a.dockOpen()}
 	rowH := onOff(look.stacked, dockStackedH, dockRowH)
 	estH := float32(16) + float32(rows)*rowH + float32(divs)*5
 	if children := rows + divs; children > 1 {
@@ -1322,12 +1357,16 @@ func (a *app) dockFrame(c *ui.Context, key string, winH float32, rows, divs int)
 	dock.Absolute().Left(dockLeft).Top(top).
 		Padding(9, onOff(look.stacked, dockStackedPadX, 8)).Gap(5).Radius(22).Clip().AlignItems(ui.Stretch).
 		Material(glassLook()).Shadow(0, 16, 38, -8, pal.dockShadow).ZIndex(35)
+	var fold ui.Element
+	if a.dockKeep {
+		fold = a.dockFoldButton(c, key).Top(top + (dockH-dockFoldSize)/2)
+	}
 	if a.dockFrameRect.atEdge {
 		// Away, it waits past the window's left edge: the pointer at that edge
 		// brings it out over the page, until it leaves the dock.
 		edge := ui.Box(c.Key(key + "-edge")).Absolute().Left(0).Top(topBarHeight).Bottom(0).ZIndex(34)
 		modesHovered, drawModes := a.edgeModes(c, key, top+dockH, winH)
-		out := edge.Hovered() || dock.Hovered() || modesHovered
+		out := edge.Hovered() || dock.Hovered() || modesHovered || a.dockKeep && fold.Hovered()
 		edge.Width(onOff(out, dockLeft+dockExpandedW, dockEdgeW))
 		shown := dock.AnimateTo("away", onOff(out, float32(1), 0), ui.Snappy)
 		dx := -(dockLeft + dockExpandedW + 40) * (1 - shown)
@@ -1339,14 +1378,24 @@ func (a *app) dockFrame(c *ui.Context, key string, winH float32, rows, divs int)
 			dock.Invisible()
 		}
 		drawModes(dx, away, out, dock.Hovered())
+		if a.dockKeep {
+			fold.Translate(dx, 0)
+			if away {
+				fold.Invisible()
+			}
+		}
 	}
-	if look.stacked {
-		return dock.Width(dockCollapsedW), look
+	w := dockCollapsedW
+	if !look.stacked {
+		open := onOff(a.dockKeep, a.dockOpen(), dock.Hovered())
+		progress := min(max(dock.AnimateTo("expand", onOff(open, float32(1), 0), ui.Snappy), 0), 1)
+		look.labelAlpha = min(max((progress-0.2)/0.8, 0), 1)
+		w += (dockOpenW() - dockCollapsedW) * progress
 	}
-	progress := min(max(dock.AnimateTo("expand", onOff(dock.Hovered(), float32(1), 0), ui.Snappy), 0), 1)
-	look.labelAlpha = min(max((progress-0.2)/0.8, 0), 1)
-	open := onOff(uiEnglish.Load(), dockExpandedW+36, dockExpandedW) // room for New releases, Watch history
-	return dock.Width(dockCollapsedW + (open-dockCollapsedW)*progress), look
+	if a.dockKeep {
+		fold.Left(dockLeft + w - dockFoldSize/2)
+	}
+	return dock.Width(w), look
 }
 
 // edgeModesH is 其他模式's height: one stacked dock entry and its frame.
@@ -1459,7 +1508,7 @@ func (a *app) renderDockBackToTop(c *ui.Context) {
 	if !shown {
 		return
 	}
-	left := dockLeft + (dockCollapsedW-dockBackToTopSize)/2
+	left := dockLeft + (a.dockRestW()-dockBackToTopSize)/2
 	top := min(a.dockFrameRect.bottom+dockBackToTopGap, a.dockFrameRect.winH-dockBottomClear-dockBackToTopSize)
 	if backToTopButton(c, "dock-back-to-top", func(b ui.Element) { b.Left(left).Top(top) }) {
 		a.backToTop.scrollToTop()

@@ -3361,7 +3361,7 @@ func (a *app) pluginStage(c *ui.Context, p *pluginApp, pl *pluginPlayer, attachF
 		px, py, over := box.PointerPosition()
 		overBar := over && bounds.H > 0 && py >= bounds.H-96
 		overOverlay := over && !a.clear && pl.hud.overlayHovered
-		pinned := pl.paused || pl.dragging || pl.errMsg != "" || isAudioStage ||
+		pinned := !a.clear && a.overlaysKept() || pl.paused || pl.dragging || pl.errMsg != "" || isAudioStage ||
 			pl.skip.open || pl.lineOpen || pl.audioMenuOpen || pl.speedOpen || pl.volumeOpen || pl.subtitleOpen || pl.dmSettingsOpen || overBar || overOverlay
 		wantControls, hideIn := pl.hud.want(now, px, py, over, pinned)
 		a.clearStage = true
@@ -3715,6 +3715,7 @@ const (
 	pluginPlayerBarDanmakuSet
 	pluginPlayerBarClear
 	pluginPlayerBarRotate
+	pluginPlayerBarImmersive // 沉浸播放 (#2093), also on its key
 )
 
 const pluginPlayerBarBase = 20 + 32 + 110 + 33 + 32 + 32 + 5*4 + 8
@@ -3750,6 +3751,7 @@ func (a *app) pluginControls(c *ui.Context, p *pluginApp, pl *pluginPlayer, at, 
 		pluginPlayerBarDanmakuSet: onOff(hasDM, float32(34), 0),
 		pluginPlayerBarClear:      73,
 		pluginPlayerBarRotate:     onOff(a.canShowRotateButton(), float32(rotationButtonSize+4), 0),
+		pluginPlayerBarImmersive:  onOff(pl.isAudioStage(), float32(0), 36),
 	})
 	col := ui.Column(c.Key(prefix + "-controls")).Absolute().Left(0).Right(0).Bottom(0)
 	if audioDock {
@@ -3846,6 +3848,9 @@ func (a *app) pluginControls(c *ui.Context, p *pluginApp, pl *pluginPlayer, at, 
 				a.extPlayerButton(c, prefix+"-ext", func() { a.pluginHandoffFor(p) })
 			}
 			if !audioDock {
+				if !pl.isAudioStage() && show[pluginPlayerBarImmersive] {
+					a.immersiveButton(c, prefix+"-immersive")
+				}
 				if show[pluginPlayerBarSplit] {
 					a.splitButton(c)
 				}

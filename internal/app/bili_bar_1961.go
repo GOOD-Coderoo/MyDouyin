@@ -38,6 +38,7 @@ const (
 	biliBarIDPip          = "pip"
 	biliBarIDDownload     = "download"
 	biliBarIDStealth      = "stealth"
+	biliBarIDImmersive    = "immersive"
 	biliBarIDExt          = "ext"
 	biliBarIDSplit        = "split"
 	biliBarIDTheater      = "theater"
@@ -74,6 +75,7 @@ var biliBarCatalog = newDockCatalog([]dockSpec{
 	{id: biliBarIDPip, label: "小窗", root: biliBarPip},
 	{id: biliBarIDDownload, label: "下载", root: biliBarDownload},
 	{id: biliBarIDStealth, label: "隐身模式", root: biliBarStealth},
+	{id: biliBarIDImmersive, label: "沉浸播放", root: biliBarImmersive},
 	{id: biliBarIDExt, label: "外部播放器", root: biliBarExt},
 	{id: biliBarIDSplit, label: "分屏", root: biliBarSplit},
 	{id: biliBarIDTheater, label: "网页全屏", root: -1},

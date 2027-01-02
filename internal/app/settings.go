@@ -204,6 +204,8 @@ type settings struct {
 	ThreeColLeftWidth     float32       `json:"threeColLeftWidth,omitempty"`     // its left column's width, as its divider left it; 0 for the default
 	BiliDrawerWidth       float32       `json:"biliDrawerWidth,omitempty"`       // MyBili video's side panel's, as its edge left it; 0 for the default (#349)
 	DockLabels            bool          `json:"dockLabels,omitempty"`            // 侧栏显示文字: each dock entry's name under its icon (#151)
+	DockKeep              bool          `json:"dockKeep,omitempty"`              // 侧边栏自动收起 off: the dock stays as wide as left (#2087)
+	DockFolded            bool          `json:"dockFolded,omitempty"`            // and it was last folded by hand
 	DockAway              bool          `json:"dockAway,omitempty"`              // compatibility with the playback-only toggle
 	DockAwayMode          string        `json:"dockAwayMode,omitempty"`          // "" (off), "playing", or "always"
 	SoftwareRender        bool          `json:"softwareRender,omitempty"`        // Windows 兼容渲染模式 (MYGO_GPU=0, #457)
@@ -591,6 +593,8 @@ func (s settings) equal(other settings) bool {
 		s.ThreeCol == other.ThreeCol && s.ThreeColLeftWidth == other.ThreeColLeftWidth &&
 		s.BiliDrawerWidth == other.BiliDrawerWidth &&
 		s.DockLabels == other.DockLabels &&
+		s.DockKeep == other.DockKeep &&
+		s.DockFolded == other.DockFolded &&
 		s.DockAway == other.DockAway &&
 		s.DockAwayMode == other.DockAwayMode &&
 		s.SoftwareRender == other.SoftwareRender &&
@@ -1259,6 +1263,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.threeCol, a.threeColLeftW = s.ThreeCol, max(0, s.ThreeColLeftWidth)
 	a.biliDrawerW = max(0, s.BiliDrawerWidth)
 	a.dockLabels = s.DockLabels
+	a.dockKeep, a.dockFolded = s.DockKeep, s.DockFolded
 	a.dockAwayMode = dockAwayMode(normalizeDockAwayMode(s.DockAwayMode, s.DockAway))
 	a.softwareRender = s.SoftwareRender
 	pluginSoftDecodeNow.Store(s.PluginSoftDecode)
@@ -1627,6 +1632,8 @@ func (a *app) current() settings {
 		ThreeColLeftWidth:     a.threeColLeftW,
 		BiliDrawerWidth:       a.biliDrawerW,
 		DockLabels:            a.dockLabels,
+		DockKeep:              a.dockKeep,
+		DockFolded:            a.dockFolded,
 		DockAway:              a.dockAwayMode != dockAwayOff,
 		DockAwayMode:          string(a.dockAwayMode),
 		SoftwareRender:        a.softwareRender,
@@ -4051,6 +4058,12 @@ func (a *app) settingsLookBody(s *settingsUI) {
 		a.watchBarRow(s)
 		s.row("侧栏显示文字", "左侧栏图标下方常驻名称，宽度不变", func() {
 			ui.Switch(c.Key("dockLabels"), &a.dockLabels).Label(tl("侧栏显示文字开关"))
+		})
+		s.row("侧边栏自动收起", "鼠标移开后左侧栏收起为图标。关闭后固定展开，页面自动让出宽度，也可点侧栏边缘的按钮手动收起或展开", func() {
+			on := !a.dockKeep
+			if ui.Switch(c.Key("dockAutoFold"), &on).Label(tl("侧边栏自动收起开关")).Changed() {
+				a.dockKeep, a.dockFolded = !on, false
+			}
 		})
 		s.row("侧栏显示本地收藏", "用于红果、人人、YouTube、MyTV 和插件的左侧栏。抖音和 B 站在各自的侧栏设置里单独显示或隐藏。隐藏后仍可从「历史」里打开本地收藏", func() {
 			on := !a.localFavDockOff
