@@ -140,9 +140,22 @@ final class Wave1PlayerLiveHongguoTests: XCTestCase {
         try XCTUnwrap(findButton(id: "shortFeed.dramaClean", in: feed.view)).sendActions(for: .touchUpInside)
         XCTAssertTrue(feed.isCleanScreen)
         XCTAssertEqual(progress(), 0)
-        feed.handleStageSingleTapForTesting()
-        XCTAssertFalse(feed.isCleanScreen, "a tap leaves 清屏")
+
+        // #2069: 退出清屏 goes by itself, a tap on the picture brings it back, and nothing darkens the picture.
+        let exit = try XCTUnwrap(feed.view.shown(UIButton.self).first { $0.accessibilityLabel == "退出清屏" })
+        let vignettes = feed.view.shown(UICollectionViewCell.self).flatMap { $0.contentView.layer.sublayers ?? [] }.filter { $0 is CAGradientLayer }
+        XCTAssertFalse(vignettes.isEmpty)
+        XCTAssertTrue(vignettes.allSatisfy { $0.opacity == 0 })
+        await waitFor("退出清屏 gone", in: window) { exit.alpha == 0 }
+        await saveScreen(window, "2069-clean")
+        try feed.tapPicture(at: CGPoint(x: 60, y: 200))
+        XCTAssertTrue(feed.isCleanScreen)
+        XCTAssertEqual(exit.alpha, 1)
+        await saveScreen(window, "2069-clean-tapped")
+        exit.sendActions(for: .touchUpInside)
+        XCTAssertFalse(feed.isCleanScreen)
         XCTAssertEqual(progress(), 1)
+        XCTAssertTrue(vignettes.allSatisfy { $0.opacity == 1 })
 
         harness.store.settings.hidesHongguoProgress = true
         XCTAssertEqual(progress(), 0)
@@ -153,6 +166,34 @@ final class Wave1PlayerLiveHongguoTests: XCTestCase {
         await waitFor("the bar gone again", in: window) { progress() == 0 }
         let relaunched = AppStore(repository: MockMediaRepository.shared, defaults: try XCTUnwrap(UserDefaults(suiteName: "DouyinHarness")))
         XCTAssertTrue(relaunched.settings.hidesHongguoProgress)
+    }
+
+    /// #2060, #1980: a short video's bar gives its room to the caption, and the top can be 返回 alone.
+    func testAShortVideoWithoutItsBarAndTopKeys() async throws {
+        let harness = try DouyinHarness()
+        let feed = ShortFeedViewController(items: [harness.card("a")], embedded: false, store: harness.store, router: harness.router)
+        let window = harness.show(feed)
+        defer { window.isHidden = true }
+        await waitFor("the feed", in: window) { self.findButton(id: "shortFeed.lock", in: feed.view)?.window != nil }
+        func lockY() throws -> CGFloat {
+            window.layoutIfNeeded()
+            let lock = try XCTUnwrap(findButton(id: "shortFeed.lock", in: feed.view))
+            return lock.convert(lock.bounds, to: window).maxY
+        }
+        func top(_ label: String) -> Bool { feed.view.shown(UIControl.self).contains { $0.accessibilityLabel == label } }
+        let before = try lockY()
+        await saveScreen(window, "wave6-before")
+        XCTAssertTrue(top("切换清屏模式"))
+
+        harness.store.settings.hidesShortProgress = true
+        harness.store.settings.hidesShortTopKeys = true
+        await saveScreen(window, "wave6-after")
+        XCTAssertEqual(try lockY(), before + 18, accuracy: 0.5)
+        XCTAssertEqual(findView(id: "shortFeed.progress", in: feed.view)?.alpha, 0)
+        XCTAssertTrue(top("返回"))
+        XCTAssertFalse(top("切换清屏模式"))
+        let relaunched = AppStore(repository: MockMediaRepository.shared, defaults: try XCTUnwrap(UserDefaults(suiteName: "DouyinHarness")))
+        XCTAssertTrue(relaunched.settings.hidesShortProgress && relaunched.settings.hidesShortTopKeys)
     }
 
     /// #1735: 倍速 is a tap away over the video, and what is picked there ends with the video.

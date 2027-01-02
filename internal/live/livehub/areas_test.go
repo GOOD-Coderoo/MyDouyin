@@ -24,6 +24,8 @@ func (areaUpstream) RoundTrip(r *http.Request) (*http.Response, error) {
 		body = `{"status":200,"data":[]}`
 	case "https://live.huya.com/liveHttpUI/getLiveList?iGid=1&iPageNo=1":
 		body = `{"vList":[{"lProfileRoom":707,"sNick":"AmazingJ"}],"iTotalPage":1}`
+	case "https://live.huya.com/liveHttpUI/getTmpLiveList?iPageSize=120&iGid=1663&iTmpId=116&iPageNo=1":
+		body = `{"vList":[{"lProfileRoom":116}],"iTotalPage":1}`
 	case "https://m.douyu.com/api/cate/list":
 		body = `{"code":0,"data":{"cate1Info":[{"cate1Id":1,"cate1Name":"网游竞技"}],"cate2Info":[{"cate1Id":1,"cate2Id":270,"cate2Name":"热门游戏"}]}}`
 	case "https://www.douyu.com/gapi/rkc/directory/mixListV1/2_270/1":
@@ -67,22 +69,21 @@ func TestAreasLeadToTheirRooms(t *testing.T) {
 	for _, tc := range []struct {
 		platform     live.Platform
 		areas, rooms string
+		pick         int
 	}{
-		{live.PlatformHuya, "[{ 网游竞技 [{1 英雄联盟 []}]}]", "huya:707"},
-		{live.PlatformDouyu, "[{1_1 网游竞技 [{2_270 热门游戏 []}]}]", "douyu:100"},
-		{live.PlatformPandaTV, "[{adult 19+ []}]", "pandatv:grownup"},
-		{live.PlatformSOOP, "[{adult 19+ []} {00040066 PUBG []}]", "soop:grownup"},
-		{live.PlatformTwitch, "[{509658 Just Chatting []}]", "twitch:guest"},
-		{live.PlatformKick, "[{minecraft Minecraft []}]", "kick:player"},
+		{live.PlatformHuya, "[{ 网游竞技 [{1 英雄联盟 []}]} {1663/116 舞蹈 []}]", "huya:707", 0},
+		{live.PlatformHuya, "[{ 网游竞技 [{1 英雄联盟 []}]} {1663/116 舞蹈 []}]", "huya:116", 1},
+		{live.PlatformDouyu, "[{1_1 网游竞技 [{2_270 热门游戏 []}]} {3_3669 舞蹈 []}]", "douyu:100", 0},
+		{live.PlatformPandaTV, "[{adult 19+ []}]", "pandatv:grownup", 0},
+		{live.PlatformSOOP, "[{adult 19+ []} {00130000 Talk/Cam []} {00040001 SC1 []} {00030001 Music/Dance []} {00040066 PUBG []}]", "soop:grownup", 0},
+		{live.PlatformTwitch, "[{509658 Just Chatting []}]", "twitch:guest", 0},
+		{live.PlatformKick, "[{minecraft Minecraft []}]", "kick:player", 0},
 	} {
 		areas, err := h.Areas(t.Context(), tc.platform)
 		if got := fmt.Sprint(areas); err != nil || got != tc.areas {
 			t.Errorf("%s: areas %s, %v", tc.platform, got, err)
 		}
-		if len(areas) == 0 {
-			continue
-		}
-		area := areas[0]
+		area := areas[tc.pick]
 		if len(area.Children) > 0 {
 			area = area.Children[0]
 		}

@@ -96,7 +96,7 @@ class TvVideoScaleAndApi23SurfaceTest {
         isVertical = true, aspectRatio = 9f / 16f,
     )
 
-    private fun controller() = PlaybackController(compose.activity, TestScope(), { null }, { TvSettings() }, {})
+    private fun controller() = PlaybackController(compose.activity, TestScope(), { null }, { TvSettings() }, {}, isTv = true)
 
     @Test
     fun changingQualityKeepsPortraitAspectEvenWithBogusDecoderSar() {
@@ -120,9 +120,9 @@ class TvVideoScaleAndApi23SurfaceTest {
     }
 
     @Test
-    @Config(sdk = [Config.OLDEST_SDK, 26])
-    fun amlogicSwitchesOutputOnlyForLegacyHongguoHevc() {
-        ShadowBuild.setHardware("amlogic")
+    @Config(sdk = [23, 26, 28])
+    fun keepsOneSurfaceAcrossDouyinAndHongguo() {
+        ShadowBuild.setHardware(if (Build.VERSION.SDK_INT == 28) "m7642" else "amlogic")
         val pb = controller()
         val drama = MockWebServer().use { server ->
             server.enqueue(MockResponse().addHeader("Connection", "close").setBody("""
@@ -131,7 +131,8 @@ class TvVideoScaleAndApi23SurfaceTest {
             val client = CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString()))
             val session = runBlocking { client.play(PlayRequest(Mode.HONGGUO, "series")) }
             val sent = CoreJson.decodeFromString(PlayRequest.serializer(), server.takeRequest().body.readUtf8())
-            assertEquals(Build.VERSION.SDK_INT <= 23, sent.extra["legacyHevc"].toString() == "true")
+            assertEquals(Build.VERSION.SDK_INT != 26, sent.extra["legacyHevc"].toString() == "true")
+            assertEquals(Build.VERSION.SDK_INT != 26, session.needsLegacyHevcWorkaround)
             session
         }
         compose.setContent { PlayerSurface(pb, Modifier.size(320.dp, 180.dp)) }
@@ -143,15 +144,11 @@ class TvVideoScaleAndApi23SurfaceTest {
         }
         show(portrait)
         val previous = output()
+        assertTrue(previous is SurfaceView)
         show(drama)
-        assertTrue(output() is SurfaceView)
+        assertSame(previous, output())
         show(drama.copy(videoCodec = "avc1"))
-        if (Build.VERSION.SDK_INT <= 23) {
-            assertFalse(previous.isAttachedToWindow)
-            assertTrue(output() is TextureView)
-        } else {
-            assertTrue(output() === previous)
-        }
+        assertSame(previous, output())
     }
 
     @Test
@@ -195,6 +192,8 @@ class TvVideoScaleAndApi23SurfaceTest {
             compose.runMain { compose.activity.window.decorView.allViews.single { it is SurfaceView || it is TextureView } }
         }
         val live = PlaySession("live", Mode.BILI, "room", streamUrl = "", streamType = "hls", isLive = true)
+        assertFalse(with(pb) { live.decodesInSoftware })
+        assertEquals(Build.VERSION.SDK_INT <= 22, with(pb) { live.copy(source = Mode.of("cctv")).decodesInSoftware })
         val first = outputOf(live)
         assertTrue(first is SurfaceView)
         assertTrue("视频输出  SurfaceView" in pb.diagnostics.report(compose.activity))
@@ -209,10 +208,12 @@ class TvVideoScaleAndApi23SurfaceTest {
         val amlogic = decoder("OMX.amlogic.hevc.decoder.awesome")
         val software = decoder("OMX.google.hevc.decoder")
         val available = mutableListOf(amlogic)
-        val selector = amlogicCodecSelector { _, _, _ -> available }
+        val selector = legacyHevcCodecSelector { _, _, _ -> available }
         assertEquals(listOf(amlogic), selector.getDecoderInfos(mime, false, false))
+        val mstar = decoder("OMX.MS.HEVC.Decoder")
+        available += mstar
         available += software
-        assertEquals(listOf(software, amlogic), selector.getDecoderInfos(mime, false, false))
+        assertEquals(listOf(software, amlogic, mstar), selector.getDecoderInfos(mime, false, false))
     }
 
     @Test

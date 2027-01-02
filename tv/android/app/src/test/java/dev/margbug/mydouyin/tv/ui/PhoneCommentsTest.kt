@@ -102,6 +102,8 @@ class PhoneCommentsTest {
                         if (url.queryParameter("id") == "uncounted") {
                             val from = url.queryParameter("cursor").orEmpty().toIntOrNull() ?: 0
                             CommentPage(List(20) { Comment("c${from + it}", text = "t") }, nextCursor = if (from == 0) "20" else "", hasMore = from == 0)
+                        } else if (url.queryParameter("id") == "code-login") {
+                            CommentPage(listOf(Comment("h", text = "看得到", likeCount = 2)), likeHint = "设备码登录不能给评论点赞")
                         } else if (url.queryParameter("replyId") == null) CommentPage(items = listOf(
                             Comment("en", text = "So good", replyCount = 1, translatable = true),
                             Comment("zh", text = "真不错", likeCount = 7),
@@ -227,6 +229,24 @@ class PhoneCommentsTest {
         waitFor { compose.onAllNodes(hasText("真不错")).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(0, hearts())
         compose.onNodeWithText("7").assertExists()
+    }
+
+    /** #2017: with YouTube's code login a heart says why it does nothing. */
+    @Test fun aHeartTheLoginCannotPressSaysWhy() {
+        val core = CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString(), token = "t"))
+        val messages = CopyOnWriteArrayList<String>()
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            val controller = androidx.compose.runtime.remember {
+                CommentsController(core, scope, commentTargetFor(PlaySession("s", Mode.YOUTUBE, "code-login", streamUrl = "")), onMessage = { messages += it })
+            }
+            PhoneCommentsSheet(controller, core) {}
+        }
+        waitFor { compose.onAllNodes(hasText("看得到")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasContentDescription("点赞评论")).performClick()
+        waitFor { messages.isNotEmpty() }
+        assertEquals(listOf("设备码登录不能给评论点赞"), messages.toList())
+        assertTrue(likes.isEmpty())
     }
 
     /** #1605: a foreign comment or reply turns Chinese in place and back; a Chinese one offers nothing. */

@@ -314,6 +314,7 @@ var enTextSettings = map[string]string{
 	"告诉 TikTok 你偏好的地区和语言": "Tell TikTok which region and language you prefer",
 	"版本 %s":               "Version %s",
 	"诊断信息":                "Diagnostics",
+	"正在收集诊断信息…":           "Collecting diagnostics…",
 	"反馈问题时附上：版本、系统、显卡、最近的日志和闪退记录": "Attach when reporting a problem: version, system, graphics card, recent logs and crash reports",
 	"打开文件夹":       "Open folder",
 	"打不开日志文件夹：%s": "Couldn't open the log folder: %s",

@@ -643,9 +643,11 @@ object ApkInstall {
     }
 
     /** The system page that lets this app install packages; false when the box has none. */
-    fun openPermissionSettings(context: Context): Boolean {
+    fun openPermissionSettings(context: Context, directInstallFallback: Boolean = false): Boolean {
         val host = launchContext(context)
         return permissionSettingsIntents(context.packageName).any { intent ->
+            if (directInstallFallback && Build.VERSION.SDK_INT >= 26 &&
+                intent.action != Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES) return false
             runCatching { host.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
         }
     }

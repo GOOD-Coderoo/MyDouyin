@@ -36,6 +36,7 @@ data class WebLogin(
     val nativeUserAgent: Boolean = false,
     /** Nothing to do here: the overseas proxy is set on every WebView of the app at once. */
     val proxied: Boolean = false,
+    val platform: String = "",
 ) {
     /** Whether the page tells by itself that the user has signed in. */
     val detectsLogin: Boolean get() = sessionCookies.isNotEmpty() || tokenJs.isNotEmpty()
@@ -64,7 +65,8 @@ data class WebLogin(
     }
 
     fun userAgentFor(mode: Mode, systemUserAgent: String): String = userAgent.ifEmpty {
-        WebLoginSite.forMode(mode)?.desktopUserAgent(systemUserAgent) ?: WebLoginSite.desktopUserAgent()
+        if ("instagram.com" in domains) WebLoginSite.desktopUserAgent(NativeReverseBridge.chromeMajor(systemUserAgent) ?: 131)
+        else WebLoginSite.forMode(mode)?.desktopUserAgent(systemUserAgent) ?: WebLoginSite.desktopUserAgent()
     }
 
     /**

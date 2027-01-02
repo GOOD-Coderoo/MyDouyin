@@ -293,6 +293,9 @@ func TestPanelTabs1047Rebind(t *testing.T) {
 	}
 
 	// A plain key goes to the field taking text, not to the panel.
+	b := a.snapshotBindings()
+	b[actImmersive] = bind([]keyCombo{}) // whose default it is (#2093)
+	a.setKeyBindings(b)
 	record(0, ui.KeyI)
 	closeSettings()
 	tt.Key(ui.Cmd, ui.KeyF) // 聚焦搜索栏

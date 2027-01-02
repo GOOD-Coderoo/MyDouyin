@@ -1362,7 +1362,7 @@ private fun LazyListScope.generalSettingsItems(
     item { SettingRow("竖屏氛围光", if (s.oledPureBlack) "OLED 纯黑" else "柔光") { set { it.copy(oledPureBlack = !it.oledPureBlack) } } }
     item {
         SettingRow("短视频画面缩放", s.shortVideoScale.label) {
-            set { it.copy(shortVideoScale = cycle(VideoScaleMode.entries, it.shortVideoScale)) }
+            set { it.copy(shortVideoScale = cycle(if (isTv) VideoScaleMode.TV else VideoScaleMode.entries, it.shortVideoScale)) }
         }
     }
     item { SettingsHeader("浏览与隐私") }
@@ -1477,6 +1477,19 @@ private fun LazyListScope.platformAccountSettingsItems(
             ) {
                 vm.openPluginSettings(info.id)
             }
+        }
+    }
+    if (Mode.LIVE !in hidden) {
+        item {
+            LaunchedEffect(vm.client) { vm.loadTabCatalog(Mode.LIVE) }
+            SettingsHeader("聚合直播 · 显示平台")
+        }
+        when (val catalog = vm.tabCatalog[Mode.LIVE]) {
+            is Load.Ready -> items(catalog.value, key = { "live-tab:${it.id}" }) { tab ->
+                SettingRow(tab.title, onOff(vm.tabShown(Mode.LIVE, tab))) { vm.toggleTab(Mode.LIVE, tab) }
+            }
+            is Load.Failed -> item { SettingRow("平台列表加载失败", "重试") { vm.loadTabCatalog(Mode.LIVE) } }
+            else -> item { Text("加载中…", color = TvColors.textDim) }
         }
     }
     val vis = platformSettingsVisibility(hidden, vm.modes)

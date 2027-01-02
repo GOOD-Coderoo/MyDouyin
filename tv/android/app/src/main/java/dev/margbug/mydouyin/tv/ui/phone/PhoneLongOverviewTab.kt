@@ -3,6 +3,10 @@ package dev.margbug.mydouyin.tv.ui.phone
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.ui.viewinterop.AndroidView
+import dev.margbug.mydouyin.tv.ui.designsystem.PhoneBottomSheet
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -332,7 +336,7 @@ private fun CinemaHeader(vm: AppViewModel, s: PlaySession, detail: Detail?, info
                 vm.modeInfo(s.source).name,
                 detail?.year.orEmpty(),
                 detail?.area.orEmpty(),
-                if (s.episodes.size > 1) "共${s.episodes.size}集" else "",
+                if (s.episodes.size > 1) episodeCountLabel(s) else "",
             ).filter { it.isNotBlank() }
             PhoneText(facts.joinToString(" · "), style = PhoneTypography.meta, color = tokens.textSecondary, maxLines = 1)
             val cast = detail?.actors.orEmpty()
@@ -358,8 +362,20 @@ private fun LiveHeader(vm: AppViewModel, s: PlaySession, info: MediaCard?) {
     val name = s.author.ifBlank { info?.author.orEmpty() }.ifBlank { s.title }
     val avatar = s.authorAvatar.ifBlank { info?.authorAvatarUrl.orEmpty() }
     val room = liveRoomNumber(s)
-    // Only B站 has the host's own page in the app.
-    val host = creatorModeOf(s.source, s.id).takeIf { it == Mode.BILI && vm.authorIdOf(s).isNotEmpty() }
+    val hasChannel = s.source == Mode.LIVE && s.authorUrl.startsWith("https://")
+    var showChannel by remember(s.id) { mutableStateOf(false) }
+    if (showChannel) PhoneBottomSheet(onDismiss = { showChannel = false }, detent = 0.94f) {
+        AndroidView(factory = { context ->
+            WebView(context).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.mediaPlaybackRequiresUserGesture = true
+                webViewClient = WebViewClient()
+                loadUrl(s.authorUrl)
+            }
+        }, modifier = Modifier.fillMaxWidth().weight(1f), onRelease = { it.destroy() })
+    }
+    val host = creatorModeOf(s.source, s.id).takeIf { (it == Mode.BILI || it == Mode.DOUYIN) && vm.authorIdOf(s).isNotEmpty() }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -367,9 +383,11 @@ private fun LiveHeader(vm: AppViewModel, s: PlaySession, info: MediaCard?) {
     ) {
         Row(
             Modifier.weight(1f).then(
-                if (host == null) Modifier
-                else Modifier.clip(RoundedCornerShape(MyDouyinRadius.control)).clickable(role = Role.Button) { vm.openCurrentPlayerCreator() }
-                    .semantics { contentDescription = "UP主主页 $name" },
+                if (host == null && !hasChannel) Modifier
+                else Modifier.clip(RoundedCornerShape(MyDouyinRadius.control)).clickable(role = Role.Button) {
+                    if (hasChannel) showChannel = true else vm.openCurrentPlayerCreator()
+                }
+                    .semantics { contentDescription = if (host == Mode.BILI) "UP主主页 $name" else "主播主页 $name" },
             ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),

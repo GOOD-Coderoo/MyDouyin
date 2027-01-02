@@ -339,3 +339,20 @@ func TestHistoryStoreToggleFavoriteDoesNotBlockCloudProgressAndZeroCloudTimeAdva
 		t.Fatalf("after zero-timestamp ep 325 merge = %+v", got)
 	}
 }
+
+// #2057: a season left at its last episode's credits is 已看完, and so is that
+// episode; the ending looked at with little else watched is not.
+func TestLastEpisodeOfFinishedSeriesWatched2057(t *testing.T) {
+	s, err := NewHistoryStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.MergeCloudHistory([]CloudProgress{{Series: Series{ID: "s", EpisodeCount: 144}, EpisodeID: "s144", EpisodeIndex: 144, Position: 80 * time.Second, Duration: 90 * time.Second, EpisodeCount: 144}})
+	if e, _ := s.Get("s"); !e.SeriesDone() || !e.HasWatched("s143", 143) || !e.HasWatched("s144", 144) {
+		t.Fatalf("the last episode of a finished season is not watched: %+v", e)
+	}
+	_ = s.RecordProgress(Series{ID: "peek", EpisodeCount: 10}, Episode{ID: "p10", Index: 10, Duration: 90 * time.Second}, 3*time.Second)
+	if e, _ := s.Get("peek"); e.HasWatched("p10", 10) {
+		t.Fatal("a look at the ending marks it watched")
+	}
+}

@@ -398,6 +398,17 @@ class TouchShortVideoScaleUiTest {
         )
         assertEquals(portraitBounds.getValue(VideoScaleMode.CROP_ZOOM), portraitBounds.getValue(VideoScaleMode.STRETCH_FILL))
 
+        // 抖音同款 (#1991): from the top of the screen to the bar at its bottom.
+        composeRule.runMain { vm.chooseShortVideoScale(Mode.HONGGUO, VideoScaleMode.DOUYIN_FILL) }
+        composeRule.idleMain()
+        assertEquals(AspectRatioFrameLayout.RESIZE_MODE_FILL, requirePlayerView().resizeMode)
+        val (full, douyin) = portraitBounds.getValue(VideoScaleMode.CROP_ZOOM) to requirePlayerBounds()
+        assertEquals(full.top, douyin.top)
+        assertEquals(full.width, douyin.width)
+        assertEquals(48f, (full.height - douyin.height) / composeRule.activity.resources.displayMetrics.density, 1f)
+        composeRule.runMain { vm.chooseShortVideoScale(Mode.HONGGUO, VideoScaleMode.FIT_CENTER) }
+        composeRule.idleMain()
+
         // Landscape (915x412dp): CROP_ZOOM & STRETCH_FILL expand wider than pillarboxed FIT_CENTER.
         viewport = DpSize(915.dp, 412.dp)
         composeRule.idleMain()

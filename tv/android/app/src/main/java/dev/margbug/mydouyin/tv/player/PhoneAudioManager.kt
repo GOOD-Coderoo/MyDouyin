@@ -107,6 +107,7 @@ internal class PhoneAudioManager(
 
     private val bridge = object : AudioPlaybackService.ControlBridge {
         override fun togglePlayPause() = toggle()
+        override fun skip(step: Int) { this@PhoneAudioManager.skip(step) }
         override fun stopFromNotification() {
             stop()
         }
@@ -356,7 +357,7 @@ internal class PhoneAudioManager(
         scope.launch { runCatching { withContext(Dispatchers.IO) { core.reportProgress(report) } } }
     }
 
-    /** The service (and its MediaSession) runs while a track is loaded, in the foreground only while it plays (#1899). */
+    /** Keep a listened feed controllable while paused, without restarting the progress loop. */
     private fun syncService() {
         val q = queue ?: return
         if (session == null) return
@@ -367,6 +368,7 @@ internal class PhoneAudioManager(
             track.title.ifBlank { session?.title.orEmpty() }.ifBlank { DEFAULT_TITLE },
             track.artist.ifBlank { track.album }.ifBlank { DEFAULT_SUBTITLE },
             player?.playWhenReady == true,
+            canSkip = q.kind == AudioLaneKind.FEED && error == null && player?.playbackState != Player.STATE_ENDED,
         )
     }
 

@@ -374,6 +374,17 @@ func (c *Core) feed(r *http.Request) (any, error) {
 		return FeedPage{Items: []MediaCard{}}, nil
 	}
 	p, err := a.Feed(r.Context(), fq)
+	// The Yangshipin resolver is desktop-only. Mobile can play the user's
+	// satellite channels through the same TVBox routes as the live list.
+	if _, isPlugin := a.(*pluginMode); isPlugin && err == nil && len(p.Items) == 0 && !plugin.CCTVLiveBridgeAvailable() &&
+		(fq.Channel == "weishi" || filter.Get("category") == "weishi") {
+		box, err := c.modeLocked(ModeTVBox)
+		if err != nil {
+			return nil, err
+		}
+		p.Items, err = box.(*tvboxMode).satelliteChannels(r.Context())
+		return p, err
+	}
 	account := ""
 	if ho, ok := a.(historyOwner); ok {
 		account = ho.HistoryAccount()
@@ -984,7 +995,14 @@ func (c *Core) progress(r *http.Request) (any, error) {
 	if d, ok := loadedAdapter.(*dyMode); !private && (!ok || !d.isPhotos(p.ID)) {
 		c.env.hub.Record(it)
 	}
-	if loadedAdapter != nil {
+	// MyTV records locally and needs the route held by the still-open session.
+	if tv, ok := loadedAdapter.(*tvboxMode); ok {
+		err := tv.Report(r.Context(), p)
+		c.profileMu.RUnlock()
+		if err != nil {
+			return nil, err
+		}
+	} else if loadedAdapter != nil {
 		c.reportInOrder(loadedAdapter, p)
 	} else {
 		c.profileMu.RUnlock()
@@ -1662,7 +1680,10 @@ func (c *Core) applySettings(patch []byte) (Settings, error) {
 			return Settings{}, errBadRequest(err.Error())
 		}
 	}
-	old, cur, err := c.env.settings.Patch(patch)
+	return c.settingsApplied(c.env.settings.Patch(patch))
+}
+
+func (c *Core) settingsApplied(old, cur Settings, err error) (Settings, error) {
 	if err != nil {
 		return cur, err
 	}

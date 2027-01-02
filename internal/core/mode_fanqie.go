@@ -592,73 +592,62 @@ func (f *fanqieMode) discoverPage(ctx context.Context, q FeedQuery, cats []fq.Fi
 		}
 	}
 
-	var (
-		items        []fq.BookSummary
-		nextCursor   string
-		hasMore      bool
-		upstreamGrps []fq.FilterGroup
-		usedCategory bool
-	)
-
-	if category != "" || gender != "" || len(upstreamFilters) > 0 {
-		catID := category
-		if catID == "" && len(cats) > 0 {
-			catID = cats[0].Value
-		}
-		if catID != "" {
-			if statusFilter != "" {
-				upstreamFilters[fqBookStatus] = statusFilter
-			}
-			var (
-				pg  *fq.CategoryPage
-				err error
-			)
-			if gender == "" && len(upstreamFilters) == 0 && q.Cursor == "" {
-				pg, err = f.svc.Categories(ctx, catID)
-			} else {
-				pg, err = f.svc.CategoryLanding(ctx, catID, gender, upstreamFilters, q.Cursor)
-			}
-			if err == nil && pg != nil {
-				usedCategory = true
-				items = pg.Items
-				upstreamGrps = pg.Filters
-				if pg.HasMore && pg.NextOffset > 0 {
-					nextCursor = strconv.Itoa(pg.NextOffset)
-					hasMore = nextCursor != q.Cursor
-				}
-			}
-		}
-	}
-
-	if !usedCategory {
+	var items []fq.BookSummary
+	var nextCursor, catName, tagName string
+	var upstreamGrps []fq.FilterGroup
+	if category == "" && gender == "" && len(upstreamFilters) == 0 {
 		res, err := f.svc.Discover(ctx, q.Cursor)
 		if err != nil {
 			return FeedPage{}, nil, err
 		}
 		items = res.Items
-		if res.HasMore && res.Cursor != "" && res.Cursor != q.Cursor {
-			nextCursor, hasMore = res.Cursor, true
+		if res.HasMore && res.Cursor != q.Cursor {
+			nextCursor = res.Cursor
 		}
-	}
-
-	catName := ""
-	if usedCategory {
-		statusFilter = "" // 番茄 applied it
-	} else if category != "" {
+	} else {
+		// A category's front page can include recommendations. Use its filtered
+		// landing list from the first page on, including when no tab is picked.
+		if category == "" && len(cats) > 0 {
+			category = cats[0].Value
+		}
+		if statusFilter != "" {
+			upstreamFilters[fqBookStatus] = statusFilter
+		}
+		pg, err := f.svc.CategoryLanding(ctx, category, gender, upstreamFilters, q.Cursor)
+		if err != nil {
+			return FeedPage{}, nil, err
+		}
+		items, upstreamGrps = pg.Items, pg.Filters
+		statusFilter = ""
+		if pg.HasMore && pg.NextOffset > 0 && strconv.Itoa(pg.NextOffset) != q.Cursor {
+			nextCursor = strconv.Itoa(pg.NextOffset)
+		}
 		for _, c := range cats {
 			if c.Value == category {
 				catName = c.Name
 				break
 			}
 		}
+		if tag := upstreamFilters["sub_category"]; tag != "" {
+			for _, group := range pg.Filters {
+				if group.Key != "sub_category" {
+					continue
+				}
+				for _, opt := range group.Options {
+					if opt.Value == tag && opt.Name != "全部" {
+						tagName = opt.Name
+					}
+				}
+			}
+		}
 	}
 
-	filtered := fqFilterSummaries(items, catName, statusFilter, scoreFilter)
-	return FeedPage{Items: f.bookCards(filtered), NextCursor: nextCursor, HasMore: hasMore}, upstreamGrps, nil
+	filtered := fqFilterSummaries(items, catName, tagName, statusFilter, scoreFilter)
+	return FeedPage{Items: f.bookCards(filtered), NextCursor: nextCursor, HasMore: nextCursor != ""}, upstreamGrps, nil
 }
 
-func fqFilterSummaries(items []fq.BookSummary, catName, statusFilter, scoreFilter string) []fq.BookSummary {
-	if catName == "" && statusFilter == "" && scoreFilter == "" {
+func fqFilterSummaries(items []fq.BookSummary, catName, tagName, statusFilter, scoreFilter string) []fq.BookSummary {
+	if catName == "" && tagName == "" && statusFilter == "" && scoreFilter == "" {
 		return items
 	}
 	minScore, hasScore := 0.0, false
@@ -670,8 +659,11 @@ func fqFilterSummaries(items []fq.BookSummary, catName, statusFilter, scoreFilte
 	wantStatus := fqStatus(statusFilter, "")
 	out := make([]fq.BookSummary, 0, len(items))
 	for _, b := range items {
-		if catName != "" && !strings.Contains(b.Category, catName) {
-			continue
+		if catName != "" || tagName != "" {
+			tags := fqBookTags(b.Category)
+			if (catName != "" && !slices.Contains(tags, catName)) || (tagName != "" && !slices.Contains(tags, tagName)) {
+				continue
+			}
 		}
 		if wantStatus != "" {
 			if st := fqStatus(b.CreationStatus, ""); st != "" && st != wantStatus {

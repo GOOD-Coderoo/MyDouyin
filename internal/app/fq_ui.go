@@ -428,8 +428,9 @@ func (a *app) fqShelfView(c *ui.Context, f *fqApp) {
 			}
 		})
 	}
-	rows := f.shelfGroupRows[f.shelfGroupID]
-	count := len(f.shelf)
+	// 移出书架 reloads f.shelf while the row it was clicked in is still drawn.
+	shelf, rows := f.shelf, f.shelfGroupRows[f.shelfGroupID]
+	count := len(shelf)
 	if rows != nil {
 		count = len(rows)
 	}
@@ -446,7 +447,7 @@ func (a *app) fqShelfView(c *ui.Context, f *fqApp) {
 					if rows != nil {
 						idx = rows[idx]
 					}
-					it := f.shelf[idx]
+					it := shelf[idx]
 					a.fqShelfCard(c.Key("sc:"+fqBookKey(it.SourceID, it.BookID)), f, it).Grow(1).Basis(0).MinWidth(0)
 				} else {
 					ui.Box(c).Grow(1).Basis(0).MinWidth(0)

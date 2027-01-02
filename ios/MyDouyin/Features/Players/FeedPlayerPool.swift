@@ -116,8 +116,35 @@ final class FeedPlayerPool {
 
     /// `isLandscape` for the page at `index`, by what its slot knows if one holds it.
     func isLandscape(_ entry: FeedPoolEntry, at index: Int) -> Bool {
-        let state = slots.first { $0.pageIndex == index && $0.key == entry.key }?.engine.state
+        let state = self.state(of: entry, at: index)
         return Self.isLandscape(videoSize: state?.videoSize ?? .zero, session: state?.session, cardIsVertical: entry.isVertical)
+    }
+
+    /// How the page at `index` is shown under the user's 画面缩放.
+    func scale(of entry: FeedPoolEntry, at index: Int) -> VideoScaleOption {
+        scale(source: entry.request.card.source, cardIsVertical: entry.isVertical, state: state(of: entry, at: index))
+    }
+
+    private func state(of entry: FeedPoolEntry, at index: Int) -> PlaybackState? {
+        slots.first { $0.pageIndex == index && $0.key == entry.key }?.engine.state
+    }
+
+    private func scale(source: ModeID, cardIsVertical: Bool, state: PlaybackState?) -> VideoScaleOption {
+        let size = state?.videoSize ?? .zero
+        let landscape = Self.isLandscape(videoSize: size, session: state?.session, cardIsVertical: cardIsVertical)
+        let picked = store.videoScale(for: source)
+        guard picked == .douyin else { return picked.applied(toLandscape: landscape) }
+        let aspect = size.width > 0 && size.height > 0 ? size.width / size.height : landscape ? 16.0 / 9 : 9.0 / 16
+        let shown = store.videoOrientation.rotation.swapsDimensions ? 1 / aspect : aspect
+        return VideoScaleOption.douyinFills(aspect: shown, stage: douyinStageAspect) ? .douyin : .fitCenter
+    }
+
+    /// Width to height of the stage above the bar 抖音同款 leaves at the bottom.
+    var douyinStageAspect: CGFloat = 9.0 / 16 {
+        didSet {
+            guard oldValue != douyinStageAspect else { return }
+            for slot in slots where slot.pageIndex != nil { applyVideoGravity(to: slot) }
+        }
     }
 
     /// Returns the engine currently holding `index` (active, `index + 1` warm, or `index - 1` warm), if any.
@@ -382,10 +409,8 @@ final class FeedPlayerPool {
     }
 
     private func applyVideoGravity(to slot: Slot, state: PlaybackState? = nil) {
-        let state = state ?? slot.engine.state
-        let landscape = Self.isLandscape(videoSize: state.videoSize, session: state.session, cardIsVertical: slot.isVertical)
-        switch store.videoScale(for: slot.source).applied(toLandscape: landscape) {
-        case .cropZoom:
+        switch scale(source: slot.source, cardIsVertical: slot.isVertical, state: state ?? slot.engine.state) {
+        case .cropZoom, .douyin:
             slot.engine.setVideoGravity(.resizeAspectFill)
         case .stretchFill:
             slot.engine.setVideoGravity(.resize)

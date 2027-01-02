@@ -692,6 +692,16 @@ func TestPhoneRemoteLiveFollowAndPlayAndCookieImport(t *testing.T) {
 	}
 }
 
+func TestLiveCookiePlatform(t *testing.T) {
+	if _, _, _, err := parseLiveAuthImport([]byte(`{"platform":"huya","cookie":"acf_auth=test"}`)); err == nil {
+		t.Fatal("accepted Douyu session for Huya")
+	}
+	p, header, _, err := parseLiveAuthImport([]byte(`{"platform":"kick","cookies":[{"name":"session_token","value":"test","domain":".kick.com"}]}`))
+	if err != nil || p != live.PlatformKick || header != "session_token=test" {
+		t.Fatal("missing Kick session", err)
+	}
+}
+
 func TestLiveOverseasCookieImport1771(t *testing.T) {
 	m := &liveMode{e: &env{profileDir: t.TempDir()}}
 	for _, raw := range []string{`{"platform":"twitch","cookie":"auth-token=test"}`, `AuthTicket=test`} {

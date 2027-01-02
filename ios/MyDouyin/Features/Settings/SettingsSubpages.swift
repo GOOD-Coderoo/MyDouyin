@@ -936,18 +936,21 @@ final class AccountAndProxyViewController: UIViewController {
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     /// Every installed mode that signs in, built-ins and plugins alike.
     private var accountModes: [ModeID] { ModeRegistry.shared.allModes.filter(\.supportsAccount) }
+    private var liveTabs: [ChannelTab] = []
     private var suppressNextReload = false
 
     private enum Section: Int, CaseIterable {
         case network
         case douyin
         case accounts
+        case live
 
         var title: String {
             switch self {
             case .network: return "海外代理与网络"
             case .douyin: return "抖音"
             case .accounts: return "平台账号状态"
+            case .live: return "聚合直播 · 显示平台"
             }
         }
     }
@@ -1016,6 +1019,11 @@ final class AccountAndProxyViewController: UIViewController {
         tableView.register(SettingsValueCell.self, forCellReuseIdentifier: SettingsValueCell.reuseId)
         tableView.register(SettingsSwitchCell.self, forCellReuseIdentifier: SettingsSwitchCell.reuseId)
         tableView.register(AccountStatusCell.self, forCellReuseIdentifier: AccountStatusCell.reuseId)
+        Task { [weak self, store] in
+            _ = try? await store.loadChannels(for: .live)
+            self?.liveTabs = store.allLiveChannels()
+            self?.tableView.reloadData()
+        }
 
         view.addSubview(tableView)
         NSLayoutConstraint.activate([
@@ -1277,6 +1285,8 @@ extension AccountAndProxyViewController: UITableViewDataSource, UITableViewDeleg
             return "已屏蔽作者的视频不出现在「推荐」和「App 推荐」里。\n"
                 + bilingual("跳过广告带货作用于「推荐」和「App 推荐」，作者主页和搜索不受影响。增强过滤还跳过挂车带货与星图商单；「App 推荐」没有这两种标记，只能跳过广告。",
                             en: "Skip ads and shopping applies to 推荐 and App 推荐; creator pages and search aren't affected. Enhanced also skips shopping-cart and sponsored (Star Atlas) videos. App 推荐 has no such marks, so only ads are skipped there.")
+        case .live:
+            return "至少保留一个标签。关闭只隐藏入口，不影响关注。"
         case .accounts:
             return "账号凭证仅保存在本机钥匙串或通过局域网客厅伴侣加密同步。"
         }
@@ -1288,6 +1298,7 @@ extension AccountAndProxyViewController: UITableViewDataSource, UITableViewDeleg
         case .network: return NetworkRow.allCases.count
         case .douyin: return DouyinRow.allCases.count + adRows.count
         case .accounts: return accountModes.count
+        case .live: return liveTabs.count
         }
     }
 
@@ -1493,6 +1504,21 @@ extension AccountAndProxyViewController: UITableViewDataSource, UITableViewDeleg
             cell.configure(symbol: symbol, badgeColor: Theme.accent(for: .douyin), title: title, value: value, showsDisclosure: true)
             return cell
 
+        case .live:
+            let tab = liveTabs[indexPath.row]
+            let cell = tableView.dequeueReusableCell(withIdentifier: SettingsSwitchCell.reuseId, for: indexPath) as! SettingsSwitchCell
+            cell.configure(symbol: "dot.radiowaves.left.and.right", badgeColor: Theme.accent(for: .live), title: tab.title,
+                           subtitle: nil, isOn: !store.hiddenLiveChannels.contains(tab.id)) { [weak self] visible in
+                guard let self else { return }
+                if visible {
+                    self.store.unhideLiveChannel(tab.id)
+                } else if !self.store.hideLiveChannel(tab.id) {
+                    self.tableView.reloadData()
+                    ToastPresenter.show("至少保留一个标签", in: self)
+                }
+            }
+            return cell
+
         case .accounts:
             let mode = accountModes[indexPath.row]
             let status = store.modeStatuses[mode] ?? ModeStatusInfo(mode: mode, signedIn: false, accountName: "", proxyReady: true)
@@ -1533,6 +1559,7 @@ extension AccountAndProxyViewController: UITableViewDataSource, UITableViewDeleg
             case .leftSwipe, .aiNotice, nil: break
             }
 
+        case .live: break
         case .accounts:
             AuthLoginFlow.presentAccountActions(
                 for: accountModes[indexPath.row], store: store, from: self, anchor: tableView.cellForRow(at: indexPath)

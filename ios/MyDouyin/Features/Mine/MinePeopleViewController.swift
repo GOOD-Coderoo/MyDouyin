@@ -9,12 +9,17 @@ final class MinePeopleViewController: UIViewController {
     private let router: AppRouting
 
     private var people: [MediaCard] = []
+    /// Douyin alone says who is on air, and gives all of them on the first page.
+    private var onAir: [MediaCard] { mode == .douyin && list.id == "following" ? people.filter { !$0.badge.isEmpty } : [] }
+    private var onAirOnly: Bool { !filterPicker.isHidden && filterPicker.selectedSegmentIndex == 1 }
+    private var shown: [MediaCard] { onAirOnly ? onAir : people }
     private var cursor = ""
     private var hasMore = true
     private var loading = false
 
     private var collectionView: UICollectionView!
     private let noteLabel = UILabel()
+    private let filterPicker = UISegmentedControl(items: ["全部", "直播中"])
 
     init(mode: ModeID, list: MineList, store: AppStore, router: AppRouting) {
         self.mode = mode
@@ -35,8 +40,7 @@ final class MinePeopleViewController: UIViewController {
         let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(76))
         let section = NSCollectionLayoutSection(group: .vertical(layoutSize: size, subitems: [NSCollectionLayoutItem(layoutSize: size)]))
         section.contentInsets = NSDirectionalEdgeInsets(top: Theme.Space.md, leading: Theme.Space.lg, bottom: Theme.Space.xl, trailing: Theme.Space.lg)
-        collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: UICollectionViewCompositionalLayout(section: section))
-        collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        collectionView = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout(section: section))
         collectionView.backgroundColor = Theme.canvas
         collectionView.alwaysBounceVertical = true
         collectionView.register(SearchUserRowCell.self, forCellWithReuseIdentifier: SearchUserRowCell.reuseId)
@@ -45,7 +49,25 @@ final class MinePeopleViewController: UIViewController {
         let refresh = UIRefreshControl()
         refresh.addAction(UIAction { [weak self] _ in self?.load(from: "") }, for: .valueChanged)
         collectionView.refreshControl = refresh
-        view.addSubview(collectionView)
+        filterPicker.selectedSegmentIndex = 0
+        filterPicker.isHidden = true
+        filterPicker.addAction(UIAction { [weak self] _ in
+            self?.collectionView.reloadData()
+            self?.collectionView.setContentOffset(.zero, animated: false)
+        }, for: .valueChanged)
+        let filterRow = UIStackView(arrangedSubviews: [filterPicker])
+        filterRow.isLayoutMarginsRelativeArrangement = true
+        filterRow.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: Theme.Space.lg, bottom: 0, trailing: Theme.Space.lg)
+        let stack = UIStackView(arrangedSubviews: [filterRow, collectionView])
+        stack.axis = .vertical
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
 
         noteLabel.font = Theme.Font.body()
         noteLabel.textColor = Theme.textTertiary
@@ -77,6 +99,8 @@ final class MinePeopleViewController: UIViewController {
         cursor = page.nextCursor
         hasMore = page.hasMore && !page.nextCursor.isEmpty
         noteLabel.text = people.isEmpty ? (list.id == "following" ? "还没有关注任何人" : "还没有粉丝") : nil
+        filterPicker.isHidden = onAir.isEmpty
+        filterPicker.setTitle("直播中 \(onAir.count)", forSegmentAt: 1)
         collectionView.reloadData()
     }
 
@@ -109,27 +133,27 @@ final class MinePeopleViewController: UIViewController {
 }
 
 extension MinePeopleViewController: UICollectionViewDataSource, UICollectionViewDelegate {
-    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { people.count }
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { shown.count }
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: SearchUserRowCell.reuseId, for: indexPath) as! SearchUserRowCell
         cell.configure(
-            card: people[indexPath.item], followed: false, canFollow: false, isFollowLoading: false, accent: Theme.accent(for: mode),
-            isFirst: indexPath.item == 0, isLast: indexPath.item == people.count - 1
+            card: shown[indexPath.item], followed: false, canFollow: false, isFollowLoading: false, accent: Theme.accent(for: mode),
+            isFirst: indexPath.item == 0, isLast: indexPath.item == shown.count - 1
         ) {}
         return cell
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        if hasMore, indexPath.item >= people.count - 5 { load(from: cursor) }
+        if hasMore, !onAirOnly, indexPath.item >= people.count - 5 { load(from: cursor) }
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        open(people[indexPath.item])
+        open(shown[indexPath.item])
     }
 
     func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
-        let person = people[indexPath.item]
+        let person = shown[indexPath.item]
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             UIMenu(children: [UIAction(title: "进入主页", image: UIImage(systemName: "person")) { _ in
                 guard let self else { return }

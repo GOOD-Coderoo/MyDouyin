@@ -189,6 +189,7 @@ func (a *app) classicGoForward() bool {
 		if entry.ytPage.kind == ytPagePlayer && entry.ytPage.video.ID != "" && a.yt.svc != nil {
 			a.ytOpenVideo(entry.ytPage.video)
 		} else {
+			a.ytStopPlayer() // the video under a channel or search page
 			a.yt.stack = append(a.yt.stack, entry.ytPage)
 			a.ytEnsureActiveLoaded()
 		}

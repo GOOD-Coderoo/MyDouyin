@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -86,9 +87,10 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun PhoneMeScreen(vm: AppViewModel) {
     val me = vm.myPage
-    val mode = me.mode
+    val mode = if (vm.mode in MyPageModes) me.mode else vm.mode
     var privacyOpen by rememberSaveable { mutableStateOf(false) }
     if (privacyOpen) return PhonePrivacyPage(vm, mode) { privacyOpen = false }
+    val grid = rememberLazyGridState() // kept while 关注 or 粉丝 is open over it
     var people by rememberSaveable { mutableStateOf<MyPeople?>(null) }
     people?.let { return PhonePeoplePage(vm, mode, it) { people = null } }
     var praised by remember { mutableStateOf<MyProfile?>(null) }
@@ -101,7 +103,7 @@ internal fun PhoneMeScreen(vm: AppViewModel) {
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PhoneText(stringResource(R.string.me_title), style = PhoneTypography.pageTitle.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+            PhoneText(if (mode == Mode.LIVE) "直播账号" else stringResource(R.string.me_title), style = PhoneTypography.pageTitle.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold), maxLines = 1)
             val modes = vm.myPageModes
             Row(
                 Modifier.weight(1f).padding(start = 16.dp).horizontalScroll(rememberScrollState()),
@@ -118,7 +120,7 @@ internal fun PhoneMeScreen(vm: AppViewModel) {
         val profile = me.profiles[mode]
         LaunchedEffect(mode, profile == null) { if (profile == null) me.load(mode) }
         LaunchedEffect(mode, me.list, vm.feeds[vm.feedKey(mode, me.list.channel)] == null) { vm.openMyList() }
-        MyLists(vm, mode) {
+        MyLists(vm, mode, grid) {
             when (profile) {
                 is Load.Ready -> MyHeader(vm, mode, profile.value, onLikes = { praised = profile.value }, onPeople = { people = it }, onEdit = { editing = profile.value }, onPrivacy = { privacyOpen = true })
                 is Load.Failed -> ErrorPane(vm, profile.error, autoFocus = false, mode = mode) { me.load(mode) }
@@ -145,13 +147,12 @@ private fun SignInCard(vm: AppViewModel, mode: Mode) {
 
 /** [header], then the works of the list chosen, three abreast (four on a tablet). */
 @Composable
-private fun MyLists(vm: AppViewModel, mode: Mode, header: @Composable () -> Unit) {
+private fun MyLists(vm: AppViewModel, mode: Mode, grid: LazyGridState, header: @Composable () -> Unit) {
     val me = vm.myPage
     val key = vm.feedKey(mode, me.list.channel)
     val feed = vm.feeds[key]
     val page = feed?.load?.valueOrNull
     val works = page?.items.orEmpty()
-    val grid = rememberLazyGridState()
     PhonePullToRefreshBox(refreshing = feed?.refreshing == true, onRefresh = vm::refreshMyPage, modifier = Modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val columns = if (maxWidth >= 680.dp) 4 else 3

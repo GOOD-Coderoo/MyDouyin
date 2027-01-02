@@ -89,6 +89,9 @@ class AppUpdateRobolectricTest {
             }
         }
 
+        assertFalse(ApkInstall.openPermissionSettings(xiaomiRom, directInstallFallback = true))
+        assertEquals(2, attempted.size)
+        attempted.clear()
         assertTrue(ApkInstall.openPermissionSettings(xiaomiRom))
         assertEquals(
             listOf(

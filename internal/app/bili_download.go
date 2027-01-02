@@ -1347,20 +1347,12 @@ func (a *app) biliPlayLocalFile(dst, title, author, bvid string) {
 				ID:    int64(i + 1),
 				Lang:  sf.Lang,
 				Label: sf.Label,
-				URL:   "local://" + sf.Path,
+				URL:   localSubtitleScheme + sf.Path,
 			})
 		}
 		bp.subtitles = tracks
 		bp.activeSubIdx = 0
-		cues := make([]bili.SubtitleCue, 0, len(subFiles[0].Cues))
-		for _, cue := range subFiles[0].Cues {
-			cues = append(cues, bili.SubtitleCue{
-				From: cue.From,
-				To:   cue.To,
-				Text: cue.Text,
-			})
-		}
-		bp.subCues = cues
+		bp.subCues = biliSidecarCues(subFiles[0].Cues)
 	}
 
 	p := &biliPage{

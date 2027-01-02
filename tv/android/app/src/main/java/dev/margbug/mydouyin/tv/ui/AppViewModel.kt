@@ -375,7 +375,12 @@ private const val LIVE_FOLLOW_CHANNEL = "live"
 
 /** The mode an author's page opens in: a B站 room in MyLive has its UP主's in MyBili (#1944). */
 internal fun creatorModeOf(source: Mode, id: String): Mode =
-    if (source == Mode.LIVE && id.startsWith("bilibili:")) Mode.BILI else source
+    when {
+        source != Mode.LIVE -> source
+        id.startsWith("bilibili:") -> Mode.BILI
+        id.startsWith("douyin:") -> Mode.DOUYIN
+        else -> source
+    }
 
 data class CreatorUi(
     val source: Mode,
@@ -645,7 +650,7 @@ private fun PlaySession.playableNextCard(): MediaCard? = nextCard?.takeIf { next
 }
 
 internal fun prefetchKey(r: PlayRequest): String =
-    "${r.source.id}|${r.id}|${r.routeId}|${r.episodeIndex}|${r.episodeId}|${r.quality}|${r.audioQuality}|${r.audioTrack}"
+    "${r.source.id}|${r.id}|${r.routeId}|${r.episodeIndex}|${r.episodeId}|${r.quality}|${r.audioQuality}|${r.audioTrack}" + if (r.livePreview == true) "|preview" else ""
 
 internal fun nextPrefetchRequest(
     session: PlaySession?,
@@ -1814,13 +1819,15 @@ class AppViewModel internal constructor(
             }
         },
         onPause = { if (readerAudioOn) readerAudio.pause() else playback.playWhenReady(false) },
+        onSkip = ::skipFromNotification,
     )
 
     /** A TV's remote sends its keys to the activity, so only a phone has the session. */
     private fun syncMediaKeys() = when {
         !touchRouting -> mediaKeys.update(null)
         readerAudioOn -> mediaKeys.update(!readerAudio.paused, reader?.book?.title.orEmpty())
-        else -> mediaKeys.update(playback.controllablePlaying, playback.session?.title.orEmpty())
+        audio.queue?.kind == AudioLaneKind.FEED -> mediaKeys.update(null)
+        else -> mediaKeys.update(playback.controllablePlaying, playback.session?.title.orEmpty(), canSkip = playbackQueue != null)
     }
 
     init {
@@ -2170,8 +2177,11 @@ class AppViewModel internal constructor(
         return apply(RemoteMachine.onKey(remote, input, upDown, tvSeekStepSec))
     }
 
-    /** Back inside a pane with its own depth (disk folders, the pairing pad, the T9 letter picker, single-mode search, 批量删除) steps back there first. */
+    internal var libraryBack: (() -> Boolean)? = null
+
+    /** Back inside a pane with its own depth steps back there first. */
     private fun backInsidePage(): Boolean = when {
+        page == Page.FEED && mode == Mode.TVBOX && channelId == "library" -> libraryBack?.invoke() == true
         page == Page.HISTORY && showingBookmarks -> { showBookmarks(false); true }
         page == Page.HISTORY && historyPicks != null -> { endHistoryPicks(); true }
         page == Page.COMPANION && pairing != null -> { cancelPairing(); true }
@@ -2249,6 +2259,8 @@ class AppViewModel internal constructor(
                 lastBackAt = now
             }
             Effect.ClosePlayer -> {
+                val room = phoneNav.below as? PhoneRoute.LongPlayer
+                if (remote == RemoteState.CreatorSheet && room?.live == true && playback.request == room.request) return
                 audioPlayerMinimized = false
                 // Leaving the feed ends 听抖音 with it (iOS releases the feed's sessions on dismiss).
                 if (audio.queue?.kind == AudioLaneKind.FEED) audio.stop()
@@ -2274,6 +2286,9 @@ class AppViewModel internal constructor(
                         refreshHongguoHistory()
                         detail?.card?.takeIf { it.source == Mode.HONGGUO && it.id == closing.id }?.let(::fetchDetail)
                     } else {
+                        if (closing.source == Mode.TVBOX) {
+                            detail?.takeIf { it.load.valueOrNull?.card?.id == closing.id }?.let { fetchDetail(it.card) }
+                        }
                         refreshHistory()
                     }
                 }
@@ -3493,8 +3508,8 @@ class AppViewModel internal constructor(
     /** 我的, on phones and tablets (#1702). */
     internal val myPage = MyPage(viewModelScope, { client }, { showToast(it) }, { showError(it) }, ::errorOf)
 
-    /** The platforms 我的 switches between: the one being browsed, then those with a whole page of the user's own. */
-    internal val myPageModes: List<Mode> get() = (listOf(mode) + MyPageModes.filter { it !in hiddenModes }).distinct()
+    internal val myPageModes: List<Mode> get() =
+        if (mode in MyPageModes) (listOf(mode) + MyPageModes.filter { it !in hiddenModes }).distinct() else listOf(mode)
 
     /** Shows the list chosen; 观看历史 and 红果's are read again each time, as what was played since belongs in them. */
     internal fun openMyList() {
@@ -3505,10 +3520,8 @@ class AppViewModel internal constructor(
     /** 全部, 已看完 or 未看完 of 红果's list on show. */
     internal fun setMyStatus(status: String) = loadFeed(Mode.HONGGUO, myPage.list.channel, mapOf("status" to status))
 
-    /** Who is on air changes, so the list shown stays up while it is read again. */
-    internal fun openMyPeople(m: Mode, people: MyPeople) {
-        if (feeds[feedKey(m, people.channel)]?.load is Load.Ready) refreshFeed(m, people.channel) else ensureFeed(m, people.channel)
-    }
+    /** Pulled down: who is on air changes, and the list stays up while it is read again. */
+    internal fun refreshMyPeople(m: Mode, people: MyPeople) = refreshFeed(m, people.channel)
 
     /** Someone in 关注 or 粉丝: into their room while they are on air, else their page (#1986). */
     internal fun openPerson(card: MediaCard) {
@@ -3735,7 +3748,8 @@ class AppViewModel internal constructor(
                 playbackQueue = top.queue
                 liveList = top.liveList
                 playOrigin = top.card
-                play(top.request, top.live, top.positionSec.takeIf { it > 0 })
+                if (top.live && playback.request == top.request && playback.session != null) intent(UiIntent.PlayLong(true))
+                else play(top.request, top.live, top.positionSec.takeIf { it > 0 })
             }
             is PhoneRoute.ShortFeed -> {
                 phoneNav.pop()
@@ -4147,10 +4161,10 @@ class AppViewModel internal constructor(
         val name = s?.author?.ifEmpty { null } ?: card?.author.orEmpty()
         val avatar = s?.authorAvatar?.ifEmpty { null } ?: card?.authorAvatarUrl.orEmpty()
         val authorToken = s?.authorToken?.ifEmpty { null } ?: card?.authorToken.orEmpty()
-        // On phones 抖音's page opens at the video (#1399). A live room, a 合集 card and a 私信 video
+        // 抖音's page opens at the video (#1399, on a TV #2088). A live room, a 合集 card and a 私信 video
         // (live:, mix:, dmvideo:) are not among the author's works.
-        val videoId = s?.takeIf { touchRouting && source == Mode.DOUYIN }?.let(::commentTargetId).orEmpty()
-        // A MyLive room's own id is not its host's; 关注 there keeps the room in MyLive, not the account's follow.
+        val videoId = s?.takeIf { source == Mode.DOUYIN }?.let(::commentTargetId).orEmpty()
+        // Let the host platform read its own follow state when opening a MyLive creator.
         val host = creatorModeOf(source, s?.id ?: card?.id.orEmpty())
         return CreatorUi(
             host, authorId.trim(), name, avatar, followedOverride = s?.actions?.followed?.takeIf { host == source }, playingId = videoId.takeUnless { ':' in it }.orEmpty(),
@@ -5075,6 +5089,16 @@ class AppViewModel internal constructor(
     /** A swipe on the phone feed, modal or embedded: the embedded feed steps cards, a drama opened alone its episodes. */
     internal fun stepShortFeed(delta: Int) = shortStep(delta)
 
+    /** Enters the 抖音 room the embedded feed previews. Back returns to the feed at this card. */
+    internal fun enterLivePreview() {
+        val card = playbackQueue?.current ?: return
+        if (!inEmbeddedFeed || remote !is RemoteState.Browse || card.source != Mode.DOUYIN || !card.isLive) return
+        clearPrefetched()
+        playbackQueue = PlaybackQueue(listOf(card), 0, null)
+        intent(UiIntent.PlayShort)
+        playQueuedCard(request = requestFor(card))
+    }
+
     /**
      * 选集 in the embedded drama feed (iOS `openDramaBinge`): the drama on screen goes full screen on its own,
      * where swipes step its episodes. [episodeIndex] is the episode picked, null keeps the one playing where
@@ -5195,6 +5219,7 @@ class AppViewModel internal constructor(
         val position = playback.positionMs()
         playback.playWhenReady(false)
         audio.start(lane, position)
+        syncMediaKeys()
         showToast("$title：锁屏或切到后台也会继续播放，播完接着下一条")
     }
 
@@ -5222,7 +5247,7 @@ class AppViewModel internal constructor(
     private fun queuedRequestFor(card: MediaCard): PlayRequest {
         val now = playback.request
         val carried = now?.takeIf { it.source == card.source && card.source != Mode.DOUYIN }?.let(::askedQuality).orEmpty()
-        val request = requestFor(card).copy(quality = carried)
+        val request = requestFor(card).copy(quality = carried, livePreview = true.takeIf { inEmbeddedFeed && card.source == Mode.DOUYIN && card.isLive })
         return if (card.isLive) request else request.withDecodableQuality()
     }
 
@@ -6709,7 +6734,7 @@ class AppViewModel internal constructor(
 
     fun allowInstalls() {
         val ready = update as? UpdateUi.Ready
-        if (ApkInstall.openPermissionSettings(getApplication())) {
+        if (ApkInstall.openPermissionSettings(getApplication(), directInstallFallback = showsTv && ready != null)) {
             if (ready != null) update = ready.copy(permissionAttempted = true)
             return
         }
@@ -7178,7 +7203,7 @@ class AppViewModel internal constructor(
             }
             if (m == Mode.DOUYIN) bridge?.importingDouyinLogin(session.cookies)
             val result = runCatching {
-                if (session.token.isNotEmpty()) c.importAuthToken(m, session.token) else c.importAuth(m, session.cookies)
+                if (session.token.isNotEmpty()) c.importAuthToken(m, session.token) else c.importAuth(m, session.cookies, current.page.platform)
             }.getOrElse {
                 if (it is CancellationException) throw it
                 fail("无法导入登录状态，请确认已在网页中登录后重试。")
@@ -7394,20 +7419,27 @@ class AppViewModel internal constructor(
     }
 
     /** A password is only supplied for a separate encrypted session document. */
-    fun backupDocument(uri: Uri, export: Boolean, password: String?) {
+    fun backupDocument(uri: Uri, export: Boolean, password: String?, reload: () -> Unit = {}) {
         val c = client ?: return
         val resolver = getApplication<Application>().contentResolver
         viewModelScope.launch {
             runCatching {
                 if (export) {
                     withContext(Dispatchers.IO) {
-                        val data = if (password == null) c.exportSettings(themeMode.id) else c.exportSessions(password)
+                        val data = if (password == null) getApplication<Application>().settingsDocument(c.exportSettings(themeMode.id)) else c.exportSessions(password)
                         val out = resolver.openOutputStream(uri, "wt") ?: error("无法写入备份文件")
                         out.use { it.write(data.toByteArray()) }
                     }
                     if (password == null) "已导出设置" else "已导出加密登录会话"
                 } else if (password == null) {
-                    applyBackup(withContext(Dispatchers.IO) { c.importSettings(resolver.readBackup(uri, 4)) })
+                    val (saved, edits) = withContext(Dispatchers.IO) {
+                        val data = resolver.readBackup(uri, 4)
+                        val edits = getApplication<Application>().preparePreferences(data)
+                        c.importSettings(data) to edits
+                    }
+                    edits.forEach { it.apply() }
+                    applyBackup(saved)
+                    if (edits.isNotEmpty()) reload()
                     "已导入设置"
                 } else {
                     val count = withContext(Dispatchers.IO) { c.importSessions(resolver.readBackup(uri, 32), password) }
@@ -7744,7 +7776,10 @@ class AppViewModel internal constructor(
         started = false
         saveComicProgressNow() // the system may end the app while it is away
         leftAtMs = SystemClock.elapsedRealtime()
-        playback.suspend(backgroundHoldMs = if (holdsVideoInBackground) PlaybackController.BACKGROUND_HOLD_MS else 0L)
+        playback.suspend(
+            backgroundHoldMs = if (holdsVideoInBackground) PlaybackController.BACKGROUND_HOLD_MS else 0L,
+            audioLaneActive = audio.queue?.kind == AudioLaneKind.FEED || audio.isPlaying || readerAudioOn,
+        )
     }
 
     /**

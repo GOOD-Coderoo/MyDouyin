@@ -170,6 +170,7 @@ type pluginPlayer struct {
 	subIdx          int
 	subOff          bool
 	subCues         []tiktok.SubtitleCue
+	subSecond       *secondSub
 	subLoadedURL    string
 	subLoading      bool
 	subGen          int
@@ -3361,7 +3362,7 @@ func (a *app) pluginStage(c *ui.Context, p *pluginApp, pl *pluginPlayer, attachF
 		px, py, over := box.PointerPosition()
 		overBar := over && bounds.H > 0 && py >= bounds.H-96
 		overOverlay := over && !a.clear && pl.hud.overlayHovered
-		pinned := pl.paused || pl.dragging || pl.errMsg != "" || isAudioStage ||
+		pinned := !a.clear && a.overlaysKept() || pl.paused || pl.dragging || pl.errMsg != "" || isAudioStage ||
 			pl.skip.open || pl.lineOpen || pl.audioMenuOpen || pl.speedOpen || pl.volumeOpen || pl.subtitleOpen || pl.dmSettingsOpen || overBar || overOverlay
 		wantControls, hideIn := pl.hud.want(now, px, py, over, pinned)
 		a.clearStage = true
@@ -3715,6 +3716,7 @@ const (
 	pluginPlayerBarDanmakuSet
 	pluginPlayerBarClear
 	pluginPlayerBarRotate
+	pluginPlayerBarImmersive // 沉浸播放 (#2093), also on its key
 )
 
 const pluginPlayerBarBase = 20 + 32 + 110 + 33 + 32 + 32 + 5*4 + 8
@@ -3750,6 +3752,7 @@ func (a *app) pluginControls(c *ui.Context, p *pluginApp, pl *pluginPlayer, at, 
 		pluginPlayerBarDanmakuSet: onOff(hasDM, float32(34), 0),
 		pluginPlayerBarClear:      73,
 		pluginPlayerBarRotate:     onOff(a.canShowRotateButton(), float32(rotationButtonSize+4), 0),
+		pluginPlayerBarImmersive:  onOff(pl.isAudioStage(), float32(0), 36),
 	})
 	col := ui.Column(c.Key(prefix + "-controls")).Absolute().Left(0).Right(0).Bottom(0)
 	if audioDock {
@@ -3846,6 +3849,9 @@ func (a *app) pluginControls(c *ui.Context, p *pluginApp, pl *pluginPlayer, at, 
 				a.extPlayerButton(c, prefix+"-ext", func() { a.pluginHandoffFor(p) })
 			}
 			if !audioDock {
+				if !pl.isAudioStage() && show[pluginPlayerBarImmersive] {
+					a.immersiveButton(c, prefix+"-immersive")
+				}
 				if show[pluginPlayerBarSplit] {
 					a.splitButton(c)
 				}
@@ -4018,24 +4024,38 @@ func (a *app) pluginSubtitleMenu(c *ui.Context, p *pluginApp, pl *pluginPlayer) 
 			pl.subOff = true
 			pl.embedSubNum = 0
 			pl.embedSubAuto = true
+			pl.subSecond = nil
 			a.pluginLoadSubtitleTrack(p, pl, -1)
 		}
 		if hasAnySubs {
+			offered := !a.aiSub.on && subOn && !isPictureTrack(pl.mkvSubTracks, pl.embedSubNum)
 			ui.Scroll(c.Key(prefix + "-sub-list")).MaxHeight(300).Shrink(0).Gap(1).Children(func() {
 				for i, tr := range pl.subTracks {
 					idx := i
 					track := tr
 					lbl := pluginFirstNonEmpty(track.Label, track.Lang, fmt.Sprintf("字幕 %d", idx+1))
 					on := !a.aiSub.on && pl.embedSubNum == 0 && idx == pl.subIdx
-					row := ui.ButtonBase(c.Key(fmt.Sprintf("%s-sub-ext:%d:%s", prefix, idx, track.ID))).
-						Role(ui.RoleMenuItemRadio).Checked(on).Height(30).PaddingX(10).Radius(7).
-						AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(rawStr(lbl))
-					if row.Hovered() {
-						row.Background(vid.press)
-					}
-					row.Children(func() {
-						rawText(c, lbl).FontSize(12.5).FontWeight(boldWeight(onOff(on, 700, 500))).
-							TextColor(onOff(on, vid.accent, vid.text)).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+					row := a.subTrackRow(c, subRow{
+						second: &pl.subSecond, key: strings.TrimSpace(track.URL), name: lbl,
+						offered: offered && !on,
+						load: func() {
+							fetch := pluginSubtitleFetcher(p, pl, track)
+							a.loadSecondSub(p, &pl.subSecond, strings.TrimSpace(track.URL), func() (subtitleAt, error) {
+								cues, err := fetch()
+								return cuesAt(cues), err
+							})
+						},
+					}, func() ui.Element {
+						b := ui.ButtonBase(c.Key(fmt.Sprintf("%s-sub-ext:%d:%s", prefix, idx, track.ID))).
+							Role(ui.RoleMenuItemRadio).Checked(on).Height(30).PaddingX(10).Radius(7).
+							AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(rawStr(lbl))
+						if b.Hovered() {
+							b.Background(vid.press)
+						}
+						return b.Children(func() {
+							rawText(c, lbl).FontSize(12.5).FontWeight(boldWeight(onOff(on, 700, 500))).
+								TextColor(onOff(on, vid.accent, vid.text)).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+						})
 					})
 					if row.Clicked() {
 						pl.subtitleOpen = false
@@ -4054,19 +4074,25 @@ func (a *app) pluginSubtitleMenu(c *ui.Context, p *pluginApp, pl *pluginPlayer) 
 						title = fmt.Sprintf("%s (%d)", title, n)
 					}
 					on := !a.aiSub.on && pl.embedSubNum == sub.TrackNum
-					row := ui.ButtonBase(c.Key(fmt.Sprintf("%s-sub-embed:%d", prefix, sub.TrackNum))).
-						Role(ui.RoleMenuItemRadio).Checked(on).Row().Gap(6).Padding(6, 10).Radius(7).
-						AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(rawStr(tl("内嵌") + " · " + title))
-					if row.Hovered() {
-						row.Background(vid.press)
-					}
-					row.Children(func() {
-						ui.Row(c).Height(18).PaddingX(5).Radius(4).AlignItems(ui.Center).
-							Background(onOff(on, vid.accent.Alpha(0.22), ui.RGBA(255, 255, 255, 0.12))).Children(func() {
-							ui.Text(c, tl("内嵌")).FontSize(10.5).FontWeight(boldWeight(700)).TextColor(onOff(on, vid.accent, vid.text.Alpha(0.75))).SingleLine()
+					row := a.subTrackRow(c, subRow{
+						second: &pl.subSecond, key: embedSubKey(sub.TrackNum), name: title,
+						offered: offered && !on && !sub.Picture(),
+						load:    func() { pl.subSecond = embedSecondSub(pl.trackProvider, sub.TrackNum) },
+					}, func() ui.Element {
+						b := ui.ButtonBase(c.Key(fmt.Sprintf("%s-sub-embed:%d", prefix, sub.TrackNum))).
+							Role(ui.RoleMenuItemRadio).Checked(on).Row().Gap(6).Padding(6, 10).Radius(7).
+							AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(rawStr(tl("内嵌") + " · " + title))
+						if b.Hovered() {
+							b.Background(vid.press)
+						}
+						return b.Children(func() {
+							ui.Row(c).Height(18).PaddingX(5).Radius(4).AlignItems(ui.Center).
+								Background(onOff(on, vid.accent.Alpha(0.22), ui.RGBA(255, 255, 255, 0.12))).Children(func() {
+								ui.Text(c, tl("内嵌")).FontSize(10.5).FontWeight(boldWeight(700)).TextColor(onOff(on, vid.accent, vid.text.Alpha(0.75))).SingleLine()
+							})
+							rawText(c, title).FontSize(12.5).FontWeight(boldWeight(onOff(on, 700, 500))).
+								TextColor(onOff(on, vid.accent, vid.text)).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 						})
-						rawText(c, title).FontSize(12.5).FontWeight(boldWeight(onOff(on, 700, 500))).
-							TextColor(onOff(on, vid.accent, vid.text)).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 					})
 					if row.Clicked() {
 						pl.subtitleOpen = false
@@ -4079,6 +4105,7 @@ func (a *app) pluginSubtitleMenu(c *ui.Context, p *pluginApp, pl *pluginPlayer) 
 				}
 			})
 		}
+		a.secondSubOrder(c, pl.subSecond)
 		a.aiSubMenuItems(c, prefix+"-sub", func() { pl.subtitleOpen = false }, nil)
 		a.subtitleSizeRow(c, prefix+"-sub-size")
 	})

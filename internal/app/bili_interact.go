@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -128,7 +129,7 @@ func (a *app) biliLoadPlayerInfo(bp *biliPlayer, cid int64) {
 			bp.chapters = info.Chapters
 			if bp.activeSubIdx >= len(bp.subtitles) {
 				bp.activeSubIdx = -1
-				bp.subCues = nil
+				bp.subCues, bp.subSecond = nil, nil
 			}
 		})
 	}()
@@ -195,6 +196,34 @@ func (a *app) biliPollOnline(bp *biliPlayer) {
 	}()
 }
 
+// biliFetchSubtitle reads track, from the file beside a downloaded video
+// where it is one.
+func biliFetchSubtitle(svc bili.Service, track bili.SubtitleTrack) ([]bili.SubtitleCue, error) {
+	if path, ok := strings.CutPrefix(track.URL, localSubtitleScheme); ok {
+		data, err := os.ReadFile(path)
+		return biliSidecarCues(parseWebVTTToSRT(data)), err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), biliRequestTimeout)
+	defer cancel()
+	return svc.FetchSubtitle(ctx, track.URL)
+}
+
+func biliSidecarCues(in []subtitleSRTCue) []bili.SubtitleCue {
+	out := make([]bili.SubtitleCue, len(in))
+	for i, cue := range in {
+		out[i] = bili.SubtitleCue{From: cue.From, To: cue.To, Text: cue.Text}
+	}
+	return out
+}
+
+func (a *app) biliLoadSecondSub(bp *biliPlayer, track bili.SubtitleTrack) {
+	svc := a.bili.svc
+	a.loadSecondSub(a.bili, &bp.subSecond, track.URL, func() (subtitleAt, error) {
+		cues, err := biliFetchSubtitle(svc, track)
+		return func(at time.Duration) string { return bili.ActiveSubtitle(cues, at) }, err
+	})
+}
+
 func (a *app) biliSelectSubtitle(bp *biliPlayer, idx int) {
 	b := a.bili
 	if b == nil || b.svc == nil || bp == nil {
@@ -202,7 +231,7 @@ func (a *app) biliSelectSubtitle(bp *biliPlayer, idx int) {
 	}
 	if idx < 0 || idx >= len(bp.subtitles) {
 		bp.activeSubIdx = -1
-		bp.subCues = nil
+		bp.subCues, bp.subSecond = nil, nil
 		bp.subLoading = false
 		bp.subGen++
 		a.biliNotify(bp, "字幕已关闭")
@@ -217,9 +246,7 @@ func (a *app) biliSelectSubtitle(bp *biliPlayer, idx int) {
 	a.biliNotify(bp, "字幕："+track.Label)
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), biliRequestTimeout)
-		cues, err := svc.FetchSubtitle(ctx, track.URL)
-		cancel()
+		cues, err := biliFetchSubtitle(svc, track)
 		a.postTab(b, func() {
 			if a.bili != b || !b.ownsPlayer(bp) || bp.subGen != gen {
 				return
@@ -288,7 +315,13 @@ func (a *app) biliSubtitleMenu(c *ui.Context, bp *biliPlayer) {
 			}
 		}
 		for i, tr := range bp.subtitles {
-			if choice(c, biliFirstNonEmpty(tr.Label, tr.Lang), !aiOn && bp.activeSubIdx == i).Clicked() {
+			name := biliFirstNonEmpty(tr.Label, tr.Lang)
+			row := a.subTrackRow(c, subRow{
+				second: &bp.subSecond, key: tr.URL, name: name,
+				offered: nativeActive && bp.activeSubIdx != i,
+				load:    func() { a.biliLoadSecondSub(bp, tr) },
+			}, func() ui.Element { return choice(c, name, !aiOn && bp.activeSubIdx == i) })
+			if row.Clicked() {
 				bp.subtitleOpen = false
 				if allowAI {
 					a.preferNativeSubtitles(key)
@@ -296,6 +329,7 @@ func (a *app) biliSubtitleMenu(c *ui.Context, bp *biliPlayer) {
 				a.biliSelectSubtitle(bp, i)
 			}
 		}
+		a.secondSubOrder(c, bp.subSecond)
 		if allowAI {
 			a.aiSubMenuItems(c, "bili-sub", func() { bp.subtitleOpen = false }, func() { a.biliSelectSubtitle(bp, -1) })
 		}
@@ -304,11 +338,11 @@ func (a *app) biliSubtitleMenu(c *ui.Context, bp *biliPlayer) {
 }
 
 func (a *app) biliSubtitleOverlay(c *ui.Context, bp *biliPlayer, at time.Duration, controlsVisible bool, stageH float32) {
-	if bp == nil || a.biliClear(bp.owner) || bp.activeSubIdx < 0 || len(bp.subCues) == 0 {
+	if bp == nil || a.biliClear(bp.owner) || bp.activeSubIdx < 0 {
 		return
 	}
-	text := bili.ActiveSubtitle(bp.subCues, at)
-	if text == "" {
+	text, second := bili.ActiveSubtitle(bp.subCues, at), bp.subSecond.text(at)
+	if text == "" && second == "" {
 		return
 	}
 	bottomInset := float32(28)
@@ -318,8 +352,12 @@ func (a *app) biliSubtitleOverlay(c *ui.Context, bp *biliPlayer, at time.Duratio
 	ui.Row(c.Key("bili-sub-overlay")).Absolute().Left(32).Right(32).Bottom(bottomInset).
 		Justify(ui.Center).AlignItems(ui.End).PassThrough().ZIndex(18).Children(func() {
 		size := a.subtitleFont(stageH)
-		ui.Box(c).Padding(size*0.38, size*0.85).Radius(8).Background(ui.RGBA(0, 0, 0, 0.64)).PassThrough().Children(func() {
-			ui.Text(c, tl(text)).FontSize(size).FontWeight(boldWeight(600)).TextColor(white).TextAlign(ui.Center).MaxLines(3).PassThrough()
+		ui.Column(c).Padding(size*0.38, size*0.85).Gap(3).Radius(8).AlignItems(ui.Center).Background(ui.RGBA(0, 0, 0, 0.64)).PassThrough().Children(func() {
+			a.subtitleLines(c, size, second, func() {
+				if text != "" {
+					ui.Text(c, tl(text)).FontSize(size).FontWeight(boldWeight(600)).TextColor(white).TextAlign(ui.Center).MaxLines(3).PassThrough()
+				}
+			})
 		})
 	})
 }

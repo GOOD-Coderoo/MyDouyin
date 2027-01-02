@@ -78,6 +78,11 @@ func TestBiliPersonalNavOpensOwnPages2010(t *testing.T) {
 				}
 				click(t, tt, e.name)
 				waitUntil(t, a, tt, e.name, func() bool { return tt.HasText(e.shows) })
+				if e.name == "个人空间" {
+					break // its 返回 goes to the page before it
+				}
+				click(t, tt, "返回首页") // #2054
+				waitUntil(t, a, tt, "home from "+e.name, func() bool { return tt.HasText("推荐 雨夜里的老街小馆") })
 			}
 			if tt.HasText("+ 关注") {
 				t.Error("the user's own space offers to follow them")

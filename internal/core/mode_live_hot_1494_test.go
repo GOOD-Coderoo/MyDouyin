@@ -73,7 +73,7 @@ func TestLiveHotChannels1494(t *testing.T) {
 	if len(page.Items) != 1 || !page.HasMore {
 		t.Fatalf("rec_huya = %+v", page)
 	}
-	if len(page.Filters) != 1 || len(page.Filters[0].Options) != 2 || page.Filters[0].Options[1].Label != "网游竞技" {
+	if len(page.Filters) != 1 || len(page.Filters[0].Options) != 3 || page.Filters[0].Options[1].Label != "网游竞技" || page.Filters[0].Options[2].Label != "舞蹈" {
 		t.Fatalf("Huya categories: %+v", page.Filters)
 	}
 	filter := url.Values{"area0": {page.Filters[0].Options[1].Value}, "area1": {"2"}}

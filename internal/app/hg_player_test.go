@@ -1426,7 +1426,7 @@ func TestHGTrackOneClickResumeFetchesEpisodesAndPlays(t *testing.T) {
 
 	a.hgSelectRoot(hgRootTrack)
 	tt.Frame()
-	if err := tt.Click("继续观看"); err != nil {
+	if err := tt.Click(hgResumeLabel(tt)); err != nil {
 		t.Fatalf("click 继续观看: %v (texts=%q)", err, tt.Texts())
 	}
 	tt.Frame()

@@ -90,6 +90,27 @@ final class TraitChangeObserverView: UIView {
 }
 
 @MainActor
+extension UIViewController {
+    /// Turns the window to `mask`; `refused` runs where it cannot turn.
+    func turnWindow(to mask: UIInterfaceOrientationMask, refused: @escaping @MainActor () -> Void) {
+        guard let scene = view.window?.windowScene else { return refused() }
+        if #available(iOS 16.0, *) {
+            setNeedsUpdateOfSupportedInterfaceOrientations()
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in
+                Task { @MainActor in refused() }
+            }
+        } else {
+            let target: UIInterfaceOrientation = mask == .portrait ? .portrait : .landscapeRight
+            UIDevice.current.setValue(target.rawValue, forKey: "orientation")
+            UIViewController.attemptRotationToDeviceOrientation()
+            DispatchQueue.main.async {
+                if scene.interfaceOrientation.isLandscape != (mask != .portrait) { refused() }
+            }
+        }
+    }
+}
+
+@MainActor
 protocol CompatTraitObservable: AnyObject {}
 
 extension UIView: CompatTraitObservable {}

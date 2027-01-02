@@ -903,9 +903,9 @@ function masterURL(cdn: CdnDef, slug: string, vdn?: CntvVdnTarget | null): strin
     return `${apiBase()}/cdn/${cdn.id}/ldncctvwbcd/cdrmld${slug}_1/index.m3u8`;
   }
   if (vdn && vdn.prefix && vdn.streamPath) {
-    return `https://${vdn.prefix}${cdn.hostSuffix}/${vdn.prefix}/${vdn.streamPath}/index.m3u8?b=200-2100`;
+    return `https://${vdn.prefix}${cdn.hostSuffix}/${vdn.prefix}/${vdn.streamPath}/index.m3u8`;
   }
-  return `https://${cdn.host}/ldncctvwbcd/cdrmld${slug}_1/index.m3u8?b=200-2100`;
+  return `https://${cdn.host}/ldncctvwbcd/cdrmld${slug}_1/index.m3u8`;
 }
 
 function audioURL(slug: string): string {
@@ -2440,17 +2440,7 @@ async function buildChannelLines(ch: ChannelDef): Promise<BuiltLines> {
   };
   const weightAt = (idx: number) => Math.max(10, 100 - idx * 8);
 
-  // 主 CDN：自适应线路 + 最多两条最高码率变体。
-  pushLine({
-    id: `cdn-${primary.cdn.id}`,
-    provider_id: `cdn-${primary.cdn.id}`,
-    label: `${primary.cdn.name} · 自适应`,
-    url: primary.masterUrl,
-    url_kind: "live_hls",
-    resolve_required: false,
-    preference_weight: weightAt(lines.length),
-    quality: "自适应",
-  });
+  // 默认播放最高码率，画质菜单仍可切回自适应。
   for (let vi = 0; vi < Math.min(2, primary.variants.length); vi++) {
     const v = primary.variants[vi];
     const ql = variantQualityLabel(v, vi);
@@ -2465,6 +2455,17 @@ async function buildChannelLines(ch: ChannelDef): Promise<BuiltLines> {
       quality: ql,
     });
   }
+
+  pushLine({
+    id: `cdn-${primary.cdn.id}`,
+    provider_id: `cdn-${primary.cdn.id}`,
+    label: `${primary.cdn.name} · 自适应`,
+    url: primary.masterUrl,
+    url_kind: "live_hls",
+    resolve_required: false,
+    preference_weight: weightAt(lines.length),
+    quality: "自适应",
+  });
 
   // 备用 CDN：自适应线路（实测可达，排在未探测线路之前）。
   for (const backup of backups) {

@@ -161,6 +161,7 @@ type settings struct {
 	Subtitles             *bool         `json:"subtitles,omitempty"`             // nil or true shows WebVTT subtitles on TikTok, a local video and in plugins
 	SubTranslate          *bool         `json:"subTranslate,omitempty"`          // nil or true translates TikTok's non-Chinese subtitles to Chinese
 	SubtitleSize          float32       `json:"subtitleSize,omitempty"`          // 字幕大小, a scale of subSizes; 0 for 标准
+	SubtitleSecondTop     bool          `json:"subtitleSecondTop,omitempty"`     // 副字幕在上 (#2103)
 	SeeThrough            float64       `json:"seeThrough,omitempty"`            // the main window's 透明度, 0 to maxSeeThrough
 	PipSeeThrough         *float64      `json:"pipSeeThrough,omitempty"`         // 小窗's (#1725); nil, as before it was its own, takes SeeThrough
 	PipShape              string        `json:"pipShape,omitempty"`              // 小窗方向: "" follows the picture, "portrait" or "landscape" (#371)
@@ -183,7 +184,11 @@ type settings struct {
 	LiveAnonymous         bool          `json:"liveAnonymous,omitempty"`
 	LiveRecordDir         string             `json:"liveRecordDir,omitempty"`
 	LiveRecordFollow      bool               `json:"liveRecordFollow,omitempty"`
+	LiveRecordName        string             `json:"liveRecordName,omitempty"`
+	LiveGrid              string             `json:"liveGrid,omitempty"`
+	LiveGridFull          bool          `json:"liveGridFull,omitempty"`          // small panes play 原画 too (#2020)
 	LiveDanmakuOff        bool          `json:"liveDanmakuOff,omitempty"`        // MyLive's 全部弹幕 off (#1193); absent, as in older files, it is on
+	LiveIDColor           string             `json:"liveIDColor,omitempty"`    // MyLive's 主播 ID 颜色, "" green (#2039)
 	LiveHideGifts         bool          `json:"liveHideGifts,omitempty"`         // 屏蔽直播礼物消息: live chats leave out gifts (#1137)
 	TurnToastsOff         bool          `json:"turnToastsOff,omitempty"`         // 点赞 / 收藏操作提示 off (#976)
 	WorksStepOff          bool          `json:"worksStepOff,omitempty"`          // 打开「TA的作品」时优先切换作者作品 off (#1003)
@@ -200,6 +205,8 @@ type settings struct {
 	ThreeColLeftWidth     float32       `json:"threeColLeftWidth,omitempty"`     // its left column's width, as its divider left it; 0 for the default
 	BiliDrawerWidth       float32       `json:"biliDrawerWidth,omitempty"`       // MyBili video's side panel's, as its edge left it; 0 for the default (#349)
 	DockLabels            bool          `json:"dockLabels,omitempty"`            // 侧栏显示文字: each dock entry's name under its icon (#151)
+	DockKeep              bool          `json:"dockKeep,omitempty"`              // 侧边栏自动收起 off: the dock stays as wide as left (#2087)
+	DockFolded            bool          `json:"dockFolded,omitempty"`            // and it was last folded by hand
 	DockAway              bool          `json:"dockAway,omitempty"`              // compatibility with the playback-only toggle
 	DockAwayMode          string        `json:"dockAwayMode,omitempty"`          // "" (off), "playing", or "always"
 	SoftwareRender        bool          `json:"softwareRender,omitempty"`        // Windows 兼容渲染模式 (MYGO_GPU=0, #457)
@@ -246,7 +253,7 @@ type settings struct {
 	YTRegion              string        `json:"youtubeRegion,omitempty"`         // YouTube 内容地区, of yt.Regions
 	AISub                 *aisub.Config `json:"aiSub,omitempty"`                 // AI 实时字幕接口与本地模型配置
 	AISubAuto             bool          `json:"aiSubAuto,omitempty"`             // 无自带字幕时自动启用 AI 字幕
-	Lang                  string        `json:"lang,omitempty"`                  // 界面语言: "" for Simplified Chinese, "zh-Hant" for Traditional (#1866), "en" for English (#228)
+	Lang                  string        `json:"lang,omitempty"`                  // 界面语言: "" for Simplified Chinese, "zh-Hant" for Traditional (#1866), "en" for English (#228), "vi-VN" for Vietnamese (#2041)
 
 	IsolatedSearch      map[hub.Source]bool `json:"isolatedSearch,omitempty"`
 	IncognitoSources    map[hub.Source]bool `json:"incognitoSources,omitempty"`    // 按平台单独设置: where 无痕模式 differs from Incognito (#1603)
@@ -566,7 +573,11 @@ func (s settings) equal(other settings) bool {
 		s.LiveAnonymous == other.LiveAnonymous &&
 		s.LiveRecordDir == other.LiveRecordDir &&
 		s.LiveRecordFollow == other.LiveRecordFollow &&
+		s.LiveRecordName == other.LiveRecordName &&
+		s.LiveGrid == other.LiveGrid &&
+		s.LiveGridFull == other.LiveGridFull &&
 		s.LiveDanmakuOff == other.LiveDanmakuOff &&
+		s.LiveIDColor == other.LiveIDColor &&
 		s.LiveHideGifts == other.LiveHideGifts &&
 		s.TurnToastsOff == other.TurnToastsOff &&
 		s.WorksStepOff == other.WorksStepOff &&
@@ -583,6 +594,8 @@ func (s settings) equal(other settings) bool {
 		s.ThreeCol == other.ThreeCol && s.ThreeColLeftWidth == other.ThreeColLeftWidth &&
 		s.BiliDrawerWidth == other.BiliDrawerWidth &&
 		s.DockLabels == other.DockLabels &&
+		s.DockKeep == other.DockKeep &&
+		s.DockFolded == other.DockFolded &&
 		s.DockAway == other.DockAway &&
 		s.DockAwayMode == other.DockAwayMode &&
 		s.SoftwareRender == other.SoftwareRender &&
@@ -1208,6 +1221,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.ttAutoTransSet = true
 	a.commentBilingual = s.CommentBilingual
 	a.subSize = s.SubtitleSize
+	a.subSecondTop = s.SubtitleSecondTop
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
 	a.pipSeeThrough = min(maxSeeThrough, max(0, s.pipSeeThrough()))
 	if slices.ContainsFunc(pipShapes, func(p struct{ value, label string }) bool { return p.value == s.PipShape }) {
@@ -1231,8 +1245,14 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.setClear(s.ClearScreen)
 	a.clearDanmaku = s.ClearDanmaku
 	a.setLiveChatHidden(s.LiveChatHidden)
-	a.liveRecordDir, a.liveRecordFollow = s.LiveRecordDir, s.LiveRecordFollow
+	a.liveRecordDir, a.liveRecordFollow, a.liveRecordName = s.LiveRecordDir, s.LiveRecordFollow, s.LiveRecordName
+	a.liveGrid = ""
+	if ly := liveGridLayout(s.LiveGrid); ly.rows() != nil {
+		a.liveGrid = ly
+	}
+	a.liveGridFull = s.LiveGridFull
 	a.liveDanmakuOff = s.LiveDanmakuOff
+	a.liveIDColor = normalizeLiveIDColor(s.LiveIDColor)
 	a.liveHideGifts = s.LiveHideGifts
 	a.turnToastsOff = s.TurnToastsOff
 	a.worksStepOff = s.WorksStepOff
@@ -1245,6 +1265,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.threeCol, a.threeColLeftW = s.ThreeCol, max(0, s.ThreeColLeftWidth)
 	a.biliDrawerW = max(0, s.BiliDrawerWidth)
 	a.dockLabels = s.DockLabels
+	a.dockKeep, a.dockFolded = s.DockKeep, s.DockFolded
 	a.dockAwayMode = dockAwayMode(normalizeDockAwayMode(s.DockAwayMode, s.DockAway))
 	a.softwareRender = s.SoftwareRender
 	pluginSoftDecodeNow.Store(s.PluginSoftDecode)
@@ -1567,6 +1588,7 @@ func (a *app) current() settings {
 		YTSubTranslate:        new(!a.ytSubTranslateOff),
 		YTSubTransOnly:        a.ytSubTransOnly,
 		SubtitleSize:          a.subSize,
+		SubtitleSecondTop:     a.subSecondTop,
 		SeeThrough:            a.seeThrough,
 		PipSeeThrough:         new(a.pipSeeThrough),
 		PipShape:              a.pipShape,
@@ -1590,7 +1612,11 @@ func (a *app) current() settings {
 		LiveChatHidden:        a.liveChatHidden,
 		LiveRecordDir:         a.liveRecordDir,
 		LiveRecordFollow:      a.liveRecordFollow,
+		LiveRecordName:        a.liveRecordName,
+		LiveGrid:              string(a.liveGrid),
+		LiveGridFull:          a.liveGridFull,
 		LiveDanmakuOff:        a.liveDanmakuOff,
+		LiveIDColor:           a.liveIDColor,
 		LiveAnonymous:         a.liveAnonymous,
 		LiveHideGifts:         a.liveHideGifts,
 		TurnToastsOff:         a.turnToastsOff,
@@ -1609,6 +1635,8 @@ func (a *app) current() settings {
 		ThreeColLeftWidth:     a.threeColLeftW,
 		BiliDrawerWidth:       a.biliDrawerW,
 		DockLabels:            a.dockLabels,
+		DockKeep:              a.dockKeep,
+		DockFolded:            a.dockFolded,
 		DockAway:              a.dockAwayMode != dockAwayOff,
 		DockAwayMode:          string(a.dockAwayMode),
 		SoftwareRender:        a.softwareRender,
@@ -3386,6 +3414,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 				})
 			}
 			a.startPageRow(c, s.row, modeLive)
+			a.liveIDColorRow(s)
 			s.row("直播默认清晰度", "打开直播间时默认优先选择的清晰度档位", func() {
 				cur := a.liveQuality
 				if cur == "" || !slices.Contains(liveQualityChoices, cur) {
@@ -3408,6 +3437,8 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					}
 				})
 			})
+			a.liveRecordNameRow(c, s)
+			a.liveGridRows(c, s)
 		})
 
 	case modeFanqie:
@@ -4030,6 +4061,12 @@ func (a *app) settingsLookBody(s *settingsUI) {
 		a.watchBarRow(s)
 		s.row("侧栏显示文字", "左侧栏图标下方常驻名称，宽度不变", func() {
 			ui.Switch(c.Key("dockLabels"), &a.dockLabels).Label(tl("侧栏显示文字开关"))
+		})
+		s.row("侧边栏自动收起", "鼠标移开后左侧栏收起为图标。关闭后固定展开，页面自动让出宽度，也可点侧栏边缘的按钮手动收起或展开", func() {
+			on := !a.dockKeep
+			if ui.Switch(c.Key("dockAutoFold"), &on).Label(tl("侧边栏自动收起开关")).Changed() {
+				a.dockKeep, a.dockFolded = !on, false
+			}
 		})
 		s.row("侧栏显示本地收藏", "用于红果、人人、YouTube、MyTV 和插件的左侧栏。抖音和 B 站在各自的侧栏设置里单独显示或隐藏。隐藏后仍可从「历史」里打开本地收藏", func() {
 			on := !a.localFavDockOff
@@ -4895,10 +4932,10 @@ func (a *app) updateRows(c *ui.Context, row func(string, string, func())) {
 					}
 				}
 				if ui.Button(c.Key("diag-copy"), tl("复制")).Clicked() {
-					a.copyDiagnostics()
+					a.copyDiagnostics(false)
 				}
 				if ui.Button(c.Key("diag-issue"), tl("一键反馈")).Clicked() {
-					a.openFeedbackIssue()
+					a.copyDiagnostics(true)
 				}
 				if ui.Button(c.Key("github-home"), tl("GitHub 主页")).Clicked() {
 					a.openInBrowser(githubRepoURL)

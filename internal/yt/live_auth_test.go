@@ -60,6 +60,7 @@ func TestLiveWatchWebSignIn(t *testing.T) {
 		{"login required", liveLoginPage, pureWebCookie, true},
 		{"members only", members, pureWebCookie, true},
 		{"incomplete page", "<html>shell</html>", pureWebCookie, true},
+		{"page plays too", `<script>var ytInitialPlayerResponse = ` + liveAccountPlayerJSON + `;</script>`, pureWebCookie, true}, // #2047
 		{"signed out", liveLoginPage, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -81,6 +82,9 @@ func TestLiveWatchWebSignIn(t *testing.T) {
 			sess, err := c.LiveWatch(t.Context(), "live0000001")
 			if err != nil || sess.IsLive != tc.live || sess.NeedSignIn == tc.live || (sess.HLSManifestURL != "") != tc.live {
 				t.Fatalf("session=%+v err=%v", sess, err)
+			}
+			if tc.live && sess.SABRClient() != 2 {
+				t.Fatalf("plays as client %d, not as Watch does", sess.SABRClient())
 			}
 		})
 	}

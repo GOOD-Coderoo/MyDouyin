@@ -393,12 +393,13 @@ func (e *WatchEntry) MarkCloudProgress(index int, pos, dur time.Duration) {
 }
 
 // HasWatched reports whether the episode id, number index, played through:
-// opened and left midway, it is not watched (#745).
+// opened and left midway, it is not watched (#745). The last episode of a
+// series watched to its end is, wherever in its credits it was left (#2057).
 func (e WatchEntry) HasWatched(id string, index int) bool {
 	if index <= 0 {
 		return false
 	}
-	if e.Done[index] || index <= e.WatchedThrough {
+	if e.Done[index] || index <= e.WatchedThrough || index == e.FinishedEpisodes {
 		return true
 	}
 	if e.Watched[index] {

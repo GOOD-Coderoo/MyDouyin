@@ -24,7 +24,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -35,10 +39,12 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import dev.margbug.mydouyin.tv.R
 import dev.margbug.mydouyin.tv.core.Aspect
 import dev.margbug.mydouyin.tv.core.CommentSegment
 import dev.margbug.mydouyin.tv.core.MediaCard
@@ -120,6 +126,9 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
     val liveCard = page?.shelves?.firstOrNull { it.id == "live" }?.items?.firstOrNull()
     val items = page?.items.orEmpty()
     val firstFocus = remember(key) { FocusRequester() }
+    // The remote starts on the video the page was opened from (#2088), else on the newest.
+    val startId = ui.playingId.takeIf { id -> items.any { it.id == id } } ?: items.firstOrNull()?.id
+    var remoteMoved by rememberSaveable(key, ui.playingId) { mutableStateOf(false) }
 
     val name = hero?.title?.ifEmpty { null } ?: ui.initialName.ifEmpty { "创作者" }
     val avatarUrl = hero?.let { LocalCoverUrl.current(it) }?.ifEmpty { null }
@@ -173,13 +182,12 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                     }
                 }
             }
-            if (!isTv) {
-                val tileWidth = (constraints.maxWidth - with(LocalDensity.current) { 12.dp.roundToPx() } * (columns - 1)) / columns
-                val tileHeight = if (aspect == Aspect.VERTICAL) tileWidth * 16 / 9 else tileWidth * 9 / 16
-                AuthorWorksPosition(
-                    items, ui.playingId, !page?.prevCursor.isNullOrEmpty(), grid, columns, headerItems = 1, tileHeight, constraints.maxHeight, vm::loadNewerWorks,
-                )
-            }
+            val tileWidth = (constraints.maxWidth - with(LocalDensity.current) { (if (isTv) 16.dp else 12.dp).roundToPx() } * (columns - 1)) / columns
+            val tileHeight = if (aspect == Aspect.VERTICAL) tileWidth * 16 / 9 else tileWidth * 9 / 16
+            AuthorWorksPosition(
+                items, ui.playingId, !page?.prevCursor.isNullOrEmpty(), grid, columns, headerItems = 1, tileHeight, constraints.maxHeight, vm::loadNewerWorks,
+                leftPlaying = remoteMoved,
+            )
             CompositionLocalProvider(LocalBringIntoViewSpec provides PivotSpec(0.38f)) {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
@@ -209,6 +217,7 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                             onToggleFollow = vm::toggleCreatorFollow,
                             onMention = { vm.openCreator(ui.source, it) },
                             onOpenLive = { card -> vm.openCard(card, listOf(card)) },
+                            onNewest = if (isTv && !page?.prevCursor.isNullOrEmpty()) vm::showNewestWorks else null,
                         )
                     }
                     when (val load = state.load) {
@@ -230,23 +239,28 @@ private fun WideCreatorScreen(vm: AppViewModel, ui: CreatorUi, blocked: Boolean,
                                 }
                             } else {
                                 itemsIndexed(items, key = { _, c -> "${c.source.id}:${c.id}" }) { i, card ->
-                                    val focusKey = "$key/creator/${card.id}/$i"
+                                    val focusKey = "$key/creator/${card.id}" // no index: newer works load above
                                     Box {
                                         MediaCardView(
                                             card = card,
                                             aspect = aspect,
                                             width = null,
-                                            modifier = if (isTv && i == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                                            modifier = if (isTv && card.id == startId) Modifier.focusRequester(firstFocus) else Modifier,
                                             onClick = { vm.openCard(card, items, key) },
                                             onLongClick = { vm.openCardMenu(card, focusKey, items, key) },
                                             onFocused = {
                                                 vm.onCardFocused(card, focusKey, items, key)
-                                                if (isTv && nearGridEnd(i, items.size, columns)) vm.loadMore(ui.source, ui.channel)
+                                                if (isTv) {
+                                                    if (card.id != startId) remoteMoved = true
+                                                    if (nearGridEnd(i, items.size, columns)) vm.loadMore(ui.source, ui.channel)
+                                                    if (remoteMoved && i < columns * 2) vm.loadNewerWorks()
+                                                }
                                             },
                                             restoreFocus = vm.restoreFocusKey == focusKey,
                                             onRestored = { vm.restoreFocusKey = null },
                                         )
-                                        if (!isTv && card.id == ui.playingId) PlayingWorkBadge(Modifier.align(Alignment.TopEnd))
+                                        // A TV card has its length at the top right.
+                                        if (card.id == ui.playingId) PlayingWorkBadge(Modifier.align(if (isTv) Alignment.TopStart else Alignment.TopEnd))
                                     }
                                 }
                                 item(key = "creator-more", span = { GridItemSpan(maxLineSpan) }) {
@@ -299,6 +313,7 @@ private fun CreatorHeader(
     onToggleFollow: () -> Unit,
     onMention: (CommentSegment) -> Unit,
     onOpenLive: (MediaCard) -> Unit,
+    onNewest: (() -> Unit)?,
 ) {
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!isTv) {
@@ -329,7 +344,7 @@ private fun CreatorHeader(
                 if (!isTv) CreatorTags(info)
             }
         }
-        val hasActions = canFollow || liveCard != null
+        val hasActions = canFollow || liveCard != null || onNewest != null
         if (hasActions) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = if (isTv) Modifier.focusRestorer() else Modifier) {
                 if (liveCard != null) {
@@ -345,6 +360,7 @@ private fun CreatorHeader(
                     }
                     PillButton(label, onToggleFollow, followMod, selected = followed)
                 }
+                if (onNewest != null) PillButton(stringResource(R.string.dy_newest_works), onNewest)
             }
         }
         if (worksCount > 0) {

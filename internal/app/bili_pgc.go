@@ -728,7 +728,7 @@ func (a *app) biliPlayPGCEpisodeFor(bp *biliPlayer, idx int, resume time.Duratio
 	bp.subtitles = nil
 	bp.needLoginSubtitle = false
 	bp.activeSubIdx = -1
-	bp.subCues = nil
+	bp.subCues, bp.subSecond = nil, nil
 	bp.subGen++
 	bp.chapters = nil
 	bp.rel = bili.VideoRelation{}

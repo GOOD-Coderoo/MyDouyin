@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"douyin/internal/netproxy"
+	"douyin/internal/plugin"
 	"douyin/internal/tvbox"
 )
 
@@ -110,6 +111,18 @@ func (a apiClient) do(method, path string, in, out any) {
 	}
 }
 
+func TestTVBoxNetdiskResume(t *testing.T) {
+	h := tvbox.HistoryEntry{RouteFlag: "夸克网盘#1", EpisodeIdx: 1, EpisodeName: "B.mp4", Position: 73 * time.Second}
+	route := tvbox.PlayRoute{Flag: h.RouteFlag, Episodes: []tvbox.Episode{{Name: "A.mp4"}, {Name: "C.mp4"}, {Name: "B.mp4"}}}
+	if i, pos := tvboxResume(route, h); i != 2 || pos != 73 {
+		t.Fatalf("reordered directory resumed at %d@%d", i, pos)
+	}
+	route.Flag = "夸克网盘#2"
+	if _, pos := tvboxResume(route, h); pos != 0 {
+		t.Fatal("another directory reused the position")
+	}
+}
+
 func TestTVBoxSubscriptionToPlayback(t *testing.T) {
 	srv := fakeTVBox(t, 2)
 	c, err := Start(t.TempDir(), t.TempDir(), Config{})
@@ -185,16 +198,9 @@ func TestTVBoxSubscriptionToPlayback(t *testing.T) {
 
 	// Progress lands in MyTV's history, which the detail resumes from.
 	api.do("POST", "/api/v1/play/progress", ProgressReport{SessionID: s.SessionID, Source: ModeTVBox, ID: "cms::42", EpisodeIndex: 1, PositionSec: 100, DurationSec: 2000}, nil)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		api.do("GET", "/api/v1/modes/tvbox/detail?id=cms::42", nil, &d)
-		if d.ResumeEpisodeIndex == 1 && d.ResumePositionSec == 100 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("resume %d@%d", d.ResumeEpisodeIndex, d.ResumePositionSec)
-		}
-		time.Sleep(50 * time.Millisecond)
+	api.do("GET", "/api/v1/modes/tvbox/detail?id=cms::42", nil, &d)
+	if d.ResumeEpisodeIndex != 1 || d.ResumePositionSec != 100 {
+		t.Fatalf("resume %d@%d", d.ResumeEpisodeIndex, d.ResumePositionSec)
 	}
 
 	var found struct{ Sections []SearchSection }
@@ -583,7 +589,7 @@ func TestTVBoxLiveCustomUserAgent(t *testing.T) {
 			http.Error(w, "bad playlist ua: "+r.Header.Get("User-Agent"), http.StatusForbidden)
 			return
 		}
-		fmt.Fprintf(w, "#EXTM3U\n#EXTINF:-1 group-title=\"央视\",CCTV-1\n%s/stream/1.m3u8\n", base)
+		fmt.Fprintf(w, "#EXTM3U\n#EXTINF:-1 group-title=\"卫视\",湖南卫视\n%s/stream/1.m3u8\n", base)
 	})
 	mux.HandleFunc("/stream/1.m3u8", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -664,6 +670,16 @@ func TestTVBoxLiveCustomUserAgent(t *testing.T) {
 		t.Fatalf("groups = %+v", groups)
 	}
 	chID := groups.Groups[0].Channels[0].ID
+	bundle, _ := plugin.BuiltinBundle("cctv")
+	if _, err := c.plugins.Install(bundle); err != nil {
+		t.Fatal(err)
+	}
+	c.syncPluginModes()
+	var page FeedPage
+	api.do("GET", "/api/v1/modes/cctv/feed?channel=weishi", nil, &page)
+	if len(page.Items) != 1 || page.Items[0].Source != ModeTVBox || page.Items[0].ID != chID {
+		t.Fatalf("satellite channels = %+v", page.Items)
+	}
 
 	var sess PlaySession
 	api.do("POST", "/api/v1/play", PlayRequest{Source: ModeTVBox, ID: chID}, &sess)

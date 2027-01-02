@@ -352,7 +352,8 @@ func (a *app) liveHallRoom(c *ui.Context, l *liveApp, rm livepkg.SearchRoom) {
 		}
 		cover := ui.ButtonBase(c.Key("cover")).AspectRatio(16.0/9.0).Radius(10).Clip().FocusRing(false).Background(pal.well).
 			Border(onOff(playing, float32(2), 1), onOff(playing, pal.accent, onOff(hovered, pal.cardHoverBd, pal.cardBorder))).
-			Label(rawStr(room.Name)).Drag(room).ContextMenu(a.liveRoomMenu(room))
+			Label(rawStr(room.Name)).Drag(room)
+		liveMenu(cover, a.liveRoomMenu(room))
 		a.browserCardInput(cover, openInTab)
 		cover.Children(func() {
 			url := rm.Cover
@@ -385,8 +386,9 @@ func (a *app) liveHallRoom(c *ui.Context, l *liveApp, rm livepkg.SearchRoom) {
 		open(cover)
 		ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
 			info := ui.ButtonBase(c.Key("info")).Row().Grow(1).MinWidth(0).Gap(9).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).
-				Label(rawStr(firstNonEmptyStr(rm.Title, rm.Anchor))).ContextMenu(a.liveRoomMenu(room))
-			a.browserCardGesture(info, openInTab)
+				Label(rawStr(firstNonEmptyStr(rm.Title, rm.Anchor)))
+			liveMenu(info, a.liveRoomMenu(room))
+			a.browserCardInput(info, openInTab)
 			info.Children(func() {
 				liveAnchorFace(c, l, rm.Platform, rm.Avatar, 34, true, false)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {

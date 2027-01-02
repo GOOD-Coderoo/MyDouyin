@@ -14,7 +14,7 @@
     <string name="dy_blocked_author">抖音已屏蔽作者：%1$s</string>
     <string name="dy_unblock_author">取消屏蔽</string>
     <string name="dy_newest_works">看最新</string>
-    <string name="dy_playing_work">正在看</string>
+    <string name="dy_playing_work">刚刚在看</string>
     <string name="dy_photo_position">第 %1$d 张，共 %2$d 张</string>
     <string name="dy_live_photo">实况</string>
     <string name="dy_photo_failed">这张图片没有加载出来</string>
@@ -92,7 +92,7 @@
     <string name="me_likes_total">「%1$s」共获得 %2$s 个赞</string>
     <string name="me_got_it">知道了</string>
     <string name="me_live">直播中</string>
-    <string name="me_their_page">主页</string>
+    <string name="me_everybody">全部</string>
     <string name="me_no_following">还没有关注任何人</string>
     <string name="me_no_followers">还没有粉丝</string>
     <string name="me_no_bio">还没有填写简介</string>

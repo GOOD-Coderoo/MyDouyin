@@ -50,7 +50,7 @@ protocol AsyncMediaRepository: Sendable {
     func search(query: String, mode: ModeID?, cursor: String) async throws -> [SearchSectionData]
     func hotKeywords(for mode: ModeID) async throws -> [String]
     func history(limit: Int) async throws -> [MediaCard]
-    func play(_ card: MediaCard, routeId: String, episodeIndex: Int, episodeId: String, quality: String, wantQuality: String, audioQuality: String, audioTrack: String, keepLive: Bool) async throws -> PlaySessionData
+    func play(_ card: MediaCard, routeId: String, episodeIndex: Int, episodeId: String, quality: String, wantQuality: String, audioQuality: String, audioTrack: String, keepLive: Bool, livePreview: Bool) async throws -> PlaySessionData
     func tvboxSources() async throws -> [TvboxSourceItem]
     func liveGroups() async throws -> [LiveGroupItem]
     func diskList(sourceId: String, path: String) async throws -> [DiskEntryItem]
@@ -77,6 +77,14 @@ extension AsyncMediaRepository {
 
     func shareDouyinVideo(videoId: String, to friend: DouyinShareFriendItem, note: String) async throws -> DouyinShareSendResult {
         DouyinShareSendResult(ok: true, unconfirmed: false, noteError: "", message: "")
+    }
+}
+
+extension CoreFilterGroup {
+    var item: FilterGroupItem {
+        FilterGroupItem(key: key, label: label, options: options.map {
+            FilterOptionItem(value: $0.value, label: $0.label)
+        })
     }
 }
 
@@ -338,13 +346,14 @@ final class CoreMediaRepository: AsyncMediaRepository {
         wantQuality: String = "",
         audioQuality: String = "",
         audioTrack: String = "",
-        keepLive: Bool = false
+        keepLive: Bool = false,
+        livePreview: Bool = false
     ) async throws -> PlaySessionData {
         let wire = wireCard(card)
         let request = CorePlayRequest(
             source: wire.source, id: card.id, routeId: routeId, episodeIndex: episodeIndex,
             episodeId: episodeId, quality: quality, wantQuality: wantQuality, audioQuality: audioQuality, audioTrack: audioTrack, extra: card.extra,
-            keepLive: keepLive ? true : nil
+            keepLive: keepLive ? true : nil, livePreview: livePreview ? true : nil
         )
         return playSession(try await client.play(request: request))
     }
@@ -611,11 +620,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
     }
 
     func feedResult(_ page: CoreFeedPage, mode: ModeID, channelId: String) -> PagedFeedResult {
-        let filters = page.filters.map { group in
-            FilterGroupItem(key: group.key, label: group.label, options: group.options.map {
-                FilterOptionItem(value: $0.value, label: $0.label)
-            })
-        }
+        let filters = page.filters.map(\.item)
         let shelves = page.shelves.map { shelf in
             let items = shelf.items.map(card)
             return MediaShelf(
@@ -869,7 +874,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
     func commentResult(_ page: CoreCommentPage, source: ModeID) -> PagedCommentResult {
         PagedCommentResult(
             items: page.items.map { commentItem($0, source: source) },
-            nextCursor: page.nextCursor, hasMore: page.hasMore, canPost: page.canPost, canLike: page.canLike,
+            nextCursor: page.nextCursor, hasMore: page.hasMore, canPost: page.canPost, canLike: page.canLike, likeHint: page.likeHint,
             totalCount: Int(clamping: page.total), searchWord: page.searchWord
         )
     }
@@ -1069,7 +1074,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
             nextCard: wire.nextCard.map(card),
             photoURLs: wire.photos.compactMap { client.tokenizedURL($0.url) },
             skipSegments: wire.skipSegments,
-            webURL: wire.webUrl, streamHost: wire.streamHost, streamProtocol: wire.streamProtocol,
+            webURL: wire.webUrl, authorURL: wire.authorUrl, streamHost: wire.streamHost, streamProtocol: wire.streamProtocol,
             liveGuestsEndpoint: wire.liveGuestsEndpoint
         )
     }
@@ -1165,6 +1170,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
 
     private static let scaleIDs: [(VideoScaleOption, String)] = [
         (.fitCenter, "fit_center"), (.fitTop, "fit_top"), (.cropZoom, "crop_zoom"), (.stretchFill, "stretch_fill"),
+        (.douyin, "douyin_fill"),
     ]
 
     /// The core's five Bilibili audio tiers (internal/bili audioTiers) with their settings-page labels.

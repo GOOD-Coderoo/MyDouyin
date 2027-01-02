@@ -5,13 +5,13 @@ final class CreatorProfileViewController: UIViewController, SystemNavigationBarH
 
     var prefersHiddenNavigationBar: Bool { isDouyinStyle }
 
-    private let authorId: String
+    let authorId: String
     private let initialName: String
-    private let source: ModeID
+    let source: ModeID
     /// A plugin's token for this creator, which its author page needs (`author:<id>:<token>`).
     private let authorToken: String
     /// The 抖音 video this page was opened from: the works open at it, marked. "" for none.
-    private let playingId: String
+    let playingId: String
     private let store: AppStore
     private let router: AppRouting
 
@@ -44,6 +44,8 @@ final class CreatorProfileViewController: UIViewController, SystemNavigationBarH
     /// Until the first drag the video stays centered, whatever loads around it.
     private var staysAtPlaying = false
     private var isLoading = false
+    /// Its works are there, read by the account in use: the page can be shown again as it is (#2056).
+    private(set) var isLoaded = false
     private var loadError: String?
     /// What failed asks for a login, not another try.
     private var needsLogin = false
@@ -513,6 +515,7 @@ final class CreatorProfileViewController: UIViewController, SystemNavigationBarH
                 let before = reset ? 0 : self.profile.works.count
                 self.apply(works: works, reset: reset)
                 self.isLoading = false
+                self.isLoaded = self.loadError == nil && !self.profile.works.isEmpty
                 if reset {
                     self.collectionView.collectionViewLayout.invalidateLayout()
                     self.collectionView.reloadData()
@@ -538,6 +541,7 @@ final class CreatorProfileViewController: UIViewController, SystemNavigationBarH
     }
 
     @objc private func signInChanged() {
+        isLoaded = false
         guard needsLogin, store.modeStatuses[source]?.signedIn == true else { return }
         if profile.works.isEmpty { loadWorks(reset: true) } else { moreFailed = false }
     }
@@ -1548,7 +1552,7 @@ final class DouyinCreatorWorkCell: UICollectionViewCell {
         liveBadge.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(liveBadge)
 
-        playingBadge.configure(text: "正在看", fill: Theme.accent(for: .douyin), ink: .white)
+        playingBadge.configure(text: "刚刚在看", fill: Theme.accent(for: .douyin), ink: .white)
         playingBadge.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(playingBadge)
         contentView.layer.borderColor = UIColor(hex: 0xFE2C55).cgColor

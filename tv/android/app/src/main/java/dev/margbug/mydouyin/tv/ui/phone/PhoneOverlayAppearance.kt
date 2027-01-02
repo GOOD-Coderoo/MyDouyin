@@ -42,6 +42,10 @@ internal data class OverlayAppearance(
     val progressColor: ProgressColor = ProgressColor.WHITE,
     /** 自动隐藏控制栏 (#1118), see [autoHidesControls]. */
     val autoHideControls: Boolean = false,
+    /** 方向, 画中画 and 横屏 at the top of the full-screen feed; its back key always stays (#1980). */
+    val topKeysShown: Boolean = true,
+    /** 隐藏进度条 (#2060): a short video has no progress bar, and what is above it moves down. 红果 has a switch of its own. */
+    val progressHidden: Boolean = false,
 ) {
     val isDefault: Boolean get() = this == OverlayAppearance()
 
@@ -109,6 +113,8 @@ internal class PhoneOverlayPrefs(private val prefs: SharedPreferences) {
             .putFloat(KEY_CONTROLS_ALPHA, next.controlsAlpha)
             .putString(KEY_PROGRESS_COLOR, next.progressColor.name)
             .putBoolean(KEY_AUTO_HIDE, next.autoHideControls)
+            .putBoolean(KEY_TOP_KEYS_SHOWN, next.topKeysShown)
+            .putBoolean(KEY_PROGRESS_HIDDEN, next.progressHidden)
             .apply()
     }
 
@@ -148,6 +154,8 @@ internal class PhoneOverlayPrefs(private val prefs: SharedPreferences) {
         controlsAlpha = prefs.getFloat(KEY_CONTROLS_ALPHA, 1f),
         progressColor = ProgressColor.entries.firstOrNull { it.name == prefs.getString(KEY_PROGRESS_COLOR, null) } ?: ProgressColor.WHITE,
         autoHideControls = prefs.getBoolean(KEY_AUTO_HIDE, false),
+        topKeysShown = prefs.getBoolean(KEY_TOP_KEYS_SHOWN, true),
+        progressHidden = prefs.getBoolean(KEY_PROGRESS_HIDDEN, false),
     ).normalized()
 
     private fun readGestures() = QuadrantGestures(
@@ -169,6 +177,8 @@ internal class PhoneOverlayPrefs(private val prefs: SharedPreferences) {
         const val KEY_CONTROLS_ALPHA = "overlay.controlsAlpha"
         const val KEY_PROGRESS_COLOR = "overlay.progressColor"
         const val KEY_AUTO_HIDE = "overlay.autoHideControls"
+        const val KEY_TOP_KEYS_SHOWN = "overlay.topKeysShown"
+        const val KEY_PROGRESS_HIDDEN = "overlay.progressHidden"
         const val KEY_GESTURES_ON = "quadrant.enabled"
 
         fun stripKey(strip: StageStrip) = "landscapeSwipe.${strip.name}"

@@ -40,7 +40,7 @@ func remix1481() dy.Music {
 	return dy.Music{ID: "77", Title: "晚风 (Remix)", Author: "阿木", Duration: 71 * time.Second, URLs: []string{"https://a.example/77.mp3"}}
 }
 
-// The music of a video shows at its bottom right: heard alone, the video waits
+// The music of a video shows after its author and date (#2001): heard alone, the video waits
 // and plays on after; saved, it goes to the account, and back if Douyin
 // refuses. 清屏 hides it, and the next video ends it.
 func TestDyMusicOverTheVideo1481(t *testing.T) {
@@ -66,10 +66,9 @@ func TestDyMusicOverTheVideo1481(t *testing.T) {
 	tt.Frame()
 	shotMusic1481(t, tt, "1481-video")
 	chip, ok := tt.Find("晚风 (Remix) · 阿木")
-	mix, mixOK := tt.Find("合集 · 海边日记 · 第2集，更新至第8集")
-	more, _ := tt.Find("更多")
-	if !ok || !mixOK || chip.X < mix.X+mix.W || chip.X+chip.W > more.X {
-		t.Fatalf("music %+v, series %+v, rail %+v", chip, mix, more)
+	author, authorOK := tt.Find("@作者")
+	if gap := chip.X - (author.X + author.W); !ok || !authorOK || gap < 0 || gap > 120 || chip.Y < author.Y || chip.Y > author.Y+author.H {
+		t.Fatalf("music %+v is not beside author %+v", chip, author)
 	}
 
 	clickMusic1481(t, tt, "听配乐")

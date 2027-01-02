@@ -21,6 +21,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"douyin/internal/atomicfile"
+	_ "douyin/internal/wholeframes"
 )
 
 const (

@@ -17,6 +17,7 @@ import (
 	"douyin/internal/hg"
 	"douyin/internal/hub"
 	"douyin/internal/live/livehub"
+	"douyin/internal/plugin"
 	"douyin/internal/rr"
 	"douyin/internal/tiktok"
 	"douyin/internal/tvbox"
@@ -128,6 +129,16 @@ func TestHubHistoryPanel(t *testing.T) {
 	}
 	if tt.HasText("抖音看过的视频") || !tt.HasText("红果看过的短剧") {
 		t.Fatalf("filtered texts = %q", tt.Texts())
+	}
+}
+
+func TestHubHistoryReadsUnopenedPlugin(t *testing.T) {
+	a := newPluginTestEnv(t).a
+	writeJSONAtomic(a.pluginHistoryPath("dongpian"), []plugin.HistoryEntry{{VariantID: "show", UpdatedAt: time.Now()}})
+	a.openHubHistory()
+	drain(t, a, func() bool { return !a.hubUI.loading })
+	if a.plugins["dongpian"] != nil || len(a.hubUI.items) != 1 || a.hubUI.items[0].ID != "show" {
+		t.Fatalf("opened plugin=%v, history=%+v", a.plugins["dongpian"] != nil, a.hubUI.items)
 	}
 }
 

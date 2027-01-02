@@ -1238,8 +1238,8 @@ func feedFormatVoteCount(n int64) string {
 	if n <= 0 {
 		return "0"
 	}
-	if uiEnglish.Load() {
-		return countEnglish(n)
+	if latinUI() {
+		return compactCount(n)
 	}
 	if n >= 100_000_000 {
 		s := strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/1e8), ".0")
@@ -3067,6 +3067,7 @@ func (a *app) pluginFeedCommentsPane(c *ui.Context, p *pluginApp, key string, ca
 	// Independently scrollable comment list
 	_, canPost := p.commentsPoster()
 	bottomPad := onOff(canPost, feedFootClear, 16)
+	a.scrollables.commentScroll = &p.feed.cmScroll
 	list := ui.Scroll(c.Key(key+":scroll")).Grow(1).FillWidth().MinHeight(0).Padding(feedHeadClear, 12+barGutter, bottomPad, 14).
 		ScrollbarInsets(feedHeadClear, 0, bottomPad, 0).TrackScroll(&p.feed.cmScroll)
 	list.Children(func() {

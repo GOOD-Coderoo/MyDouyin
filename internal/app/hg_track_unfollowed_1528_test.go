@@ -47,7 +47,7 @@ func TestHGTrackUnfinishedListsSeasonNotFollowed1528(t *testing.T) {
 			hgClick(t, tt, "展开 1 季")
 			hgShows(t, tt, []string{"凡人百世书第8季", "第8季 追剧"}, []string{"凡人百世书第7季", "第8季 取消追剧"})
 
-			hgClick(t, tt, "继续观看")
+			hgClick(t, tt, hgResumeLabel(tt))
 			if hp := h.player; hp == nil || hp.series.ID != "fr8" {
 				t.Fatalf("继续观看 opened %+v, want season 8", hp)
 			}

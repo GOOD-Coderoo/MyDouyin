@@ -39,8 +39,8 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 
 /**
- * #1399: on touch screens the author's page opens at the video playing, marked, with newer works above and
- * older below, neither moving what is on screen; the TV's page still opens at the newest.
+ * #1399: the author's page opens at the video playing, marked, with newer works above and older below, neither
+ * moving what is on screen. On a TV the remote starts on that video (#2088).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "zh-rCN-w390dp-h844dp-port-xhdpi")
@@ -193,10 +193,27 @@ class CreatorPlayingWork1399Test {
     }
 
     @Config(sdk = [35], qualifiers = "zh-rCN-w960dp-h540dp-land-mdpi")
-    @Test fun theTvPageStillOpensAtTheNewest() {
-        openAuthor(tv = true)
-        assertTrue(authorRequests().none { "at" in it.queryParameter("filter").orEmpty() })
-        assertEquals("p0", items().first().id)
-        assertTrue(compose.onAllNodesWithText(text(R.string.dy_newest_works)).fetchSemanticsNodes().isEmpty())
+    @Test fun theTvPageOpensWithTheRemoteOnTheVideo() {
+        val vm = openAuthor(tv = true)
+        core.await { items().first().id == "p488" }
+        compose.idleMain()
+        assertEquals("at=p500", authorRequests().first().queryParameter("filter"))
+        assertEquals("p500", focused(vm))
+        assertEquals("the video is mid-screen", 270f, y(500)!!, 200f)
+        compose.onNodeWithText(text(R.string.dy_playing_work)).assertExists()
+        compose.saveUiCapture("2088-tv-author")
     }
+
+    @Config(sdk = [35], qualifiers = "zh-rCN-w960dp-h540dp-land-mdpi")
+    @Test fun theTvPageGoesToTheNewestFromItsHeader() {
+        newer = CountDownLatch(1) // newer works are still to come
+        val vm = openAuthor(tv = true)
+        grid().performScrollToIndex(0)
+        compose.onNodeWithText(text(R.string.dy_newest_works)).performClick()
+        core.await { items().firstOrNull()?.id == "p0" }
+        compose.idleMain()
+        assertEquals("p0", focused(vm))
+    }
+
+    private fun focused(vm: AppViewModel) = (vm.focusedTarget as? FocusedTarget.Card)?.card?.id
 }

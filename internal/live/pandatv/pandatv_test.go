@@ -218,7 +218,7 @@ func TestResolveStream(t *testing.T) {
 // API's message, which carries the viewer's IP address.
 func TestResolveStreamRefusals(t *testing.T) {
 	for code, want := range map[string]error{
-		"block": ErrIPBlocked, "needLogin": ErrNeedLogin, "needAdult": ErrNeedLogin, "needPw": ErrNeedPassword, "needFan": ErrNeedPay,
+		"block": ErrIPBlocked, "needLogin": ErrNeedLogin, "needAdult": ErrNeedLogin, "needPw": live.ErrRoomPassword, "needFan": ErrFanLogin,
 	} {
 		c := site(t, onAirMedia, 403, `{"result":false,"message":"제재된 아이피입니다. 192.0.2.7","errorData":{"code":"`+code+`"}}`)
 		if code != "block" {
@@ -229,7 +229,16 @@ func TestResolveStreamRefusals(t *testing.T) {
 			t.Errorf("%s: %+v, %v", code, plan, err)
 		}
 	}
-	c := site(t, onAirMedia, 200, `{"result":true,"PlayList":{"whip":[{"token":"x"}]}}`)
+	c := site(t, onAirMedia, 403, `{"result":false,"errorData":{"code":"needFan"}}`)
+	c.Cookies = func() string { return "sessKey=member" }
+	if _, err := c.ResolveStream(t.Context(), live.StreamRequest{RoomID: "tester"}); !errors.Is(err, ErrNeedPay) {
+		t.Errorf("fan room for a member: %v", err)
+	}
+	c = site(t, onAirMedia, 403, `{"result":false,"errorData":{"code":"wrongPw"}}`)
+	if _, err := c.ResolveStream(t.Context(), live.StreamRequest{RoomID: "tester", Password: "no"}); !errors.Is(err, live.ErrWrongPassword) {
+		t.Errorf("wrong password: %v", err)
+	}
+	c = site(t, onAirMedia, 200, `{"result":true,"PlayList":{"whip":[{"token":"x"}]}}`)
 	if _, err := c.ResolveStream(t.Context(), live.StreamRequest{RoomID: "tester"}); !errors.Is(err, ErrNoHLS) {
 		t.Errorf("WebRTC-only room: %v", err)
 	}

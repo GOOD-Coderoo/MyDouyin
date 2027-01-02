@@ -216,7 +216,12 @@ class XimalayaBackgroundPlaybackTest {
 
             pb.playWhenReady(false)
             pb.suspend()
-            assertNull("A paused video still frees its decoders on onStop", pb.player)
+            assertSame("A pause before onStop keeps background controls", player, pb.player)
+            assertTrue(videoDisabled())
+            assertTrue(pb.shouldRunAudioService())
+            pb.resume()
+            pb.suspend(audioLaneActive = true)
+            assertNull("Listening on a separate lane frees the video", pb.player)
         } finally {
             pb.close()
         }

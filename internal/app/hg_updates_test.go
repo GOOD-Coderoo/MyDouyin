@@ -109,7 +109,7 @@ func TestHGTrackEpisodeUpdates(t *testing.T) {
 	if !tt.HasText("更新至45集") || tt.HasText("老剧") {
 		t.Fatal(tt.Texts())
 	}
-	if err := tt.Click("继续观看"); err != nil {
+	if err := tt.Click(hgResumeLabel(tt)); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

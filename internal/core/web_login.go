@@ -16,9 +16,10 @@ import (
 // their own: a mode signs in on every device by being listed here, a plugin by
 // its manifest.
 type WebLogin struct {
-	Title string `json:"title,omitempty"` // "" is 网页登录
-	Hint  string `json:"hint,omitempty"`
-	URL   string `json:"url"`
+	Platform string `json:"platform,omitempty"`
+	Title    string `json:"title,omitempty"` // "" is 网页登录
+	Hint     string `json:"hint,omitempty"`
+	URL      string `json:"url"`
 	// Domains are the site's own, subdomains included, the main one first: only
 	// their cookies are read.
 	Domains []string `json:"domains"`
@@ -71,18 +72,30 @@ var webLogins = map[Mode][]WebLogin{
 	ModeBili: {{URL: "https://passport.bilibili.com/login", Domains: []string{"bilibili.com"}, SessionCookies: []string{"SESSDATA"}}},
 	ModeLive: {
 		{
-			Title: "虎牙网页登录", Hint: topRightLogin,
+			Platform: "huya", Title: "虎牙网页登录", Hint: topRightLogin,
 			URL: "https://www.huya.com/", Domains: []string{"huya.com"}, PopupHosts: qqAndWeibo,
 			SessionCookies: []string{"udb_biztoken", "udb_l", "udb_n"}, SettleSec: 3,
 		},
 		{
-			Title:   "斗鱼网页登录",
+			Platform: "douyu", Title: "斗鱼网页登录",
 			URL:     "https://passport.douyu.com/index/login?passport_reg_callback=PASSPORT_REG_SUCCESS_CALLBACK&passport_login_callback=PASSPORT_LOGIN_SUCCESS_CALLBACK&passport_close_callback=PASSPORT_CLOSE_CALLBACK&passport_dp_callback=PASSPORT_DP_CALLBACK&type=login&client_id=1&state=https%3A%2F%2Fwww.douyu.com%2F",
 			Domains: []string{"douyu.com"}, PopupHosts: qqAndWeibo,
 			SessionCookies: []string{"acf_auth", "wan_auth37wan"},
 		},
 		{
-			Title: "PandaTV 网页登录", URL: "https://www.pandalive.co.kr/", Domains: []string{"pandalive.co.kr"},
+			Platform: "twitch", Title: "Twitch 网页登录", URL: "https://www.twitch.tv/login", Domains: []string{"twitch.tv"},
+			SessionCookies: []string{"auth-token"}, Proxied: true,
+		},
+		{
+			Platform: "kick", Title: "Kick 网页登录", URL: "https://kick.com/", Hint: topRightLogin, Domains: []string{"kick.com"},
+			SessionCookies: []string{"session_token", "kick_session"}, VisitorSession: true, Proxied: true,
+		},
+		{
+			Platform: "soop", Title: "SOOP 网页登录", URL: "https://www.sooplive.com/", Hint: topRightLogin, Domains: []string{"sooplive.com"},
+			SessionCookies: []string{"AuthTicket"}, Proxied: true,
+		},
+		{
+			Platform: "pandatv", Title: "PandaTV 网页登录", URL: "https://www.pandalive.co.kr/", Domains: []string{"pandalive.co.kr"},
 			SessionCookies: []string{"sessKey"}, VisitorSession: true, Proxied: true,
 		},
 	},

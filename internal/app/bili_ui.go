@@ -446,15 +446,22 @@ func (a *app) biliTopBar(c *ui.Context, b *biliApp) {
 					if !a.commentsBelow && !a.theater {
 						a.biliWatchLayoutToggle(c)
 					}
-					// The title stays up here in 沉浸, the side panel open on any tab (#295).
+					// The title stays up here in 沉浸, the side panel open on any tab (#295),
+					// as long as topLeft has the room: the search field gives way (#2053).
 					if (a.theater || a.biliImmersiveWatch() && !a.commentsBelow) && b.player != nil {
-						ui.Text(c, tl(biliFirstNonEmpty(b.player.video.Title, b.player.video.BVID))).FontSize(14).FontWeight(boldWeight(600)).
-							TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(260)
+						ui.Text(c, tl(biliFirstNonEmpty(b.player.video.Title, b.player.video.BVID))).FontSize(13).FontWeight(500).
+							TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0)
 					}
 				} else { // non-player sub-pages show their title in the top bar
 					ui.Text(c, tl(top.title)).FontSize(15).FontWeight(boldWeight(600)).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(240)
 				}
 			} else {
+				// The pages the top bar's own entries open have a way back (#2054).
+				if b.root == biliRootDynamic || b.root == biliRootMine {
+					if iconButton(c.Key("bili-home"), iconBack, 18, pal.muted, "返回首页").Clicked() {
+						a.biliSelectRoot(biliRootHome)
+					}
+				}
 				a.brandSwitcher(c)
 			}
 		})
@@ -709,7 +716,7 @@ func (a *app) biliErrorBanner(c *ui.Context, key, msg string, onRetry func()) {
 	}
 	ui.Row(c.Key("bili-err:"+key)).Padding(14, 16).Gap(12).Radius(10).AlignItems(ui.Center).
 		Background(pal.raised).Border(1, pal.accent.Alpha(0.32)).Children(func() {
-		ui.Text(c, tl(msg)).FontSize(13).TextColor(pal.text).MaxLines(2).Grow(1).Shrink(1).MinWidth(0)
+		ui.Text(c, tl(msg)).FontSize(13).TextColor(pal.text).MaxLines(5).Grow(1).Shrink(1).MinWidth(0)
 		if ui.Button(c.Key("bili-retry:"+key), tl("重试")).Clicked() && onRetry != nil {
 			onRetry()
 		}
@@ -1827,8 +1834,8 @@ func biliCount(n int64) string {
 	if n < 0 {
 		n = 0
 	}
-	if uiEnglish.Load() {
-		return countEnglish(n)
+	if latinUI() {
+		return compactCount(n)
 	}
 	if n >= 100000000 {
 		return fmt.Sprintf("%.1f亿", float64(n)/1e8)

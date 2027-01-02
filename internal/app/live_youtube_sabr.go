@@ -75,7 +75,7 @@ func (a *app) liveYouTubeSABROptions(ctx context.Context, svc yt.Service, ws *yt
 		if err != nil {
 			return media.SABRReloadResult{}, err
 		}
-		if nws == nil || nws.VideoID != ws.VideoID || nws.ClientVersion != ws.ClientVersion {
+		if nws == nil || nws.VideoID != ws.VideoID {
 			return media.SABRReloadResult{}, errors.New("直播播放来源已变化，请重试")
 		}
 		// The existing media plan keeps the original tracks across reloads.
@@ -94,7 +94,8 @@ func (a *app) liveYouTubeSABROptions(ctx context.Context, svc yt.Service, ws *yt
 		mu.Lock()
 		jsURL = nws.PlayerJSURL
 		mu.Unlock()
-		return media.SABRReloadResult{StreamingURL: nu, UstreamerConfig: nws.UstreamerConfig, PoToken: np}, nil
+		return media.SABRReloadResult{StreamingURL: nu, UstreamerConfig: nws.UstreamerConfig, PoToken: np,
+			ClientNameID: nws.SABRClient(), ClientVersion: nws.ClientVersion}, nil
 	}
 	return media.StreamOptions{Headers: yt.MediaHeadersFor(ws), Client: svc.MediaClient(), SABR: src}, nil
 }

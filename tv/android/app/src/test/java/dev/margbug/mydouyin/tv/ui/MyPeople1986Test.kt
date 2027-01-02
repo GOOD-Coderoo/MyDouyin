@@ -3,16 +3,21 @@ package dev.margbug.mydouyin.tv.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import dev.margbug.mydouyin.tv.core.AuthModeStatus
 import dev.margbug.mydouyin.tv.core.AuthStatus
 import dev.margbug.mydouyin.tv.core.Mode
+import dev.margbug.mydouyin.tv.remote.RemoteState
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -75,6 +80,7 @@ class MyPeople1986Test {
         tap("关注")
         core.await { vm.feeds["douyin/me:following"]?.load is Load.Ready }
         compose.onNodeWithText("直播中").assertIsDisplayed()
+        compose.onNodeWithText("主页").assertDoesNotExist()
         compose.saveUiCapture("1986-following")
         tap("夜航的船长")
         core.await { played().isNotEmpty() }
@@ -88,6 +94,34 @@ class MyPeople1986Test {
         tap("山野食堂")
         assertEquals("sec-a", vm.creator?.authorId)
         assertTrue(played().isEmpty())
+    }
+
+    private fun reads(channel: String) = core.requests.count { it.first.requestUrl!!.queryParameter("channel") == channel }
+
+    /** #2058: swiped back from someone's page, 关注 is there again as it was, then 我的, and neither is read anew. */
+    @Test fun swipingBackGoesStepByStepWithoutReadingAgain() {
+        val vm = open()
+        tap("关注")
+        core.await { vm.feeds["douyin/me:following"]?.load is Load.Ready }
+        tap("直播中 1")
+        compose.onNodeWithText("山野食堂").assertDoesNotExist()
+        compose.saveUiCapture("2058-on-air")
+        tap("全部")
+        tap("山野食堂")
+        core.await { vm.remote == RemoteState.CreatorSheet }
+        compose.onRoot().performTouchInput { swipe(Offset(4f, centerY), Offset(width * 0.9f, centerY), durationMillis = 200) }
+        core.await { vm.remote is RemoteState.Browse }
+        compose.waitForIdle()
+        compose.onNodeWithText("夜航的船长").assertIsDisplayed()
+
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        compose.saveUiCapture("2058-me-again")
+        compose.onNodeWithText("编辑资料").assertIsDisplayed()
+        tap("关注")
+        compose.onNodeWithText("夜航的船长").assertIsDisplayed()
+        assertEquals(1, reads("me:following"))
+        assertEquals(1, reads("me:posts"))
     }
 
     @Test fun followersAreAListAndLikesAreATotal() {

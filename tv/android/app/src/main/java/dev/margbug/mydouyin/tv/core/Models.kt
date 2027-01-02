@@ -473,6 +473,7 @@ data class PlayRequest(
     val keepLive: Boolean? = null,
     /** On mobile data, the most lines a video may start in when [quality] names none (#875); null is omitted. */
     val maxHeight: Int? = null,
+    val livePreview: Boolean? = null,
 )
 
 enum class StreamType { HLS, DASH, PROGRESSIVE }
@@ -580,6 +581,7 @@ data class PlaySession(
     val streamType: String = "",
     /** A live room's page on its site, to share (#1944). */
     val webUrl: String = "",
+    val authorUrl: String = "",
     /** The CDN node a live stream comes from, and "flv" or "hls" as it sends it: [streamUrl] is the core's own. */
     val streamHost: String = "",
     val streamProtocol: String = "",
@@ -818,6 +820,8 @@ data class CommentPage(
     val canPost: Boolean = false,
     /** Whether `POST /modes/{mode}/comments/like` likes these comments and their replies. */
     val canLike: Boolean = false,
+    /** What to tell who taps a heart without [canLike]; "" for nothing. */
+    val likeHint: String = "",
     val total: Long = 0,
     /** Douyin's 大家都在搜 for the video, on the first page (#1683). */
     val searchWord: String = "",
@@ -1520,10 +1524,15 @@ enum class VideoScaleMode(val id: String, val label: String) {
     @SerialName("fit_top") FIT_TOP("fit_top", "置顶自适应"),
     @SerialName("crop_zoom") CROP_ZOOM("crop_zoom", "铺满裁剪"),
     @SerialName("stretch_fill") STRETCH_FILL("stretch_fill", "拉伸填满"),
+    /** As 抖音's own app: from the top of the screen down to the bar at its bottom, the sides cut a little (#1991). */
+    @SerialName("douyin_fill") DOUYIN_FILL("douyin_fill", "抖音同款"),
     ;
 
     companion object {
         val DEFAULT: VideoScaleMode = FIT_CENTER
+
+        /** What a TV offers: [DOUYIN_FILL] is for an upright screen. */
+        val TV: List<VideoScaleMode> = entries - DOUYIN_FILL
     }
 }
 

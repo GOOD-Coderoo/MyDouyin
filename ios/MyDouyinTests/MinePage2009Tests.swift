@@ -15,8 +15,8 @@ final class MinePage2009Tests: XCTestCase {
 
     private func open(_ mode: ModeID) async throws -> (DouyinHarness, MainShellController, MineViewController) {
         let harness = try DouyinHarness()
-        MockURLProtocol.route("/api/v1/modes", 200, Data(#"{"modes":[{"id":"bili","label":"B 站"},{"id":"tiktok","label":"TikTok"},{"id":"douyin","label":"抖音"}]}"#.utf8))
-        MockURLProtocol.route("/api/v1/auth/status", 200, Data(#"{"modes":{"bili":{"signedIn":true,"account":"海边的阿岚"},"tiktok":{"signedIn":true}}}"#.utf8))
+        MockURLProtocol.route("/api/v1/modes", 200, Data(#"{"modes":[{"id":"live","label":"聚合直播"},{"id":"bili","label":"B 站"},{"id":"tiktok","label":"TikTok"},{"id":"douyin","label":"抖音"}]}"#.utf8))
+        MockURLProtocol.route("/api/v1/auth/status", 200, Data(#"{"modes":{"live":{"signedIn":true,"account":"虎牙"},"bili":{"signedIn":true,"account":"海边的阿岚"},"tiktok":{"signedIn":true}}}"#.utf8))
         MockURLProtocol.route("/api/v1/hub/history", 200, Data(#"{"items":[{"source":"bili","id":"BV1","title":"山里的早餐","aspect":"16:9"},{"source":"youtube","id":"y1","title":"别的平台看过的","aspect":"16:9"}]}"#.utf8))
         MockURLProtocol.route("/api/v1/modes/tiktok/me", 200, Data(#"{"id":"MS5","name":"Alan by the sea","handle":"alan.sea","followers":52,"following":8,"likes":12800}"#.utf8))
         MockURLProtocol.route("/api/v1/modes/tiktok/feed", 200, Data(#"{"items":[{"source":"tiktok","id":"t1","title":"海边第一条","aspect":"9:16"}]}"#.utf8))
@@ -43,6 +43,15 @@ final class MinePage2009Tests: XCTestCase {
         list.delegate?.collectionView?(list, didSelectItemAt: try XCTUnwrap(list.indexPath(for: row)))
         XCTAssertTrue(shell.activeNavigationController.viewControllers.first is BrowseViewController)
         XCTAssertEqual(harness.store.activeChannelId(for: .bili), "mine")
+    }
+
+    func testLiveAccountFollowsModeWhileMineIsOpen() async throws {
+        let (harness, _, page) = try await open(.douyin)
+        harness.store.selectMode(.live)
+        await waitFor("直播账号", in: window) { page.view.shows("虎牙") }
+        XCTAssertEqual(page.mode, .live)
+        XCTAssertEqual(page.navigationItem.title, "直播账号")
+        await saveScreen(window, "2091-ios-live")
     }
 
     func testItFollowsTheNextPlatform() async throws {

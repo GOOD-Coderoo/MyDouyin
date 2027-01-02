@@ -28,21 +28,24 @@ type SubtitlePCM struct {
 // SubtitleAudio reads one stream on the caller's worker. Close releases its
 // optional private proxy route and cancels any decoder waiting for more PCM.
 type SubtitleAudio struct {
-	ctx           context.Context
-	cancel        context.CancelFunc
-	release       func()
-	source        string
-	hls           *subtitleHLS
-	cancelDecoder context.CancelFunc
-	blocks        <-chan subtitleBlock
-	pending       subtitleBlock
-	cursor        time.Duration
-	previous      SubtitlePCM
+	ctx             context.Context
+	cancel          context.CancelFunc
+	release         func()
+	source          string
+	hls             *subtitleHLS
+	cancelDecoder   context.CancelFunc
+	blocks          <-chan subtitleBlock
+	pending         subtitleBlock
+	cursor          time.Duration
+	previous        SubtitlePCM
+	clockDiagnostic SubtitlePlaybackTimelineDiagnostics
 }
 
 type subtitleLocation struct {
-	url     string
-	headers map[string]string
+	url             string
+	headers         map[string]string
+	timeline        *liveHLSTimeline
+	clockDiagnostic SubtitlePlaybackTimelineDiagnostics
 }
 
 type subtitleBlock struct {
@@ -56,9 +59,12 @@ type subtitleBlock struct {
 func OpenSubtitleAudio(ctx context.Context, active any, source string, opts StreamOptions, live bool) (*SubtitleAudio, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	a := &SubtitleAudio{ctx: ctx, cancel: cancel}
+	var timeline *liveHLSTimeline
 	if p, ok := active.(interface{ subtitleSource() subtitleLocation }); ok {
 		if input := p.subtitleSource(); input.url != "" {
 			source = input.url
+			timeline = input.timeline
+			a.clockDiagnostic = input.clockDiagnostic
 			if input.headers != nil {
 				opts.Headers = input.headers
 			}
@@ -89,13 +95,44 @@ func OpenSubtitleAudio(ctx context.Context, active any, source string, opts Stre
 			return nil, errors.New("AI 字幕需要通过播放器代理读取 HLS 音频")
 		}
 		a.hls = &subtitleHLS{root: a.source, live: live, cache: make(map[string][]byte), timeline: make(map[int64]time.Duration)}
-		if route.sabr != nil && route.sabr.audio != nil || route.dash != nil && route.dash.audio != nil {
+		a.hls.playbackTimeline = timeline
+		// A shared live SABR TS clock reads exactly the player's muxed
+		// stream/segments, including their actual intra-segment A/V PTS offset.
+		// Its independent audio playlist has a different resource/PTS contract.
+		if route.sabr != nil && route.sabr.audio != nil && (timeline == nil || timeline.sabr == nil) || route.dash != nil && route.dash.audio != nil {
 			a.hls.media = a.source[:strings.LastIndexByte(a.source, '/')+1] + "audio.m3u8"
 		}
 	} else if route != nil && route.mp4 != nil && route.mp4.active.Load() {
 		a.source = a.source[:strings.LastIndexByte(a.source, '/')+1] + mp4SplitAudio
 	}
 	return a, nil
+}
+
+// PlaybackTimeline reports that live cue times use the native player's media
+// origin. It can become false when a changed stream falls back to the existing
+// uncalibrated live reader; sessions must probe it after each audio Read too.
+func (a *SubtitleAudio) PlaybackTimeline() bool {
+	return a != nil && a.hls != nil && a.hls.playbackTimed()
+}
+
+// PlaybackTimelineDiagnostics exposes sanitized clock state without enabling
+// recording or returning the signed media addresses held by a live timeline.
+func (a *SubtitleAudio) PlaybackTimelineDiagnostics() SubtitlePlaybackTimelineDiagnostics {
+	if a == nil {
+		return SubtitlePlaybackTimelineDiagnostics{Mode: "legacy", Reason: "no_audio"}
+	}
+	if a.hls != nil && a.hls.live && a.hls.playbackTimeline != nil {
+		return a.hls.playbackDiagnostics()
+	}
+	if a.clockDiagnostic.Mode != "" {
+		d := a.clockDiagnostic
+		if d.FirstSeq != nil {
+			seq := *d.FirstSeq
+			d.FirstSeq = &seq
+		}
+		return d
+	}
+	return SubtitlePlaybackTimelineDiagnostics{Mode: "legacy", Reason: "no_playback_timeline"}
 }
 
 func subtitleRoute(source string) *proxyRoute {

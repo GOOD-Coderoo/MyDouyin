@@ -321,6 +321,7 @@ func (s *Server) startCompanionServer() (*companion.Server, error) {
 		Import:      s.importCompanionFiles,
 		History:     s.hubLog,
 		EngineURL:   s.tvbox.EngineURL,
+		HoldMedia:   s.tvbox.client.HoldForMedia,
 		EngineReply: s.tvbox.client.ExplainEngineReply,
 	}
 	serverName := s.settings.ServerName()

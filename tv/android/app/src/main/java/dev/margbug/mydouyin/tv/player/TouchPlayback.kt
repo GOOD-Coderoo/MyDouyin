@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.view.LayoutInflater
+import android.view.SurfaceView
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.OptIn
 import androidx.compose.foundation.Canvas
@@ -108,6 +109,8 @@ import dev.margbug.mydouyin.tv.core.VideoScaleMode
 import dev.margbug.mydouyin.tv.ui.DeviceStatus
 import dev.margbug.mydouyin.tv.ui.LocalInMultiWindow
 import dev.margbug.mydouyin.tv.ui.ScaledPopup
+import dev.margbug.mydouyin.tv.ui.designsystem.PhoneIcon
+import dev.margbug.mydouyin.tv.ui.designsystem.PhoneIcons
 import dev.margbug.mydouyin.tv.ui.rememberDeviceStatus
 import dev.margbug.mydouyin.tv.ui.TouchScreenOrientation
 import dev.margbug.mydouyin.tv.ui.formatTime
@@ -128,13 +131,13 @@ import kotlin.math.roundToLong
 @OptIn(UnstableApi::class)
 internal fun VideoScaleMode.playerResizeMode(): Int = when (this) {
     VideoScaleMode.FIT_CENTER, VideoScaleMode.FIT_TOP -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-    VideoScaleMode.CROP_ZOOM, VideoScaleMode.STRETCH_FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+    VideoScaleMode.CROP_ZOOM, VideoScaleMode.STRETCH_FILL, VideoScaleMode.DOUYIN_FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
 }
 
 /** The decoder scaling for a touch stage: 铺满裁切 crops the frame to the view, keeping its aspect (#866). */
 @OptIn(UnstableApi::class)
 internal fun VideoScaleMode.videoScalingMode(): Int = when (this) {
-    VideoScaleMode.CROP_ZOOM -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+    VideoScaleMode.CROP_ZOOM, VideoScaleMode.DOUYIN_FILL -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
     else -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT
 }
 
@@ -144,7 +147,7 @@ internal fun VideoScaleMode.forVideo(landscape: Boolean): VideoScaleMode =
 
 internal fun VideoScaleMode.coverContentScale(): ContentScale = when (this) {
     VideoScaleMode.FIT_CENTER, VideoScaleMode.FIT_TOP -> ContentScale.Fit
-    VideoScaleMode.CROP_ZOOM -> ContentScale.Crop
+    VideoScaleMode.CROP_ZOOM, VideoScaleMode.DOUYIN_FILL -> ContentScale.Crop
     VideoScaleMode.STRETCH_FILL -> ContentScale.FillBounds
 }
 
@@ -178,7 +181,7 @@ internal fun stageLift(covered: Float, stageHeight: Float, pictureTop: Float, pi
 
 /**
  * Resolves the mobile short-video stage geometry and Media3 resize mode for a user-selected
- * [VideoScaleMode] (#519).
+ * [VideoScaleMode] (#519). [bottomBar] is what 抖音同款 leaves free under the picture.
  */
 @OptIn(UnstableApi::class)
 internal fun resolveTouchStageLayout(
@@ -187,6 +190,7 @@ internal fun resolveTouchStageLayout(
     stageHeight: Dp,
     videoAspect: Float,
     topSafeInset: Dp = 0.dp,
+    bottomBar: Dp = 0.dp,
 ): TouchStageLayout {
     val safeW = stageWidth.coerceAtLeast(0.dp)
     val safeH = stageHeight.coerceAtLeast(0.dp)
@@ -221,6 +225,23 @@ internal fun resolveTouchStageLayout(
             topPadding = 0.dp,
             stageSize = null,
         )
+        VideoScaleMode.DOUYIN_FILL -> {
+            val stage = DpSize(safeW, (safeH - bottomBar).coerceAtLeast(0.dp))
+            val shape = stage.width / stage.height
+            // One that would lose over a quarter of itself (a landscape or 3:4 video, a tablet) is shown whole.
+            if (minOf(videoAspect, shape) / maxOf(videoAspect, shape) < 0.75f) {
+                resolveTouchStageLayout(VideoScaleMode.FIT_CENTER, stageWidth, stageHeight, videoAspect)
+            } else {
+                TouchStageLayout(
+                    mode = mode,
+                    resizeMode = mode.playerResizeMode(),
+                    coverScale = mode.coverContentScale(),
+                    alignment = Alignment.TopCenter,
+                    topPadding = 0.dp,
+                    stageSize = stage,
+                )
+            }
+        }
     }
 }
 
@@ -235,7 +256,7 @@ internal fun TouchPlayerSurface(
     val orientation by VideoOrientationStore.remember()
     val texture = !orientation.isDefault
     // A TextureView is clipped to the stage, so there the view crops rather than the decoder.
-    val viewCrops = texture && scale == VideoScaleMode.CROP_ZOOM
+    val viewCrops = texture && (scale == VideoScaleMode.CROP_ZOOM || scale == VideoScaleMode.DOUYIN_FILL)
     val targetResizeMode = if (viewCrops) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else scale.playerResizeMode()
     val targetScaling = if (viewCrops) C.VIDEO_SCALING_MODE_SCALE_TO_FIT else scale.videoScalingMode()
     key(texture) {
@@ -244,9 +265,13 @@ internal fun TouchPlayerSurface(
                 resizeMode = targetResizeMode
                 setKeepContentOnPlayerReset(keepContentOnReset)
                 setEnableComposeSurfaceSyncWorkaround(true)
+                pb.stageSurface = videoSurfaceView as? SurfaceView
             } },
             modifier = modifier.videoOrientation(orientation),
-            onRelease = { it.player = null },
+            onRelease = {
+                it.player = null
+                if (pb.stageSurface === it.videoSurfaceView) pb.stageSurface = null
+            },
             update = { view ->
                 if (view.resizeMode != targetResizeMode) view.resizeMode = targetResizeMode
                 view.setKeepContentOnPlayerReset(keepContentOnReset)
@@ -379,6 +404,10 @@ internal fun TouchPlayerHeader(
     /** Whether 方向 is offered: not over pictures or while only the sound plays. */
     turnsPicture: Boolean = true,
     onPip: (() -> Unit)? = null,
+    /** 显示顶部快捷按钮 (#1980): off, only the back key and the landscape clock are left. */
+    keysShown: Boolean = true,
+    /** Whether 横屏 / 竖屏 is here: a drama upright has it under the picture (#2104). */
+    turnKey: Boolean = true,
     onBack: () -> Unit,
 ) {
     val activity = LocalActivity.current
@@ -404,11 +433,14 @@ internal fun TouchPlayerHeader(
         modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color(0xA6000000), Color(0x4D000000), Color.Transparent)))
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        HeaderChip("‹ 返回", onBack)
+        Box(
+            Modifier.size(32.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onBack),
+            contentAlignment = Alignment.Center,
+        ) { PhoneIcon(PhoneIcons.ArrowLeft, "返回", Modifier.size(22.dp), tint = Color.White) }
         Box(Modifier.weight(1f)) {
             if (title.isNotEmpty()) {
                 Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -416,6 +448,7 @@ internal fun TouchPlayerHeader(
         }
         // Landscape hides the status bar, so the controls bring its clock and battery (#882).
         if (landscape) PlayerStatus(MaterialTheme.typography.labelLarge)
+        if (!keysShown) return@Row
         if (turnsPicture) Box {
             HeaderChip(if (orientation.isDefault) "方向" else "方向 ·") { orientationMenuOpen = true }
             if (orientationMenuOpen) {
@@ -443,11 +476,11 @@ internal fun TouchPlayerHeader(
                 }
             }
         }
-        if (onPip != null && !multiWindow) PipButton(onPip)
+        if (onPip != null && !multiWindow) PipButton(onPip, size = 32.dp)
         if (multiWindow) {
             // A floating window cannot turn: 全屏 fills it with the picture instead (#969).
             onFullScreen?.let { HeaderChip("全屏", it) }
-        } else if (activity != null) {
+        } else if (activity != null && turnKey) {
             HeaderChip(if (landscape) "竖屏" else "横屏") { pb.turnLandscape(!landscape) }
         }
     }
@@ -466,13 +499,14 @@ internal fun PlayerStatus(style: TextStyle, modifier: Modifier = Modifier) {
 
 /** A rounded window with a smaller one in its corner, the platform's picture-in-picture glyph. */
 @Composable
-internal fun PipButton(onClick: () -> Unit) {
+internal fun PipButton(onClick: () -> Unit, size: Dp = 40.dp) {
     Box(
-        Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onClick).semantics { contentDescription = "画中画" },
+        Modifier.size(size).clip(CircleShape).clickable(onClick = onClick).semantics { contentDescription = "画中画" },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(20.dp)) {
+        Canvas(Modifier.size(size / 2)) {
             val stroke = 1.8.dp.toPx()
+            val size = this.size
             drawRoundRect(Color.White, topLeft = Offset(stroke / 2, size.height * 0.15f), size = Size(size.width - stroke, size.height * 0.7f), cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(stroke))
             drawRoundRect(Color.White, topLeft = Offset(size.width * 0.5f, size.height * 0.48f), size = Size(size.width * 0.36f, size.height * 0.26f), cornerRadius = CornerRadius(1.5.dp.toPx()))
         }
@@ -493,10 +527,10 @@ internal fun playerStatusText(s: DeviceStatus): String = buildString {
 @Composable
 private fun HeaderChip(text: String, onClick: () -> Unit) {
     Text(
-        text, style = MaterialTheme.typography.labelLarge, color = Color.White, maxLines = 1,
+        text, style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1,
         modifier = Modifier.clip(CircleShape).background(Color(0x33000000)).border(0.5.dp, Color(0x4DFFFFFF), CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 9.dp, vertical = 4.dp),
     )
 }
 
@@ -508,13 +542,49 @@ internal fun seekBarPosition(x: Float, width: Float, inset: Float, durationMs: L
     touchSeekPosition((x - inset) / (width - 2 * inset).coerceAtLeast(1f), durationMs)
 
 /**
- * A seek bar under a finger or a pointer (#365): a press anywhere jumps there, and a drag follows
- * it. [onPreview] gets where the press is until it lifts, then null; [onSeek] gets where it lifted.
+ * Follows a press on a seek bar until it lifts, and returns where to seek, null when it was cut short. A finger moves
+ * the position from [startMs] by as far as it drags, wherever on the bar it landed; lifted without a drag, it jumps
+ * to where it pressed (#2079). A mouse, which can aim, jumps at the press and is followed from there (#365).
+ */
+internal suspend fun AwaitPointerEventScope.trackSeek(
+    down: PointerInputChange, startMs: Long, durationMs: Long, insetPx: Float, onMove: (Long, PointerInputChange) -> Unit,
+): Long? {
+    fun positionAt(x: Float) = seekBarPosition(x, size.width.toFloat(), insetPx, durationMs)
+    val mouse = down.type == PointerType.Mouse
+    val slop = viewConfiguration.touchSlop
+    val track = (size.width - 2 * insetPx).coerceAtLeast(1f)
+    var target = if (mouse) positionAt(down.position.x) else startMs
+    var dragFrom: Float? = null
+    onMove(target, down)
+    val lifted = horizontalDrag(down.id) { change ->
+        change.consume()
+        val x = change.position.x
+        if (mouse) {
+            target = positionAt(x)
+        } else {
+            val dx = x - down.position.x
+            if (dragFrom == null && abs(dx) > slop) dragFrom = down.position.x + if (dx > 0) slop else -slop
+            val from = dragFrom ?: return@horizontalDrag
+            target = (startMs + ((x - from) / track * durationMs).roundToLong()).coerceIn(0L, durationMs)
+        }
+        onMove(target, change)
+    }
+    return when {
+        !lifted -> null
+        mouse || dragFrom != null -> target
+        else -> positionAt(down.position.x)
+    }
+}
+
+/**
+ * A seek bar under a finger or a pointer, moved by [trackSeek] from [positionMs]. [onPreview] gets where the press
+ * would seek until it lifts, then null; [onSeek] gets where it lifted.
  * The press is taken even with no duration to seek in, so it never reaches the picture behind; a
  * mouse's other buttons pass through, as [dev.margbug.mydouyin.tv.ui.tvPointerClick] lets them.
  */
 @Composable
-internal fun Modifier.seekBarInput(durationMs: Long, inset: Dp, onPreview: (Long?) -> Unit, onSeek: (Long) -> Unit): Modifier {
+internal fun Modifier.seekBarInput(positionMs: Long, durationMs: Long, inset: Dp, onPreview: (Long?) -> Unit, onSeek: (Long) -> Unit): Modifier {
+    val position by rememberUpdatedState(positionMs)
     val preview by rememberUpdatedState(onPreview)
     val seek by rememberUpdatedState(onSeek)
     return pointerInput(durationMs) {
@@ -523,16 +593,8 @@ internal fun Modifier.seekBarInput(durationMs: Long, inset: Dp, onPreview: (Long
             if (down.type == PointerType.Mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
             down.consume()
             if (durationMs <= 0) return@awaitEachGesture
-            fun positionAt(x: Float) = seekBarPosition(x, size.width.toFloat(), inset.toPx(), durationMs)
-            var at = positionAt(down.position.x)
-            preview(at)
             try {
-                if (horizontalDrag(down.id) { change ->
-                        at = positionAt(change.position.x)
-                        preview(at)
-                        change.consume()
-                    }
-                ) seek(at)
+                trackSeek(down, position, durationMs, inset.toPx()) { at, _ -> preview(at) }?.let { seek(it) }
             } finally {
                 preview(null)
             }
@@ -577,7 +639,7 @@ internal fun TouchShortSeekBar(positionMs: Long, durationMs: Long, preview: Muta
                         true
                     }
                 }
-                .seekBarInput(durationMs, 8.dp, { previewMs = it }, onSeek),
+                .seekBarInput(displayMs, durationMs, 8.dp, { previewMs = it }, onSeek),
         ) {
             val inset = 8.dp.toPx()
             val stroke = (if (dragging) 5.dp else 3.dp).toPx()
@@ -634,10 +696,11 @@ internal enum class TouchLock {
 
 /**
  * The lock button, shown with the player's controls. Locked, a layer over the whole player takes every
- * touch (taps, double taps, long presses, swipes) and only shows the icon for [TouchLock.ICON_MS].
+ * touch (taps, double taps, long presses, swipes) and only shows the icon for [TouchLock.ICON_MS]. [quiet], as over
+ * the swipe feed, the icon is small and faint, without a word beside it (#1946).
  */
 @Composable
-internal fun BoxScope.TouchLockLayer(lock: TouchLock, controlsShown: Boolean, onChange: (TouchLock) -> Unit) {
+internal fun BoxScope.TouchLockLayer(lock: TouchLock, controlsShown: Boolean, quiet: Boolean, onChange: (TouchLock) -> Unit) {
     val current by rememberUpdatedState(lock)
     val change by rememberUpdatedState(onChange)
     var taps by remember { mutableIntStateOf(0) }
@@ -664,17 +727,17 @@ internal fun BoxScope.TouchLockLayer(lock: TouchLock, controlsShown: Boolean, on
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
-                Modifier.size(48.dp).clip(CircleShape).background(Color(0x99000000))
+                Modifier.size(if (quiet) 32.dp else 48.dp).clip(CircleShape).background(Color(if (quiet) 0x33000000 else 0x99000000))
                     .clickable { change(current.iconTapped()) }
                     .semantics { contentDescription = if (lock.locked) "解锁屏幕" else "锁定屏幕" },
                 contentAlignment = Alignment.Center,
             ) {
                 Image(
                     if (lock.locked) TvIcons.Lock else TvIcons.LockOpen, null,
-                    colorFilter = ColorFilter.tint(Color.White), modifier = Modifier.size(24.dp),
+                    colorFilter = ColorFilter.tint(Color.White), modifier = Modifier.size(if (quiet) 16.dp else 24.dp),
                 )
             }
-            if (lock.locked) {
+            if (lock.locked && !quiet) {
                 Text(
                     "已锁屏，点锁头解锁", style = MaterialTheme.typography.labelLarge, color = Color.White,
                     modifier = Modifier.background(Color(0x99000000), RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 6.dp),

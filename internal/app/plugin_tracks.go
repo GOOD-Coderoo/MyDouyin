@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -160,7 +161,7 @@ func (pl *pluginPlayer) resetTrackState() {
 	}
 	pl.subTracks = nil
 	pl.subIdx = -1
-	pl.subCues = nil
+	pl.subCues, pl.subSecond = nil, nil
 	pl.subLoadedURL = ""
 	pl.subLoading = false
 	pl.subGen++
@@ -421,6 +422,9 @@ func (a *app) pluginInitStreamTracks(p *pluginApp, pl *pluginPlayer, stream plug
 	// The same episode opened again, as on another line, keeps what the user picked.
 	picked, kept := pl.pickedSubtitle(stream.Subtitles), pl.subPicked && pl.embedSubNum != 0
 	pl.subTracks = slices.Clone(stream.Subtitles)
+	if sub := pl.subSecond; sub != nil && !sub.embedded() && !slices.ContainsFunc(pl.subTracks, func(tr plugin.SubtitleTrack) bool { return sub.is(strings.TrimSpace(tr.URL)) }) {
+		pl.subSecond = nil
+	}
 	pl.subIdx = -1
 	pl.subCues = nil
 	pl.subLoadedURL = ""
@@ -543,61 +547,11 @@ func (a *app) pluginLoadSubtitleTrack(p *pluginApp, pl *pluginPlayer, idx int) {
 	pl.subLoading = true
 	pl.subCues = nil
 
-	headers := make(map[string]string, len(pl.stream.Headers)+len(tr.Headers))
-	for k, v := range pl.stream.Headers {
-		headers[k] = v
-	}
-	for k, v := range tr.Headers {
-		headers[k] = v
-	}
-	var hc *http.Client
-	if p != nil && p.inst != nil {
-		hc = p.inst.MediaClient()
-	}
-	if hc == nil {
-		hc = http.DefaultClient
-	}
 	rawURL := strings.TrimSpace(tr.URL)
-	format := tr.Format
+	fetch := pluginSubtitleFetcher(p, pl, tr)
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), pluginSubtitleFetchTimeout)
-		defer cancel()
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-		if err != nil {
-			a.postTab(p, func() {
-				if a.pluginAlive(p) && p.player == pl && pl.subGen == gen {
-					pl.subLoading = false
-				}
-			})
-			return
-		}
-		for k, v := range headers {
-			req.Header.Set(k, v)
-		}
-		resp, err := hc.Do(req)
-		if err != nil {
-			a.postTab(p, func() {
-				if a.pluginAlive(p) && p.player == pl && pl.subGen == gen {
-					pl.subLoading = false
-				}
-			})
-			return
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			a.postTab(p, func() {
-				if a.pluginAlive(p) && p.player == pl && pl.subGen == gen {
-					pl.subLoading = false
-				}
-			})
-			return
-		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, pluginSubtitleMaxBytes))
-		var cues []tiktok.SubtitleCue
-		if err == nil {
-			cues = parsePluginSubtitle(string(body), format)
-		}
+		cues, err := fetch()
 		a.postTab(p, func() {
 			if !a.pluginAlive(p) || p.player != pl || pl.subGen != gen {
 				return
@@ -610,6 +564,44 @@ func (a *app) pluginLoadSubtitleTrack(p *pluginApp, pl *pluginPlayer, idx int) {
 			}
 		})
 	}()
+}
+
+// pluginSubtitleFetcher reads tr with the stream's headers and the plugin's client.
+func pluginSubtitleFetcher(p *pluginApp, pl *pluginPlayer, tr plugin.SubtitleTrack) func() ([]tiktok.SubtitleCue, error) {
+	headers := make(map[string]string, len(pl.stream.Headers)+len(tr.Headers))
+	maps.Copy(headers, pl.stream.Headers)
+	maps.Copy(headers, tr.Headers)
+	var hc *http.Client
+	if p != nil && p.inst != nil {
+		hc = p.inst.MediaClient()
+	}
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	return func() ([]tiktok.SubtitleCue, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), pluginSubtitleFetchTimeout)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(tr.URL), nil)
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := hc.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, pluginSubtitleMaxBytes))
+		if err != nil {
+			return nil, err
+		}
+		return parsePluginSubtitle(string(body), tr.Format), nil
+	}
 }
 
 func (a *app) pluginSelectEmbeddedSubtitle(pl *pluginPlayer, trackNum uint64) {
@@ -640,16 +632,23 @@ func (a *app) pluginSubtitleOverlay(c *ui.Context, p *pluginApp, pl *pluginPlaye
 		return
 	}
 	pl.subPicture = subtitlePicture{}
-	text := pl.activeSubtitle(at)
-	if text == "" {
+	text, second := pl.activeSubtitle(at), ""
+	if pl.subIdx >= 0 || pl.embedSubNum != 0 {
+		second = pl.subSecond.text(at)
+	}
+	if text == "" && second == "" {
 		return
 	}
 	ui.Row(c.Key("pl-"+pl.pluginID+"-subtitle-layer")).Absolute().Left(64).Right(64).Bottom(subBottom).
 		Justify(ui.Center).AlignItems(ui.End).PassThrough().ZIndex(6).Children(func() {
 		size := a.subtitleFont(stage.H)
-		ui.Box(c.Key("pl-"+pl.pluginID+"-subtitle-pill")).MaxWidth(size*44).Padding(size*0.38, size*0.85).Radius(10).
+		ui.Column(c.Key("pl-"+pl.pluginID+"-subtitle-pill")).MaxWidth(size*44).Padding(size*0.38, size*0.85).Gap(3).Radius(10).AlignItems(ui.Center).
 			Background(ui.RGBA(0, 0, 0, 0.62)).PassThrough().Children(func() {
-			rawText(c, text).FontSize(size).FontWeight(boldWeight(600)).TextColor(white).MaxLines(3).TextAlign(ui.Center).PassThrough()
+			a.subtitleLines(c, size, second, func() {
+				if text != "" {
+					rawText(c, text).FontSize(size).FontWeight(boldWeight(600)).TextColor(white).MaxLines(3).TextAlign(ui.Center).PassThrough()
+				}
+			})
 		})
 	})
 }

@@ -671,13 +671,18 @@ func (w *ytWeb) SolveN(ctx context.Context, svc yt.Service, jsURL, origN string)
 
 // MintPoToken renews the page challenge and minter after SABR rejects a proof.
 func (w *ytWeb) MintPoToken(ctx context.Context, svc yt.Service, videoID string) ([]byte, error) {
+	return w.mint(ctx, svc, videoID, true)
+}
+
+// mint makes a PO token for videoID, with a new minter if renew.
+func (w *ytWeb) mint(ctx context.Context, svc yt.Service, videoID string, renew bool) ([]byte, error) {
 	defer w.use()()
 
 	p, err := w.ensurePage(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if err := w.attest(ctx, p, svc, true); err != nil {
+	if err := w.attest(ctx, p, svc, renew); err != nil {
 		return nil, err
 	}
 	_, tok, err := w.solveAndMint(ctx, p, "", false, videoID)

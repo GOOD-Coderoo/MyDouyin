@@ -144,6 +144,7 @@ var keyHintLegend = []struct {
 }{
 	{actPrev, "上一个"}, {actNext, "下一个"}, {actSeekBack, "快退"}, {actSeekForward, "快进"},
 	{actVolumeUp, "音量 +"}, {actVolumeDown, "音量 -"}, {actSpeedDown, "减速"}, {actSpeedUp, "加速"},
+	{actCommentPageUp, "评论上翻"}, {actCommentPageDown, "评论下翻"},
 }
 
 // keyHintCard shows at the top of the window while the hints do: the keys

@@ -1190,7 +1190,7 @@ private fun PlayerChrome(
                 val lit = hover.collectIsHoveredAsState().value || pointerSeekMs != null
                 val accent = LocalAccent.current
                 val fraction = (shown.toFloat() / dur.coerceAtLeast(1)).coerceIn(0f, 1f)
-                Canvas(Modifier.fillMaxWidth().height(32.dp).hoverable(hover).seekBarInput(dur, 0.dp, onPointerSeek, pb::seekTo)) {
+                Canvas(Modifier.fillMaxWidth().height(32.dp).hoverable(hover).seekBarInput(shown, dur, 0.dp, onPointerSeek, pb::seekTo)) {
                     val thick = (if (lit) 6.dp else 4.dp).toPx()
                     val top = center.y - thick / 2
                     val corner = CornerRadius(thick / 2)
@@ -1701,7 +1701,7 @@ private fun BottomDrawer(
                     DrawerTab.SPEED -> items(PlaybackController.SPEEDS) { sp ->
                         PillButton(speedText(sp), { pb.setPlaybackSpeed(sp); picked() }, selected = pb.speed == sp)
                     }
-                    DrawerTab.SCALE -> items(VideoScaleMode.entries) { mode ->
+                    DrawerTab.SCALE -> items(VideoScaleMode.TV) { mode ->
                         PillButton(mode.label, { vm.chooseTvLongVideoScale(mode); picked() }, selected = vm.tvLongVideoScale == mode)
                     }
                     DrawerTab.ORIENTATION -> {
@@ -2111,7 +2111,7 @@ private fun TvShortProgressBar(progress: TvStageProgress, modifier: Modifier = M
                     true
                 }
             }
-            .seekBarInput(progress.durationMs, 0.dp, progress.onPointerSeek, progress.onSeek),
+            .seekBarInput(progress.positionMs, progress.durationMs, 0.dp, progress.onPointerSeek, progress.onSeek),
     ) {
         val thick = when {
             lit -> 6.dp.toPx()
@@ -3228,7 +3228,7 @@ private fun PlaybackOptionsPanel(vm: AppViewModel, s: PlaySession, modifier: Mod
         }
         Text("画面缩放", style = MaterialTheme.typography.titleMedium, color = TvColors.text)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            VideoScaleMode.entries.forEach { mode ->
+            VideoScaleMode.TV.forEach { mode ->
                 val selected = vm.shortVideoScale(s.source) == mode
                 PillButton(
                     mode.label,

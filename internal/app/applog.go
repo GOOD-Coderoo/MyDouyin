@@ -241,17 +241,24 @@ const (
 	diagLineChars  = 300
 )
 
-// diagnostics is what 复制诊断信息 copies for an issue's 诊断信息: the app,
-// the machine, the log's last lines, the last crash's stack and where the
-// main thread last stalled.
-func (a *app) diagnostics() string {
+// Capture only UI-owned values. Hardware probes and log reads run off-thread.
+type diagnosticSnapshot struct {
+	mode                     appMode
+	renderMode, previousExit string
+}
+
+func (a *app) diagnosticSnapshot() diagnosticSnapshot {
+	return diagnosticSnapshot{a.mode, a.renderModeSummary(), a.previousExit}
+}
+
+func (a diagnosticSnapshot) diagnostics() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "版本：%s\n", appVersion())
 	fmt.Fprintf(&b, "系统：%s（%s/%s）\n", osVersion(), runtime.GOOS, runtime.GOARCH)
 	if g := gpuNames(); len(g) > 0 {
 		fmt.Fprintf(&b, "显卡：%s\n", strings.Join(g, "；"))
 	}
-	fmt.Fprintf(&b, "渲染模式：%s\n", a.renderModeSummary())
+	fmt.Fprintf(&b, "渲染模式：%s\n", a.renderMode)
 	for _, line := range displayDiagnostics() {
 		fmt.Fprintln(&b, line)
 	}
@@ -357,10 +364,21 @@ func firstLines(d []byte, n int) []byte {
 	return []byte(strings.TrimRight(strings.Join(lines, "\n"), "\n"))
 }
 
-// copyDiagnostics puts diagnostics on the clipboard, saying so in a toast.
-func (a *app) copyDiagnostics() {
-	writeClipboardText(a.diagnostics())
-	a.toast = "诊断信息已复制，粘贴到 issue 的「诊断信息」一栏"
+func (a *app) copyDiagnostics(feedback bool) {
+	snapshot := a.diagnosticSnapshot()
+	a.toast = "正在收集诊断信息…"
+	go func() {
+		diag := snapshot.diagnostics()
+		writeClipboardText(diag)
+		msg := "诊断信息已复制，粘贴到 issue 的「诊断信息」一栏"
+		if feedback {
+			msg = "已打开问题反馈页，完整诊断信息也已复制到剪贴板"
+			if err := openExternalURL(snapshot.feedbackIssueURL(diag)); err != nil {
+				msg = "已复制诊断信息，但打不开浏览器：" + err.Error()
+			}
+		}
+		a.post(func() { a.toast = msg })
+	}()
 }
 
 const (
@@ -509,7 +527,7 @@ func buildFeedbackIssueURL(version, goos, goarch, osDetail string, mode appMode,
 	return feedbackIssueBaseURL + "?" + q.Encode()
 }
 
-func (a *app) feedbackIssueURL(diag string) string {
+func (a diagnosticSnapshot) feedbackIssueURL(diag string) string {
 	return buildFeedbackIssueURL(
 		appVersion(),
 		runtime.GOOS,
@@ -518,18 +536,6 @@ func (a *app) feedbackIssueURL(diag string) string {
 		a.mode,
 		diag,
 	)
-}
-
-// openFeedbackIssue copies full diagnostics to the clipboard and opens the
-// prefilled GitHub bug form so reports arrive with version, hardware and logs.
-func (a *app) openFeedbackIssue() {
-	diag := a.diagnostics()
-	writeClipboardText(diag)
-	if err := openExternalURL(a.feedbackIssueURL(diag)); err != nil {
-		a.toast = "已复制诊断信息，但打不开浏览器：" + err.Error()
-		return
-	}
-	a.toast = "已打开问题反馈页，完整诊断信息也已复制到剪贴板"
 }
 
 func (a *app) renderModeSummary() string {

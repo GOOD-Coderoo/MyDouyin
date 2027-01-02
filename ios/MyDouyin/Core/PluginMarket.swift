@@ -182,9 +182,9 @@ extension AppStore {
         ModeRegistry.shared.isInstalled(mode)
     }
 
-    func pluginMarket() async throws -> [PluginMarketEntry] {
+    func pluginMarket(remote: Bool) async throws -> [PluginMarketEntry] {
         let client = try await client()
-        return try await client.pluginMarket().compactMap { item in
+        return try await client.pluginMarket(remote: remote).compactMap { item in
             var entry = PluginMarketEntry(wire: item)
             entry?.iconURL = client.iconURL(item.iconUrl)
             return entry

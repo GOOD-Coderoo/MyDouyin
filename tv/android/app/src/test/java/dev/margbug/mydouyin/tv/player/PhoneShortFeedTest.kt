@@ -246,6 +246,11 @@ class PhoneShortFeedTest {
         assertEquals(ShortPhase.FEED_PLAYING, (vm.remote as RemoteState.ShortFeed).phase)
         compose.onNodeWithContentDescription("播放进度").assertDoesNotExist()
         compose.onNodeWithContentDescription("分享和更多").assertDoesNotExist()
+        // #2069: it goes by itself, and a tap on the picture brings it back.
+        compose.mainClock.advanceTimeBy(6_000)
+        compose.onNodeWithText("退出清屏").assertDoesNotExist()
+        compose.onRoot().performTouchInput { click(Offset(width * 0.3f, height * 0.3f)) }
+        compose.mainClock.advanceTimeBy(600)
         compose.onNodeWithText("退出清屏").performClick()
         compose.waitForIdle()
         compose.onNodeWithContentDescription("播放进度").assertExists()

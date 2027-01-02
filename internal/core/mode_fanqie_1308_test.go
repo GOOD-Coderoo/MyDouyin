@@ -35,7 +35,7 @@ func TestFanqieDiscoverFiltersCategoryRoutingAndSearchTags1308(t *testing.T) {
 				_, _ = w.Write([]byte(`{"code":0,"data":[{"category_id":5,"label":"主分类","name":"古代言情"},{"category_id":3,"label":"主分类","name":"现代言情"}]}`))
 				return
 			}
-			_, _ = w.Write([]byte(`{"code":0,"data":[{"category_id":1,"label":"主分类","name":"都市"},{"category_id":7,"label":"主分类","name":"玄幻"}]}`))
+			_, _ = w.Write([]byte(`{"code":0,"data":[{"category_id":1,"label":"主分类","name":"都市"},{"category_id":7,"label":"主分类","name":"玄幻"},{"category_id":1141,"label":"主分类","name":"西方奇幻"}]}`))
 		case "/api/rank/recommend/list":
 			_, _ = w.Write([]byte(`{"code":0,"message":"success","data":{"total":2,"list":[
 				{"bookId":"7001","bookName":"斩神都市","author":"作者甲","category":"都市脑洞·爽文","creationStatus":"0","score":"9.4","thumbUri":"https://p3-reading-sign.fqnovelpic.com/a.jpg"},
@@ -86,6 +86,12 @@ func TestFanqieDiscoverFiltersCategoryRoutingAndSearchTags1308(t *testing.T) {
 			seenLandingCat = u.Query().Get("category_id")
 			seenLandingGender = u.Query().Get("query_gender")
 			seenLandingStatus = u.Query().Get("book_status")
+			if seenLandingCat == "1141" {
+				if u.Query().Get("sub_category_id") != "42" {
+					t.Errorf("missing tag: %v", u.Query())
+				}
+				return &sdk.Response{StatusCode: 200, Body: []byte(`{"code":0,"data":{"category":{"id":1141,"name":"西方奇幻"},"rule":{"sub_category":[{"name":"魔法","value":"42"}]},"book_info":[{"book_id":"1","book_name":"巫师","category":"西方奇幻/魔法"},{"book_id":"2","book_name":"都市","category":"都市/魔法"},{"book_id":"3","book_name":"剑士","category":"西方奇幻/剑术"}]}}`)}, nil
+			}
 			return &sdk.Response{StatusCode: 200, Body: fmt.Appendf(nil, `{"code":0,"message":"SUCCESS","data":{"offset":%d,"has_more":true,"category":{"id":7,"name":"玄幻","description":""},"rule":{"book_status":[{"name":"全部","value":"2"},{"name":"完结","value":"0"}]},"book_info":[{"book_id":"9001","book_name":"玄幻分类书","author":"玄幻作者","category":"玄幻","score":"9.5","word_number":"800000","thumb_url":"https://p3-reading-sign.fqnovelpic.com/c.jpg"}]}}`, adaptAtoi(u.Query().Get("offset"))+10)}, nil
 		default:
 			return &sdk.Response{StatusCode: 404, Body: []byte(`{}`)}, nil
@@ -147,6 +153,12 @@ func TestFanqieDiscoverFiltersCategoryRoutingAndSearchTags1308(t *testing.T) {
 	}
 	if !slices.ContainsFunc(catPage.Filters, func(g FilterGroup) bool { return g.Key == "status" && g.Label == "状态" && g.Options[0].Value == "" }) {
 		t.Fatalf("expected upstream status filter group, got %+v", catPage.Filters)
+	}
+
+	var tagged FeedPage
+	q = url.QueryEscape("category=1141&sub_category=42")
+	if code := call(t, c, "GET", "/api/v1/modes/fanqie/feed?channel=discover&filter="+q, nil, &tagged); code != 200 || len(tagged.Items) != 1 || tagged.Items[0].ID != "1" {
+		t.Fatalf("西方奇幻 / 魔法: HTTP %d, %+v", code, tagged.Items)
 	}
 
 	// 4. Search cards populate Score, Badge, Extra["category"], Extra["tags"], and Extra["status"].

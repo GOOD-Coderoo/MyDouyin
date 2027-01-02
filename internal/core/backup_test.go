@@ -16,7 +16,7 @@ import (
 func TestAndroidPortableSettings(t *testing.T) {
 	c := startCore(t, Config{})
 	writeProfileFile(t, c, "Douyin/bilibili-session.json", `{"cookie":"login-secret"}`)
-	if _, err := c.applySettings([]byte(`{"proxyUrl":"http://user:proxy-secret@localhost:8080","defaultSpeed":1.5,"danmaku":true,"hiddenModes":["bili"],"douyinFilter":{"blockedAuthors":[{"secUid":"sec-ad","name":"官方号"}]}}`)); err != nil {
+	if _, err := c.applySettings([]byte(`{"proxyUrl":"http://user:proxy-secret@localhost:8080","tvboxUseProxy":true,"tvboxLocalT3":true,"releaseSource":"github.com","defaultSpeed":1.5,"danmaku":true,"hiddenModes":["bili"],"douyinFilter":{"blockedAuthors":[{"secUid":"sec-ad","name":"官方号"}]}}`)); err != nil {
 		t.Fatal(err)
 	}
 	var data string
@@ -34,6 +34,9 @@ func TestAndroidPortableSettings(t *testing.T) {
 	other := startCore(t, Config{})
 	apply := func(raw string) int {
 		return call(t, other, "POST", "/api/v1/backup/settings/import", map[string]string{"data": raw}, nil)
+	}
+	if _, err := other.applySettings([]byte(`{"biliSponsorPolicy":{"intro":"manual"}}`)); err != nil {
+		t.Fatal(err)
 	}
 	old := other.env.settings.Get()
 	for _, bad := range []string{
@@ -53,6 +56,9 @@ func TestAndroidPortableSettings(t *testing.T) {
 	}
 	s := other.env.settings.Get()
 	if s.Theme != "light" || s.DefaultSpeed != 1.5 || !s.Danmaku || len(s.HiddenModes) != 1 || len(s.DouyinFilter.BlockedAuthors) != 1 || s.ProxyURL != old.ProxyURL {
+		t.Fatalf("restored: %+v", s)
+	}
+	if !s.TVBoxUseProxy || !s.TVBoxLocalT3 || s.ReleaseSource != "github.com" || len(s.BiliSponsorPolicy) != 0 {
 		t.Fatalf("restored: %+v", s)
 	}
 }

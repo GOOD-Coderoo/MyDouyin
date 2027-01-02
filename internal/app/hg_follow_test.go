@@ -31,7 +31,7 @@ func TestHGFollowSeasonResume(t *testing.T) {
 	}
 	a.hgSelectRoot(hgRootTrack)
 	tt.Frame()
-	hgClick(t, tt, "继续观看")
+	hgClick(t, tt, hgResumeLabel(tt))
 	waitUntil(t, a, tt, "season 2 episode 5", func() bool {
 		return h.top().seriesID == "s2" && svc.resolveCount("five") > 0
 	})

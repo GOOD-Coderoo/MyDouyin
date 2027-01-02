@@ -1,8 +1,15 @@
 package dev.margbug.mydouyin.tv.player
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.PixelCopy
+import android.view.SurfaceView
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -53,17 +60,19 @@ import dev.margbug.mydouyin.tv.core.SkipSegment
 import dev.margbug.mydouyin.tv.core.TvSettings
 import dev.margbug.mydouyin.tv.core.turnsForOneVideo
 import dev.margbug.mydouyin.tv.core.legacyAmlogic
-import dev.margbug.mydouyin.tv.core.legacyHevcDecoder
+import dev.margbug.mydouyin.tv.core.mstarM7642
 import java.io.EOFException
 import java.net.ProtocolException
 import java.net.SocketException
 import java.util.Locale
+import kotlin.coroutines.resume
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 
@@ -84,19 +93,21 @@ internal fun PlaySession.keepingWatchedFrom(previous: PlaySession?): PlaySession
     else copy(episodes = episodes.withWatched(previous.watchedEpisodeIds))
 
 internal val PlaySession?.needsLegacyHevcWorkaround: Boolean
-    get() = this != null && source == Mode.HONGGUO && legacyHevcDecoder &&
-        when (videoCodec.trim().lowercase().replace("h.265", "h265").substringBefore('.')) {
-            "bytevc1", "hevc", "h265", "hvc1", "hev1" -> legacyAmlogic
-            else -> false
-        }
+    get() = this != null && when (source) {
+        Mode.DOUYIN -> legacyAmlogic && !isLive
+        Mode.HONGGUO -> legacyAmlogic || mstarM7642
+        else -> false
+    }
 
-// This decoder can start successfully and still output corrupt frames (#734).
-// Keep it as a last resort for firmware without a second HEVC decoder.
+// Keep the vendor decoders last for firmware without another HEVC decoder.
 @OptIn(UnstableApi::class)
-internal fun amlogicCodecSelector(delegate: MediaCodecSelector) = MediaCodecSelector { mime, secure, tunneling ->
+internal fun legacyHevcCodecSelector(delegate: MediaCodecSelector) = MediaCodecSelector { mime, secure, tunneling ->
     val codecs = delegate.getDecoderInfos(mime, secure, tunneling)
     if (mime != MimeTypes.VIDEO_H265 || secure || tunneling) codecs
-    else codecs.sortedBy { it.name.equals("OMX.amlogic.hevc.decoder.awesome", ignoreCase = true) }
+    else codecs.sortedBy {
+        it.name.equals("OMX.amlogic.hevc.decoder.awesome", ignoreCase = true) ||
+            it.name.equals("OMX.MS.HEVC.Decoder", ignoreCase = true)
+    }
 }
 
 /**
@@ -211,6 +222,12 @@ class PlaybackController(
         get() = measuredAspect?.let { it > 1f }
             ?: session?.takeUnless { switching }?.let { !it.isVertical && it.aspectRatio > 1f }
             ?: (placeholderAspect > 1f)
+    /** The player's own level under the system's volume, for what an app may not move there (#2072). */
+    internal var playerVolume = 1f
+        set(value) {
+            field = value
+            player?.volume = value
+        }
     internal var manualLandscape by mutableStateOf<Boolean?>(null)
     /** 锁定横屏 (#1021): a turn to landscape by hand outlives the swipe to the next video, until 竖屏 or the player closes. */
     internal var landscapeLocked by mutableStateOf(false)
@@ -335,6 +352,11 @@ class PlaybackController(
             // The end of an episode with the next one queued behind it ([queueNext]).
             if (!switching && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) fireEnded()
             syncAudioService()
+        }
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (!switching && session?.source == Mode.TVBOX && reason == Player.DISCONTINUITY_REASON_SEEK) {
+                resumeAtMs = newPosition.positionMs
+            }
         }
         override fun onPlaybackStateChanged(state: Int) {
             if (switching) return
@@ -471,12 +493,14 @@ class PlaybackController(
         endedFired = false
         clearPendingTailSeek()
         resetLiveRecovery()
+        isPlaying = false
         player?.let { p ->
             p.playWhenReady = false
+            // Keep the decoder and its source together until applyOpenedState replaces them.
+            if (mstarM7642 && session?.source == Mode.HONGGUO) return
             if (p.isCommandAvailable(Player.COMMAND_STOP)) p.stop()
         }
         closeCoreSession()
-        isPlaying = false
     }
 
     /** Ends a pending switch when resolving the next stream fails, keeping the error visible on stage. */
@@ -487,6 +511,34 @@ class PlaybackController(
         clearPendingTailSeek()
         error = message
         stopAudioService()
+    }
+
+    /** The picture of a video as an author's page covered it, [bounds] where it was in the window. */
+    internal class LeftFrame(val picture: Bitmap, val bounds: Rect, val cropped: Boolean)
+
+    /** What stands for the video [park] keeps, until it draws on its new surface: its cover there read as a hitch (#2056). */
+    internal var leftFrame: LeftFrame? by mutableStateOf(null)
+        private set
+
+    /** The touch stage's own surface; null while there is none, or the picture is turned on a TextureView. */
+    internal var stageSurface: SurfaceView? = null
+
+    /** Takes [leftFrame] off the stage, for the page that now covers it. */
+    internal suspend fun captureLeftFrame() {
+        val surface = stageSurface ?: return
+        val size = player?.videoSize ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || !renderedFirstFrame || size.width == 0 || !surface.holder.surface.isValid) return
+        val scale = minOf(1f, maxOf(surface.width, surface.height) / maxOf(size.width, size.height).toFloat())
+        val picture = Bitmap.createBitmap((size.width * scale).toInt().coerceAtLeast(1), (size.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val copied = suspendCancellableCoroutine { done ->
+            PixelCopy.request(surface, picture, { done.resume(it) }, Handler(Looper.getMainLooper()))
+        }
+        if (copied != PixelCopy.SUCCESS) return
+        val at = IntArray(2).also(surface::getLocationInWindow)
+        leftFrame = LeftFrame(
+            picture, Rect(at[0], at[1], at[0] + surface.width, at[1] + surface.height),
+            cropped = videoScaling == C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING,
+        )
     }
 
     /** A video left under an author's page, paused with what it had loaded, for [unpark] to play on (#1975). */
@@ -520,8 +572,10 @@ class PlaybackController(
         // The player and the core session go with it; the rest closes as ever.
         player = null
         activeCoreSessionId = null
+        val frame = leftFrame
         close(report = false)
         parked = left
+        leftFrame = frame
         return true
     }
 
@@ -553,6 +607,7 @@ class PlaybackController(
 
     /** Gives back what [park] kept. */
     fun dropParked() {
+        leftFrame = null
         val left = parked ?: return
         parked = null
         parkedExpiry?.cancel()
@@ -872,7 +927,13 @@ class PlaybackController(
     /** Live rooms ([titleKey]) the hardware decoder failed on: after two, every room starts in software. */
     private val liveHardwareFailed = HashSet<String>()
     internal val PlaySession?.decodesInSoftware: Boolean get() = this != null &&
-        (softwareVideoTitle == titleKey || isLive && (titleKey in liveHardwareFailed || liveHardwareFailed.size >= 2))
+        (softwareVideoTitle == titleKey || isLive && (titleKey in liveHardwareFailed || liveHardwareFailed.size >= 2 ||
+            isTv && streamKind == StreamType.HLS && legacyMstarAvc))
+
+    private val legacyMstarAvc by lazy {
+        android.os.Build.VERSION.SDK_INT <= 22 && hasDecoder { it.equals("OMX.MS.AVC.Decoder", ignoreCase = true) }
+    }
+
     /**
      * A video decoder broke here. A phone's feed then keeps no players warm: their decoders can be all a
      * Chromebook has, which leaves the one on screen none (#1451).
@@ -954,11 +1015,16 @@ class PlaybackController(
         val now = clockMs()
         vodStreamRecoveries.removeAll { now - it >= VOD_STREAM_RECOVERY_WINDOW_MS }
         val nextLine = !vodStreamReady || vodStreamRecoveries.size >= budget
-        val positionMs = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val positionMs = recoveryPositionMs()
         if (!resolveVodAgain(positionMs, nextLine)) return false
         if (!nextLine) vodStreamRecoveries += now
         diagnostics.record("${if (nextLine) "line_switch" else "stream_recovery"} $reason @${positionMs}ms")
         return true
+    }
+
+    private fun recoveryPositionMs(): Long {
+        val position = player?.currentPosition ?: 0L
+        return if (position <= 0 && session?.source == Mode.TVBOX) resumeAtMs else position.coerceAtLeast(0L)
     }
 
     private fun resolveVodAgain(positionMs: Long, nextLine: Boolean = false): Boolean {
@@ -1058,16 +1124,12 @@ class PlaybackController(
         return onLiveStall()
     }
 
-    /**
-     * Pure-audio Ximalaya uses no hardware video decoder, so it stays alive across onStop (#463);
-     * a video does too while [backgroundVideoAudio] is on: playing, or paused as well when the
-     * player's own switch turned it on.
-     */
+    /** A paused background queue still owns headset controls. The video track is disabled below. */
     internal fun shouldKeepAliveOnSuspend(): Boolean {
         val p = player ?: return false
         val s = session ?: return false
-        if (error != null || pausedForSleep) return false
-        return s.source == Mode.XIMALAYA || backgroundVideoOverride == true || (backgroundVideoAudio && p.playWhenReady)
+        if (error != null || pausedForSleep || endedFired) return false
+        return s.source == Mode.XIMALAYA || (backgroundVideoAudio && (!s.isLive || p.playWhenReady))
     }
 
     private fun applyPlaybackMode(p: ExoPlayer, s: PlaySession) {
@@ -1086,7 +1148,7 @@ class PlaybackController(
      * Activity onStop: free video decoders, keep pure-audio Ximalaya running in the background, or
      * hold an on-demand video paused for [backgroundHoldMs] when the caller allows it (#1067).
      */
-    fun suspend(backgroundHoldMs: Long = 0L) {
+    fun suspend(backgroundHoldMs: Long = 0L, audioLaneActive: Boolean = false) {
         if (backgroundHoldMs <= 0) dropParked()
         else if (parked != null) parkedExpiry = scope.launch(Dispatchers.Main) {
             delay(backgroundHoldMs)
@@ -1094,7 +1156,7 @@ class PlaybackController(
         }
         if (boosted) boost(false)
         val p = player
-        if (shouldKeepAliveOnSuspend()) {
+        if (!audioLaneActive && shouldKeepAliveOnSuspend()) {
             suspendedInBackground = true
             if (p != null) {
                 resumeAtMs = p.currentPosition
@@ -1226,6 +1288,7 @@ class PlaybackController(
         // Two consecutive items can have identical dimensions and no size-change callback.
         if (measuredAspect == null) player?.videoSize?.let(::onVideoSize)
         renderedFirstFrame = true
+        leftFrame = null
         vodStreamReady = true
         preserveSeriesFrame = false
         firstFrameJob?.cancel()
@@ -1263,7 +1326,7 @@ class PlaybackController(
         if (error != null && retryAtMs != null && resolveVodAgain(retryAtMs)) return
         if (error != null && playerFailed && s != null && !s.isLive) {
             if (s.source == Mode.TVBOX || p.playerError?.let(::recoverableVodStreamError) == true) {
-                val positionMs = p.currentPosition.coerceAtLeast(0L)
+                val positionMs = recoveryPositionMs()
                 diagnostics.record("manual_retry @${positionMs}ms")
                 if (resolveVodAgain(positionMs)) return
             }
@@ -1357,6 +1420,7 @@ class PlaybackController(
         if (switching) return audioServiceRunning
         val p = player ?: return false
         if (endedFired) return false
+        if (s.source != Mode.XIMALAYA && backgroundVideoAudio) return true
         return isPlaying || (p.playWhenReady && p.playbackState != Player.STATE_ENDED && p.playbackState != Player.STATE_IDLE)
     }
 
@@ -1560,7 +1624,7 @@ class PlaybackController(
         val managesFocus = !(focusGivenUp && showsTv())
         val renderers = buildRenderersFactory()
         var selector = MediaCodecSelector.DEFAULT
-        if (session.needsLegacyHevcWorkaround) selector = amlogicCodecSelector(selector)
+        if (session.needsLegacyHevcWorkaround) selector = legacyHevcCodecSelector(selector)
         builtSoftwareVideo = session.decodesInSoftware
         softwareLag.reset()
         if (builtSoftwareVideo) selector = softwareFirstVideoCodecSelector(selector)
@@ -1590,6 +1654,7 @@ class PlaybackController(
                 ).also(it::addListener)
                 it.addAnalyticsListener(DecoderSizeWatch(isTv, ::onDecoderSizeUnsupported))
                 it.videoScalingMode = videoScaling
+                it.volume = playerVolume
                 player = it
                 queuedSessionId = null
             }
@@ -1749,7 +1814,9 @@ class PlaybackController(
         val id = sessionId?.takeIf { it.isNotBlank() } ?: return
         if (id == activeCoreSessionId) activeCoreSessionId = null
         val c = client() ?: return
+        val pending = lastReport.takeIf { session?.source == Mode.TVBOX }
         scope.launch {
+            pending?.join()
             runCatching { c.closePlay(id) }.onFailure { Log.w("Playback", "closePlay($id) failed: ${it.message}") }
         }
     }
@@ -1792,6 +1859,7 @@ class PlaybackController(
                 val p = player ?: continue
                 val s = session ?: continue
                 if (s.danmaku.mode == DanmakuMode.VOD && s.danmaku.supported) loadSegmentFor(p.currentPosition)
+                if (s.source == Mode.TVBOX && p.isPlaying) resumeAtMs = p.currentPosition
                 diagnostics.sample(p)
                 if (s.isLive && checkLiveStall(p.playbackState, p.playWhenReady)) {
                     diagnostics.record("live_stall_recovery")

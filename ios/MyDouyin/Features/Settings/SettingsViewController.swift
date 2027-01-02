@@ -40,6 +40,8 @@ final class SettingsViewController: UIViewController {
         case ambientGlow
         case shortVideoScale
         case shortCaption
+        case shortTopKeys
+        case shortProgress
         case hongguoProgress
     }
 
@@ -385,7 +387,7 @@ final class SettingsViewController: UIViewController {
     private func presentVideoScalePicker(from indexPath: IndexPath) {
         let sheet = UIAlertController(
             title: "短视频画面缩放",
-            message: "调整抖音与 TikTok 视频的默认填充方式。铺满裁剪只用于竖屏视频，横屏视频仍完整显示",
+            message: "调整抖音与 TikTok 视频的默认填充方式。铺满裁剪只用于竖屏视频，横屏视频仍完整显示。抖音同款从屏幕顶部铺到底栏，两侧略有裁切",
             preferredStyle: .actionSheet
         )
         for option in VideoScaleOption.allCases {
@@ -621,10 +623,10 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 for: indexPath
             ) as! SettingsValueCell
             cell.configure(
-                symbol: file == .liveFollows ? "dot.radiowaves.left.and.right" : compatSymbol("play.square.stack", fallback: "rectangle.stack.badge.play"),
+                symbol: file == .settings ? "gearshape" : file == .liveFollows ? "dot.radiowaves.left.and.right" : compatSymbol("play.square.stack", fallback: "rectangle.stack.badge.play"),
                 badgeColor: Theme.accent(for: file == .liveFollows ? .live : .hongguo),
                 title: "\(file.title)导入导出",
-                value: "与桌面端互通",
+                value: file == .settings ? "通用设置和本地偏好" : "与桌面端互通",
                 showsDisclosure: true
             )
             return cell
@@ -726,6 +728,42 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 ) { [weak self] isOn in
                     self?.mutateSettingsWithoutReload {
                         self?.store.settings.hidesShortCaption = isOn
+                    }
+                }
+                return cell
+
+            case .shortTopKeys:
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: SettingsSwitchCell.reuseId,
+                    for: indexPath
+                ) as! SettingsSwitchCell
+                cell.configure(
+                    symbol: "eye.slash",
+                    badgeColor: SettingsPalette.slate,
+                    title: "隐藏短视频顶部按钮",
+                    subtitle: "全屏播放页顶部只留返回，清屏可从分享里开",
+                    isOn: store.settings.hidesShortTopKeys
+                ) { [weak self] isOn in
+                    self?.mutateSettingsWithoutReload {
+                        self?.store.settings.hidesShortTopKeys = isOn
+                    }
+                }
+                return cell
+
+            case .shortProgress:
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: SettingsSwitchCell.reuseId,
+                    for: indexPath
+                ) as! SettingsSwitchCell
+                cell.configure(
+                    symbol: "eye.slash",
+                    badgeColor: SettingsPalette.slate,
+                    title: "隐藏短视频进度条",
+                    subtitle: "作者、标题和按钮移到底部，红果另有开关",
+                    isOn: store.settings.hidesShortProgress
+                ) { [weak self] isOn in
+                    self?.mutateSettingsWithoutReload {
+                        self?.store.settings.hidesShortProgress = isOn
                     }
                 }
                 return cell
@@ -1129,7 +1167,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 presentLaunchPageModePicker(from: indexPath)
             case .shortVideoScale:
                 presentVideoScalePicker(from: indexPath)
-            case .ambientGlow, .shortCaption, .hongguoProgress:
+            case .ambientGlow, .shortCaption, .shortTopKeys, .shortProgress, .hongguoProgress:
                 break
             }
 

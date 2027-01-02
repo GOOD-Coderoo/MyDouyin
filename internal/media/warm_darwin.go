@@ -43,7 +43,7 @@ func PreloadVideo(url string, headers map[string]string) *WarmVideo {
 	defer completed.Release()
 	keys := objc.ID(objc.GetClass("NSArray")).Send(sel("arrayWithObject:"), nsString("tracks"))
 	asset.Send(sel("loadValuesAsynchronouslyForKeys:completionHandler:"), keys, completed)
-	return &WarmVideo{asset: asset, subtitleInput: subtitleLocation{url, headers}}
+	return &WarmVideo{asset: asset, subtitleInput: subtitleLocation{url: url, headers: headers}}
 }
 
 func PreloadStream(ctx context.Context, source string, opts StreamOptions) *WarmVideo {

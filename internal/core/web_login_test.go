@@ -23,7 +23,7 @@ func TestModesListTheirWebLogins(t *testing.T) {
 	}
 	want := map[Mode][]string{
 		ModeDouyin: {"douyin.com"}, ModeTikTok: {"tiktok.com"}, ModeFanqie: {"fanqienovel.com"}, ModeXimalaya: {"ximalaya.com"},
-		ModeBili: {"bilibili.com"}, ModeLive: {"huya.com", "douyu.com", "pandalive.co.kr"}, ModeRenren: {"yichengwlkj.com"},
+		ModeBili: {"bilibili.com"}, ModeLive: {"huya.com", "douyu.com", "twitch.tv", "kick.com", "sooplive.com", "pandalive.co.kr"}, ModeRenren: {"yichengwlkj.com"},
 		"twitter": {"x.com"}, "ins": {"instagram.com"}, "xhs": {"xiaohongshu.com"}, "zhihu": {"zhihu.com"}, "reddit": {"reddit.com"},
 		ModeYouTube: {"youtube.com"},
 		"weread":    nil, "acfun": nil, ModeHongguo: nil,

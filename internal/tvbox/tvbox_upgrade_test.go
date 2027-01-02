@@ -929,6 +929,34 @@ func TestLiveMediaClientUsesSystemProxyBeforeDirect(t *testing.T) {
 	}
 }
 
+func TestLiveProxyStallLeavesTimeForDirect(t *testing.T) {
+	var tried atomic.Bool
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tried.Store(true)
+		<-r.Context().Done()
+	}))
+	defer proxy.Close()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "#EXTM3U")
+	}))
+	defer origin.Close()
+	c := New(Config{ProxyURL: proxy.URL})
+	c.directTr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, network, origin.Listener.Addr().String())
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", "http://live.example/index.m3u8", nil)
+	resp, err := c.LiveMediaClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if !tried.Load() {
+		t.Fatal("live request skipped the proxy")
+	}
+}
+
 func TestMediaClientSendsTVBoxUAWhenSiteGivesNone(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -32,11 +32,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -82,6 +84,7 @@ import dev.margbug.mydouyin.tv.ui.phone.PhoneContinueResumeStrip
 import dev.margbug.mydouyin.tv.ui.phone.PhoneDockBottomClearance
 import dev.margbug.mydouyin.tv.ui.theme.Glyph
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
 private val ColumnPivot = PivotSpec(0.42f)
@@ -280,7 +283,7 @@ private fun FeedPane(vm: AppViewModel, tab: ChannelTab) {
 }
 
 /** The filter rows a feed that failed keeps: those the core offers instead, else the last page's where a pick can be what failed. */
-private fun failedFilters(vm: AppViewModel, state: FeedState, failure: ErrorDetail): List<FilterGroup> {
+internal fun failedFilters(vm: AppViewModel, state: FeedState, failure: ErrorDetail): List<FilterGroup> {
     val last = state.previous?.filters.orEmpty()
     return failure.filters.ifEmpty {
         when {
@@ -540,6 +543,8 @@ internal fun GridFilters(
     allRows: Boolean = false,
     modifier: Modifier = Modifier,
     optionModifier: Modifier = Modifier,
+    library: AppViewModel? = null,
+    gridFocused: Boolean = false,
     onSelect: (String, String) -> Unit,
 ) {
     if (groups.isEmpty()) return
@@ -568,6 +573,39 @@ internal fun GridFilters(
     Column(modifier.padding(bottom = 8.dp).focusRestorer(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         @Composable
         fun FilterRow(group: FilterGroup, showToggle: Boolean = false) {
+            val toggle = remember { FocusRequester() }
+            val list = rememberLazyListState()
+            val current = remember { FocusRequester() }
+            val category = library != null && group.key == "type"
+            val index = if (category) group.options.indexOfFirst { it.value == filter[group.key] }.coerceAtLeast(0) else -1
+            if (library != null && category) {
+                val scope = rememberCoroutineScope()
+                // Enter the row first so its focusRestorer cannot override the explicit target.
+                fun focusPill(target: FocusRequester) {
+                    rowFocus[groups.indexOf(group)].requestFocus()
+                    target.requestFocus()
+                }
+                DisposableEffect(library, filtersExpanded, showToggle, gridFocused, group, index, rowFocus) {
+                    library.libraryBack = {
+                        when {
+                            showToggle && filtersExpanded -> {
+                                focusPill(toggle)
+                                toggleFilters()
+                                true
+                            }
+                            gridFocused && group.options.isNotEmpty() -> {
+                                scope.launch {
+                                    if (list.layoutInfo.visibleItemsInfo.none { it.index == index }) list.scrollToItem(index)
+                                    focusPill(current)
+                                }
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                    onDispose { library.libraryBack = null }
+                }
+            }
             Row(Modifier.filterRowFocus(groups.indexOf(group)), verticalAlignment = Alignment.CenterVertically) {
                 Text(group.label, style = MaterialTheme.typography.labelMedium, color = TvColors.textDim, modifier = Modifier.width(LocalUiSize.current.forText(56.dp)))
                 if (showToggle) {
@@ -577,15 +615,16 @@ internal fun GridFilters(
                         count > 0 -> "筛选 · $count"
                         else -> "筛选"
                     }
-                    PillButton(label, toggleFilters, selected = filtersExpanded || count > 0)
+                    PillButton(label, toggleFilters, modifier = Modifier.focusRequester(toggle), selected = filtersExpanded || count > 0)
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp, horizontal = 4.dp)) {
+                LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 4.dp, horizontal = 4.dp)) {
                     itemsIndexed(group.options, key = { i, opt -> "${opt.value}:$i" }) { i, opt ->
                         val selected = (filter[group.key] ?: group.options.firstOrNull()?.value.orEmpty()) == opt.value
                         val rowEnd = if (isTv && i == group.options.lastIndex) Modifier.focusProperties { right = FocusRequester.Cancel } else Modifier
+                        val target = if (i == index) Modifier.focusRequester(current) else Modifier
                         PillButton(
                             opt.label, { onSelect(group.key, opt.value) },
-                            modifier = optionModifier.then(rowEnd).semantics { this.selected = selected },
+                            modifier = optionModifier.then(target).then(rowEnd).semantics { this.selected = selected },
                             selected = selected,
                         )
                     }
@@ -625,6 +664,8 @@ private fun GridFeed(
     val shortLandscape = hongguo && !isTv && !LocalCompactTouch.current && LocalConfiguration.current.screenHeightDp < 480
     val compact = LocalCompactTouch.current
     val youtubeList = mode == Mode.YOUTUBE && vm.youtubeList
+    val library = isTv && mode == Mode.TVBOX && tab.id == "library"
+    var gridFocused by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         if (compact) {
             PhoneContinueResumeStrip(vm, Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
@@ -638,7 +679,10 @@ private fun GridFeed(
         if (!isTv || state.hongguoThemes == null) {
             // With no pick of its own, a feed that failed is not known to be on the first option.
             val picked = if (failed == null) state.filter else page.filters.associate { it.key to "" } + state.filter
-            GridFilters(page.filters, picked, filtersExpanded, toggleFilters, sideBySide = shortLandscape, allRows = mode == Mode.LIVE, onSelect = vm::setFilter)
+            GridFilters(
+                page.filters, picked, filtersExpanded, toggleFilters, sideBySide = shortLandscape, allRows = mode == Mode.LIVE,
+                library = vm.takeIf { library }, gridFocused = gridFocused, onSelect = vm::setFilter,
+            )
         }
         if (mode == Mode.HONGGUO && tab.id == "track" && state.filter["track"] == "reservations" && items.isNotEmpty()) {
             Text(
@@ -726,7 +770,7 @@ private fun GridFeed(
             CompositionLocalProvider(LocalBringIntoViewSpec provides if (LocalUiSize.current.far) FarColumnPivot else ColumnPivot) {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
-                    modifier = Modifier.fillMaxSize().focusRestorer(),
+                    modifier = Modifier.fillMaxSize().then(if (library) Modifier.onFocusChanged { gridFocused = it.hasFocus } else Modifier).focusRestorer(),
                     state = grid,
                     contentPadding = PaddingValues(
                         top = 10.dp,

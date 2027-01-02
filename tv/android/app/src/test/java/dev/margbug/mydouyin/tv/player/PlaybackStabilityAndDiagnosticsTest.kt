@@ -235,13 +235,23 @@ class PlaybackStabilityAndDiagnosticsTest {
         assertEquals(listOf("sid-B"), closed.toList())
     }
 
-    private fun openVod() {
+    private fun openVod(source: Mode = Mode.DOUYIN) {
         val session = PlaySession(
-            "private-session", Mode.DOUYIN, "item-42", streamUrl = server.url("/video").toString(),
+            "private-session", source, "item-42", streamUrl = server.url("/video").toString(),
             streamType = "mp4", qualities = listOf(QualityOption("hd", "1080P", active = true)),
             episodes = listOf(Episode(0), Episode(1)),
         )
         vm.playback.open(session, PlayRequest(session.source, session.id), startAtSec = 31)
+    }
+
+    @Test fun episodeSwitchOnM7642PausesHongguoWithoutStoppingThePlayer() {
+        org.robolectric.shadows.ShadowBuild.setHardware("m7642")
+        openVod(Mode.HONGGUO)
+        val p = checkNotNull(vm.playback.player)
+        vm.playback.onFirstFrameRendered()
+        vm.playback.prepareEpisodeSwitch()
+        assertFalse(p.playWhenReady)
+        assertEquals(Player.STATE_BUFFERING, p.playbackState)
     }
 
     @Test fun episodeSwitchStopsTheSourceAndKeepsTheMediaItem() {
@@ -321,8 +331,11 @@ class PlaybackStabilityAndDiagnosticsTest {
 
         // Once the stream has actually started playing, a mid-playback 502 auto-reparses once.
         vm.playback.onFirstFrameRendered()
-        checkNotNull(vm.playback.player).seekTo(42_500L)
+        checkNotNull(vm.playback.player).seekTo(52_500L)
+        vm.playback.seekBy(-10)
         val beforeAuto = plays.size
+        checkNotNull(vm.playback.player).clearMediaItems()
+        assertEquals(0L, vm.playback.positionMs())
         vm.playback.handlePlayerError(
             PlaybackException("bad upstream", null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS),
         )
@@ -330,6 +343,7 @@ class PlaybackStabilityAndDiagnosticsTest {
         waitFor { !vm.playback.switching && vm.playback.session?.id == "quark-video" }
         assertTrue("plays=$plays error=${vm.playback.error} diagnostics=${vm.playback.diagnostics.report(RuntimeEnvironment.getApplication())}", plays.size == beforeAuto + 1)
         assertEquals(request, vm.playback.request)
+        assertEquals(42_000L, vm.playback.positionMs())
         assertTrue(vm.playback.diagnostics.report(RuntimeEnvironment.getApplication()).contains("stream_recovery ERROR_CODE_IO_BAD_HTTP_STATUS @42500ms"))
 
         // If the refreshed stream also fails before starting, auto-recovery stops and surfaces the error.

@@ -1702,6 +1702,32 @@ func TestYTDefaultTheaterOpensWithoutSidePanel(t *testing.T) {
 	}
 }
 
+// Back from the channel opened over a video in 剧场 plays the video on, where
+// it used to leave the whole window black (#1913).
+func TestYTBackFromChannelResumesVideo1913(t *testing.T) {
+	t.Parallel()
+	a, tt, _ := ytPlayerHarness(t, filepath.Join(t.TempDir(), "settings.json"), nil, nil)
+	a.ytTheater = true
+	yp := ytOpenAndWait(t, a, tt, "first")
+	yp.jump(3 * time.Minute)
+	a.ytOpenChannel("UC1", "TESTV", "")
+	tt.Frame()
+	if err := tt.Click("返回"); err != nil {
+		t.Fatal(err)
+	}
+	waitYTPost(t, a, tt, func() bool { yp := a.yt.player; return yp != nil && yp.pl.vp != nil && !yp.loading })
+	if got := a.yt.player; got.video.ID != "first" || got.resume != 3*time.Minute || !tt.HasText("video first") {
+		t.Fatalf("back shows %q from %v: %q", got.video.ID, got.resume, tt.Texts())
+	}
+	if err := tt.Click("返回"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.yt.top() != nil || a.yt.player != nil || a.theater {
+		t.Fatalf("a second back should reach 首页: top %+v, 剧场 %v", a.yt.top(), a.theater)
+	}
+}
+
 // 剧场模式同时展开评论区 opens a video in 剧场 with its comments beside it, and
 // the back button and the X there each leave the video at once, with 默认剧场模式
 // still on for the next (#1843).

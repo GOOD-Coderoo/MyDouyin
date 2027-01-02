@@ -54,7 +54,7 @@ internal fun PhoneTabsSettingsPage(vm: AppViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun ModeTabs(vm: AppViewModel, m: Mode) {
+internal fun ModeTabs(vm: AppViewModel, m: Mode) {
     LaunchedEffect(m, vm.client) { vm.loadTabCatalog(m) }
     PhoneHairlineDivider()
     when (val catalog = vm.tabCatalog[m]) {

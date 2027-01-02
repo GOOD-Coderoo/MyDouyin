@@ -319,14 +319,12 @@ func (a *app) ensureHG() *hgApp {
 	h.producers = hg.NewProducerStore(a.hgDir())
 	a.hg = h
 	a.hgTakeSyncedHistory() // what a paired device synced before MyHongguo opened
-	// Split view can load Discover before the main window checks cloud data.
-	if api := a.hgAccount(); api == nil || !api.LoggedIn() {
-		for _, ch := range hgDiscoverChannels {
-			a.loadHGDiscoverCache(h, ch)
-		}
-		a.hgPrefetchOrbitCovers(h)
-		a.hgPrefetchDiscoverCovers(h, hgDiscoverChannels[0])
+	a.hgRestoreAuth()
+	for _, ch := range hgDiscoverChannels {
+		a.loadHGDiscoverCache(h, ch)
 	}
+	a.hgPrefetchOrbitCovers(h)
+	a.hgPrefetchDiscoverCovers(h, hgDiscoverChannels[0])
 	return h
 }
 

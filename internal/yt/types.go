@@ -5,6 +5,7 @@ package yt
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -184,6 +185,13 @@ type SubtitleTrack struct {
 	Name    string
 	BaseURL string
 	Auto    bool
+}
+
+// WithPoToken is t with its video's PO token, without which YouTube answers
+// many of the web player's caption URLs with nothing (#2007).
+func (t SubtitleTrack) WithPoToken(token []byte) SubtitleTrack {
+	t.BaseURL += "&potc=1&c=WEB&pot=" + base64.RawURLEncoding.EncodeToString(token)
+	return t
 }
 
 // SubtitleCue is one timed subtitle line with optional translated text.

@@ -1,12 +1,13 @@
 package dev.margbug.mydouyin.tv.player
 
 import android.content.Intent
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -57,7 +58,7 @@ import org.robolectric.shadows.ShadowLooper
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w915dp-h412dp-land-xhdpi")
 class HongguoLandscape882Test {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private lateinit var server: MockWebServer
     private val vms = mutableListOf<AppViewModel>()
@@ -107,7 +108,7 @@ class HongguoLandscape882Test {
 
         // The controls carry the clock and battery, and light 返回 / 竖屏 chips.
         compose.onNodeWithTag(PLAYER_STATUS_TAG).assertExists()
-        compose.onNodeWithText("‹ 返回").assertExists()
+        compose.onNodeWithContentDescription("返回").assertExists()
         compose.onNodeWithText("竖屏").assertExists()
         // The episode sits with the title at the bottom, not over the top of the picture.
         val tag = compose.onNodeWithText("第 1 / 2 集").assertExists()
@@ -192,6 +193,30 @@ class HongguoLandscape882Test {
         compose.onRoot().performTouchInput { swipe(Offset(centerX, height * 0.3f), Offset(centerX, height * 0.8f), durationMillis = 200) }
         compose.waitForIdle()
         assertEquals("a swipe down on the stage goes back one", 0, vm.playbackQueue?.index)
+    }
+
+    /** #2068: 抖音's pushed feed, as a 合集's, turns upright on back or a swipe back instead of leaving. */
+    @Test fun backInLandscapeTurnsADouyinFeedUprightBeforeItLeaves() {
+        val vm = readyVm()
+        val cards = List(2) { MediaCard(Mode.DOUYIN, "v$it", "视频 $it", isVertical = true) }
+        compose.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
+        compose.runOnIdle {
+            vm.openCard(cards[0], cards, "douyin/mix:1")
+            val s = PlaySession("s-v0", Mode.DOUYIN, "v0", isVertical = true, streamUrl = "http://127.0.0.1/v0.mp4", durationSec = 60)
+            vm.playback.applyOpenedState(s, PlayRequest(Mode.DOUYIN, "v0"), origin = cards[0])
+        }
+        compose.waitForIdle()
+        val backs = listOf(
+            { compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() } },
+            { compose.onRoot().performTouchInput { swipe(Offset(4f, height * 0.5f), Offset(width * 0.6f, height * 0.5f), durationMillis = 200) } },
+        )
+        for (back in backs) {
+            compose.runOnIdle { vm.playback.turnLandscape(true) }
+            back()
+            compose.waitForIdle()
+            assertEquals("upright", false, vm.playback.manualLandscape)
+            assertTrue("and still playing", vm.remote is RemoteState.ShortFeed)
+        }
     }
 
     private fun tapPicture() {

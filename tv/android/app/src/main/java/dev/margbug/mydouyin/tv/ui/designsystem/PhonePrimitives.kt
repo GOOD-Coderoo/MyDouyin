@@ -3,10 +3,12 @@ package dev.margbug.mydouyin.tv.ui.designsystem
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -939,6 +941,9 @@ val SwipeBackEdgeDefault = 32.dp
 internal fun swipeBackCommits(progress: Float, velocityDpPerSec: Float): Boolean =
     (progress > 0.30f && velocityDpPerSec >= -300f) || velocityDpPerSec > 650f
 
+/** Where what is under a page [progress] of the way out sits: it comes in from −24% of the [width]. */
+internal fun swipeUnderlayShift(progress: Float, width: Float): Float = if (progress > 0f) -0.24f * width * (1f - progress) else 0f
+
 /** A drag turns into a swipe back once it passes the slop rightward and mostly sideways (iOS: x > 1.15·|y|). */
 internal fun swipeBackClaims(dx: Float, dy: Float, slop: Float): Boolean = dx > slop && dx > abs(dy) * 1.15f
 
@@ -995,6 +1000,9 @@ fun PhoneSwipeBackRulesEffect(
  * that runs out of room to the left hands its leftover over (nested scroll), as iOS leaves
  * horizontally scrollable views alone. [shouldBegin] and the page's rules can refuse a start.
  *
+ * An underlay that lives outside the page is drawn by the host instead, which [onSwiped] tells how much of the page
+ * is away, 0 to 1, for [swipeUnderlayShift].
+ *
  * With [slidesBack] the back button slides the page out over [underlay] too (#1660).
  */
 @Composable
@@ -1006,6 +1014,7 @@ fun PhoneSwipeBackContainer(
     allowFullWidth: (Offset) -> Boolean = { false },
     shouldBegin: (Offset) -> Boolean = { true },
     underlay: (@Composable () -> Unit)? = null,
+    onSwiped: ((Float) -> Unit)? = null,
     slidesBack: Boolean = false,
     content: @Composable () -> Unit,
 ) {
@@ -1027,7 +1036,11 @@ fun PhoneSwipeBackContainer(
         if (settling) return
         settling = true
         scope.launch {
-            animate(offsetPx, if (commit) widthPx else 0f, initialVelocity = velocityPx, animationSpec = SheetSpring) { v, _ -> offsetPx = v }
+            AnimationState(offsetPx, velocityPx).animateTo(if (commit) widthPx else 0f, SheetSpring) {
+                offsetPx = value
+                // Gone at the edge: the spring going past it and back held the video under it still (#2056).
+                if (commit && value >= widthPx * 0.995f) cancelAnimation()
+            }
             if (commit) {
                 // Back onto a video that plays on, a buzz reads as a hitch (#1975).
                 if (!slidesBack) haptics.tap()
@@ -1070,9 +1083,13 @@ fun PhoneSwipeBackContainer(
     BoxWithConstraints(modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }) {
         widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val progress = (offsetPx / widthPx).coerceIn(0f, 1f)
+        if (onSwiped != null) {
+            SideEffect { onSwiped(progress) }
+            DisposableEffect(Unit) { onDispose { onSwiped(0f) } }
+        }
 
         if (underlay != null && offsetPx > 0f) {
-            Box(Modifier.fillMaxSize().graphicsLayer { translationX = -0.24f * widthPx * (1f - progress) }) { underlay() }
+            Box(Modifier.fillMaxSize().graphicsLayer { translationX = swipeUnderlayShift(progress, widthPx) }) { underlay() }
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - progress }.background(Color(0x38000000)))
         }
         Box(

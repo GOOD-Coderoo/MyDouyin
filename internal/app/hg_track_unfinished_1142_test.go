@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,6 +50,16 @@ func hgClick(t *testing.T, tt *ui.Tester, s string) {
 	tt.Frame()
 }
 
+// hgResumeLabel is the first 继续观看 button on screen, which names its episode (#2066).
+func hgResumeLabel(tt *ui.Tester) string {
+	for _, s := range tt.Texts() {
+		if strings.HasPrefix(s, "继续观看") {
+			return s
+		}
+	}
+	return "继续观看"
+}
+
 func hgShows(t *testing.T, tt *ui.Tester, want, not []string) {
 	t.Helper()
 	for _, s := range want {
@@ -79,7 +90,7 @@ func TestHGTrackUnfinishedCardSpeaksForSeasonLeft1142(t *testing.T) {
 			hgClick(t, tt, "展开 1 季")
 			hgShows(t, tt, []string{"凡人百世书第五季"}, []string{"凡人百世书第二季", "凡人百世书第四季"})
 
-			hgClick(t, tt, "继续观看")
+			hgClick(t, tt, hgResumeLabel(tt))
 			if hp := a.hg.player; hp == nil || hp.series.ID != "fr5" {
 				t.Fatalf("继续观看 under 未看完 opened %+v, want season 5", hp)
 			}
@@ -110,7 +121,7 @@ func TestHGTrackFollowedSeasonsDoneStayOutOfUnfinished1146(t *testing.T) {
 
 			hgClick(t, tt, "已看完 (4)")
 			hgShows(t, tt, []string{"凡人百世书", "共 4 季", "第4季 · 已看完"}, nil)
-			hgClick(t, tt, "继续观看")
+			hgClick(t, tt, hgResumeLabel(tt))
 			if hp := h.player; hp == nil || hp.series.ID != "fr5" {
 				t.Fatalf("继续观看 opened %+v, want season 5, begun but not followed", hp)
 			}

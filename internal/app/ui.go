@@ -270,6 +270,9 @@ func resolveUIFontWithInstalled(choice string, installed []string) uiFontResolut
 		return ""
 	}
 	if choice == "" {
+		if uiVietnamese.Load() {
+			return uiFontResolution{stack: systemUIFont}
+		}
 		return uiFontResolution{
 			stack:   appFont,
 			matched: findExactBeforeGeneric(appFont),
@@ -609,6 +612,9 @@ func (a *app) view(c *ui.Context) {
 		if a.hgPlaying() && a.hg.player != nil {
 			a.hgPickerKeys(c) // before ↑/↓, the seek keys and Escape, which it takes while 选集 picks
 		}
+	}
+	if s := a.scrollables.comments; s != nil && !modalOpen && !textFocused {
+		a.commentPageKeys(c, s)
 	}
 	if !modalOpen && !textFocused {
 		if step, upDown := a.playerStep(), a.upDownMode(); step != nil || upDown == pluginInputVolume {
@@ -2745,13 +2751,14 @@ func (a *app) stage(c *ui.Context, p *page) {
 		// With 沉浸播放 off the bar stays through playback: it sits under the
 		// picture, not over the bottom of it where subtitles are (#901). In
 		// 沉浸播放 it comes and goes, and the picture keeps the whole stage.
-		if a.keepOverlay && !a.clear && !s.v.IsAlbum() {
+		// Its key held shows the bar over the picture, which does not shrink for it.
+		if a.keepOverlay && a.overlaysKept() && !a.clear && !s.v.IsAlbum() {
 			picture.Bottom(barH)
 			ui.Box(c.Key("bar-dock")).Absolute().Left(0).Right(0).Bottom(0).Height(barH).Background(ui.RGB(0, 0, 0)).PassThrough()
 		}
 		overBar := over && bounds.H > 0 && py >= bounds.H-barH-6
 		overOverlay := over && !a.clear && a.stageHUD.overlayHovered
-		pinned := (!a.clear && (a.keepOverlay || s.descOpen)) || a.paused || a.dragging || a.listen || a.pipOn || a.liveFullscreenCompose ||
+		pinned := (!a.clear && (a.overlaysKept() || s.descOpen)) || a.paused || a.dragging || a.listen || a.pipOn || a.liveFullscreenCompose ||
 			a.qualityOpen || a.speedOpen || a.volumeOpen || a.dmSettingsOpen || a.subtitleOpen || a.chaptersOpen || a.scaleOpen || a.barMoreOpen || a.moreOpen || a.shareOpen ||
 			a.collectFolders != nil && a.collectFolders.open || a.lv.catOpen ||
 			c.Focused(a.dmBox) || a.theater && c.Focused(a.searchBox) || overBar || overOverlay
@@ -3130,12 +3137,14 @@ func (a *app) playbackStatus(c *ui.Context, s *slot) {
 		msg = "主播已下播"
 	case errors.Is(err, media.ErrNoSystemPlayer):
 		msg = "系统缺少媒体功能，Windows N 版需安装 Media Feature Pack"
+	case errors.Is(err, media.ErrMissingPlugin):
+		msg = "系统缺少视频解码插件"
 	}
 	ui.Column(c.Key("playback-status")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(12).PassThrough().Children(func() {
 		ui.Text(c, tl(msg)).FontSize(14).TextColor(white).PassThrough()
 		// The cause in small print, Douyin's as TikTok's: a screenshot of it
 		// says what failed (#32).
-		ui.Text(c, tl(err.Error())).FontSize(11.5).TextColor(vid.muted).MaxLines(3).TextAlign(ui.Center).MaxWidth(420).PassThrough()
+		ui.Text(c, tl(err.Error())).FontSize(11.5).TextColor(vid.muted).MaxLines(5).TextAlign(ui.Center).MaxWidth(420).PassThrough()
 		if ui.Button(c.Key("retry-video"), tl("重新加载")).Clicked() {
 			s.liveFreshAt, s.liveFrom = time.Time{}, 0
 			a.release(s)
@@ -3208,6 +3217,13 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 		if s.coCreatorsOpen && len(s.v.CoCreators) > 0 {
 			hovered = a.coCreatorList(c, p, s.v) || hovered
 		}
+		if !compact && a.mode == modeDouyin && a.videoRecommended(s) {
+			ui.Row(c.Key("recommended")).AlignSelf(ui.Start).Height(22).PaddingX(8).Gap(4).Radius(11).AlignItems(ui.Center).PassThrough().
+				Background(ui.RGBA(255, 255, 255, 0.16)).Children(func() {
+				ui.Icon(c, iconCheck).Size(12, 12).TextColor(white)
+				ui.Text(c, tl("我推荐了")).FontSize(12).FontWeight(boldWeight(600)).TextColor(white).SingleLine()
+			})
+		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			name := tl("@"+s.v.Author) + a.remark(s.v.AuthorID)
 			b := ui.ButtonBase(c.Key("author")).Shrink(1).MinWidth(0).FocusRing(false).Label(rawStr(name))
@@ -3254,7 +3270,6 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 				}
 			}
 			if !compact && a.mode == modeDouyin && s.v.Live == nil && s.v.Music.ID != "" && !a.hideMusic {
-				ui.Box(c).Grow(1)
 				a.musicChip(c, s, &hovered)
 			}
 		})
@@ -3478,7 +3493,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 		// Reserve the core controls first. Allocate the remaining DIP in priority
 		// order, independent of the order in which the buttons are drawn.
 		// English labels are longer than the Chinese ones.
-		label := func(zh, en float32) float32 { return onOff(uiEnglish.Load(), en, zh) }
+		label := func(zh, en float32) float32 { return onOff(latinUI(), en, zh) }
 		space := w - label(280, 320)
 		if gap > 2 { // the wider gaps
 			space -= 10
@@ -3519,6 +3534,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 		}
 		fitDirect := reserve(fit.width())
 		extras := reserve(160)
+		immersive := reserve(32 + gap) // after the rest: short of room it alone goes
 		var extra []func()
 		place := func(direct bool, draw func()) {
 			if single && !direct {
@@ -3545,7 +3561,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 					}
 					place(rotate, func() { a.rotateVideoButton(c) })
 					if single {
-						a.barMore(c, extra)
+						a.barMore(c, &a.barMoreOpen, extra)
 					}
 					full := a.videoFull()
 					fb := iconButton(c.Key("full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏"))
@@ -3696,6 +3712,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 					}
 					a.extPlayerButton(c, "dy-ext", a.dyHandoff)
 				})
+				place(immersive, func() { a.immersiveButton(c, "immersive") })
 			})
 			if single && s.v.Music.ID != "" { // always in 更多, which windowButtons draws
 				extra = append(extra, func() {
@@ -3714,16 +3731,50 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 	})
 }
 
-func (a *app) barMore(c *ui.Context, extra []func()) {
+// barMoreNeed is what barMore takes of a bar, with its gap.
+const barMoreNeed = 40
+
+// barMoreFits reports whether 更多 shows for the items of a bar w wide that
+// show leaves out, as fitBar is given them. Where the room left is too little
+// it takes that of the last items shown, but for keep and those before core,
+// which a narrow bar would rather have than 更多.
+func barMoreFits(w, base float32, show []bool, widths []float32, core, keep int) bool {
+	room, rest := w-base, false
+	for i, iw := range widths {
+		if show[i] {
+			room -= iw
+		} else if iw > 0 {
+			rest = true
+		}
+	}
+	if !rest || w <= 0 {
+		return false
+	}
+	fewer := slices.Clone(show)
+	for i := len(widths) - 1; i >= core && room < barMoreNeed; i-- {
+		if show[i] && i != keep {
+			fewer[i] = false
+			room += widths[i]
+		}
+	}
+	if room < barMoreNeed {
+		return false
+	}
+	copy(show, fewer)
+	return true
+}
+
+// barMore is 更多, which holds what a player's bar has no room for.
+func (a *app) barMore(c *ui.Context, open *bool, extra []func()) {
 	if len(extra) == 0 {
-		a.barMoreOpen = false
+		*open = false
 		return
 	}
-	b := iconButton(c.Key("bar-more"), iconMore, 16, onOff(a.barMoreOpen, vid.accent, white), "更多播放选项").Tooltip(tl("更多"))
+	b := iconButton(c.Key("bar-more"), iconMore, 16, onOff(*open, vid.accent, white), "更多播放选项").Tooltip(tl("更多"))
 	if b.Clicked() {
-		a.barMoreOpen = !a.barMoreOpen
+		*open = !*open
 	}
-	a.barMenu(c, "bar-more-menu", b, &a.barMoreOpen, 356, func() {
+	a.barMenu(c, "bar-more-menu", b, open, 356, func() {
 		ui.Row(c).Wrap().Gap(6).Padding(4).AlignItems(ui.Center).Children(func() {
 			for _, draw := range extra {
 				draw()
@@ -6366,7 +6417,7 @@ func (a *app) commentList(c *ui.Context, sh *sheet) {
 	}
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		listFoot(c)
-		a.scrollables.addList(&sh.list)
+		a.scrollables.addComments(&sh.list)
 		ui.List(c.Key("comment-list"), &sh.list, len(sh.rows), func(i int) {
 			r := sh.rows[i]
 			switch r.kind {
@@ -8190,6 +8241,16 @@ func ago(t, now time.Time) string {
 	switch {
 	case t.IsZero() || t.Unix() <= 0:
 		return ""
+	case uiVietnamese.Load():
+		switch {
+		case d < time.Hour:
+			return fmt.Sprintf("%d phút trước", max(1, int(d.Minutes())))
+		case d < 24*time.Hour:
+			return fmt.Sprintf("%d giờ trước", int(d.Hours()))
+		case d < 7*24*time.Hour:
+			return fmt.Sprintf("%d ngày trước", int(d.Hours()/24))
+		}
+		return t.Format("02/01/2006")
 	case uiEnglish.Load():
 		return agoEnglish(t, now, d)
 	case d < time.Hour:
@@ -8255,8 +8316,8 @@ func clock(d time.Duration) string {
 }
 
 func count(n int) string {
-	if uiEnglish.Load() {
-		return countEnglish(int64(n))
+	if latinUI() {
+		return compactCount(int64(n))
 	}
 	if n >= 10000 {
 		return fmt.Sprintf("%.1f万", float64(n)/10000)
@@ -8313,6 +8374,7 @@ var (
 	iconMouseThrough   = strokeIcon(`<path d="m9 9 5 12 1.8-5.2L21 14z"/><path d="M7.2 2.2 8 5.1"/><path d="m5.1 8-2.9-.8"/><path d="M14 4.1 12 6"/><path d="m6 12-1.9 2"/>`)
 	iconVolume         = strokeIcon(`<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>`)
 	iconMuted          = strokeIcon(`<path d="M11 5 6 9H3v6h3l5 4z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/>`)
+	iconImmersive      = strokeIcon(`<path d="M4 8V5h3"/><path d="M20 8V5h-3"/><path d="M4 16v3h3"/><path d="M20 16v3h-3"/><path d="m10 9 5 3-5 3z"/>`) // the picture alone
 	iconFillWindow     = strokeIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 10V8h2"/><path d="M16 14v2h-2"/>`)
 	iconUnfill         = strokeIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 8v2H8"/><path d="M14 16v-2h2"/>`)
 	iconExpand         = strokeIcon(`<path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/>`)

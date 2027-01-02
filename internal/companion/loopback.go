@@ -189,6 +189,11 @@ func (s *Server) loopback(w http.ResponseWriter, r *http.Request, device string)
 		return
 	}
 	host := net.JoinHostPort("127.0.0.1", portStr)
+	if s.h.HoldMedia != nil {
+		if release := s.h.HoldMedia(host); release != nil {
+			defer release()
+		}
+	}
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host = "http", host

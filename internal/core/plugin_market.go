@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -58,12 +60,61 @@ func (c *Core) fetchMarket(ctx context.Context) ([]plugin.MarketItem, error) {
 	// 45 s the apps wait, or the official plugins would not show either.
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
-	extra := append(c.env.settings.Get().PluginMarketURLs, marketSources...)
-	items, err := plugin.FetchMarket(ctx, c.marketClient(), extra)
+	items, err := plugin.FetchMarket(ctx, c.marketClient(), c.marketURLs())
 	c.marketMu.Lock()
+	defer c.marketMu.Unlock()
+	if err != nil {
+		// A source that could not be read keeps what it last listed.
+		for _, it := range c.savedMarket() {
+			if _, ok := findMarketItem(items, it.ID); !ok {
+				items = append(items, it)
+			}
+		}
+	}
 	c.market = items
-	c.marketMu.Unlock()
+	saved := make([]savedMarketItem, len(items))
+	for i, it := range items {
+		saved[i] = savedMarketItem{it, it.Source, it.ReplacesOfficial}
+	}
+	if raw, merr := json.Marshal(saved); merr == nil {
+		_ = writeFileAtomic(c.marketFile(), raw)
+	}
 	return items, err
+}
+
+func (c *Core) marketURLs() []string {
+	return append(c.env.settings.Get().PluginMarketURLs, marketSources...)
+}
+
+// savedMarketItem keeps what an index may not say of itself and MarketItem
+// leaves out of its JSON.
+type savedMarketItem struct {
+	plugin.MarketItem
+	Source           string `json:"source,omitempty"`
+	ReplacesOfficial bool   `json:"replacesOfficial,omitempty"`
+}
+
+func (c *Core) marketFile() string { return filepath.Join(c.env.cacheDir, "plugin-market.json") }
+
+// savedMarket is the market as last fetched, by an earlier run too; before the
+// first fetch, the official plugins this build knows. What came from a source
+// taken off since is left out.
+func (c *Core) savedMarket() []plugin.MarketItem {
+	var saved []savedMarketItem
+	if raw, err := os.ReadFile(c.marketFile()); err != nil || json.Unmarshal(raw, &saved) != nil {
+		return plugin.SeedMarketItems()
+	}
+	urls := c.marketURLs()
+	items := make([]plugin.MarketItem, 0, len(saved))
+	for _, s := range saved {
+		if s.Source != "" && !slices.Contains(urls, s.Source) {
+			continue
+		}
+		it := s.MarketItem
+		it.Source, it.ReplacesOfficial = s.Source, s.ReplacesOfficial
+		items = append(items, it)
+	}
+	return items
 }
 
 func (c *Core) marketItem(ctx context.Context, id string) (plugin.MarketItem, bool) {
@@ -87,7 +138,12 @@ func findMarketItem(items []plugin.MarketItem, id string) (plugin.MarketItem, bo
 
 // listPluginMarket serves GET /api/v1/plugins/market. Its warning is why a
 // source could not be read; the others' plugins are listed all the same.
+// ?remote=false answers at once from the last fetch, for the apps to show
+// while they ask again (#2065).
 func (c *Core) listPluginMarket(r *http.Request) (any, error) {
+	if r.URL.Query().Get("remote") == "false" {
+		return map[string]any{"plugins": marketPlugins(c.savedMarket(), c.plugins.Manifests())}, nil
+	}
 	if q := r.URL.Query(); q.Get("refresh") == "1" || q.Get("force") == "1" {
 		netproxy.InvalidateReleaseIndex()
 	}

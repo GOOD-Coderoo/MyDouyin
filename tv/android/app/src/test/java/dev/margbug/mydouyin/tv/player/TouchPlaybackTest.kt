@@ -249,6 +249,20 @@ class TouchPlaybackTest {
         assertEquals(fittedVideoSize(412.dp, 915.dp, 16f / 9f), zeroAspect.stageSize)
     }
 
+    /** #1991: the phone in the issue's screenshots, where 抖音's picture is 1327 of 1400 tall. */
+    @Test
+    fun douyinFillEndsAtTheBarAndShowsWhatItWouldCutTooMuchOfWhole() {
+        val tall = resolveTouchStageLayout(VideoScaleMode.DOUYIN_FILL, 424.dp, 933.dp, 9f / 16f, topSafeInset = 36.dp, bottomBar = 48.dp)
+        assertEquals(DpSize(424.dp, 885.dp), tall.stageSize)
+        assertEquals(Alignment.TopCenter, tall.alignment)
+        assertEquals(ContentScale.Crop, tall.coverScale)
+        assertEquals(VideoScaleMode.DOUYIN_FILL, tall.mode)
+        for (aspect in listOf(3f / 4f, 16f / 9f)) {
+            val whole = resolveTouchStageLayout(VideoScaleMode.DOUYIN_FILL, 424.dp, 933.dp, aspect, bottomBar = 48.dp)
+            assertEquals(resolveTouchStageLayout(VideoScaleMode.FIT_CENTER, 424.dp, 933.dp, aspect), whole)
+        }
+    }
+
     @Test
     fun swipeUpAdvancesAndSwipeDownGoesBack() {
         assertEquals(1, swipeStep(-92f, 40f))

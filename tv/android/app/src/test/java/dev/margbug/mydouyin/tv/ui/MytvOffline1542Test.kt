@@ -22,6 +22,7 @@ import dev.margbug.mydouyin.tv.core.SkipRule
 import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.remote.RemoteState
 import dev.margbug.mydouyin.tv.ui.phone.downloadGroups
+import dev.margbug.mydouyin.tv.ui.phone.episodeCountLabel
 import dev.margbug.mydouyin.tv.ui.phone.watchLabel
 import kotlinx.serialization.encodeToString
 import okhttp3.mockwebserver.MockResponse
@@ -100,6 +101,7 @@ class MytvOffline1542Test {
         core.await { playsFile(1) }
         assertEquals(600_000L, vm.playback.positionMs())
         assertNull("the 离线下载 list never streams on", vm.playback.session!!.nextCard)
+        assertEquals("已下载 2 集", episodeCountLabel(vm.playback.session!!))
 
         compose.runMain { vm.playback.close() }
         val reports = { core.requests.filter { it.first.requestUrl!!.encodedPath == "/api/v1/play/progress" } }

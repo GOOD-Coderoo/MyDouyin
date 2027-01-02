@@ -47,11 +47,3 @@ func goProxyLink(raw string) (link string, headers map[string]string, ok bool) {
 	}
 	return link, parseHeaderValue(json.RawMessage(q.Get("header"))), true
 }
-
-// runsGoProxy reports whether the JARs run on this device's own Android
-// engine, where the accelerator they unpack does start.
-func (m *companion) runsGoProxy() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.android != nil && (!m.extHealthy || !m.android.online())
-}

@@ -193,7 +193,7 @@ class LandscapeDanmaku1458Test {
     fun uprightFullScreenFliesUnderItsHeaderUnlessSetToTheTop() {
         val vm = open(area = 1f, fullScreen = true)
         assertLayer(top = 52f, height = 844f - 52f)
-        val back = compose.onNodeWithText("‹ 返回").getUnclippedBoundsInRoot()
+        val back = compose.onNodeWithContentDescription("返回").getUnclippedBoundsInRoot()
         assertTrue("clear of 返回 (#1864)", back.bottom <= layer().top)
         compose.runMain { vm.updateSettings { it.copy(danmakuBehindHeader = true) } }
         settle()

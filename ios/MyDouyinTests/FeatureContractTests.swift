@@ -416,6 +416,18 @@ final class FeatureContractTests: XCTestCase {
                      "nothing on disk and no core copy")
     }
 
+    func testOfflineEpisodeTitlesIgnoreSeriesCount() {
+        let items = (0..<80).map { index in
+            CoreDownloadItem(jobId: "e\(index)", source: "hongguo", id: "show", title: "剧", subtitle: "全134集", episodeIndex: index, mediaType: "video", status: "completed")
+        }
+        XCTAssertEqual(OfflineDownloadGroup.groups(items).first?.items.map(OfflineDownloadGroup.episodeTitle), (1...80).map { "第 \($0) 集" })
+        XCTAssertEqual(OfflineDownloadGroup.episodeTitle(CoreDownloadItem(subtitle: "共 134 集", episodeIndex: 12)), "第 13 集")
+        XCTAssertEqual(OfflineDownloadGroup.episodeTitle(CoreDownloadItem(subtitle: "更新至12集", episodeIndex: 4)), "第 5 集")
+        XCTAssertEqual(OfflineDownloadGroup.episodeTitle(CoreDownloadItem(subtitle: "", episodeIndex: 2)), "第 3 集")
+        XCTAssertEqual(OfflineDownloadGroup.episodeTitle(CoreDownloadItem(subtitle: "第2季 第1集", episodeIndex: 10)), "第2季 第1集")
+        XCTAssertEqual(OfflineDownloadGroup.episodeTitle(CoreDownloadItem(subtitle: "特别篇", episodeIndex: 10)), "特别篇")
+    }
+
     func testOfflineGroupsSeparateSitesAndKeepAllStatuses() {
         let items = [
             CoreDownloadItem(jobId: "a3", source: "hongguo", id: "same", title: "剧", episodeIndex: 2, status: "completed"),
@@ -538,6 +550,28 @@ final class FeatureContractTests: XCTestCase {
         XCTAssertEqual(store.liveGridLayout, .single, "a room opens on its own, not in a 2×2 grid")
         store.setLiveGridLayout(.quad)
         XCTAssertEqual(AppStore(repository: MockMediaRepository.shared, defaults: defaults).liveGridLayout, .quad, "a layout picked in the player is kept")
+    }
+
+    @MainActor
+    func testLocalSettingsBackup() async throws {
+        let client = try makeClient()
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        MockURLProtocol.respond(200, Data("{}".utf8))
+        MockURLProtocol.route("/api/v1/backup/settings/export", 200, try JSONEncoder().encode(#"{"settings":{"theme":"light"}}"#))
+        MockURLProtocol.route("/api/v1/backup/settings/import", 200, Data(#"{"theme":"light"}"#.utf8))
+        let store = AppStore(repository: MockMediaRepository.shared, defaults: defaults)
+        store.attachCore(state: .stopped, client: client, repository: CoreMediaRepository(client: client))
+        store.settings.readerFontSize = 24
+        store.toggleHongguoLayout()
+        let data = try await store.exportBackup(.settings)
+        store.settings.readerFontSize = 16
+        store.toggleHongguoLayout()
+        _ = try await store.importBackup(.settings, data: data)
+        XCTAssertEqual(store.settings.readerFontSize, 24)
+        XCTAssertTrue(store.hongguoCompactList)
+        XCTAssertEqual(store.settings.appearance, .light)
     }
 
     // MARK: - Backup files (#1110)

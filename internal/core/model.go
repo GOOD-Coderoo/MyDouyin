@@ -317,8 +317,11 @@ type CommentPage struct {
 	CanPost bool `json:"canPost,omitempty"`
 	// CanLike is whether POST /modes/{mode}/comments/like likes these comments
 	// and their replies; without it a client shows the count and no button.
-	CanLike bool  `json:"canLike,omitempty"`
-	Total   int64 `json:"total,omitempty"`
+	CanLike bool `json:"canLike,omitempty"`
+	// LikeHint is what to tell who taps a heart that CanLike leaves out, as
+	// which login would allow it; "" for nothing.
+	LikeHint string `json:"likeHint,omitempty"`
+	Total    int64  `json:"total,omitempty"`
 	// SearchWord is what Douyin suggests searching atop a video's comments
 	// (大家都在搜), on the first page; "" when it suggests nothing.
 	SearchWord string `json:"searchWord,omitempty"`
@@ -349,6 +352,8 @@ type PlayRequest struct {
 	// KeepLive keeps the older live sessions playing beside this live one
 	// (a live grid) instead of releasing them.
 	KeepLive bool `json:"keepLive,omitempty"`
+	// LivePreview plays a feed room without room chat or recording a live visit.
+	LivePreview bool `json:"livePreview,omitempty"`
 	// MaxHeight caps a video's quality at this many lines when Quality names
 	// none (a phone on mobile data, #875); 0 leaves the mode's pick.
 	MaxHeight int `json:"maxHeight,omitempty"`
@@ -435,7 +440,8 @@ type PlaySession struct {
 	IsVertical          bool              `json:"isVertical"`
 	AspectRatio         float64           `json:"aspectRatio"`
 	StreamURL           string            `json:"streamUrl"`
-	StreamType          string            `json:"streamType"`               // hls dash progressive
+	StreamType          string            `json:"streamType"` // hls dash progressive
+	AuthorURL           string            `json:"authorUrl,omitempty"`
 	WebURL              string            `json:"webUrl,omitempty"`         // a live room's page on its site, to share
 	StreamHost          string            `json:"streamHost,omitempty"`     // the CDN node a live stream comes from, which StreamURL, on this device, does not say
 	StreamProtocol      string            `json:"streamProtocol,omitempty"` // flv or hls, as that node sends it

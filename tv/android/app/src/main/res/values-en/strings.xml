@@ -13,7 +13,7 @@
     <string name="dy_blocked_author">Blocked Douyin creator: %1$s</string>
     <string name="dy_unblock_author">Unblock</string>
     <string name="dy_newest_works">Newest</string>
-    <string name="dy_playing_work">Watching</string>
+    <string name="dy_playing_work">Just watched</string>
     <string name="dy_photo_position">Picture %1$d of %2$d</string>
     <string name="dy_live_photo">Live</string>
     <string name="dy_photo_failed">This picture did not load</string>
@@ -91,7 +91,7 @@
     <string name="me_likes_total">%1$s has received %2$s likes</string>
     <string name="me_got_it">OK</string>
     <string name="me_live">LIVE</string>
-    <string name="me_their_page">Profile</string>
+    <string name="me_everybody">All</string>
     <string name="me_no_following">Not following anyone yet</string>
     <string name="me_no_followers">No followers yet</string>
     <string name="me_no_bio">No bio yet</string>

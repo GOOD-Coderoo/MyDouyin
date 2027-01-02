@@ -51,6 +51,17 @@ func TestShortFilterSendsEveryRow(t *testing.T) {
 				_, _ = io.WriteString(w, `{"code":0,"data":{"has_more":false,"video_data":[]}}`)
 				return
 			}
+			switch body.Offset {
+			case 18:
+				_, _ = io.WriteString(w, `{"code":0,"data":{"has_more":true,"next_offset":36,"session_id":"s1","video_data":[]}}`)
+				return
+			case 36:
+				_, _ = io.WriteString(w, `{"code":0,"data":{"has_more":true,"next_offset":36,"session_id":"s1","video_data":[{"series_id":"7100000000000101","title":"全民兽岛"}]}}`)
+				return
+			case 37:
+				_, _ = io.WriteString(w, `{"code":0,"data":{"has_more":false,"video_data":[{"series_id":"7100000000000102","title":"后续短剧"}]}}`)
+				return
+			}
 			_, _ = io.WriteString(w, `{"code":0,"data":{"has_more":true,"next_offset":18,"session_id":"s1","video_data":[{"series_id":"7100000000000101","title":"全民兽岛","episode_cnt":60}]}}`)
 		default:
 			http.NotFound(w, r)
@@ -85,11 +96,12 @@ func TestShortFilterSendsEveryRow(t *testing.T) {
 	if len(page.Items) != 1 || page.Items[0].Title != "全民兽岛" || page.Cursor == "" {
 		t.Fatalf("page = %+v", page)
 	}
-	if _, err := c.ShortFilter(ctx, "comic_series", picked, page.Cursor); err != nil {
-		t.Fatal(err)
+	page, err = c.ShortFilter(ctx, "comic_series", picked, page.Cursor)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Title != "后续短剧" || page.HasMore {
+		t.Fatalf("after empty and repeated pages: %+v, %v", page, err)
 	}
-	if len(got) != 2 {
-		t.Fatalf("sent %d requests, want 2", len(got))
+	if len(got) != 4 {
+		t.Fatalf("sent %d requests, want 4", len(got))
 	}
 	want := map[string][]string{
 		"genre": {"comic_series"}, "content_type": {"content_type_1"}, "update_status": {"update_status_1"},

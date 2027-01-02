@@ -140,6 +140,7 @@ func TestAppRecommendSigningCookiesAndParsing(t *testing.T) {
 							"cover_right_text": "04:15",
 							"rcmd_reason": "竖屏热播",
 							"desc_button": {"text": "测试UP"},
+							"multiply_desc": {"extra": " · 2026年12月22日"},
 							"args": {"up_id": 7788, "tid": 95, "tname": "数码"}
 						}
 					]
@@ -271,6 +272,9 @@ func TestAppRecommendSigningCookiesAndParsing(t *testing.T) {
 	}
 
 	v1 := videos[1]
+	if v1.PubText != "2026-12-22" {
+		t.Fatalf("App publish date = %q", v1.PubText)
+	}
 	if v1.BVID != "BV1custom0001" || v1.Duration != (4*60+15)*time.Second || v1.Owner.Name != "测试UP" || v1.Stat.View != 8523 || v1.Stat.Danmaku != 0 {
 		t.Fatalf("v1 = %+v", v1)
 	}

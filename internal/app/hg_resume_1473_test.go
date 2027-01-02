@@ -42,7 +42,7 @@ func hgResumeEnv(t *testing.T, cloud []hg.CloudProgress) (*app, func() *fakeHGVi
 		h.trackTab, h.trackFilter = 1, 1
 		a.hgSelectRoot(hgRootTrack)
 		tt.Frame()
-		hgClick(t, tt, "继续观看")
+		hgClick(t, tt, hgResumeLabel(tt))
 		waitUntil(t, a, tt, "episode 21", func() bool {
 			return h.player != nil && h.player.epIdx == 20 && h.player.pl.vp != nil && !h.player.loading
 		})

@@ -573,15 +573,14 @@ func (a *app) hgEnsureActiveLoaded() {
 		return
 	}
 	a.hg.trackWaterfall = a.hgTrackWaterfallValue()
+	if a.hg.top() == nil {
+		a.hgEnsureRootLoaded()
+	}
 	a.hgCheckAuth()
 	a.hgLoadHotSearch()
-	if top := a.hg.top(); top != nil {
-		if top.kind == hgPagePlayer {
-			a.hgEnsurePlayerResumed()
-		}
-		return
+	if top := a.hg.top(); top != nil && top.kind == hgPagePlayer {
+		a.hgEnsurePlayerResumed()
 	}
-	a.hgEnsureRootLoaded()
 }
 
 func (a *app) hgEnsureRootLoaded() {

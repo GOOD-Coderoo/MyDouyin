@@ -61,6 +61,31 @@ final class MinePeople1986Tests: XCTestCase {
         await waitFor("the room", in: window) { MockURLProtocol.captured(path: "/api/v1/play").contains { String(decoding: $0.body, as: UTF8.self).contains("live:77") } }
     }
 
+    /// #2058: back from someone's page the list is as it was, and so is it when opened again from 我的; 直播中 narrows it.
+    func testFollowingIsKeptAndNarrowsToThoseOnAir() async throws {
+        let (nav, list) = try await people("95 关注")
+        let page = nav.topViewController
+        func reads() -> Int {
+            MockURLProtocol.captured(path: "/api/v1/modes/douyin/feed").count
+        }
+        let before = reads()
+        nav.popToRootViewController(animated: false)
+        let mine = try XCTUnwrap(nav.topViewController as? MineViewController)
+        await waitFor("我的 again", in: window) { mine.view.window != nil }
+        try XCTUnwrap(mine.view.button(titled: "95 关注")).sendActions(for: .touchUpInside)
+        XCTAssertTrue(nav.topViewController === page)
+        await waitFor("the accounts again", in: window) { list.window != nil }
+        XCTAssertEqual(reads(), before)
+
+        XCTAssertEqual(list.numberOfItems(inSection: 0), 2)
+        let filter = try XCTUnwrap(page?.view.shown(UISegmentedControl.self).first)
+        XCTAssertEqual(filter.titleForSegment(at: 1), "直播中 1")
+        filter.selectedSegmentIndex = 1
+        filter.sendActions(for: .valueChanged)
+        XCTAssertEqual(list.numberOfItems(inSection: 0), 1)
+        await saveScreen(window, "2058-ios-on-air")
+    }
+
     func testFollowersLikesAndHistory() async throws {
         let (nav, _) = try await people("7 粉丝")
         XCTAssertTrue(asked("me:followers") || asked("me%3Afollowers"))

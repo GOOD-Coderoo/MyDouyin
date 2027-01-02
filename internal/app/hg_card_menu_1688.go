@@ -83,7 +83,7 @@ func (a *app) hgCardContextMenu(el ui.Element, openInTab func(background bool), 
 				a.hgSetFavorite(s, !on)
 			}
 			if a.hub != nil && chosen(onOff(a.isLocalBookmarked(hub.Hongguo, s.ID), "取消本地收藏", "加入本地收藏")) {
-				it := hub.Item{Source: hub.Hongguo, ID: s.ID, Title: s.Title, Cover: s.CoverURL, TotalEpisodes: s.EpisodeCount}
+				it := hgBookmarkItem(s)
 				a.toast = onOff(a.toggleLocalBookmark(it), "已加入本地收藏", "已取消本地收藏")
 			}
 		}

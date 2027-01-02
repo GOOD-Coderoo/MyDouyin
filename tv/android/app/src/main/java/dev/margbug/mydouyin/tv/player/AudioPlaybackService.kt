@@ -87,8 +87,8 @@ class AudioPlaybackService : Service() {
                     stopWhenStarted = false
                     if (foreground) stopForegroundCompat()
                     stopSelf(startId)
-                } else if (!isPlaying) {
-                    // In the foreground, a paused app is kept awake off screen for as long as it is left (#1899).
+                } else if (!isPlaying && !canSkip) {
+                    // A background queue needs the service for headset next/play even while paused (#2062).
                     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
                 }
                 return START_NOT_STICKY
@@ -165,6 +165,7 @@ class AudioPlaybackService : Service() {
             .setContentText(subtitle)
             .setContentIntent(contentIntent())
             .setOngoing(isPlaying)
+            .setDeleteIntent(if (!isPlaying && canSkip) stopPending else null)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)

@@ -215,14 +215,14 @@ final class SidebarCollapseTests: XCTestCase {
         XCTAssertFalse(tabBar.isHidden)
         XCTAssertGreaterThan(shell.compactTabBarClearance, 40)
 
-        swipeVC.setCleanScreen(true, showToast: false)
+        swipeVC.setCleanScreen(true)
         settle(shell)
 
         XCTAssertTrue(tabBar.isHidden || tabBar.alpha < 0.01, "clean screen hides the bottom tab bar")
         XCTAssertEqual(shell.compactTabBarClearance, 0, accuracy: 0.5)
         XCTAssertEqual(swipeVC.bottomOverlayInset, 0, accuracy: 0.5)
 
-        swipeVC.setCleanScreen(false, showToast: false)
+        swipeVC.setCleanScreen(false)
         settle(shell)
 
         XCTAssertFalse(tabBar.isHidden, "exiting clean screen restores the bottom tab bar")

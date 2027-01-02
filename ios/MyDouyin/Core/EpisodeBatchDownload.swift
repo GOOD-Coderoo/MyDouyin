@@ -29,6 +29,13 @@ struct EpisodeBatchSelection {
     }
 }
 
+extension EpisodeItem {
+    /// The name its offline download is listed under.
+    var downloadTitle: String {
+        hasSeason ? label : (title.isEmpty ? "第 \(index + 1) 集" : title)
+    }
+}
+
 @MainActor
 final class EpisodeBatchDownloadSheetController: UITableViewController {
     private let card: MediaCard
@@ -147,7 +154,7 @@ final class EpisodeBatchDownloadSheetController: UITableViewController {
                 for row in rows where selection.available.contains(row) {
                     let episode = episodes[row]
                     do {
-                        try await store.enqueueDownload(for: card, episodeIndex: episode.index, episodeId: episode.id, routeId: routeId, quality: quality)
+                        try await store.enqueueDownload(for: card, episodeIndex: episode.index, episodeId: episode.id, episodeTitle: episode.downloadTitle, routeId: routeId, quality: quality)
                         queued += 1
                     } catch {
                         failed += 1

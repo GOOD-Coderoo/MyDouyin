@@ -180,8 +180,9 @@ type proxyRoute struct {
 	ctx               context.Context
 	cancel            context.CancelFunc
 
-	segmentAudio   func(data []byte, kind string)
-	segmentAudioAt atomic.Int64 // UnixNano of the last segment handed to segmentAudio
+	segmentAudio     func(data []byte, kind string)
+	segmentAudioAt   atomic.Int64 // UnixNano of the last segment handed to segmentAudio
+	subtitleTimeline atomic.Pointer[liveHLSTimeline]
 
 	// Optional one-shot cached playlist from preflight probe so the first
 	// Media Foundation request does not fetch the .m3u8 a second time.
@@ -202,6 +203,7 @@ type proxyRoute struct {
 	headETag    string
 	headMod     string
 	headRanges  bool
+	embyStatic  bool // an Emby Static file, read in windows of vodRangeWindow (#1441)
 	rangeProbed bool // relay returned 200 at offset zero, 206 at a nonzero offset
 	// headRest is the preflight's body past headData, which the first read
 	// past the head continues instead of waiting on the upstream again (#28).
@@ -934,7 +936,14 @@ func (t *trackedWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func vodWindowEnd(pos, end int64) int64 {
+// windowEnd is where one upstream GET from pos on towards end stops. Only Emby
+// Static is read in windows: on a netdisk, a second or more from each request
+// to its first byte, they cut the speed to a third after a seek, and the
+// player went back to buffering again and again (#2101).
+func (r *proxyRoute) windowEnd(pos, end int64) int64 {
+	if !r.embyStatic {
+		return end
+	}
 	return pos + min(end-pos, vodRangeWindow-1)
 }
 
@@ -954,7 +963,7 @@ func (r *proxyRoute) relayRootRange(ctx context.Context, w io.Writer, body io.Re
 	drops := 0
 	for pos <= end && ctx.Err() == nil {
 		if body == nil {
-			partEnd = vodWindowEnd(pos, end)
+			partEnd = r.windowEnd(pos, end)
 			resp, err := r.fetchRoot(ctx, http.MethodGet, http.Header{"Range": {fmt.Sprintf("bytes=%d-%d", pos, partEnd)}})
 			if err == nil && isRetryableUpstreamStatus(resp.StatusCode) {
 				VideoDiagf("proxy resume got HTTP %d for bytes=%d-%d", resp.StatusCode, pos, partEnd)
@@ -2286,7 +2295,8 @@ func (p *streamProxy) registerAt(ctx context.Context, host, source string, opts 
 				}
 			}
 			// Keep Emby Static probes bounded, including validation of a saved index.
-			boundedHead = opts.preloadHead || strings.EqualFold(req.URL.Query().Get("Static"), "true")
+			route.embyStatic = strings.EqualFold(req.URL.Query().Get("Static"), "true")
+			boundedHead = opts.preloadHead || route.embyStatic
 			// Native live playback sniffs this response and keeps reading it
 			// after detecting TS or FLV. A one-byte range prevents both.
 			setRange := func(from int64) {
@@ -2821,7 +2831,7 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		stop := context.AfterFunc(route.ctx, cancel)
 		defer stop()
-		route.sabr.serve(reqCtx, w, r, leaf)
+		route.sabr.serveObserved(reqCtx, w, r, leaf, route.observeNativeSubtitleTimeline)
 		return
 	}
 	if route.mkvPlan != nil {
@@ -2901,6 +2911,7 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			route.cachedBody = nil
 			route.mu.Unlock()
 			if len(body) > 0 && time.Since(at) < 5*time.Second {
+				route.observeNativeSubtitleTimeline(r, string(body))
 				if route.responseTransform != nil && route.responseTransform.Manifest != nil {
 					serveBytesWithRange(w, r, ct, body)
 					return
@@ -3083,10 +3094,10 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Without the head cache (or with validators), learn the file size
 		// from the first window before advertising the player's full range.
 		span := extra.Get("Range")
-		if method == http.MethodGet && !route.live && !strings.HasPrefix(span, "bytes=-") {
+		if method == http.MethodGet && route.embyStatic && !route.live && !strings.HasPrefix(span, "bytes=-") {
 			if start, end, partial, ok := parseSingleByteRange(span, math.MaxInt64); ok && partial && end-start >= vodRangeWindow {
 				windowed = true
-				extra.Set("Range", fmt.Sprintf("bytes=%d-%d", start, vodWindowEnd(start, end)))
+				extra.Set("Range", fmt.Sprintf("bytes=%d-%d", start, route.windowEnd(start, end)))
 			}
 		}
 		resp, err = route.fetchRoot(reqCtx, method, extra)
@@ -3224,6 +3235,7 @@ func (p *streamProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			rewritten = route.rewritePlaylist(reqCtx, playlistText, resp.Request.URL, playlistAddr, token)
 		}
+		route.observeNativeSubtitleTimeline(r, rewritten)
 		if transform != nil {
 			serveBytesWithRange(w, r, "application/vnd.apple.mpegurl", []byte(rewritten))
 			return
@@ -3766,13 +3778,13 @@ func (p *streamProxy) serveVODCached(
 			continue
 		}
 
-		holeEnd := route.vodCache.nextHoleEnd(pos, vodWindowEnd(pos, end))
+		holeEnd := route.vodCache.nextHoleEnd(pos, route.windowEnd(pos, end))
 		// A bounded preload has no open response. Re-establish sequential
 		// reading when playback crosses its prefix, never for random seeks.
 		resume := route.slowMP4 && pos == headLen && holeEnd == end && end < route.headTotal-1
 		span := fmt.Sprintf("bytes=%d-%d", pos, holeEnd)
 		if resume {
-			span = fmt.Sprintf("bytes=%d-%d", pos, vodWindowEnd(pos, route.headTotal-1))
+			span = fmt.Sprintf("bytes=%d-%d", pos, route.windowEnd(pos, route.headTotal-1))
 		}
 		reqCtx, cancel := context.WithCancel(route.ctx)
 		stop := context.AfterFunc(r.Context(), cancel)

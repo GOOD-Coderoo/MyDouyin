@@ -25,6 +25,7 @@ const (
 	biliBarIDEpisodes     = "episodes"
 	biliBarIDAutoNext     = "auto-next"
 	biliBarIDClear        = "clear"
+	biliBarIDFolder       = "local-folder"
 	biliBarIDSponsor      = "sponsor"
 	biliBarIDSubtitle     = "subtitle"
 	biliBarIDAccel        = "accel"
@@ -37,6 +38,7 @@ const (
 	biliBarIDPip          = "pip"
 	biliBarIDDownload     = "download"
 	biliBarIDStealth      = "stealth"
+	biliBarIDImmersive    = "immersive"
 	biliBarIDExt          = "ext"
 	biliBarIDSplit        = "split"
 	biliBarIDTheater      = "theater"
@@ -60,6 +62,7 @@ var biliBarCatalog = newDockCatalog([]dockSpec{
 	{id: biliBarIDEpisodes, label: "选集", note: "合集、分 P 视频和番剧播放时显示", root: biliBarEpisodes},
 	{id: biliBarIDAutoNext, label: "连播", note: "有上一集或下一集可切时显示", root: biliBarAutoNext},
 	{id: biliBarIDClear, label: "清屏", root: biliBarClear},
+	{id: biliBarIDFolder, label: "选择本地收藏夹", root: biliBarFolder},
 	{id: biliBarIDSponsor, label: "空降助手", note: "设置了空降助手服务器时显示", root: biliBarSponsor},
 	{id: biliBarIDSubtitle, label: "字幕", root: biliBarSubtitle},
 	{id: biliBarIDAccel, label: "加速", root: biliBarAccel},
@@ -72,6 +75,7 @@ var biliBarCatalog = newDockCatalog([]dockSpec{
 	{id: biliBarIDPip, label: "小窗", root: biliBarPip},
 	{id: biliBarIDDownload, label: "下载", root: biliBarDownload},
 	{id: biliBarIDStealth, label: "隐身模式", root: biliBarStealth},
+	{id: biliBarIDImmersive, label: "沉浸播放", root: biliBarImmersive},
 	{id: biliBarIDExt, label: "外部播放器", root: biliBarExt},
 	{id: biliBarIDSplit, label: "分屏", root: biliBarSplit},
 	{id: biliBarIDTheater, label: "网页全屏", root: -1},

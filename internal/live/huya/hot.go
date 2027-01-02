@@ -18,8 +18,11 @@ var huyaAreaGroups = []struct{ id, name string }{
 	{"1", "网游竞技"}, {"2", "单机热游"}, {"3", "手游休闲"}, {"8", "娱乐天地"},
 }
 
+// danceArea is 舞蹈, a tag of 星秀's page (gid/tag) that 分类 leaves out (#2048).
+var danceArea = live.Area{ID: "1663/116", Name: "舞蹈"}
+
 // Areas are the games of Huya's 分类 under its headings, the most watched
-// first.
+// first, then danceArea.
 func (p *Provider) Areas(ctx context.Context) ([]live.Area, error) {
 	var out []live.Area
 	for _, g := range huyaAreaGroups {
@@ -44,7 +47,7 @@ func (p *Provider) Areas(ctx context.Context) ([]live.Area, error) {
 			out = append(out, group)
 		}
 	}
-	return out, nil
+	return append(out, danceArea), nil
 }
 
 // HotRooms is a page, from 1, of the rooms on air by popularity, as Huya's
@@ -75,9 +78,13 @@ func (p *Provider) getList(ctx context.Context, url string) ([]byte, error) {
 	return body, nil
 }
 
-// AreaRooms is HotRooms for the game with this gid.
+// AreaRooms is HotRooms for the game with this gid, or one tag of it, gid/tag.
 func (p *Provider) AreaRooms(ctx context.Context, area string, page int) ([]live.SearchRoom, bool, error) {
-	body, err := p.getList(ctx, "https://live.huya.com/liveHttpUI/getLiveList?iGid="+area+"&iPageNo="+strconv.Itoa(page))
+	listURL := "https://live.huya.com/liveHttpUI/getLiveList?iGid=" + area
+	if gid, tag, ok := strings.Cut(area, "/"); ok {
+		listURL = "https://live.huya.com/liveHttpUI/getTmpLiveList?iPageSize=120&iGid=" + gid + "&iTmpId=" + tag
+	}
+	body, err := p.getList(ctx, listURL+"&iPageNo="+strconv.Itoa(page))
 	if err != nil {
 		return nil, false, err
 	}

@@ -57,8 +57,59 @@ final class HongguoWholeDrama2031Tests: XCTestCase {
         await waitFor("the same drama playing on", in: window) { feed.isPlayingOnScreen }
         XCTAssertEqual(feed.currentPageIndex, 1)
         XCTAssertEqual(feed.currentPageCard?.id, "b")
+
+        // #2063: 横屏 goes on in the full-screen player, turned.
+        let turn = try XCTUnwrap(feed.view.shown(UIButton.self).first { $0.accessibilityIdentifier == "shortFeed.turn" })
+        XCTAssertEqual(turn.title(for: .normal), "横屏")
+        await saveScreen(window, "2063-ios-feed")
+        turn.sendActions(for: .touchUpInside)
+        await waitFor("the player, turned", in: window) {
+            feed.presentedViewController is ShortFeedViewController && self.window?.windowScene?.interfaceOrientation.isLandscape == true
+        }
+        let player = try XCTUnwrap(feed.presentedViewController as? ShortFeedViewController)
+        await waitFor("the drama in it", in: window) { player.isPlayingOnScreen }
+        XCTAssertEqual(player.currentPageCard?.id, "b")
+        XCTAssertTrue(player.view.shown(UIButton.self).contains { $0.accessibilityIdentifier == "shortFeed.turn" && $0.title(for: .normal) == "竖屏" })
+        XCTAssertTrue(player.view.shown(UIButton.self).contains { $0.accessibilityIdentifier == "shortFeed.dramaDanmakuToggle" })
+        await saveScreen(window, "2063-ios-landscape")
+        player.turnWindow(to: .portrait) {}
+        player.dismiss(animated: false)
+        await waitFor("the feed again", in: window) { feed.isPlayingOnScreen }
         feed.scrollToPage(2, animated: false)
         XCTAssertEqual(feed.currentPageCard?.id, "c", "a swipe still goes to the next drama")
+    }
+
+    /// #2104: 横屏 is in the middle right under a landscape picture, in 刷剧 and the drama alone, where a touch reaches
+    /// it; an upright picture leaves it over the title.
+    func testTurningIsUnderThePicture() async throws {
+        for (name, size, embedded) in [("feed", CGSize(width: 160, height: 90), true), ("drama", CGSize(width: 160, height: 90), false), ("upright", CGSize(width: 90, height: 160), true)] {
+            let harness = try DouyinHarness()
+            MockURLProtocol.route("/api/v1/settings", 200, Data("{}".utf8))
+            let file = try await DouyinHarness.clip(width: Int(size.width), height: Int(size.height))
+            clip = file
+            let feed = harness.dramaFeed(["a"], clip: file, embedded: embedded)
+            window = harness.show(feed)
+            window.map(putOnScreen)
+            func video() -> PlayerVideoView? { feed.view.shown(PlayerVideoView.self).first { !$0.videoRect.isEmpty } }
+            func key() -> UIButton? { feed.view.shown(UIButton.self).first { $0.accessibilityIdentifier == "shortFeed.turn" } }
+            await waitFor("the picture", in: window) { feed.isPlayingOnScreen && video() != nil && key() != nil }
+            try? await Task.sleepCompat(seconds: 1)
+            feed.view.layoutIfNeeded()
+            let turn = try XCTUnwrap(key()), shown = try XCTUnwrap(video())
+            let at = feed.view.convert(turn.bounds, from: turn)
+            let picture = feed.view.convert(shown.videoRect, from: shown)
+            let detail = try XCTUnwrap(feed.view.shown(UIButton.self).first { $0.accessibilityIdentifier == "shortFeed.wholeDrama" })
+            XCTAssertLessThan(at.maxY, feed.view.convert(detail.bounds, from: detail).minY, name)
+            if name == "upright" {
+                XCTAssertEqual(at.minX, 14, accuracy: 1, name)
+            } else {
+                XCTAssertEqual(at.minY, picture.maxY + 12, accuracy: 1, name)
+                XCTAssertEqual(at.midX, feed.view.bounds.midX, accuracy: 1, name)
+            }
+            XCTAssertTrue(feed.view.hitTest(CGPoint(x: at.midX, y: at.midY), with: nil) === turn, name)
+            await saveScreen(window, "2104-ios-\(name)")
+            window?.isHidden = true
+        }
     }
 
     func testOnlyTheFeedHasIt() async throws {

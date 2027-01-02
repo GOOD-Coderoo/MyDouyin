@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"embed"
 	"regexp"
 	"slices"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
 	_ "github.com/egoist/mygo/locales/zh-Hans"
 	_ "github.com/egoist/mygo/locales/zh-Hant"
 	"github.com/egoist/mygo/ui"
@@ -20,32 +22,38 @@ import (
 	"douyin/internal/hant"
 )
 
-// The window speaks Chinese, in Simplified or Traditional characters (#1866),
-// or English, as 界面语言 / Language says (#228). The code keeps its Chinese: settings, choices and the
-// values compared stay as they are, and only what the window shows goes
-// through tl on its way to the screen.
-
+// Only displayed text is localized. Settings and choices keep their original values.
 const (
 	langChinese     = "zh-Hans"
 	langTraditional = "zh-Hant"
 	langEnglish     = "en"
+	langVietnamese  = "vi-VN"
 )
 
-// uiEnglish is whether the window shows English, and uiTraditional
-// Traditional Chinese; neither for Simplified.
 var (
 	uiEnglish     atomic.Bool
+	uiVietnamese  atomic.Bool
 	uiTraditional atomic.Bool
 	uiLangMu      sync.Mutex
 )
 
-func init() { syncMygoLocale(langChinese) }
+//go:embed vi-VN.json
+var viControls embed.FS
 
-// setUILang switches the window's language: "en" for English, "zh-Hant" for
-// Traditional Chinese, anything else for Simplified. The next frame shows it.
+func init() {
+	catalog, err := i18n.NewCatalog(viControls, langVietnamese)
+	if err != nil {
+		panic(err)
+	}
+	i18n.Register(catalog)
+	syncMygoLocale(langChinese)
+}
+
+// Unknown tags fall back to Simplified Chinese on the next frame.
 func setUILang(lang string) {
 	uiLangMu.Lock()
 	uiEnglish.Store(lang == langEnglish)
+	uiVietnamese.Store(lang == langVietnamese)
 	uiTraditional.Store(lang == langTraditional)
 	syncMygoLocale(cmp.Or(uiLang(), langChinese))
 	uiLangMu.Unlock()
@@ -62,25 +70,32 @@ func syncMygoLocale(tag string) {
 	mygo.App.SetLanguages(tag)
 }
 
-// uiLang is the language for settings.json: "en", "zh-Hant", or "" for
-// Simplified Chinese.
+// Simplified Chinese is stored as the empty string.
 func uiLang() string {
 	switch {
 	case uiEnglish.Load():
 		return langEnglish
+	case uiVietnamese.Load():
+		return langVietnamese
 	case uiTraditional.Load():
 		return langTraditional
 	}
 	return ""
 }
 
-// tl is s as the window shows it: s itself in Chinese, in the characters
-// chosen, and in English its
-// line of enText, or, for s made of a template of enText and the values
-// filled into it ("已关注 " + name, fmt.Sprintf("共 %d 集", n)), the
-// template's English with each value translated in turn. What enText
-// does not know stays as it is: a title, a name, a comment.
+func latinUI() bool { return uiEnglish.Load() || uiVietnamese.Load() }
+
+// Translate exact labels and filled templates, leaving unknown titles and names alone.
 func tl(s string) string {
+	if uiVietnamese.Load() {
+		if v, ok := viText[s]; ok {
+			return v
+		}
+		if !cjk(s) {
+			return s
+		}
+		return viCatalog.trMatch(s, 0)
+	}
 	if !uiEnglish.Load() {
 		if trMissed != nil && hasHan(s) {
 			english(s)
@@ -103,7 +118,7 @@ var trMissed func(zh, en string)
 func english(s string) string {
 	en, ok := enText[s]
 	if !ok {
-		en = trMatch(s, 0)
+		en = enCatalog.trMatch(s, 0)
 	}
 	if trMissed != nil && hasHan(en) {
 		trMissed(s, en)
@@ -111,16 +126,16 @@ func english(s string) string {
 	return en
 }
 
-// langSegmented is the bilingual Language segmented control in 设置 → 外观与窗口:
+// langSegmented is the Language segmented control in 设置 → 外观与窗口:
 // each language keeps its own native name so anyone can always switch back.
 func langSegmented(c *ui.Context) {
-	langs := []struct{ value, name string }{{"", "简体中文"}, {langTraditional, "繁體中文"}, {langEnglish, "English"}}
+	langs := []struct{ value, name string }{{"", "简体中文"}, {langTraditional, "繁體中文"}, {langEnglish, "English"}, {langVietnamese, "Tiếng Việt"}}
 	ui.Row(c.Key("uiLang")).Padding(3).Gap(2).Radius(9).AlignItems(ui.Center).
 		Background(onOff(pal.dark, ui.RGBA(0, 0, 0, 0.28), ui.RGBA(17, 20, 30, 0.06))).
-		Border(1, pal.hairline).Label("Language / 界面语言").Children(func() {
+		Border(1, pal.hairline).Label(tl("Language / 界面语言")).Children(func() {
 		for _, lang := range langs {
 			opt, on := lang.name, lang.value == uiLang()
-			b := ui.ButtonBase(c.Key("uiLang:" + opt)).Height(26).PaddingX(10).Radius(6).Center().FocusRing(false).
+			b := ui.ButtonBase(c.Key("uiLang:" + opt)).Height(26).PaddingX(6).Radius(6).Center().FocusRing(false).
 				AccessSelected(on).Label(opt)
 			switch {
 			case on:
@@ -139,14 +154,20 @@ func langSegmented(c *ui.Context) {
 	})
 }
 
-// countEnglish is a count as English says it: 999, 12.3K, 4.5M, 1.2B.
-func countEnglish(n int64) string {
-	for _, u := range []struct {
-		at  float64
-		suf string
-	}{{1e9, "B"}, {1e6, "M"}, {1e3, "K"}} {
-		if f := float64(n); f >= u.at {
-			return strings.TrimSuffix(strconv.FormatFloat(f/u.at, 'f', 1, 64), ".0") + u.suf
+func compactCount(n int64) string {
+	labels := [3]string{"K", "M", "B"}
+	vi := uiVietnamese.Load()
+	if vi {
+		labels = [3]string{" N", " Tr", " Tỷ"}
+	}
+	for i := len(labels) - 1; i >= 0; i-- {
+		unit := [...]int64{1e3, 1e6, 1e9}[i]
+		if n >= unit {
+			value := strings.TrimSuffix(strconv.FormatFloat(float64(n)/float64(unit), 'f', 1, 64), ".0")
+			if vi {
+				value = strings.Replace(value, ".", ",", 1)
+			}
+			return value + labels[i]
 		}
 	}
 	return strconv.FormatInt(n, 10)
@@ -337,30 +358,37 @@ func hasHan(s string) bool {
 type template struct {
 	re    *regexp.Regexp
 	probe string // its longest fixed part: a string without it cannot match
-	en    string
+	zh    string
 	fixed int // how many runes it fixes: the more, the sooner it is tried
 }
 
 // A piece is a line of enText a string can start with: its Chinese, or for
 // a template that starts and ends with fixed text, re to match it.
 type piece struct {
-	zh, en string
-	re     *regexp.Regexp
+	zh string
+	re *regexp.Regexp
+}
+
+type textCatalog struct {
+	text map[string]string
+	mu   sync.Mutex
+	seen map[string]string
 }
 
 var (
+	enCatalog     = textCatalog{seen: make(map[string]string)}
+	viCatalog     = textCatalog{text: viText, seen: make(map[string]string)}
 	templatesOnce sync.Once
 	templates     []template
-	pieces        map[rune][]piece // by their first rune, the longest first
-
-	trMu   sync.Mutex
-	trSeen = map[string]string{} // what trMatch gave each string asked for
+	pieces        map[rune][]piece
 )
 
 // verbRE finds the fmt verbs of a template: %% stays a percent sign.
 var verbRE = regexp.MustCompile(`%(?:%|(\[\d+\])?[-+# 0]*\d*(?:\.\d+)?[a-zA-Z])`)
 
 func compileTemplates() {
+	// Several init functions extend or replace enText. Bind the final map on first use.
+	enCatalog.text = enText
 	pieces = map[rune][]piece{}
 	addPiece := func(p piece) {
 		_, size := utf8.DecodeRuneInString(p.zh)
@@ -372,9 +400,9 @@ func compileTemplates() {
 			pieces[r] = append(pieces[r], p)
 		}
 	}
-	for zh, en := range enText {
+	for zh := range enText {
 		if !strings.Contains(zh, "%") {
-			addPiece(piece{zh: zh, en: en})
+			addPiece(piece{zh: zh})
 			continue
 		}
 		var re strings.Builder
@@ -412,17 +440,17 @@ func compileTemplates() {
 		}
 		addFixed(zh[last:])
 		if first := verbRE.FindStringIndex(zh); (first[0] > 0 || strings.HasPrefix(zh, "%d")) && last < len(zh) {
-			addPiece(piece{zh, en, regexp.MustCompile(re.String())})
+			addPiece(piece{zh, regexp.MustCompile(re.String())})
 		}
 		re.WriteString(`$`)
-		templates = append(templates, template{regexp.MustCompile(re.String()), probe, en, fixed})
+		templates = append(templates, template{regexp.MustCompile(re.String()), probe, zh, fixed})
 	}
 	slices.SortFunc(templates, func(a, b template) int {
 		if a.fixed != b.fixed {
 			return b.fixed - a.fixed
 		}
-		if a.en != b.en {
-			return strings.Compare(a.en, b.en)
+		if cmp := strings.Compare(enText[a.zh], enText[b.zh]); cmp != 0 {
+			return cmp
 		}
 		return len(b.probe) - len(a.probe) // "快速打开 %s" before "快速打开%s", which takes the space in
 	})
@@ -439,7 +467,7 @@ func compileTemplates() {
 // segment is s as pieces of enText one after another, each the longest
 // that fits, with what is not Chinese between them kept: what += built,
 // as "1 部待上线 · 1 部已上线" + " · 正在检查…". ok is false if some Chinese fits none.
-func segment(s string, depth int) (en string, ok bool) {
+func (cat *textCatalog) segment(s string, depth int) (en string, ok bool) {
 	var b strings.Builder
 	write := func(en string) { // words of two pieces apart: 热门推荐, Popular For You
 		last, _ := utf8.DecodeLastRuneInString(b.String())
@@ -455,13 +483,13 @@ func segment(s string, depth int) (en string, ok bool) {
 		for _, p := range pieces[r] {
 			if p.re == nil {
 				if strings.HasPrefix(s[i:], p.zh) {
-					write(p.en)
+					write(cat.text[p.zh])
 					i += len(p.zh)
 					matched = true
 					break
 				}
 			} else if m := p.re.FindStringSubmatch(s[i:]); m != nil {
-				write(fillTemplate(p.en, m[1:], depth))
+				write(cat.fillTemplate(cat.text[p.zh], m[1:], depth))
 				i += len(m[0])
 				matched = true
 				break
@@ -483,15 +511,15 @@ func wordRune(r rune) bool { return r < 0x2E80 && (unicode.IsLetter(r) || unicod
 
 // trMatch is s through the templates, or else as pieces one after another
 // (segment), or s itself, remembered for the next frame.
-func trMatch(s string, depth int) string {
-	trMu.Lock()
-	en, ok := trSeen[s]
-	trMu.Unlock()
+func (cat *textCatalog) trMatch(s string, depth int) string {
+	cat.mu.Lock()
+	en, ok := cat.seen[s]
+	cat.mu.Unlock()
 	if ok {
 		return en
 	}
 	templatesOnce.Do(compileTemplates)
-	// The first template whose English is all English, or else the first
+	// The first fully translated template, or else the first
 	// that fits: "B站首页 · 热门 · 弹幕（⌘4）" splits at its （ first.
 	en = s
 	for _, t := range templates {
@@ -499,7 +527,7 @@ func trMatch(s string, depth int) string {
 			continue
 		}
 		if m := t.re.FindStringSubmatch(s); m != nil {
-			e := fillTemplate(t.en, m[1:], depth)
+			e := cat.fillTemplate(cat.text[t.zh], m[1:], depth)
 			if !hasHan(e) {
 				en = e
 				break
@@ -510,22 +538,22 @@ func trMatch(s string, depth int) string {
 		}
 	}
 	if hasHan(en) {
-		if e, ok := segment(s, depth); ok {
+		if e, ok := cat.segment(s, depth); ok {
 			en = e
 		}
 	}
-	trMu.Lock()
-	if len(trSeen) > 4096 {
-		clear(trSeen)
+	cat.mu.Lock()
+	if len(cat.seen) > 4096 {
+		clear(cat.seen)
 	}
-	trSeen[s] = en
-	trMu.Unlock()
+	cat.seen[s] = en
+	cat.mu.Unlock()
 	return en
 }
 
 // fillTemplate puts values, each translated, in place of en's verbs, in
 // order or by their [n].
-func fillTemplate(en string, values []string, depth int) string {
+func (cat *textCatalog) fillTemplate(en string, values []string, depth int) string {
 	next := 0
 	return verbRE.ReplaceAllStringFunc(en, func(v string) string {
 		if v == "%%" {
@@ -542,10 +570,10 @@ func fillTemplate(en string, values []string, depth int) string {
 		}
 		val := values[i]
 		if depth < 4 && cjk(val) {
-			if e, ok := enText[val]; ok {
+			if e, ok := cat.text[val]; ok {
 				return e
 			}
-			return trMatch(val, depth+1)
+			return cat.trMatch(val, depth+1)
 		}
 		return val
 	})

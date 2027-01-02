@@ -100,6 +100,7 @@ type slot struct {
 	subTranslating  bool
 	subTransFailed  bool
 	subLoadedURL    string
+	subSecond       *secondSub
 	descTrans       string
 	descTransTarget string
 	descShowTrans   bool
@@ -456,6 +457,12 @@ type app struct {
 	liveAnonymous             bool
 	liveRecordDir             string
 	liveRecordFollow          bool
+	liveRecordName            string
+	// liveGrid is beside allLiveLayouts on the toolbar, "" for none.
+	liveGrid      liveGridLayout
+	liveGridFull  bool // 宫格小画面清晰度: 原画, not 自动降低
+	liveGridDraft string
+	liveIDColor               string // of the ID after a streamer's name (#2039), "" the default
 	liveDanmakuOff            bool // MyLive's 全部弹幕 off, as last chosen (#1193)
 	liveHideGifts             bool // 屏蔽礼物: live chats leave out gift messages (#1137)
 
@@ -646,7 +653,8 @@ type app struct {
 	globalMute      bool // 全局静音 (#981): every player silent, its own volume and mute kept for after
 	clear           bool // 清屏: the video alone, without its text, rail or bullet comments
 	clearDanmaku    bool // 清屏时保留弹幕: Douyin's bullet comments keep flying in 清屏 (#902)
-	keepOverlay     bool // 沉浸播放 off: Douyin's bar, caption and rail stay while it plays (#143)
+	keepOverlay     bool // 沉浸播放 off: the players' controls, Douyin's caption and rail stay while it plays (#143)
+	immersiveAt     time.Time // when 沉浸播放's key went down; zero while it is up (#2093)
 	revealOnSwitch  bool // 切换视频时显示文案: in 沉浸播放 a switch shows the caption and bar until they idle out again (#765)
 	hideMusic       bool // 音乐标签 off: the caption names no music (#1804)
 	keepIdleCaption bool // 空闲时保留标题: in 沉浸播放 keep a single unshaded author + title line after controls hide (#795)
@@ -679,6 +687,8 @@ type app struct {
 	videoMuteAppliedKey string
 
 	dockLabels     bool          // 侧栏显示文字: the dock's names stay under its icons (#151)
+	dockKeep       bool          // 侧边栏自动收起 off: the dock stays open, or folded by dockFolded (#2087)
+	dockFolded     bool
 	theater        bool          // 网页全屏: the video fills the window, the dock and bars away
 	theaterPrev    bool          // theater as it was when full screen came on, which leaving it by toggle restores (#24)
 	tookScreen     bool          // the player made the window full screen, and takes it out again; false for one the user made so (#1544)
@@ -1077,6 +1087,7 @@ type app struct {
 	ttSnap               *platformSnapshot
 	subtitlesOff         bool
 	subSize              float32 // 字幕大小, a scale of subSizes; 0 for 标准
+	subSecondTop         bool    // 副字幕在上
 	subTranslateOff      bool
 	ytSubtitlesOff       bool // MyYouTube's own, apart from TikTok's above (#758)
 	ytSubTranslateOff    bool
@@ -1982,37 +1993,42 @@ func turn(on *bool, n *int, want bool) {
 func (a *app) sendWrite(s *slot, busy, on *bool, n *int, send func(string, bool) error, what string, had bool) {
 	want, id, post := *on, s.v.ID, a.accountPost()
 	*busy = true
+	settle := func(err error) {
+		*busy = false
+		if err == nil {
+			switch what {
+			case "点赞":
+				a.markMineDirty("喜欢")
+			case "收藏":
+				a.markMineDirty("收藏")
+			}
+			if *on != want { // pressed again meanwhile
+				a.sendWrite(s, busy, on, n, send, what, want)
+			}
+			return
+		}
+		turn(on, n, had)
+		a.toast = onOff(want, "", "取消") + what + "没成功：" + err.Error()
+		switch {
+		case errors.Is(err, tiktok.ErrNeedLogin):
+			a.signedIn = false
+			a.openTikTokLogin()
+		case errors.Is(err, dy.ErrNeedLogin):
+			a.recheckLogin(onOff(want, "", "取消") + what)
+		case a.verifyPassport(err, func([]byte) {
+			turn(on, n, want)
+			a.toast = "验证通过，已" + onOff(want, "", "取消") + what
+		}):
+		}
+	}
 	go func() {
 		err := send(id, want)
 		post(func() {
-			*busy = false
-			if err == nil {
-				switch what {
-				case "点赞":
-					a.markMineDirty("喜欢")
-				case "收藏":
-					a.markMineDirty("收藏")
-				}
-				if *on != want { // pressed again meanwhile
-					a.sendWrite(s, busy, on, n, send, what, want)
-				}
+			if errors.Is(err, tiktok.ErrVerify) { // what shows stays until the verification is over
+				a.verifyTikTok(id, func() error { return send(id, want) }, func(err error) { post(func() { settle(err) }) })
 				return
 			}
-			turn(on, n, had)
-			a.toast = onOff(want, "", "取消") + what + "没成功：" + err.Error()
-			switch {
-			case errors.Is(err, tiktok.ErrNeedLogin):
-				a.signedIn = false
-				a.openTikTokLogin()
-			case errors.Is(err, tiktok.ErrVerify):
-				a.verifyTikTok(id, nil)
-			case errors.Is(err, dy.ErrNeedLogin):
-				a.recheckLogin(onOff(want, "", "取消") + what)
-			case a.verifyPassport(err, func([]byte) {
-				turn(on, n, want)
-				a.toast = "验证通过，已" + onOff(want, "", "取消") + what
-			}):
-			}
+			settle(err)
 		})
 	}()
 }
@@ -2053,32 +2069,37 @@ func (a *app) toggleCommentLike(sh *sheet, id string, reply bool) {
 	}
 	sh.liking[id] = true
 	video, send, post := sh.v.ID, a.likeComment, a.accountPost()
+	settle := func(err error) {
+		delete(sh.liking, id)
+		if err == nil {
+			return
+		}
+		if cm := sh.find(id); cm != nil { // the list may have grown meanwhile: find it again
+			cm.Liked, cm.Likes = !want, cm.Likes-step
+		}
+		a.toast = onOff(want, "", "取消") + "赞评论没成功：" + err.Error()
+		switch {
+		case errors.Is(err, tiktok.ErrNeedLogin):
+			a.signedIn = false
+			a.openTikTokLogin()
+		case errors.Is(err, dy.ErrNeedLogin):
+			a.recheckLogin(onOff(want, "", "取消") + "赞评论")
+		case a.verifyPassport(err, func([]byte) {
+			if cm := sh.find(id); cm != nil && cm.Liked != want {
+				cm.Liked, cm.Likes = want, cm.Likes+step
+			}
+			a.toast = "验证通过，已" + onOff(want, "", "取消") + "赞评论"
+		}):
+		}
+	}
 	go func() {
 		err := send(video, id, reply, want)
 		post(func() {
-			delete(sh.liking, id)
-			if err == nil {
+			if errors.Is(err, tiktok.ErrVerify) {
+				a.verifyTikTok(video, func() error { return send(video, id, reply, want) }, func(err error) { post(func() { settle(err) }) })
 				return
 			}
-			if cm := sh.find(id); cm != nil { // the list may have grown meanwhile: find it again
-				cm.Liked, cm.Likes = !want, cm.Likes-step
-			}
-			a.toast = onOff(want, "", "取消") + "赞评论没成功：" + err.Error()
-			switch {
-			case errors.Is(err, tiktok.ErrNeedLogin):
-				a.signedIn = false
-				a.openTikTokLogin()
-			case errors.Is(err, tiktok.ErrVerify):
-				a.verifyTikTok(video, nil)
-			case errors.Is(err, dy.ErrNeedLogin):
-				a.recheckLogin(onOff(want, "", "取消") + "赞评论")
-			case a.verifyPassport(err, func([]byte) {
-				if cm := sh.find(id); cm != nil && cm.Liked != want {
-					cm.Liked, cm.Likes = want, cm.Likes+step
-				}
-				a.toast = "验证通过，已" + onOff(want, "", "取消") + "赞评论"
-			}):
-			}
+			settle(err)
 		})
 	}()
 }
@@ -3707,7 +3728,12 @@ func (a *app) moreReplies(th *thread) {
 						th.verified = false
 					} else {
 						th.msg = "TikTok 需要验证，完成后会自动载入"
-						a.verifyTikTok(th.video, func() { th.verified = true; a.moreReplies(th) })
+						a.verifyTikTok(th.video, a.ttCommentsProbe(th.video), func(err error) {
+							if err == nil {
+								th.verified = true
+								a.moreReplies(th)
+							}
+						})
 					}
 				case !errors.Is(err, dy.ErrVerify):
 				case sh == nil || a.sheet != sh || sh.tab != sheetTabComments || !th.open:
@@ -4096,7 +4122,12 @@ func (a *app) moreComments(sh *sheet) {
 						sh.verified = false
 					} else if a.sheet == sh {
 						sh.msg = "TikTok 需要验证，完成后会自动载入"
-						a.verifyTikTok(sh.v.ID, func() { sh.verified = true; a.moreComments(sh) })
+						a.verifyTikTok(sh.v.ID, a.ttCommentsProbe(sh.v.ID), func(err error) {
+							if err == nil {
+								sh.verified = true
+								a.moreComments(sh)
+							}
+						})
 					}
 				case !errors.Is(err, dy.ErrVerify):
 				case sh.verified:

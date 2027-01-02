@@ -50,6 +50,8 @@ object VideoOrientationStore {
     private val state = mutableStateOf(VideoOrientation())
     private var loaded = false
 
+    internal fun invalidate() { loaded = false }
+
     @Composable
     fun remember(): State<VideoOrientation> {
         val context = LocalContext.current

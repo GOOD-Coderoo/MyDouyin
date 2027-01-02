@@ -187,13 +187,13 @@ func (p *Provider) ResolveStream(ctx context.Context, req live.StreamRequest) (l
 	plan.Headers = yt.MediaHeadersFor(sess)
 	plan.Referer = plan.Headers["Referer"]
 	plan.Qualities = playbackQualities(sess, req.QualityID)
-	manual := !plan.Qualities[0].Active
-	if !manual && sess != nil && validManifest(sess.HLSManifestURL) {
-		plan.HlsURL = sess.HLSManifestURL
-		plan.Lines = []live.Line{{ID: "hls", Label: "YouTube", Protocol: "hls", URL: plan.HlsURL, Active: true}}
-	}
+	// As MyYouTube plays it (yt.WatchSession.PlaysHLS): the segments of the web
+	// HLS manifest answer 403 where there is a SABR stream (#2047).
 	if len(AdaptiveFormats(sess)) > 0 {
 		plan.DesktopSource = sess
+	} else if validManifest(sess.HLSManifestURL) {
+		plan.HlsURL = sess.HLSManifestURL
+		plan.Lines = []live.Line{{ID: "hls", Label: "YouTube", Protocol: "hls", URL: plan.HlsURL, Active: true}}
 	}
 	return plan, nil
 }
@@ -381,6 +381,27 @@ func (p *Provider) HotRooms(ctx context.Context, page int) ([]live.SearchRoom, b
 		return nil, false, err
 	}
 	return p.liveRooms(feed.Items, 0), false, nil
+}
+
+// areas are searches of what is on air, each ID the words searched: YouTube
+// lists no live rooms by region (#2048).
+var areas = []live.Area{
+	{ID: "K-Pop live", Name: "K-Pop"},
+	{ID: "한국 라이브", Name: "韩国"},
+	{ID: "台灣 直播", Name: "台湾"},
+	{ID: "Southeast Asia live", Name: "东南亚"},
+	{ID: "USA live", Name: "美国"},
+}
+
+func (p *Provider) Areas(context.Context) ([]live.Area, error) { return areas, nil }
+
+// AreaRooms is the one page of results for the words of area.
+func (p *Provider) AreaRooms(ctx context.Context, area string, page int) ([]live.SearchRoom, bool, error) {
+	if page > 1 {
+		return nil, false, nil
+	}
+	rooms, err := p.Search(ctx, area, 0)
+	return rooms, false, err
 }
 
 // liveRooms is the broadcasts on air among items, at most limit if above 0.

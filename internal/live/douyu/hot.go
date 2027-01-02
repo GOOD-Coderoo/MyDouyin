@@ -17,7 +17,11 @@ func (c *Client) HotRooms(ctx context.Context, page int) ([]live.SearchRoom, boo
 	return c.AreaRooms(ctx, "0_0", page)
 }
 
-// Areas are Douyu's 分类, each named level_id as its room lists are.
+// danceArea is 舞蹈团播, a third-level part of 星秀 that 分类 leaves out (#2048).
+var danceArea = live.Area{ID: "3_3669", Name: "舞蹈"}
+
+// Areas are Douyu's 分类, each named level_id as its room lists are, then
+// danceArea.
 func (c *Client) Areas(ctx context.Context) ([]live.Area, error) {
 	raw, err := c.doGet(ctx, "https://m.douyu.com/api/cate/list", DesktopUA, "https://m.douyu.com/", "")
 	if err != nil {
@@ -47,7 +51,7 @@ func (c *Client) Areas(ctx context.Context) ([]live.Area, error) {
 	for _, g := range list.Data.Groups {
 		out = append(out, live.Area{ID: "1_" + strconv.Itoa(g.ID), Name: strings.TrimSpace(g.Name), Children: games[g.ID]})
 	}
-	return out, nil
+	return append(out, danceArea), nil
 }
 
 // AreaRooms is HotRooms for one of Areas.

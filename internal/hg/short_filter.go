@@ -2,7 +2,9 @@ package hg
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -15,6 +17,83 @@ import (
 )
 
 const shortFilterPath = "/reading/distribution/category/landpage/v1/"
+
+// The SDK drops its s1 cursor on an empty page or a stalled next_offset,
+// even when the server says has_more. Keep the query, session and filter_ids.
+type shortFilterCursor struct {
+	Offset     int                 `json:"o"`
+	Seen       []string            `json:"s,omitempty"`
+	Session    string              `json:"x,omitempty"`
+	Selections map[string][]string `json:"q,omitempty"`
+}
+
+func (c *Client) shortFilterPage(ctx context.Context, query sdk.ShortFilterQuery) (Page[Series], error) {
+	cur := shortFilterCursor{Selections: query.Selections}
+	if query.Cursor != "" {
+		raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(query.Cursor, "s1."))
+		if err != nil || json.Unmarshal(raw, &cur) != nil {
+			return Page[Series]{}, errors.New("hg: invalid category cursor")
+		}
+	}
+	seen := make(map[string]bool, len(cur.Seen))
+	for _, id := range cur.Seen {
+		seen[id] = true
+	}
+	ctx, capture := withRawCapture(ctx, shortFilterPath)
+	for range 5 {
+		page, err := c.sdkClient().ShortFilter(ctx, query)
+		if err != nil && !errors.Is(err, sdk.ErrContentUnavailable) {
+			return Page[Series]{}, err
+		}
+		var out Page[Series]
+		count := 0
+		if page != nil {
+			count = len(page.Items)
+			for _, item := range mapSeriesSummaries(page.Items) {
+				if !seen[item.ID] {
+					seen[item.ID] = true
+					cur.Seen = append(cur.Seen, item.ID)
+					out.Items = append(out.Items, item)
+				}
+			}
+			if !page.HasMore || (page.Cursor != "" && len(out.Items) > 0) {
+				out.Cursor, out.HasMore = page.Cursor, page.HasMore
+				return out, nil
+			}
+		}
+		var response struct {
+			Data struct {
+				More    bool            `json:"has_more"`
+				Next    int             `json:"next_offset"`
+				Session json.RawMessage `json:"session_id"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(capture.bytes(), &response); err != nil {
+			return out, err
+		}
+		if !response.Data.More {
+			return out, nil
+		}
+		if session := strings.Trim(string(response.Data.Session), `"`); session != "" {
+			cur.Session = session
+		}
+		if response.Data.Next > cur.Offset {
+			cur.Offset = response.Data.Next
+		} else {
+			cur.Offset += max(1, count)
+		}
+		raw, err := json.Marshal(cur)
+		if err != nil {
+			return out, err
+		}
+		query.Cursor = "s1." + base64.RawURLEncoding.EncodeToString(raw)
+		if len(out.Items) > 0 {
+			out.Cursor, out.HasMore = query.Cursor, true
+			return out, nil
+		}
+	}
+	return Page[Series]{}, errors.New("红果分类连续返回空页或重复内容，请重试")
+}
 
 type shortFilterPicksKey struct{}
 

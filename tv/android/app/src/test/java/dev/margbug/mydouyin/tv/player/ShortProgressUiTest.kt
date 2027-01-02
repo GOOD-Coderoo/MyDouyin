@@ -698,6 +698,20 @@ class ShortProgressUiTest {
         assertTrue("expected seek near 135s, got ${seeked}ms", seeked in 125_000L..145_000L)
         composeRule.onNodeWithContentDescription("播放进度").assertExists()
 
+        // #2079: a drag moves from where the video is, wherever on the bar it starts; a tap jumps to it.
+        fakePlayer.positionMs = 45_000L
+        composeRule.mainClock.advanceTimeBy(600)
+        composeRule.onNodeWithContentDescription("播放进度").performTouchInput {
+            down(Offset(width * 0.9f, centerY))
+            moveTo(Offset(width * 0.75f, centerY))
+            up()
+        }
+        composeRule.waitForIdle()
+        assertTrue("15% back from 45s, got ${fakePlayer.seeks.last()}ms", fakePlayer.seeks.last() in 18_000L..30_000L)
+        composeRule.onNodeWithContentDescription("播放进度").performTouchInput { click(Offset(width * 0.5f, centerY)) }
+        composeRule.waitForIdle()
+        assertTrue("a tap jumps to 90s, got ${fakePlayer.seeks.last()}ms", fakePlayer.seeks.last() in 88_000L..92_000L)
+
         // 2. Non-live Hongguo short drama shows seek bar and duration readout.
         composeRule.runOnIdle {
             fakePlayer.positionMs = 120_000L

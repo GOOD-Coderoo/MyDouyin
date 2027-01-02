@@ -10,12 +10,15 @@ import android.content.Intent
 import android.content.res.Configuration
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,6 +44,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -78,6 +83,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -87,9 +93,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -143,9 +149,9 @@ import dev.margbug.mydouyin.tv.player.TouchStageGestures
 import dev.margbug.mydouyin.tv.player.shortFeedTap
 import dev.margbug.mydouyin.tv.player.TouchStageLayout
 import dev.margbug.mydouyin.tv.player.VerticalPan
+import dev.margbug.mydouyin.tv.core.VideoScaleMode
 import dev.margbug.mydouyin.tv.player.WarmSlotFrame
 import dev.margbug.mydouyin.tv.player.canOpenCreatorPage as canOpenDouyinCreatorPage
-import dev.margbug.mydouyin.tv.player.coverContentScale
 import dev.margbug.mydouyin.tv.player.feedPoolCapacity
 import dev.margbug.mydouyin.tv.player.forVideo
 import dev.margbug.mydouyin.tv.player.isLowRamDevice
@@ -267,8 +273,9 @@ internal fun EmbeddedPhoneShortFeed(vm: AppViewModel, mode: Mode, cards: List<Me
     var phase by remember(feedKey) { mutableStateOf(ShortPhase.FEED_PLAYING) }
     var drawerTab by remember(feedKey) { mutableStateOf(ShortDrawerTab.COMMENTS) }
     val playing = vm.embeddedFeedKey == feedKey && vm.playbackQueue?.feedKey == feedKey
-    // Douyin 推荐 turns for its 横屏 pill, or with 横屏视频自动横屏播放 for a wide video; never in a shared window (#1021, #969).
-    if (mode == Mode.DOUYIN && onTop) {
+    // Douyin 推荐 and 刷剧 (#2063) turn for their 横屏 pill, 推荐 also with 横屏视频自动横屏播放 for a wide video; never in a
+    // shared window (#1021, #969).
+    if ((mode == Mode.DOUYIN || vm.playback.session?.isShortDrama == true) && onTop) {
         val auto = vm.feedAutoLandscape && playing && vm.playback.session?.let { it.isDouyinShortVideo && it.photos.isEmpty() } == true
         TouchPlayerOrientation(vm.playback, autoLandscape = auto, orientationPref = vm.touchOrientation)
     }
@@ -277,7 +284,7 @@ internal fun EmbeddedPhoneShortFeed(vm: AppViewModel, mode: Mode, cards: List<Me
         if (!playing) {
             vm.embeddedCard(feedKey, cards)?.let { LeftVideoCover(vm, it) }
             // Under a page being swiped away the feed is not loading, only waiting.
-            if (onTop) PhoneText(
+            if (onTop && vm.playback.leftFrame == null) PhoneText(
                 if (first == null && !refreshing) "这个频道还没有视频" else "加载中…",
                 Modifier.align(Alignment.Center),
                 style = onVideo(PhoneTypography.label),
@@ -384,6 +391,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
     val locked = lock.locked
     val mode = shortCellMode(session, card, embedded = host.embedded)
     val live = session?.isLive == true
+    val livePreview = host.embedded && live && session?.source == Mode.DOUYIN && pb.request?.livePreview == true
     val hidden = roomHidden.takeIf { live } ?: videoHidden
     fun hideControls(on: Boolean) {
         if (live) roomHidden = on else videoHidden = on
@@ -396,7 +404,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
     val canShowProgress = session != null && !live && slides == null
     var seekRevision by remember(session?.sessionId) { mutableIntStateOf(0) }
     val (positionMs, durationMs) = rememberShortProgress(pb, session?.sessionId, seekRevision)
-    val hasProgress = canShowProgress && durationMs > 0L
+    val hasProgress = canShowProgress && durationMs > 0L && (session.isShortDrama || !vm.phoneOverlay.appearance.progressHidden)
     var scrubMs by remember(session?.sessionId) { mutableStateOf<Long?>(null) }
     var scrubStartMs by remember(session?.sessionId) { mutableLongStateOf(0L) }
     // What reads this video's own state is a lambda, not a local fun: references to one compare equal from video to
@@ -409,13 +417,17 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
     var fullScreen by rememberSaveable { mutableStateOf(false) }
     val fullScreenButton = host.embedded && LocalTouchLayout.current == TouchLayout.Tablet
     BackHandler(enabled = fullScreen) { fullScreen = false }
-    // A phone turns Douyin with 横屏 / 竖屏: the full-screen feed in its header, 推荐 with its own pill (#1021).
-    // Turned, 推荐 fills the screen and back turns it upright again.
-    val canTurn = !fullScreenButton && !LocalInMultiWindow.current && LocalActivity.current != null &&
-        (session?.source ?: card?.source) == Mode.DOUYIN
+    // A phone turns Douyin with 横屏 / 竖屏: the full-screen feed in its header, 推荐 with its own pill (#1021), as 刷剧 has (#2063).
+    // Turned, 推荐 fills the screen. Back turns either upright before it leaves (#2068); a tablet that was not turned
+    // by hand is only held that way.
+    val mayTurn = !fullScreenButton && !LocalInMultiWindow.current && LocalActivity.current != null
+    val canTurn = mayTurn &&
+        ((session?.source ?: card?.source) == Mode.DOUYIN || host.embedded && session?.isShortDrama == true)
     val landscapeNow = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val turned = host.embedded && canTurn && landscapeNow
-    BackHandler(enabled = turned) { pb.turnLandscape(false) }
+    val turned = canTurn && landscapeNow &&
+        (host.embedded || LocalTouchLayout.current == TouchLayout.Phone || pb.manualLandscape == true)
+    val turnUpright = { pb.turnLandscape(false) }
+    BackHandler(enabled = turned, onBack = turnUpright)
     val turnedDouyin = canTurn && landscapeNow && LocalTouchLayout.current == TouchLayout.Phone && session?.isDouyinShortVideo == true
     // In the embedded feed, clean screen also hides the shell's header and the tablet sidebar (#866).
     val hideShell = host.embedded && (clean || hidden || fullScreen || turned || locked)
@@ -427,21 +439,19 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         if (clean == on) return
         clean = on
         if (!on) hideControls(false)
-        vm.showToast(if (on) "已进入清屏，双指捏合可退出" else "已退出清屏")
     }
     fun toggleControls() {
         if (clean) setClean(false) else hideControls(!hidden)
     }
     fun lockScreen() {
         lock = TouchLock.OPEN.iconTapped()
-        vm.showToast("已锁定屏幕")
     }
 
     val pool = rememberWarmPool(vm, queue?.cards, queue?.index, stepsEpisodes = vm.swipeStepsEpisodes)
     val haptics = LocalHapticFeedback.current
     // Full-screen landscape on a phone pans brightness and volume at its sides, as the long player did for 红果 (#1081),
     // unless 横屏上下滑动 says otherwise (#1402).
-    val meters = rememberStageMeters()
+    val meters = rememberStageMeters(pb)
     DisposableEffect(meters) { onDispose { meters.restoreBrightness() } }
     val phoneFullWindow = LocalTouchLayout.current == TouchLayout.Phone && !LocalInMultiWindow.current
     // The full-screen feed floats into picture-in-picture as the long player does: the window shows the picture alone.
@@ -474,7 +484,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
     if (swipeBack) {
         val outsideScrubber = { at: Offset -> at.y < slide.height - bottomGuardPx }
         PhoneSwipeBackRulesEffect(
-            blocked = clean || scrubMs != null || drawer || options || douyinShare || !gestures,
+            blocked = turned || clean || scrubMs != null || drawer || options || douyinShare || !gestures,
             shouldBegin = outsideScrubber,
             allowFullWidth = { turning == null && !picturesComing && outsideScrubber(it) },
         )
@@ -496,7 +506,12 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                     },
                     onCreator = if (swipesToAuthor && turning == null && !picturesComing && canOpenCreatorPage(session, card)) openPage else null,
                     // The swipe-back container moves the page with the finger instead.
-                    onBack = if (swipeBack) null else host.back,
+                    onBack = when {
+                        host.embedded -> null
+                        turned -> turnUpright
+                        swipeBack -> null
+                        else -> host.back
+                    },
                 ),
             ),
     ) {
@@ -514,9 +529,16 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         }
         // The embedded feed sits under the shell's floating header.
         val topChrome = topSafeInset + if (host.embedded) EmbeddedHeaderHeight else TouchPlayerHeaderHeight
+        val stageWidth = maxWidth
         val stageHeight = maxHeight
         val orientation by VideoOrientationStore.remember()
-        val layout = resolveTouchStageLayout(vm.playingVideoScale.forVideo(pb.isLandscapeVideo), maxWidth, maxHeight, orientation.shownAspect(pb.videoAspect), topSafeInset)
+        val overDock = host.embedded && vm.dockOverFeed() && !fullScreenButton
+        // What 抖音同款 leaves under the picture: the dock in a tab, 抖音's own 48 dp comment bar elsewhere (#1991).
+        val bottomBar = if (inPip) 0.dp else maxOf(
+            48.dp,
+            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (overDock) PhoneDockHeight else 0.dp,
+        )
+        val layout = resolveTouchStageLayout(vm.playingVideoScale.forVideo(pb.isLandscapeVideo), maxWidth, maxHeight, orientation.shownAspect(pb.videoAspect), topSafeInset, bottomBar)
         if (!portrait && !layout.fillsParent && !vm.settings.oledPureBlack && coverUrl.isNotEmpty()) {
             Cover(coverUrl, Modifier.matchParentSize().blur(48.dp), alpha = 0.32f, placeholder = Color.Black)
             Box(Modifier.matchParentSize().background(Color(0x66000000)))
@@ -535,9 +557,11 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                         .background(Color.Black),
                 ) {
                     if (neighbor is MediaCard) {
-                        val scale = vm.shortVideoScale(neighbor.source).forVideo(PlaybackController.expectedAspectFor(neighbor) > 1f)
+                        val aspect = PlaybackController.expectedAspectFor(neighbor)
+                        val next = resolveTouchStageLayout(vm.shortVideoScale(neighbor.source).forVideo(aspect > 1f), stageWidth, stageHeight, aspect, topSafeInset, bottomBar)
+                        val shown = next.stageSize?.takeIf { next.mode == VideoScaleMode.DOUYIN_FILL }
                         // The stage is black in the light theme too, whose own placeholder is near white (#1881).
-                        Cover(coverOf(neighbor), Modifier.fillMaxSize(), contentScale = scale.coverContentScale(), placeholder = Color.Black)
+                        Cover(coverOf(neighbor), if (shown != null) Modifier.size(shown) else Modifier.fillMaxSize(), contentScale = next.coverScale, placeholder = Color.Black)
                     } else {
                         EpisodeSlideCard(coverUrl, at + 1, loading = false, modifier = Modifier.fillMaxSize())
                     }
@@ -558,7 +582,8 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         }
         val stageOffset = Modifier.matchParentSize().offset { IntOffset(0, slide.offset.roundToInt()) }.then(lift).testTag(SHORT_STAGE_TAG)
         slots.stage(coverUrl, stageOffset, !clean, layout)
-        WarmFrame(pool, vm, stageOffset)
+        WarmFrame(pool, vm, bottomBar, stageOffset)
+        LeftFrame(pb, stageOffset)
         EpisodeLoadingCover(vm, coverUrl, slid = page?.key != null && page.key == slide.slidIn, stageOffset)
         if (slides != null && !pb.switching) PhotoStage(session!!.photos, slides, vm.client, pb.isPlaying, stageOffset)
 
@@ -631,17 +656,25 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 pb.boost(true)
             }
         }
+        // 清屏 leaves the picture bare: 退出清屏 comes up with a tap and goes again by itself (#2069).
+        var exitShown by remember(clean) { mutableStateOf(true) }
+        var exitTaps by remember { mutableIntStateOf(0) }
+        AutoHideControlsEffect(running = clean, restart = exitTaps) { exitShown = false }
         if (gestures) {
             StageGestures(
                 vm, live,
+                onTap = {
+                    exitShown = true
+                    exitTaps++
+                },
                 onPause = playPause,
-                tapTogglesControls = douyinLandscape || !clean && tapOnlyShowsControls(hidden, session, vm.settings.doubleTapLike),
+                tapTogglesControls = douyinLandscape || !clean && tapOnlyShowsControls(hidden, session, vm.settings.doubleTapLike, look.autoHideControls),
                 middlePauses = session?.isShortDrama == true && !hidden && !clean,
                 onToggleControls = {
                     if (douyinLandscape) {
                         landscapeControls = if (clean || controlsHidden) LandscapeControls.ALL else LandscapeControls.TURN_ONLY
                         if (clean) setClean(false)
-                    } else toggleControls()
+                    } else if (!clean || !portrait) toggleControls()
                 },
                 onLike = ::likeAt,
                 quadrant = quadrantActions,
@@ -680,9 +713,12 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             if (douyinLandscape) landscapeControls = LandscapeControls.HIDDEN else hideControls(true)
         }
         val controlsOpacity = look.effectiveControlsAlpha()
+        // Upright, a drama's 横屏 is under its picture, as 红果's own app has it (#2104), not in the header; there it is
+        // still one of 显示顶部快捷按钮's (#1980).
+        val turnsUnderPicture = mayTurn && !landscapeNow && session?.isShortDrama == true && (host.embedded || look.topKeysShown)
         val guests = seatGuests(
-            rememberLiveGuests(vm, session),
-            layout.stageSize?.takeIf { orientation.isDefault }?.let { DpRect(DpOffset((maxWidth - it.width) / 2, pictureTop), it) },
+            rememberLiveGuests(vm, session.takeUnless { livePreview }),
+            layout.stageSize?.takeIf { orientation.isDefault && layout.mode != VideoScaleMode.DOUYIN_FILL }?.let { DpRect(DpOffset((maxWidth - it.width) / 2, pictureTop), it) },
             DpSize(maxWidth, maxHeight),
             floor = if (portrait) maxHeight * FEED_GUESTS_FLOOR else maxHeight - 56.dp,
         )
@@ -733,16 +769,33 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             FeedPeekProgress(scrubMs ?: positionMs, durationMs, look, Modifier.align(Alignment.BottomCenter))
         }
         if (clean && !listening && !inPip && !locked) {
+            CleanHint(
+                Modifier.align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                    .padding(bottom = 24.dp),
+            )
             // Landscape keeps the whole picture: the controls' tap or a pinch leaves clean screen (#882).
-            if (portrait) {
-                ExitCleanPill(
-                    { setClean(false) },
-                    Modifier.align(Alignment.BottomCenter)
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                        .padding(bottom = 24.dp)
-                        .alpha(controlsOpacity),
-                )
-            }
+            AnimatedVisibility(
+                portrait && exitShown,
+                Modifier.align(Alignment.BottomEnd)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(end = 12.dp, bottom = 12.dp)
+                    .alpha(controlsOpacity),
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) { ExitCleanPill({ setClean(false) }) }
+        } else if (canShowControls && livePreview) {
+            PhoneText(
+                "点击进入直播间",
+                Modifier.align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(bottom = 100.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0x99000000))
+                    .clickable(role = Role.Button, onClick = vm::enterLivePreview)
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                style = onVideo(PhoneTypography.label),
+            )
         } else if (chrome && session != null) {
             if (mode == ShortCellMode.LIVE) {
                 LiveGuestTags(guests.seated, vm::openLiveGuest, Modifier.matchParentSize().offset { IntOffset(0, slide.offset.roundToInt()) }.alpha(controlsOpacity))
@@ -759,9 +812,13 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             }
             ShortBottomChrome(
                 vm, session, card, mode, host,
-                turn = if (canTurn && session.isDouyinShortVideo && (host.embedded || landscapeNow)) {
-                    TurnState(landscapeNow, pb.landscapeLocked, pill = host.embedded)
-                } else null,
+                turn = when {
+                    turnsUnderPicture -> TurnState(landscape = false, locked = false, pill = true)
+                    canTurn && (session.isDouyinShortVideo || session.isShortDrama) && (host.embedded || landscapeNow) ->
+                        TurnState(landscapeNow, pb.landscapeLocked, pill = host.embedded)
+                    else -> null
+                },
+                turnPlace = if (turnsUnderPicture) Modifier.underPicture(stageBounds, pictureTop + pictureHeight) else Modifier,
                 positionMs = positionMs,
                 durationMs = if (hasProgress) durationMs else 0L,
                 progressHidden = progressHidden,
@@ -785,23 +842,23 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 onPlayPause = playPause,
                 onLock = ::lockScreen,
                 modifier = Modifier.align(Alignment.BottomCenter),
-                dockRoom = if (host.embedded && vm.dockOverFeed() && !fullScreenButton) Modifier.aboveDock() else Modifier,
+                dockRoom = if (overDock) Modifier.aboveDock() else Modifier,
             )
-            if (fullScreenButton) {
-                PhoneIconButton(
-                    if (fullScreen) PhoneIcons.Minimize else PhoneIcons.Maximize,
-                    if (fullScreen) "退出全屏" else "全屏观看",
-                    { fullScreen = !fullScreen },
-                    Modifier.align(Alignment.TopEnd)
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))
-                        .padding(12.dp)
-                        .alpha(controlsOpacity),
-                    size = 40.dp,
-                    containerColor = Color(0x66000000),
-                    borderColor = Color(0x47FFFFFF),
-                    tint = Color.White,
-                )
-            }
+        }
+        if (fullScreenButton && chrome && session != null) {
+            PhoneIconButton(
+                if (fullScreen) PhoneIcons.Minimize else PhoneIcons.Maximize,
+                if (fullScreen) "退出全屏" else "全屏观看",
+                { fullScreen = !fullScreen },
+                Modifier.align(Alignment.TopEnd)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))
+                    .padding(12.dp)
+                    .alpha(controlsOpacity),
+                size = 40.dp,
+                containerColor = Color(0x66000000),
+                borderColor = Color(0x47FFFFFF),
+                tint = Color.White,
+            )
         }
 
         if (listening) ListenStage(vm, Modifier.matchParentSize())
@@ -817,8 +874,10 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 staysLandscape = session != null && !session.turnsForOneVideo && session.source != Mode.DOUYIN && !session.isShortDrama,
                 onFullScreen = { setClean(true) },
                 turnsPicture = !listening && session?.photos.isNullOrEmpty(),
+                keysShown = look.topKeysShown,
+                turnKey = !turnsUnderPicture,
                 onPip = if (pip?.supported == true && session != null && !listening) ({ if (!pip.enter()) vm.showToast("当前设备暂不支持画中画") }) else null,
-            ) { host.back?.invoke() }
+            ) { if (turned) turnUpright() else host.back?.invoke() }
         }
 
         if (!listening && !inPip) {
@@ -826,11 +885,8 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         }
 
         if (!inPip) {
-            PhoneScreenLock(lock, controlsShown = false) { next ->
-                if (locked && !next.locked) {
-                    hideControls(false)
-                    vm.showToast("已解锁屏幕")
-                }
+            PhoneScreenLock(lock, controlsShown = false, quiet = true) { next ->
+                if (locked && !next.locked) hideControls(false)
                 lock = next
             }
         }
@@ -964,6 +1020,8 @@ private fun rememberShortProgress(pb: PlaybackController, sessionId: String?, re
 private fun StageGestures(
     vm: AppViewModel,
     live: Boolean,
+    /** Every tap on the picture, ahead of what it does. */
+    onTap: () -> Unit,
     onPause: () -> Unit,
     /** Whether a single tap shows or hides the controls rather than pausing: Douyin in landscape (#1080), [tapOnlyShowsControls]. */
     tapTogglesControls: Boolean,
@@ -989,6 +1047,7 @@ private fun StageGestures(
 ) {
     val pb = vm.playback
     val haptics = LocalHapticFeedback.current
+    val anyTap by rememberUpdatedState(onTap)
     val pause by rememberUpdatedState(onPause)
     val toggleControls by rememberUpdatedState(onToggleControls)
     val like by rememberUpdatedState(onLike)
@@ -1005,6 +1064,7 @@ private fun StageGestures(
             var boosted = false
             fun isStageMiddle(at: Offset): Boolean = with(60.dp.toPx()) { abs(at.x - size.width / 2f) < this && abs(at.y - size.height / 2f) < this }
             fun tapped(double: Boolean, at: Offset) {
+                anyTap()
                 if (double && bound.run(gestures.resolve(QuadrantGesture.DOUBLE_TAP, at, size), at)) return
                 val actions = pb.session?.actions
                 val pausedDrama = pb.session?.isShortDrama == true && pb.player?.playWhenReady == false
@@ -1072,6 +1132,8 @@ private fun ShortBottomChrome(
     mode: ShortCellMode,
     host: ShortFeedHost,
     turn: TurnState?,
+    /** Where a drama's [turn] goes from its place over the caption. */
+    turnPlace: Modifier,
     positionMs: Long,
     durationMs: Long,
     progressHidden: Boolean,
@@ -1102,6 +1164,7 @@ private fun ShortBottomChrome(
     val openPage = playerCreatorOpener(vm)
     val producer = session.drama?.producer
     val context = LocalContext.current
+    val douyinRoom = mode == ShortCellMode.LIVE && session.source == Mode.DOUYIN
     val verticalLive = mode == ShortCellMode.LIVE && (session.source == Mode.DOUYIN || session.source == Mode.TIKTOK)
     var chatOn by rememberSaveable(session.sessionId) { mutableStateOf(true) }
     val chat = remember(session.sessionId) { ShortLiveChat() }
@@ -1133,10 +1196,16 @@ private fun ShortBottomChrome(
                             },
                             modifier = Modifier.weight(1f),
                         )
+                        if (douyinRoom) {
+                            if (!vm.isSignedIn(Mode.DOUYIN)) Spacer(Modifier.weight(1f))
+                            PhoneIconButton(PhoneIcons.Share, "分享直播间", { share(context, session, card) },
+                                size = 36.dp, iconSize = 16.dp, tint = Color.White,
+                                containerColor = Color(0x59000000), borderColor = Color.Transparent)
+                        }
                     }
                 }
                 // A drama's 弹 is in its control bar below.
-                if (!drama) {
+                if (!drama && !douyinRoom) {
                     Row(
                         swipes.testTag(SHORT_PILLS_TAG).alpha(controlsOpacity),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1149,10 +1218,12 @@ private fun ShortBottomChrome(
                         LockKey(onLock)
                         if (turn != null) TurnPills(turn, vm.playback)
                     }
+                } else if (turn != null) {
+                    Row(turnPlace.then(swipes).alpha(controlsOpacity), horizontalArrangement = Arrangement.spacedBy(8.dp)) { TurnPills(turn, vm.playback) }
                 }
                 if (look.captionShown && drama) {
                     DramaCaption(vm, session, card, swipes, Modifier.testTag(SHORT_CAPTION_TAG).alpha(look.captionAlpha))
-                } else if (look.captionShown) {
+                } else if (look.captionShown && !douyinRoom) {
                     Column(
                         Modifier.testTag(SHORT_CAPTION_TAG).alpha(look.captionAlpha),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1200,7 +1271,7 @@ private fun ShortBottomChrome(
                 delay(500)
                 vm.loadDramaEpisodes(session)
             }
-            if (look.railShown) PhoneShortRail(
+            if (look.railShown && !douyinRoom) PhoneShortRail(
                 mode = mode,
                 commentCount = episode?.let { vm.commentTotals[it] } ?: session.actions.commentCount,
                 commentLabel = when {
@@ -1223,7 +1294,8 @@ private fun ShortBottomChrome(
                 onEpisodes = { host.openDrawer(ShortDrawerTab.EPISODES) },
                 // A drama's 更多 has a key of its own in the bar below (#1826).
                 onShare = if (drama) ({ share(context, session, card) }) else host.openOptions,
-                onListen = if (slides == null && card != null && card.photoCount == 0 && listenTitleFor(card) != null) vm::startFeedListening else null,
+                // A 图文 or 实况 post too, which plays its music (#2060).
+                onListen = if (card != null && listenTitleFor(card) != null) vm::startFeedListening else null,
                 compact = vm.settings.douyinCompactRail && session.source == Mode.DOUYIN && mode == ShortCellMode.SHORT_VIDEO,
                 // The rail is the side of the picture: a hold on it, on a button or between them, is 2× too (#1070).
                 modifier = swipes.padding(bottom = 8.dp).testTag(SHORT_RAIL_TAG).alpha(look.railAlpha).holdOverButtons(
@@ -1257,7 +1329,7 @@ private fun ShortBottomChrome(
                 modifier = Modifier.padding(end = 4.dp, top = 2.dp).testTag(SHORT_DRAMA_BAR_TAG).alpha(controlsOpacity),
             )
         }
-        if (slides != null) PhotoProgressRow(slides, Modifier.alpha(controlsOpacity))
+        if (slides != null && !look.progressHidden) PhotoProgressRow(slides, Modifier.alpha(controlsOpacity))
         if (durationMs > 0L) FeedProgressRow(positionMs, durationMs, scrubMs, onScrub, onSeek, look, progressHidden)
     }
 }
@@ -1450,17 +1522,20 @@ private fun LiveChatStream(vm: AppViewModel, session: PlaySession, chat: ShortLi
 
 private const val LIVE_CHAT_LINES = 6
 
+/** The pills over the caption, small enough to leave the picture alone (#1946). */
+private val PillHeight = 26.dp
+
 /** iOS's round 弹 above the author: the danmaku switch every player shares, lit while danmaku fly (#1008). */
 @Composable
 private fun DanmakuToggle(on: Boolean, onToggle: () -> Unit) {
     Box(
-        Modifier.size(32.dp).clip(CircleShape).background(Color(0x5C000000))
+        Modifier.size(PillHeight).clip(CircleShape).background(Color(0x5C000000))
             .then(if (on) Modifier.border(1.dp, Color(0x52FFFFFF), CircleShape) else Modifier)
             .toggleable(value = on, role = Role.Switch, onValueChange = { onToggle() })
             .semantics { contentDescription = "弹幕" },
         contentAlignment = Alignment.Center,
     ) {
-        PhoneText("弹", style = PhoneTypography.label.copy(fontSize = 13.5.sp), color = if (on) Color.White else Color(0x73FFFFFF), maxLines = 1)
+        PhoneText("弹", style = PhoneTypography.label.copy(fontSize = 11.5.sp), color = if (on) Color.White else Color(0x73FFFFFF), maxLines = 1)
     }
 }
 
@@ -1468,12 +1543,12 @@ private fun DanmakuToggle(on: Boolean, onToggle: () -> Unit) {
 @Composable
 private fun LockKey(onLock: () -> Unit) {
     Box(
-        Modifier.size(32.dp).clip(CircleShape).background(Color(0x5C000000)).border(1.dp, Color(0x52FFFFFF), CircleShape)
+        Modifier.size(PillHeight).clip(CircleShape).background(Color(0x5C000000)).border(1.dp, Color(0x52FFFFFF), CircleShape)
             .semantics { contentDescription = "锁定屏幕" }
             .clickable(role = Role.Button, onClick = onLock),
         contentAlignment = Alignment.Center,
     ) {
-        PhoneIcon(TvIcons.LockOpen, null, Modifier.size(16.dp), tint = Color.White)
+        PhoneIcon(TvIcons.LockOpen, null, Modifier.size(13.dp), tint = Color.White)
     }
 }
 
@@ -1495,6 +1570,20 @@ private enum class LandscapeControls { ALL, TURN_ONLY, HIDDEN }
 /** Whether the feed is turned to landscape, whether that holds across videos, and whether 横屏 / 竖屏 is a pill here. */
 private data class TurnState(val landscape: Boolean, val locked: Boolean, val pill: Boolean)
 
+/**
+ * Moves what is over the caption up to the middle of the band under the picture, which ends [pictureBottom] down the
+ * [stage] (#2104). Where the picture leaves no room there, as an upright one does, it stays over the caption.
+ */
+private fun Modifier.underPicture(stage: PlacedBounds, pictureBottom: Dp) = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout(placeable.width, placeable.height) {
+        val at = coordinates?.let { own -> stage.coords?.takeIf { it.isAttached }?.localPositionOf(own, Offset.Zero) }
+        val top = (pictureBottom + 12.dp).toPx()
+        if (at == null || top > at.y) placeable.place(0, 0)
+        else placeable.place(((stage.size.width - placeable.width) / 2f - at.x).roundToInt(), (top - at.y).roundToInt())
+    }
+}
+
 /** 横屏 / 竖屏 beside 弹, and in landscape 锁定横屏, which keeps the next videos in landscape too (#1021). */
 @Composable
 private fun TurnPills(turn: TurnState, pb: PlaybackController) {
@@ -1507,16 +1596,16 @@ private fun TurnPills(turn: TurnState, pb: PlaybackController) {
 @Composable
 private fun OverVideoPill(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean = false, onClick: () -> Unit) {
     Row(
-        Modifier.height(32.dp).clip(CircleShape).background(Color(0x5C000000))
+        Modifier.height(PillHeight).clip(CircleShape).background(Color(0x5C000000))
             .border(1.dp, if (selected) Color.White else Color(0x52FFFFFF), CircleShape)
             .semantics { this.selected = selected }
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 11.dp),
+            .padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        PhoneIcon(icon, null, Modifier.size(14.dp), tint = Color.White)
-        PhoneText(label, style = PhoneTypography.meta.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold), color = Color.White, maxLines = 1)
+        PhoneIcon(icon, null, Modifier.size(12.dp), tint = Color.White)
+        PhoneText(label, style = PhoneTypography.meta.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold), color = Color.White, maxLines = 1)
     }
 }
 
@@ -1726,8 +1815,10 @@ private fun moreActions(
     onLoopSingle = { enabled -> vm.updateSettings { it.withDouyinLoopSingle(enabled) } },
     compactRail = vm.settings.douyinCompactRail.takeIf { session.source == Mode.DOUYIN && !session.isLive },
     onCompactRail = { on -> vm.updateSettings { it.copy(douyinCompactRail = on) } },
-    progressHidden = vm.hongguoProgressHidden.takeIf { session.isShortDrama },
-    onProgressHidden = vm::updateHongguoProgressHidden,
+    progressHidden = if (session.isShortDrama) vm.hongguoProgressHidden else vm.phoneOverlay.appearance.progressHidden.takeIf { !session.isLive },
+    onProgressHidden = { hidden ->
+        if (session.isShortDrama) vm.updateHongguoProgressHidden(hidden) else vm.phoneOverlay.updateAppearance { it.copy(progressHidden = hidden) }
+    },
     captionHidden = !vm.phoneOverlay.appearance.captionShown,
     onCaptionHidden = { hidden -> vm.phoneOverlay.updateAppearance { it.copy(captionShown = !hidden) } },
     onDownload = if (session.isLive || session.photos.isNotEmpty()) null else ({ enqueueDownload(vm, session, card) }),
@@ -1755,7 +1846,7 @@ private fun enqueueDownload(vm: AppViewModel, session: PlaySession, card: MediaC
 private fun share(context: Context, session: PlaySession, card: MediaCard?) {
     val title = session.title.ifBlank { card?.title.orEmpty() }
     val link = when (session.source) {
-        Mode.DOUYIN -> douyinShareUrl(douyinShareVideoId(session, card)).orEmpty()
+        Mode.DOUYIN -> if (session.isLive) session.webUrl.ifBlank { "https://live.douyin.com/${session.id.substringAfter(':')}" } else douyinShareUrl(douyinShareVideoId(session, card)).orEmpty()
         Mode.BILI -> "https://www.bilibili.com/video/${card?.id ?: session.id}"
         Mode.HONGGUO -> "https://www.hongguoduanju.com/detail?series_id=${session.id}"
         else -> ""
@@ -1801,10 +1892,10 @@ private fun rememberWarmPool(vm: AppViewModel, cards: List<MediaCard>?, index: I
 
 /** Frame 0 of the page now on screen from the warm pool, until the main player draws its own. */
 @Composable
-private fun WarmFrame(pool: PhoneFeedPlayerPool, vm: AppViewModel, modifier: Modifier) {
+private fun WarmFrame(pool: PhoneFeedPlayerPool, vm: AppViewModel, bottomBar: Dp, modifier: Modifier) {
     val pb = vm.playback
     val index = vm.playbackQueue?.index ?: return
     val slot = pool.slotFor(index) ?: return
     if (pb.renderedFirstFrame || !slot.ready || pb.error != null) return
-    WarmSlotFrame(slot, vm.playingVideoScale.forVideo(slot.aspect > 1f), modifier)
+    WarmSlotFrame(slot, vm.playingVideoScale.forVideo(slot.aspect > 1f), bottomBar, modifier)
 }

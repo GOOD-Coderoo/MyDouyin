@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -48,10 +49,30 @@ func liveLayoutIcon(ly liveGridLayout) *ui.SVG {
 		return iconLive2x3
 	case liveLayout3x3:
 		return iconLive3x3
-	default:
+	case liveLayout1x1:
 		return iconLive1x1
 	}
+	if icon, ok := liveGridIcons.Load(ly); ok {
+		return icon.(*ui.SVG)
+	}
+	rows := ly.rows()
+	path := "M3 4h18v16H3z"
+	h := 16 / float64(len(rows))
+	for r, cols := range rows {
+		top := 4 + h*float64(r)
+		if r > 0 {
+			path += fmt.Sprintf("M3 %.2fh18", top)
+		}
+		for i := 1; i < cols; i++ {
+			path += fmt.Sprintf("M%.2f %.2fv%.2f", 3+18*float64(i)/float64(cols), top, h)
+		}
+	}
+	icon := strokeIcon(`<path d="` + path + `"/>`)
+	liveGridIcons.Store(ly, icon)
+	return icon
 }
+
+var liveGridIcons sync.Map // liveGridLayout -> *ui.SVG, those drawn from their rows
 
 func newLiveCell(idx int) *liveCell {
 	return &liveCell{idx: idx, volume: 1, muted: idx > 0, videoFit: "contain", danmakuOn: true}
@@ -78,6 +99,7 @@ type liveCell struct {
 	hasPlan   bool
 	qualityID string
 	lineID    string
+	small     bool // its stream was asked for at a small pane's quality (liveCellSmall)
 
 	pl               players
 	surface          nativeSurface
@@ -94,6 +116,10 @@ type liveCell struct {
 	cancel    context.CancelFunc
 	errMsg    string
 	healthyAt time.Time
+
+	needPassword  bool // the room asks for one, or for another (#2052)
+	passwordDraft string
+	passwordBox   ui.Handle
 
 	autoReconnects  int
 	lastReconnectAt time.Time
@@ -132,6 +158,21 @@ type liveStreamCand struct {
 
 func (cell *liveCell) hasRoom() bool {
 	return cell != nil && livepkg.IsLivePlatform(cell.platform) && strings.TrimSpace(cell.roomID) != ""
+}
+
+func (cell *liveCell) passwordKey() string {
+	return string(cell.platform) + ":" + strings.ToLower(cell.roomID)
+}
+
+// liveEnterRoom tries the password typed on cell.
+func (a *app) liveEnterRoom(l *liveApp, cell *liveCell) {
+	if cell.passwordDraft == "" {
+		return
+	}
+	l.roomPasswords[cell.passwordKey()] = cell.passwordDraft
+	cell.passwordDraft = ""
+	l.focusCell(cell)
+	a.liveReloadForCell(cell)
 }
 
 func (cell *liveCell) isCover() bool {
@@ -283,6 +324,7 @@ func (cell *liveCell) clearRoom() {
 	cell.fallbackStage = 0
 	cell.forceFlvFallback = false
 	cell.errMsg = ""
+	cell.passwordDraft = ""
 	cell.paused = false
 	cell.pausedAt = time.Time{}
 	cell.pauseSuspended = false
@@ -503,7 +545,7 @@ func (a *app) liveAnyCellPlaying() bool {
 
 func (a *app) liveSetLayout(ly liveGridLayout) {
 	l := a.ensureLive()
-	if !slices.Contains(allLiveLayouts, ly) {
+	if ly.rows() == nil {
 		return
 	}
 	l.layout = ly
@@ -1038,6 +1080,7 @@ func (a *app) liveOpenBroadcastForCell(cell *liveCell, room liveChanDrag) {
 		cell.coverURL = cover
 	}
 	if !sameRoom {
+		cell.passwordDraft = ""
 		cell.zoom = dyZoomState{}
 		cell.rotation = videoRotation{}
 		cell.category = ""
@@ -1244,6 +1287,27 @@ func (a *app) liveOpenPlanForCell(cell *liveCell, minStage int) bool {
 	return true
 }
 
+// liveCellSmall reports whether cell's pane is small enough for 720p or so in
+// place of 原画: one of three or more in its row, a third of the window at
+// most, which is 1280 pixels of a 4K screen. Nine rooms at 1080p take 780 MB
+// of video memory on Windows, at 720p 420 MB (#2020). Enlarged, in its own
+// window or beside another mode, a room plays in full.
+func (a *app) liveCellSmall(cell *liveCell) bool {
+	l := a.ml
+	if a.liveGridFull || cell.owner != nil || cell.platform == livepkg.PlatformYouTube ||
+		l.maximizedSlot == cell.idx || a.split.on && a.split.side == modeLive {
+		return false
+	}
+	i := cell.idx
+	for _, cols := range l.layout.rows() {
+		if i < cols {
+			return cols >= 3
+		}
+		i -= cols
+	}
+	return false
+}
+
 // A nil candidate list requests a fresh plan. Cached retries share the same
 // cancellation, error reporting and playback setup with the first attempt.
 func (a *app) liveStartStream(cell *liveCell, cands []liveStreamCand) {
@@ -1259,14 +1323,18 @@ func (a *app) liveStartStream(cell *liveCell, cands []liveStreamCand) {
 	liveDelay := time.Duration(cell.delaySec) * time.Second
 
 	gen := cell.loadGen
+	if resolve {
+		cell.small = a.liveCellSmall(cell)
+	}
 	req := livepkg.StreamRequest{
 		Platform:     cell.platform,
 		RoomID:       cell.roomID,
 		VideoID:      cell.videoID,
 		QualityID:    cell.qualityID,
 		LineID:       cell.lineID,
-		AutoHighest:  cell.qualityID == "" && l.autoHighest,
+		AutoHighest:  cell.qualityID == "" && !cell.small,
 		SupportsHEVC: !cell.forceFlvFallback && liveSupportsHEVC(),
+		Password:     l.roomPasswords[cell.passwordKey()],
 	}
 	forceFallback := cell.forceFlvFallback
 	hc := l.streamClient(cell.platform)
@@ -1369,6 +1437,7 @@ func (a *app) liveStartStream(cell *liveCell, cands []liveStreamCand) {
 			cell.loading = false
 			cell.cancel = nil
 			cancel()
+			cell.needPassword = errors.Is(err, livepkg.ErrRoomPassword) || errors.Is(err, livepkg.ErrWrongPassword)
 
 			if resolve {
 				a.liveUpdatePlan(cell, plan)
@@ -1381,7 +1450,7 @@ func (a *app) liveStartStream(cell *liveCell, cands []liveStreamCand) {
 			if err != nil {
 				pl.close()
 				cell.errMsg = err.Error()
-				if req.Platform == livepkg.PlatformPandaTV {
+				if req.Platform == livepkg.PlatformPandaTV || req.Platform == livepkg.PlatformSOOP {
 					cell.errMsg = tl(cell.errMsg)
 				}
 				if req.Platform == livepkg.PlatformYouTube {
@@ -1675,6 +1744,11 @@ const liveMaxReconnects = 3
 
 // The background player loop also calls this after advancing the stream.
 func (a *app) liveCheckCell(c *ui.Context, cell *liveCell, now time.Time) {
+	if cell.pl.vp != nil && !cell.loading && !cell.paused && cell.qualityID == "" && len(cell.plan.Qualities) > 1 &&
+		cell.small != a.liveCellSmall(cell) && (cell.owner != nil || !a.liveCellIsOccluded(a.ml, cell.idx)) {
+		a.liveLoadStreamForCell(cell, false) // enlarged or shrunk since it opened
+		return
+	}
 	reconnect := false
 	if cell.pl.vp != nil {
 		if verr := cell.pl.vp.Err(); verr != nil && !cell.loading {
@@ -1885,10 +1959,14 @@ func (a *app) liveTopBar(c *ui.Context, l *liveApp) {
 	if a.topRightX > 0 {
 		right = max(right, w-a.topRightX+8)
 	}
-	reset := l.layout != liveLayout1x1 && l.layout.cols() < 3 && (math.Abs(float64(l.colPct-50)) > 0.5 || math.Abs(float64(l.rowPct-50)) > 0.5)
+	reset := l.layout.splits() && (math.Abs(float64(l.colPct-50)) > 0.5 || math.Abs(float64(l.rowPct-50)) > 0.5)
 	// Reserve space for the brand, layouts, danmaku and mute before showing labels.
 	labelWidth := float32(925) + onOff(reset, float32(80), 0) + onOff(l.soloSlot >= 0, float32(90), 0)
 	iconWidth := float32(565) + onOff(reset, float32(30), 0) + onOff(l.soloSlot >= 0, float32(44), 0)
+	if a.liveGrid != "" {
+		labelWidth += 90
+		iconWidth += 26
+	}
 	if uiEnglish.Load() {
 		labelWidth += 120
 		iconWidth += 25
@@ -1995,8 +2073,7 @@ func (a *app) liveTopBar(c *ui.Context, l *liveApp) {
 func (a *app) liveLayoutStrip(c *ui.Context, l *liveApp, labels bool, layoutPad float32) {
 	ui.Row(c.Key("live-layout-group")).Height(32).Padding(3).Gap(2).Radius(9).AlignItems(ui.Center).
 		Background(pal.pillBg).Border(1, pal.pillBorder).Children(func() {
-		for _, ly := range allLiveLayouts {
-			mode := ly
+		for _, mode := range a.liveQuickLayouts() {
 			active := l.layout == mode
 			btn := ui.ButtonBase(c.Key("live-ly:" + string(mode))).Row().Height(24).PaddingX(layoutPad).Gap(4).Radius(6).
 				AlignItems(ui.Center).FocusRing(false).Label(tl(string(mode))).Tooltip(tl(string(mode) + " · " + mode.description()))
@@ -2020,6 +2097,24 @@ func (a *app) liveLayoutStrip(c *ui.Context, l *liveApp, labels bool, layoutPad 
 	})
 }
 
+// liveQuickLayouts are the toolbar's layouts, the one picked in 设置 last.
+func (a *app) liveQuickLayouts() []liveGridLayout {
+	if a.liveGrid == "" {
+		return allLiveLayouts
+	}
+	return append(slices.Clone(allLiveLayouts), a.liveGrid)
+}
+
+// livePickGrid puts ly on the toolbar and shows it.
+func (a *app) livePickGrid(ly liveGridLayout) {
+	if !slices.Contains(allLiveLayouts, ly) {
+		a.liveGrid = ly
+	}
+	if a.ml != nil {
+		a.liveSetLayout(ly)
+	}
+}
+
 // liveLayoutMenu is the layouts in a window too narrow for their strip.
 func (a *app) liveLayoutMenu(c *ui.Context, l *liveApp) {
 	btn := ui.ButtonBase(c.Key("live-layout-menu")).Row().Height(30).PaddingX(8).Gap(4).Radius(8).AlignItems(ui.Center).
@@ -2029,7 +2124,7 @@ func (a *app) liveLayoutMenu(c *ui.Context, l *liveApp) {
 		ui.Icon(c, iconChevronDown).Size(10, 10).TextColor(pal.muted)
 	})
 	btn.PopoverMenuButton(func(m *ui.Menu) {
-		for _, ly := range allLiveLayouts {
+		for _, ly := range a.liveQuickLayouts() {
 			if m.Item(tl(ly.description())).Radio(l.layout == ly).Chosen() {
 				a.liveSetLayout(ly)
 			}
@@ -2251,20 +2346,21 @@ func (a *app) liveGridStage(c *ui.Context, l *liveApp) {
 		l.colPct = clampLivePct(l.colPct)
 		l.rowPct = clampLivePct(l.rowPct)
 
-	case liveLayout2x3, liveLayout3x3:
-		cols := l.layout.cols()
+	case liveLayout1x1:
+		a.liveCellPane(c, l, 0)
+
+	default:
 		ui.Column(c.Key("live-grid-" + string(l.layout))).Fill().Gap(4).AlignItems(ui.Stretch).Children(func() {
-			for first := 0; first < vis; first += cols {
+			first := 0
+			for _, cols := range l.layout.rows() {
 				ui.Row(c.Key(fmt.Sprintf("live-grid-row-%d", first))).Height(0).Grow(1).Gap(4).AlignItems(ui.Stretch).Children(func() {
 					for i := first; i < first+cols; i++ {
 						ui.Box(c.Key(fmt.Sprintf("live-grid-cell-%d", i))).Width(0).Grow(1).Children(cellFn(i))
 					}
 				})
+				first += cols
 			}
 		})
-
-	default:
-		a.liveCellPane(c, l, 0)
 	}
 }
 
@@ -2504,7 +2600,7 @@ func (a *app) liveCellStage(c *ui.Context, l *liveApp, cell *liveCell, paneKey s
 	if lw != nil {
 		stage.ContextMenu(lw.menu)
 	} else if hasRoom {
-		stage.ContextMenu(func(m *ui.Menu) { a.liveCellMenu(m, slotIdx) })
+		liveMenu(stage, func(m *ui.Menu) { a.liveCellMenu(m, slotIdx) })
 	}
 	if cell.owner != lw || cell.idx != slotIdx || hasRoom && !cell.hasRoom() {
 		return // The menu moved or closed this room.
@@ -2675,10 +2771,19 @@ func (a *app) liveCellStage(c *ui.Context, l *liveApp, cell *liveCell, paneKey s
 			})
 		case cell.errMsg != "":
 			ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(8).Padding(16).PassThrough().Children(func() {
-				ui.Text(c, tl("直播流连接失败")).FontSize(13.5).FontWeight(boldWeight(600)).TextColor(white).PassThrough()
+				ui.Text(c, tl(onOff(cell.needPassword, "密码房", "直播流连接失败"))).FontSize(13.5).FontWeight(boldWeight(600)).TextColor(white).PassThrough()
 				rawText(c, cell.errMsg).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.78)).TextAlign(ui.Center).MaxLines(3).PassThrough()
+				if cell.needPassword {
+					ui.Row(c.Key(paneKey + "-password")).Gap(6).AlignItems(ui.Center).Children(func() {
+						in := ui.TextInput(c.Key(paneKey+"-password-box"), &cell.passwordDraft).Bind(&cell.passwordBox).Width(min(160, bounds.W-90)).Height(28).
+							Password().Placeholder(tl("房间密码")).Label(tl("房间密码"))
+						if ui.Button(c.Key(paneKey+"-enter"), tl("进入")).Clicked() || in.Submitted() {
+							a.liveEnterRoom(l, cell)
+						}
+					})
+				}
 				ui.Row(c).Gap(8).Children(func() {
-					if ui.Button(c.Key(paneKey+"-retry"), tl("重试连接")).Clicked() {
+					if !cell.needPassword && ui.Button(c.Key(paneKey+"-retry"), tl("重试连接")).Clicked() {
 						l.focusCell(cell)
 						a.liveReloadForCell(cell)
 					}
@@ -2761,7 +2866,7 @@ const (
 	liveHeadSubscribe
 	liveHeadPopOut
 	liveHeadWebsite
-	liveHeadSwap
+	liveHeadCopyStream
 	liveHeadQuality
 	liveHeadLine
 	liveHeadItems
@@ -2795,7 +2900,7 @@ func (a *app) liveCellHeadFit(c *ui.Context, l *liveApp, cell *liveCell, w float
 	want(liveHeadSubscribe, !subbed, chip(tl("订阅"), 10, boldWeight(600)))
 	want(liveHeadPopOut, !full, button)
 	want(liveHeadWebsite, cell.platform == livepkg.PlatformYouTube, button)
-	want(liveHeadSwap, grid && cell.idx > 0 && !isMax && !full, button)
+	want(liveHeadCopyStream, cell.activeURL != "", button)
 	want(liveHeadQuality, len(cell.plan.Qualities) > 0, chip(rawStr(cell.qualityShown()), 10.5, 500))
 	want(liveHeadLine, len(cell.plan.Lines) > 1 && (!grid || isMax || full), chip(rawStr(cell.lineShown()), 10.5, 500))
 	show := fitBar(w, base, need[:])
@@ -2884,12 +2989,9 @@ func (a *app) liveCellHeaderContent(c *ui.Context, l *liveApp, slotIdx int, pane
 		a.liveCellLineMenu(c, l, cell, paneKey, false)
 	}
 
-	// A side cell to the main one's place, the main one to its place
-	if show[liveHeadSwap] {
-		if liveHeadButton(c, paneKey+"-swap", iconSwap, iconCol, "与主画面互换").
-			Tooltip(tl("与 #1 主画面互换位置，不重新缓冲")).Clicked() {
-			a.liveSwapCells(0, slotIdx)
-		}
+	if show[liveHeadCopyStream] && liveHeadButton(c, paneKey+"-copy-stream", iconCopy, iconCol, "复制直播流").
+		Tooltip(tl("复制当前直播流地址")).Clicked() {
+		a.liveCopy(cell, cell.activeURL, "已复制直播流")
 	}
 
 	if show[liveHeadPopOut] && liveHeadButton(c, paneKey+"-pop", iconExternalWindow, iconCol, "独立窗口播放").Tooltip(tl("独立窗口播放")).Clicked() {
@@ -3113,7 +3215,7 @@ func (a *app) liveCellBar(c *ui.Context, l *liveApp, cell *liveCell, paneKey str
 }
 
 // liveCellMenu is a cell's right-click menu: what its bars do, and what
-// they have no room for (画质, 线路, 互换, 复制链接).
+// they have no room for (画质, 线路, 互换, liveLinkItems).
 func (a *app) liveCellMenu(m *ui.Menu, slotIdx int) {
 	l := a.ensureLive()
 	cell := l.cells[slotIdx]
@@ -3174,18 +3276,13 @@ func (a *app) liveCellMenu(m *ui.Menu, slotIdx int) {
 	if vis > 1 && !full && m.Item(tl(onOff(isMax, "还原网格", "放大画面"))).Chosen() {
 		a.liveToggleMaximize(slotIdx)
 	}
-	if m.Item(tl("复制直播间链接")).Chosen() {
-		a.biliCopy(cell.liveWatchURL(), "已复制直播间链接")
-	}
+	a.liveLinkItems(m, cell)
 	if m.Item(tl("关闭画面")).Danger().Chosen() {
 		a.liveCloseCell(slotIdx)
 	}
 }
 
 func (a *app) liveStreamMenu(m *ui.Menu, cell *liveCell) {
-	if cell.platform == livepkg.PlatformYouTube && m.Item(tl("在浏览器中观看")).Chosen() {
-		a.liveOpenBrowser(cell)
-	}
 	if len(cell.plan.Qualities) > 1 {
 		m.Submenu(tl("画质"), func(m *ui.Menu) {
 			for _, q := range cell.plan.Qualities {
@@ -3787,15 +3884,16 @@ func (a *app) liveStageDropZones(c *ui.Context, l *liveApp) {
 			a.liveDropZoneCard(c, l, "drop-1p2-to2x2", liveDropSlot3, iconLive2x2,
 				"扩展为四宫格 (2x2) · 放入画面 #4", "自动切换四分屏").Height(68)
 
-		case l.layout.cols() == 3:
-			cols := l.layout.cols()
-			for first := 0; first < l.layout.visibleCount(); first += cols {
+		case l.layout != liveLayout2x2:
+			first := 0
+			for _, cols := range l.layout.rows() {
 				ui.Row(c).Grow(1).Gap(10).AlignItems(ui.Stretch).Children(func() {
 					for i := first; i < first+cols; i++ {
 						a.liveDropZoneCard(c, l, fmt.Sprintf("drop-grid-%d", i), liveDropSlot0+liveDropKind(i), liveLayoutIcon(l.layout),
 							fmt.Sprintf("画面 #%d", i+1), a.liveSlotDropSubtitle(l, i)).Width(0).Grow(1)
 					}
 				})
+				first += cols
 			}
 
 		default: // 2x2 quad grid

@@ -1,6 +1,7 @@
 package dev.margbug.mydouyin.tv.ui
 
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.os.BatteryManager
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
@@ -16,6 +17,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import androidx.media3.common.VideoSize
 import dev.margbug.mydouyin.tv.core.Aspect
 import dev.margbug.mydouyin.tv.core.CoreJson
 import dev.margbug.mydouyin.tv.core.Episode
@@ -28,8 +31,11 @@ import dev.margbug.mydouyin.tv.player.PLAYER_STATUS_TAG
 import dev.margbug.mydouyin.tv.remote.RemoteState
 import dev.margbug.mydouyin.tv.ui.phone.SHORT_DRAMA_BAR_TAG
 import dev.margbug.mydouyin.tv.ui.phone.SHORT_RAIL_TAG
+import dev.margbug.mydouyin.tv.ui.phone.SHORT_STAGE_TAG
+import dev.margbug.mydouyin.tv.ui.phone.SHORT_TITLE_TAG
 import kotlinx.serialization.encodeToString
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -113,6 +119,41 @@ class HongguoPortraitStatus2034Test {
         compose.saveUiCapture("2034-android-feed-hidden")
         tapPicture()
         status().assertIsDisplayed()
+    }
+
+    /** #2104: 横屏 is in the middle right under a landscape picture, in 刷剧 and the drama alone, and turns it. */
+    @Config(qualifiers = "w405dp-h896dp-port-xhdpi") // the phone in the issue
+    @Test fun turningIsUnderThePictureClearOfTheCaptionAndRail() {
+        val vm = feed()
+        fun turn() = compose.onNodeWithText("横屏").assertIsDisplayed()
+        fun checkUnderPicture() {
+            compose.runMain { vm.playback.onVideoSize(VideoSize(1920, 1080)) }
+            compose.idleMain()
+            val at = turn().getBoundsInRoot()
+            val stage = compose.onNodeWithTag(SHORT_STAGE_TAG).getBoundsInRoot()
+            val picture = (stage.top + stage.bottom) / 2 + stage.right * 9 / 16 / 2
+            assertEquals("just under the picture", (picture + 12.dp).value, at.top.value, 1f)
+            assertEquals("in the middle", stage.right.value / 2, (at.left + at.right).value / 2, 1f)
+            assertTrue("over the title", at.bottom < compose.onNodeWithTag(SHORT_TITLE_TAG).getBoundsInRoot().top)
+            assertTrue("beside the rail", at.right < compose.onNodeWithTag(SHORT_RAIL_TAG).getBoundsInRoot().left)
+        }
+        checkUnderPicture()
+        compose.saveUiCapture("2104-android-feed")
+        // An upright drama leaves no room under it: over the title, on the left.
+        compose.runMain { vm.playback.onVideoSize(VideoSize(1080, 1920)) }
+        compose.idleMain()
+        val at = turn().getBoundsInRoot()
+        assertTrue("over the title", at.bottom <= compose.onNodeWithTag(SHORT_TITLE_TAG).getBoundsInRoot().top)
+        assertEquals(compose.onNodeWithTag(SHORT_TITLE_TAG).getBoundsInRoot().left.value, at.left.value, 1f)
+        compose.saveUiCapture("2104-android-feed-upright")
+
+        compose.runMain { vm.openDramaBinge() }
+        core.await { vm.remote is RemoteState.ShortFeed }
+        compose.idleMain()
+        checkUnderPicture()
+        compose.saveUiCapture("2104-android-drama")
+        turn().performClick()
+        core.await { compose.activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }
     }
 
     @Test fun theDramaAloneShowsItUntilCleanScreen() {

@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -221,6 +222,26 @@ func shownStrings(t *testing.T) []shownString {
 		})
 	}
 	return out
+}
+
+func TestVietnameseHasEveryString(t *testing.T) {
+	// A literal percentage followed by a word (100% width) isn't a format verb.
+	percentage := regexp.MustCompile(`\d% `)
+	index := regexp.MustCompile(`%\[\d+\]`)
+	verbs := func(s string) []string {
+		s = percentage.ReplaceAllString(s, " ")
+		return verbRE.FindAllString(index.ReplaceAllString(s, "%"), -1)
+	}
+	for zh := range enText {
+		vi := viText[zh]
+		if strings.TrimSpace(vi) == "" || hasHan(vi) || strings.ContainsAny(vi, "�⁇") {
+			t.Errorf("missing Vietnamese for %q: %q", zh, vi)
+		}
+		if !slices.Equal(verbs(zh), verbs(vi)) {
+			t.Errorf("format mismatch for %q: %q", zh, vi)
+		}
+	}
+	t.Logf("%d Vietnamese labels and templates", len(viText))
 }
 
 // Every Chinese string the window can show has its English.

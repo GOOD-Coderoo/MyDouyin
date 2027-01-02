@@ -34,7 +34,7 @@ internal fun resolveMeasuredVideoAspect(size: VideoSize, session: PlaySession?):
 
 internal fun tvVideoSurfaceSize(width: Dp, height: Dp, aspect: Float, mode: VideoScaleMode): DpSize =
     when (mode) {
-        VideoScaleMode.FIT_CENTER, VideoScaleMode.FIT_TOP -> fittedVideoSize(width, height, aspect)
+        VideoScaleMode.FIT_CENTER, VideoScaleMode.FIT_TOP, VideoScaleMode.DOUYIN_FILL -> fittedVideoSize(width, height, aspect)
         VideoScaleMode.CROP_ZOOM -> DpSize(maxOf(width, height * aspect), maxOf(height, width / aspect))
         VideoScaleMode.STRETCH_FILL -> DpSize(width, height)
     }
@@ -46,7 +46,7 @@ fun PlayerSurface(pb: PlaybackController, modifier: Modifier = Modifier) {
     key(texture) { VideoOutput(pb, modifier.videoOrientation(orientation), texture) }
 }
 
-/** Legacy MStar needs the direct video surface for every video, legacy Amlogic for Hongguo HEVC only (#734). */
+/** Keep the same surface across codec changes in a feed or series. */
 @Composable
 internal fun needsDirectSurface(pb: PlaybackController): Boolean = remember { legacyMstar } || pb.session.needsLegacyHevcWorkaround
 

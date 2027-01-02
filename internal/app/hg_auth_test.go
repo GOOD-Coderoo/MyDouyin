@@ -547,6 +547,22 @@ func TestHGSettingsShowsHongguoAccount(t *testing.T) {
 	}
 }
 
+// #2102: the sign-in shows in 红果 alone, and 设置 opens over any mode.
+func TestHGSettingsLoginFromAnotherMode2102(t *testing.T) {
+	t.Parallel()
+	a, tt := newHGAuthTestApp(t, &fakeHGAccount{})
+	a.switchMode(modeDouyin)
+	a.openModeSettings(modeHongguo)
+	tt.Frame()
+	if err := tt.Click("登录"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.settingsOpen || !tt.HasText("登录红果") {
+		t.Fatalf("no sign-in after 设置's 登录: %q", tt.Texts())
+	}
+}
+
 func TestHGTrackKeepsPhoneShelfOrder(t *testing.T) {
 	t.Parallel()
 	newest := hg.Series{ID: "7300000000000000101", Title: "手机新收藏"}

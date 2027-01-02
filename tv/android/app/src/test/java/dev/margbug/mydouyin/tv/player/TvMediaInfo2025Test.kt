@@ -37,7 +37,9 @@ class TvMediaInfo2025Test {
         assertEquals("", tvMediaInfo(null, null))
         val unknown = Format.Builder().setSampleMimeType("audio/unknown").build()
         val video = Format.Builder().setCodecs("av01.0.08M.08").setWidth(3840).setHeight(2160).build()
-        assertEquals("3840×2160 · AV1", tvMediaInfo(video, unknown))
+        assertEquals("4K · AV1", tvMediaInfo(video, unknown))
+        assertEquals("1080P", resolutionLabel(1080, 1920))
+        assertEquals("1924×1080", resolutionLabel(1924, 1080))
         for ((mime, label) in listOf(MimeTypes.AUDIO_AAC to "AAC", MimeTypes.AUDIO_MPEG to "MP3",
             MimeTypes.AUDIO_DTS to "DTS", MimeTypes.AUDIO_AC3 to "AC-3")) {
             assertEquals(label, tvMediaInfo(null, Format.Builder().setSampleMimeType(mime).build()))

@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -420,6 +421,16 @@ type sabrPlan struct {
 	// dvrOrigin is the first segment of the first playlist served, where the
 	// player's clock starts.
 	dvrOrigin int
+	// A route cannot keep a proven subtitle epoch if a live track's init
+	// changes under the same stable segment URLs. Playback's existing policy
+	// is unchanged; the optional shared subtitle clock fails closed.
+	subtitleInitChanged atomic.Bool
+	subtitlePTSChanged  atomic.Bool
+	subtitleClockOn     atomic.Bool
+	// The source phase below validates media continuity only. It is never a
+	// playback origin; progMu protects the reference against unordered GETs.
+	subtitleVideoPhaseKnown bool
+	subtitleVideoPhase      time.Duration
 }
 
 // changed returns what the next segment to land, or request to end, closes.
@@ -483,6 +494,9 @@ func (p *sabrPlan) storeSegment(seg sabrSegment, res *sabrParsedResponse) {
 	defer p.progMu.Unlock()
 	p.addInitMetasLocked(res.initMetas)
 	if seg.header.isInit {
+		if p.src.Live && len(target.initData) > 0 && !bytes.Equal(target.initData, seg.data) {
+			p.subtitleInitChanged.Store(true)
+		}
 		if len(target.initData) == 0 {
 			target.initData = seg.data
 		}
@@ -491,6 +505,9 @@ func (p *sabrPlan) storeSegment(seg sabrSegment, res *sabrParsedResponse) {
 		if p.src.Live {
 			var init []byte
 			init, data = splitLiveSegment(data)
+			if len(target.initData) > 0 && len(init) > 0 && !bytes.Equal(target.initData, init) {
+				p.subtitleInitChanged.Store(true)
+			}
 			if len(target.initData) == 0 && len(init) > 0 {
 				target.initData = init
 			}
@@ -828,9 +845,6 @@ func (p *sabrPlan) livePlaylist(ts *sabrTrackState, initURI, segPrefix string) s
 	p.progMu.Lock()
 	w := p.window
 	first, last := w.seqs()
-	if p.dvrOrigin == 0 {
-		p.dvrOrigin = first
-	}
 	p.progMu.Unlock()
 	return sabrOpenPlaylist(first, slices.Repeat([]int64{w.segMs}, last-first+1), initURI, segPrefix)
 }
@@ -1217,10 +1231,14 @@ func (p *sabrPlan) executeSABRRequestLocked(ctx context.Context, playerTimeMs in
 			p.nextBackoffUntil = time.Time{}
 			continue
 		}
+		// A response can reject the current proof and request a reload together.
+		rejected := parsed.protectionState == sabrProtectionRejected
 		if parsed.sabrError != "" {
 			trace = append(trace, "err:"+parsed.sabrError)
 			if reloads == 0 {
-				if ok, reloadErr := tryReload(false); reloadErr == nil && ok {
+				if ok, reloadErr := tryReload(rejected); reloadErr != nil {
+					return nil, reloadErr
+				} else if ok {
 					continue
 				}
 			}
@@ -1228,7 +1246,7 @@ func (p *sabrPlan) executeSABRRequestLocked(ctx context.Context, playerTimeMs in
 		}
 		if parsed.reloadToken != "" {
 			trace = append(trace, "reload")
-			ok, reloadErr := tryReload(false)
+			ok, reloadErr := tryReload(rejected)
 			if reloadErr != nil {
 				return nil, reloadErr
 			}
@@ -1236,7 +1254,7 @@ func (p *sabrPlan) executeSABRRequestLocked(ctx context.Context, playerTimeMs in
 				continue
 			}
 		}
-		if parsed.protectionState == sabrProtectionRejected {
+		if rejected {
 			trace = append(trace, "sps3")
 			if parsed.redirectURL != "" {
 				p.applyRedirectLocked(ctx, parsed.redirectURL)
@@ -1253,7 +1271,9 @@ func (p *sabrPlan) executeSABRRequestLocked(ctx context.Context, playerTimeMs in
 					continue
 				}
 			}
-			if ok, reloadErr := tryReload(true); reloadErr == nil && ok {
+			if ok, reloadErr := tryReload(true); reloadErr != nil {
+				return nil, reloadErr
+			} else if ok {
 				continue
 			}
 			return nil, errors.New("media: YouTube SABR stream protection rejected (status=3)")
@@ -1544,17 +1564,48 @@ func (ts *sabrTrackState) segIndexAtMs(ms int64) int {
 }
 
 func (p *sabrPlan) serve(ctx context.Context, w http.ResponseWriter, r *http.Request, leaf string) {
+	p.serveObserved(ctx, w, r, leaf, nil)
+}
+
+// serveObserved observes the exact playlist handed to the native player, not
+// preflight, HEAD, a subtitle poll, or a media prefetch. The origin concerns the
+// complete first media playlist even if HLS starts rendering near its end.
+func (p *sabrPlan) serveObserved(ctx context.Context, w http.ResponseWriter, r *http.Request, leaf string, observe func(*http.Request, string)) {
+	serveLivePlaylist := func(ts *sabrTrackState, initURI, prefix string, native bool) {
+		text := p.livePlaylist(ts, initURI, prefix)
+		if native && r.Method == http.MethodGet && r.Header.Get(subtitleAudioHeader) == "" {
+			if p.src.DVR > 0 {
+				for line := range strings.SplitSeq(text, "\n") {
+					if value, ok := strings.CutPrefix(line, "#EXT-X-MEDIA-SEQUENCE:"); ok {
+						first, err := strconv.Atoi(value)
+						if err == nil && first > 0 {
+							p.progMu.Lock()
+							if p.dvrOrigin == 0 {
+								p.dvrOrigin = first
+							}
+							p.progMu.Unlock()
+						}
+						break
+					}
+				}
+			}
+			if observe != nil {
+				observe(r, text)
+			}
+		}
+		serveM3U8(w, r, text)
+	}
 	switch {
 	case p.src.Live && p.useTS && leaf == "stream.m3u8":
-		serveM3U8(w, r, p.livePlaylist(p.video, "", "seg_"))
+		serveLivePlaylist(p.video, "", "seg_", true)
 	case p.src.Live && p.useTS && strings.HasPrefix(leaf, "seg_") && strings.HasSuffix(leaf, ".ts"):
 		p.serveLiveTSSegment(ctx, w, r, strings.TrimSuffix(strings.TrimPrefix(leaf, "seg_"), ".ts"))
 	case leaf == "stream.m3u8":
 		serveM3U8(w, r, p.masterM3U8)
 	case p.src.Live && leaf == "video.m3u8":
-		serveM3U8(w, r, p.livePlaylist(p.video, "video_init.mp4", "video_seg_"))
+		serveLivePlaylist(p.video, "video_init.mp4", "video_seg_", true)
 	case p.src.Live && leaf == "audio.m3u8" && p.audio != nil:
-		serveM3U8(w, r, p.livePlaylist(p.audio, "audio_init.mp4", "audio_seg_"))
+		serveLivePlaylist(p.audio, "audio_init.mp4", "audio_seg_", false)
 	case p.audio != nil && r.Header.Get(subtitleAudioHeader) != "" && leaf == "audio.m3u8":
 		serveM3U8(w, r, buildSABRFMP4MediaPlaylist(p.audio, "audio_init.mp4", "audio_seg_"))
 	case p.audio != nil && r.Header.Get(subtitleAudioHeader) != "" && leaf == "audio_init.mp4":
@@ -1724,6 +1775,7 @@ func (p *sabrPlan) serveLiveTSSegment(ctx context.Context, w http.ResponseWriter
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
+	p.observeSubtitleVideoPTS(segNum, vSamples)
 	var aMeta *InitTrackMeta
 	var aSamples []fMP4Sample
 	if p.audio != nil && p.audio.meta != nil {

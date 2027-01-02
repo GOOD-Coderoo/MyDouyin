@@ -40,9 +40,17 @@ type translator struct {
 	cfg  Config
 	http *http.Client
 	free *yt.Client
+	// A nil backend uses the selected, sequential local inference worker.
+	localProgress func(context.Context, Config, []string, func(int, string)) ([]string, error)
 }
 
 func (t translator) translate(ctx context.Context, cues []Cue, preceding []string, detected string) ([]string, error) {
+	return t.translateProgress(ctx, cues, preceding, detected, nil)
+}
+
+// onCue receives completed translations in original cue order. Local inference
+// publishes incrementally; remote/free translators retain their batch contract.
+func (t translator) translateProgress(ctx context.Context, cues []Cue, preceding []string, detected string, onCue func(int, string)) ([]string, error) {
 	out := make([]string, len(cues))
 	var lines []string
 	var indexes []int
@@ -60,11 +68,24 @@ func (t translator) translate(ctx context.Context, cues []Cue, preceding []strin
 	if len(lines) == 0 {
 		return out, nil
 	}
+	publish := func(i int, value string) {
+		value = strings.TrimSpace(value)
+		index := indexes[i]
+		out[index] = value
+		if onCue != nil && ctx.Err() == nil && value != "" {
+			onCue(index, value)
+		}
+	}
 	var values []string
 	var err error
 	switch t.cfg.TranslateMode {
 	case TranslateLocal:
-		values, err = translateLocal(ctx, t.cfg, lines)
+		infer := t.localProgress
+		if infer == nil {
+			infer = translateLocalProgress
+		}
+		_, err = infer(ctx, t.cfg, lines, publish)
+		return out, err
 	case TranslateLLM:
 		values, err = translateLLM(ctx, t.http, t.cfg, preceding, lines)
 	default:
@@ -79,7 +100,7 @@ func (t translator) translate(ctx context.Context, cues []Cue, preceding []strin
 		}
 	}
 	for i, value := range values {
-		out[indexes[i]] = strings.TrimSpace(value)
+		publish(i, value)
 	}
 	return out, err
 }

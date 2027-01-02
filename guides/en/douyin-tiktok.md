@@ -41,6 +41,7 @@ All shortcuts below can be rebound under **Settings > Shortcuts**:
 | Follow or unfollow | `G` |
 | Watch later | `L` |
 | Download current video or image post | `V` |
+| Open mini player / back to main window | `U` |
 | Autoplay / danmaku / clean screen | `K` / `B` / `J` |
 | Not interested (Douyin feed) / recommend to friends (Douyin) | `Alt+R` / `P` |
 | Local video category menu / move to Trash | `E` / `Delete` or `Cmd+Backspace` |

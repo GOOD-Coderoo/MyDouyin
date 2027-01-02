@@ -207,6 +207,12 @@ func (c *Client) LiveWatch(ctx context.Context, id string) (*WatchSession, error
 	if !videoIDRe.MatchString(id) {
 		return nil, errLiveData
 	}
+	// Signed in, the stream is the one Watch plays, which waits for no ad (#2047).
+	if c.cfg.PureWeb && c.hasWebCookie() {
+		if sess, err := c.watchPureWeb(ctx, id); err == nil && sess.SignedIn && sess.playable() && sess.Detail.ChannelID != "" {
+			return sess, nil
+		}
+	}
 	wp, _, err := c.loadWatchPage(ctx, watchPath(id), c.webCookie)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()

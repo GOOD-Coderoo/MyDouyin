@@ -49,9 +49,23 @@ enum LiveStreamInfo {
     typealias Group = (title: String, rows: [(name: String, value: String)])
     static let unknown = "—"
 
+    /// 4K, 1080P and so on for a standard size, upright or wide; any other as its own width and height (#2025).
+    static func resolution(_ width: Int, _ height: Int) -> String {
+        switch (max(width, height), min(width, height)) {
+        case (4096, 2160), (3840, 2160): return "4K"
+        case (2560, 1440): return "2K"
+        case (1920, 1080): return "1080P"
+        case (1280, 720): return "720P"
+        case (960, 540): return "540P"
+        case (854, 480), (852, 480), (640, 480): return "480P"
+        case (640, 360): return "360P"
+        default: return "\(width) × \(height)"
+        }
+    }
+
     static func groups(_ session: PlaySessionData, _ state: LiveStreamState) -> [Group] {
         var picture = [
-            ("分辨率", state.size.width > 0 ? "\(Int(state.size.width)) × \(Int(state.size.height))" : unknown),
+            ("分辨率", state.size.width > 0 ? resolution(Int(state.size.width), Int(state.size.height)) : unknown),
             ("帧率", state.fps > 0 ? "\(trimmed(Double(state.fps))) FPS" : unknown),
             ("视频编码", codec(state.video)),
         ]
@@ -127,89 +141,38 @@ enum LiveStreamInfo {
     }
 }
 
-/// 直播信息, read again each second while it shows.
+/// A non-interactive readout over the picture. Sampling ends when the overlay is removed.
 @MainActor
-final class LiveStreamInfoViewController: UITableViewController {
-    private let engine: PlaybackEngine
-    private var groups: [LiveStreamInfo.Group] = []
+final class LiveStreamInfoOverlay: UILabel {
     private var reading: Task<Void, Never>?
 
-    init(engine: PlaybackEngine) {
-        self.engine = engine
-        super.init(style: .insetGrouped)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    deinit {
-        reading?.cancel()
-    }
-
-    static func present(engine: PlaybackEngine, style: UIUserInterfaceStyle, from presenter: UIViewController) {
-        let page = LiveStreamInfoViewController(engine: engine)
-        page.title = "直播信息"
-        page.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak page] _ in
-            page?.dismiss(animated: true)
-        })
-        let nav = UINavigationController(rootViewController: page)
-        nav.overrideUserInterfaceStyle = style
-        if let sheet = nav.sheetPresentationController {
-            sheet.detents = [.medium(), .large()]
-            sheet.prefersGrabberVisible = true
-            sheet.preferredCornerRadius = Theme.Radius.sheet
-        }
-        presenter.present(nav, animated: true)
-    }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        tableView.backgroundColor = Theme.canvas
-        tableView.allowsSelection = false
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "row")
-    }
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        reading?.cancel()
-        reading = Task { [weak self] in
-            while !Task.isCancelled {
-                self?.read()
+    func show(on stage: UIView, engine: PlaybackEngine) {
+        font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+        textColor = .white
+        shadowColor = .black
+        shadowOffset = CGSize(width: 0, height: 1)
+        numberOfLines = 0
+        translatesAutoresizingMaskIntoConstraints = false
+        stage.addSubview(self)
+        NSLayoutConstraint.activate([
+            leadingAnchor.constraint(equalTo: stage.safeAreaLayoutGuide.leadingAnchor, constant: 10),
+            topAnchor.constraint(equalTo: stage.safeAreaLayoutGuide.topAnchor, constant: 48),
+            trailingAnchor.constraint(lessThanOrEqualTo: stage.trailingAnchor, constant: -10),
+            bottomAnchor.constraint(lessThanOrEqualTo: stage.bottomAnchor),
+        ])
+        reading = Task { [weak self, weak engine] in
+            while !Task.isCancelled, let engine, let session = engine.state.session {
+                let groups = LiveStreamInfo.groups(session, engine.liveStreamState)
+                self?.text = groups.flatMap { group in
+                    let rows = group.rows.filter { $0.value != LiveStreamInfo.unknown }
+                    return stride(from: 0, to: rows.count, by: 2).map { index in
+                        rows[index...].prefix(2).map { "\($0.name) \($0.value)" }.joined(separator: "   ")
+                    }
+                }.joined(separator: "\n")
                 try? await Task.sleepCompat(seconds: 1)
             }
         }
     }
 
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        reading?.cancel()
-    }
-
-    private func read() {
-        guard let session = engine.state.session else { return }
-        groups = LiveStreamInfo.groups(session, engine.liveStreamState)
-        tableView.reloadData()
-    }
-
-    override func numberOfSections(in tableView: UITableView) -> Int { groups.count }
-
-    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { groups[section].title }
-
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { groups[section].rows.count }
-
-    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
-        let row = groups[indexPath.section].rows[indexPath.row]
-        var content = UIListContentConfiguration.valueCell()
-        content.text = row.name
-        content.textProperties.font = .systemFont(ofSize: 14)
-        content.textProperties.color = Theme.textSecondary
-        content.secondaryText = row.value
-        content.secondaryTextProperties.font = Theme.Font.tabularMeta(size: 14, weight: .regular)
-        content.secondaryTextProperties.color = Theme.textPrimary
-        cell.contentConfiguration = content
-        cell.backgroundColor = Theme.surface
-        return cell
-    }
+    deinit { reading?.cancel() }
 }

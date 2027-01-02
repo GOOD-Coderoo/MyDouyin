@@ -184,6 +184,7 @@ struct CoreErrorDetail: Codable, Sendable, Hashable {
     @Lenient var code: String = ""
     @Lenient var message: String = ""
     @Lenient var action: CoreErrorAction = .none
+    @Lenient var filters: [CoreFilterGroup] = []
     var verify: CoreVerifyChallenge? = nil
 }
 
@@ -280,6 +281,7 @@ struct CoreQRLogin: Codable, Sendable, Hashable {
 /// A site's own login page the app can show, and what tells that someone signed in there
 /// (Go `WebLogin`): built-in modes' from the core, a plugin's from its manifest.
 struct CoreWebLogin: Codable, Sendable, Hashable {
+    @Lenient var platform: String = ""
     /// What the login methods call it; "" is 内置网页登录.
     @Lenient var title: String = ""
     /// Where on the page to sign in, for a site whose login page is its home page, wider than a phone.
@@ -497,6 +499,8 @@ struct CoreCommentPage: Codable, Sendable, Hashable {
     @Lenient var canPost: Bool = false
     /// Whether POST /api/v1/modes/{mode}/comments/like likes these comments and their replies.
     @Lenient var canLike: Bool = false
+    /// What to tell who taps a heart without `canLike`; "" for nothing.
+    @Lenient var likeHint: String = ""
     @Lenient var total: Int64 = 0
     /// Douyin's 大家都在搜 for the video, on the first page (#1683).
     @Lenient var searchWord: String = ""
@@ -616,6 +620,7 @@ struct CorePlayRequest: Codable, Sendable, Hashable {
     @Lenient var extra: [String: JSONValue] = [:]
     /// Keeps an earlier live session open alongside this one (multi-live grid).
     var keepLive: Bool? = nil
+    var livePreview: Bool? = nil
 }
 
 struct CoreQuality: Codable, Sendable, Hashable {
@@ -696,6 +701,7 @@ struct CorePlaySession: Codable, Sendable, Hashable {
     @Lenient var streamType: String = ""
     /// A live room's page on its site, the CDN node its stream comes from, and "flv" or "hls" as that sends it (#1944).
     @Lenient var webUrl: String = ""
+    @Lenient var authorUrl: String = ""
     @Lenient var streamHost: String = ""
     @Lenient var streamProtocol: String = ""
     @Lenient var headers: [String: String] = [:]
@@ -1309,7 +1315,7 @@ struct CoreSettings: Codable, Sendable, Hashable {
     @Lenient var subtitleBilingual: Bool = true
     @Lenient var subtitleSize: Double = 1
     @Lenient var oledBlack: Bool = false
-    /// fit_center fit_top crop_zoom stretch_fill
+    /// fit_center fit_top crop_zoom stretch_fill douyin_fill
     @Lenient var shortVideoScale: String = "fit_center"
     @Lenient var skipIntroOutro: Bool = true
     @Lenient var loudnessNorm: Bool = true
@@ -1651,7 +1657,10 @@ struct OfflineDownloadGroup: Hashable {
         return byIndex.values.sorted { $0.episodeIndex < $1.episodeIndex }
     }
     static func episodeTitle(_ item: CoreDownloadItem) -> String {
-        item.subtitle.isEmpty ? "第 \(item.episodeIndex + 1) 集" : item.subtitle
+        let subtitle = item.subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Older jobs can contain a series-wide count instead of an episode title.
+        let isSeriesCount = subtitle.range(of: #"^(?:全|共|更新至第?)\s*\d+\s*[集话]$"#, options: .regularExpression) != nil
+        return subtitle.isEmpty || isSeriesCount ? "第 \(item.episodeIndex + 1) 集" : subtitle
     }
 }
 

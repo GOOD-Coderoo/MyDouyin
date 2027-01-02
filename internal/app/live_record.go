@@ -7,10 +7,14 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	texttemplate "text/template"
 	"time"
 
 	livepkg "douyin/internal/live"
@@ -79,6 +83,53 @@ func (a *app) liveRecordButton(c *ui.Context, l *liveApp, cell *liveCell, key st
 	}
 }
 
+// liveRecordNameDefault names recordings until a template is set (#2049).
+const liveRecordNameDefault = `{{ .SiteName }}-{{ .StreamerName }}-{{ now | date "2006-01-02_15-04-05" }}`
+
+// liveRecordTime prints as a file name can hold it.
+type liveRecordTime struct{ time.Time }
+
+func (t liveRecordTime) String() string { return t.Format("2006-01-02_15-04-05") }
+
+// liveRecordVars are what a file name template can use.
+type liveRecordVars struct {
+	SiteName, SiteID, StreamerName, RoomID, Title string
+	Time                                          liveRecordTime
+}
+
+// liveRecordFileName is the file name tmpl makes, without its extension, and the
+// default's beside the error of one that makes none.
+func liveRecordFileName(tmpl string, v liveRecordVars) (string, error) {
+	t, err := texttemplate.New("").Funcs(texttemplate.FuncMap{
+		"now":  func() liveRecordTime { return v.Time },
+		"date": func(layout string, t liveRecordTime) string { return t.Format(layout) },
+	}).Parse(cmp.Or(tmpl, liveRecordNameDefault))
+	var b strings.Builder
+	if err == nil {
+		err = t.Execute(&b, v)
+	}
+	if err == nil && strings.Trim(b.String(), ". ") == "" {
+		err = errors.New("empty recording name")
+	}
+	if err != nil {
+		name, _ := liveRecordFileName("", v)
+		return name, err
+	}
+	return hgFileName(b.String()), nil
+}
+
+// createRecording makes dir/name+ext, numbered when there is one already.
+func createRecording(dir, name, ext string) (*os.File, error) {
+	path := filepath.Join(dir, name+ext)
+	for n := 2; ; n++ {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if !errors.Is(err, os.ErrExist) {
+			return f, err
+		}
+		path = filepath.Join(dir, fmt.Sprintf("%s-%d%s", name, n, ext))
+	}
+}
+
 func (a *app) liveStartRecording(l *liveApp, cell *liveCell) {
 	ctx, cancel := context.WithCancel(l.session)
 	rec := &liveRecording{cancel: cancel, done: make(chan struct{})}
@@ -93,9 +144,16 @@ func (a *app) liveStartRecording(l *liveApp, cell *liveCell) {
 	}
 	notify("正在连接录制流")
 	dir, follow := a.liveRecordDir, a.liveRecordFollow
-	name := hgFileName(string(cell.platform) + "-" + browserTabSnippet(browserFirstNonEmpty(cell.anchor, cell.roomID), 48))
+	name, err := liveRecordFileName(a.liveRecordName, liveRecordVars{
+		SiteName: livePlatformLabel(cell.platform), SiteID: string(cell.platform), RoomID: cell.roomID,
+		StreamerName: browserTabSnippet(browserFirstNonEmpty(cell.anchor, cell.roomID), 24),
+		Title:        browserTabSnippet(cell.title, 32), Time: liveRecordTime{time.Now()},
+	})
+	if err != nil {
+		log.Printf("mylive: recording name template: %v", err)
+	}
 	client, svc := l.streamClient(cell.platform), l.service()
-	req := livepkg.StreamRequest{Platform: cell.platform, RoomID: cell.roomID, VideoID: cell.videoID, AutoHighest: true, SupportsHEVC: true}
+	req := livepkg.StreamRequest{Platform: cell.platform, RoomID: cell.roomID, VideoID: cell.videoID, AutoHighest: true, SupportsHEVC: true, Password: l.roomPasswords[cell.passwordKey()]}
 	plan, src := cell.plan, liveStreamCand{proto: cell.activeProto, url: cell.activeURL}
 	go func() {
 		defer cancel()
@@ -152,7 +210,7 @@ func saveLiveStream(ctx context.Context, client *http.Client, headers map[string
 		return err
 	}
 	ext := onOff(src.proto == "HLS", ".ts", ".flv")
-	f, err := os.CreateTemp(dir, name+time.Now().Format("-20060102-150405-")+"*"+ext)
+	f, err := createRecording(dir, name, ext)
 	if err != nil {
 		return err
 	}

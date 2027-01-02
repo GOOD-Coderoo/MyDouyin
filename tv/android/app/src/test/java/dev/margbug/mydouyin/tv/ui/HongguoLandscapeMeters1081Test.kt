@@ -29,8 +29,19 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowAudioManager
 import org.robolectric.shadows.ShadowLooper
+
+/** A system whose volume no app moves. */
+@Implements(AudioManager::class)
+class FixedVolume : ShadowAudioManager() {
+    @Implementation
+    override fun setStreamVolume(streamType: Int, index: Int, flags: Int) = Unit
+}
 
 /**
  * #1081: a 红果 drama turned to landscape on a phone sets brightness with a vertical pan on the left and volume on the
@@ -137,6 +148,32 @@ class HongguoLandscapeMeters1081Test {
         compose.runMain { vm.onKey(KeyInput(RemoteKey.BACK)) }
         core.await { vm.remote !is RemoteState.ShortFeed }
         assertTrue("brightness ${brightness()} is the system's again", brightness() < 0f)
+    }
+
+    /** #2072: where the system ignores an app's volume, as on ChromeOS, the player turns itself down, and a later pan goes on from there. */
+    @Test
+    @Config(shadows = [FixedVolume::class])
+    fun whereTheSystemVolumeIsFixedTheRightPanTurnsThePlayerDown() {
+        val vm = openBinge()
+        fun pan(down: Float) {
+            compose.onRoot().performTouchInput {
+                down(Offset(width * 0.8f, height * 0.4f))
+                moveBy(Offset(0f, height * down / 4))
+                moveBy(Offset(0f, height * down * 3 / 4))
+                up()
+            }
+            compose.idleMain()
+        }
+        shadowOf(audio).setStreamVolume(10)
+        val fixed = volume()
+        pan(0.2f)
+        val once = vm.playback.player!!.volume
+        assertTrue("turned down to $once", once < 1f && once > 0f)
+        assertEquals("the system's stays", fixed, volume())
+        pan(0.1f)
+        assertTrue("on from $once to ${vm.playback.player!!.volume}", vm.playback.player!!.volume < once)
+        pan(-0.35f)
+        assertEquals("and up again", 1f, vm.playback.player!!.volume)
     }
 
     @Test

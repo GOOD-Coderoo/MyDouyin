@@ -116,6 +116,12 @@ type scrollables struct {
 	tracks  map[*ui.ListState]*listTrack
 	spare   []*listTrack
 	pass    uint64
+
+	// The comments built this pass, a List or a Scroll, and what scrolls
+	// those of the last: nil while none show (#2095).
+	commentList   *ui.ListState
+	commentScroll *ui.ScrollState
+	comments      *ui.ScrollState
 }
 
 type listTrack struct {
@@ -126,6 +132,26 @@ type listTrack struct {
 func (s *scrollables) addList(l *ui.ListState) {
 	if !slices.Contains(s.lists, l) {
 		s.lists = append(s.lists, l)
+	}
+}
+
+// addComments is addList for a video's comments, which 评论区翻页's keys turn.
+func (s *scrollables) addComments(l *ui.ListState) {
+	s.addList(l)
+	s.commentList = l
+}
+
+// commentPageKeys has 评论区向上 / 向下翻页 (PageUp and PageDown by default)
+// turn the comments s scrolls. Registered before the player's keys, it comes
+// before 上一集 / 下一集 in B 站, which have the same ones.
+func (a *app) commentPageKeys(c *ui.Context, s *ui.ScrollState) {
+	for id, d := range map[keyActionID]float32{actCommentPageUp: -1, actCommentPageDown: 1} {
+		for _, k := range a.bound(id).combos {
+			c.OnShortcut(k.mods, k.key, func() {
+				// A little less than a page: the last lines read stay in view.
+				s.ScrollTo(0, max(0, min(s.Y+d*s.Bounds(c).H*0.9, s.MaxY)), ui.Smooth)
+			})
+		}
 	}
 }
 
@@ -223,6 +249,11 @@ func (a *app) autoScrollFrame(c *ui.Context, root ui.Element) {
 	for i, l := range sc.shown {
 		c.Resolve(l.Handle).TrackScroll(sc.targets[len(sc.scrolls)+i])
 	}
+	sc.comments = sc.commentScroll
+	if tr := sc.tracks[sc.commentList]; tr != nil {
+		sc.comments = &tr.ScrollState
+	}
+	sc.commentList, sc.commentScroll = nil, nil
 	sc.lists, sc.scrolls = sc.lists[:0], sc.scrolls[:0]
 	if as.on() {
 		autoScrollAnchor(c, as.anchor, autoScrollSpeed(py-as.anchor.Y))

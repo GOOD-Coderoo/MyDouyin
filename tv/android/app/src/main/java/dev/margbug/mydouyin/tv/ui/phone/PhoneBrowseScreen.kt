@@ -112,6 +112,7 @@ import dev.margbug.mydouyin.tv.ui.designsystem.PhoneSegmentedControl
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneText
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneTypography
 import dev.margbug.mydouyin.tv.ui.designsystem.rememberPhoneHaptics
+import dev.margbug.mydouyin.tv.ui.failedFilters
 import dev.margbug.mydouyin.tv.ui.gridEmptyState
 import dev.margbug.mydouyin.tv.ui.modeSearchButtonLabel
 import dev.margbug.mydouyin.tv.ui.modeSupportsSearch
@@ -412,8 +413,8 @@ private fun EditorialFeed(vm: AppViewModel, tab: ChannelTab) {
     when (load) {
         null, Load.Loading -> return StatusMessage("加载中…")
         is Load.Failed -> {
-            val prevFilters = state.previous?.filters.orEmpty()
-            if ((vm.mode == Mode.LIVE || vm.isComicMode(vm.mode)) && prevFilters.isNotEmpty()) {
+            val prevFilters = failedFilters(vm, state, load.error)
+            if (prevFilters.isNotEmpty()) {
                 Column(Modifier.fillMaxSize().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     FilterChipBar(prevFilters, state.filter, filtersExpanded, { filtersExpanded = !filtersExpanded }, collapsible = false, onSelect = vm::setFilter)
                     Box(Modifier.weight(1f).fillMaxWidth()) { ErrorPane(vm, load.error) { vm.reloadFeed() } }
@@ -518,7 +519,8 @@ private fun EditorialFeed(vm: AppViewModel, tab: ChannelTab) {
                 item(key = "empty") { EmptyFeed(vm, tab, state.filter) }
             } else if (page.hasMore || state.loadingMore) {
                 item(key = "more") {
-                    PhoneText("正在加载更多…", Modifier.fillMaxWidth().padding(8.dp), style = PhoneTypography.meta, color = MyDouyinColors.current.textTertiary)
+                    val failed = state.loadMoreError != null
+                    PhoneText(if (failed) "加载失败，点这里重试" else "正在加载更多…", Modifier.fillMaxWidth().clickable(enabled = failed) { vm.loadMore(mode, tab.id) }.padding(8.dp), style = PhoneTypography.meta, color = MyDouyinColors.current.textTertiary)
                 }
             }
         }

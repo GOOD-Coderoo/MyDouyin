@@ -97,6 +97,27 @@ final class CropPortraitOnly1461Tests: XCTestCase {
         XCTAssertEqual(coverIsWhole(in: feed), true)
     }
 
+    /// 抖音同款 runs from the top of the screen down to the tab bar; a landscape video is still shown whole (#1991).
+    func testDouyinFillEndsAtTheBar() async throws {
+        let (feed, store) = try await open(.fitCenter, vertical: true, size: (90, 160))
+        feed.pickVideoScale(.douyin)
+        feed.view.layoutIfNeeded()
+        let video = try XCTUnwrap(feed.view.shown(PlayerVideoView.self).first)
+        let frame = video.convert(video.bounds, to: feed.view)
+        XCTAssertEqual(layer(in: feed)?.videoGravity, .resizeAspectFill)
+        XCTAssertEqual(frame.minY, 0)
+        XCTAssertEqual(frame.width, feed.view.bounds.width)
+        XCTAssertEqual(frame.maxY, feed.view.bounds.height - max(feed.bottomOverlayInset, feed.view.safeAreaInsets.bottom, 48), accuracy: 1)
+        XCTAssertEqual(store.settings.shortVideoScale, .douyin)
+        feed.pickVideoScale(.fitCenter)
+        XCTAssertEqual(video.frame.height, feed.view.bounds.height)
+
+        window?.isHidden = true
+        let wide = try await open(.douyin, vertical: false, size: (160, 90)).feed
+        XCTAssertEqual(layer(in: wide)?.videoGravity, .resizeAspect)
+        XCTAssertEqual(coverIsWhole(in: wide), true)
+    }
+
     func testTheCoresWordStandsUntilTheSizeIsKnown() async throws {
         let portrait = try await open(.cropZoom, vertical: true, size: nil).feed
         XCTAssertEqual(layer(in: portrait)?.videoGravity, .resizeAspectFill)
@@ -129,7 +150,7 @@ final class CropPortraitOnly1461Tests: XCTestCase {
         XCTAssertTrue(sheet.triggerUtilityAction(id: "scale"))
         await waitFor("the scales", in: window) { feed.presentedViewController is UIAlertController }
         let titles = (feed.presentedViewController as? UIAlertController)?.actions.map(\.title)
-        XCTAssertEqual(titles, ["自适应居中（当前）", "置顶自适应", "铺满裁剪", "拉伸填满", "取消"])
+        XCTAssertEqual(titles, ["自适应居中（当前）", "置顶自适应", "铺满裁剪", "拉伸填满", "抖音同款", "取消"])
 
         feed.pickVideoScale(.stretchFill)
         XCTAssertEqual(layer(in: feed)?.videoGravity, .resize)

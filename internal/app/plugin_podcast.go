@@ -398,7 +398,12 @@ func (a *app) pluginPodcastSideRail(c *ui.Context, p *pluginApp, pl *pluginPlaye
 		case 2:
 			a.pluginPodcastEpisodesTab(c, p, pl, key+"-episodes")
 		default:
-			ui.Scroll(c.Key(key+"-comments-scroll")).Grow(1).MinHeight(0).Padding(12, 14, 16, 14).Children(func() {
+			list := ui.Scroll(c.Key(key+"-comments-scroll")).Grow(1).MinHeight(0).Padding(12, 14, 16, 14)
+			if cm != nil {
+				list.TrackScroll(&cm.scroll)
+				a.scrollables.commentScroll = &cm.scroll
+			}
+			list.Children(func() {
 				if cm != nil {
 					a.pluginCommentsSection(c, p, cm, "")
 				} else {

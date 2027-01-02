@@ -139,7 +139,7 @@ final class DouyinPhotoPost1388Tests: XCTestCase {
 
         let (stage, _) = try await pictures(in: feed)
         await waitFor("the post to settle", in: window) { feed.view.bounds.intersects(stage.convert(stage.bounds, to: feed.view)) && self.player(in: feed) != nil }
-        XCTAssertNil(listenButton(in: feed), "a post has no 听抖音")
+        XCTAssertNotNil(listenButton(in: feed), "a post plays its music, so it has 听抖音 too (#2060)")
         turn(stage, to: 1)
         soundEnds(in: feed)
         XCTAssertEqual(feed.currentPageIndex, 1, "its music starts over under the picture turned to")

@@ -48,6 +48,8 @@ type Handlers struct {
 	// EngineURL starts the desktop's TVBox T3 engine if needed and gives its
 	// base URL.
 	EngineURL func(ctx context.Context) (string, error)
+	// HoldMedia keeps the engine alive until the relayed response finishes.
+	HoldMedia func(host string) (release func())
 	// EngineReply, if set, may add to the engine's reply to a spider call what
 	// only this machine can tell of a failure.
 	EngineReply func(reply []byte) []byte

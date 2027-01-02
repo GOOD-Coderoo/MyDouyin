@@ -180,8 +180,8 @@ func TestTabLeftWhileLoading1948(t *testing.T) {
 	plays(3)
 }
 
-// #1948: MyLive lets go of its rooms' streams as its tab is left, those still
-// connecting too, and opens them again; a room in a window of its own plays on.
+// #2044: MyLive's rooms play on as its tab is left, those still connecting too,
+// and so does a room in a window of its own.
 func TestLeavingLiveTab1948(t *testing.T) {
 	env := newMyLiveTestEnv(t)
 	a := env.a
@@ -203,9 +203,10 @@ func TestLeavingLiveTab1948(t *testing.T) {
 	other := a.openModeBrowserTab(modeBili, false)
 	env.settle()
 	l := tab.ml
-	if !first.isClosed() || l.cells[0].pl.vp != nil || l.cells[1].pl.vp != nil {
-		t.Fatal("the grid's rooms play on behind the tab")
+	if !first.Playing() || l.cells[0].pl.vp != first || l.cells[1].pl.vp == nil || !l.cells[1].pl.vp.Playing() {
+		t.Fatal("the grid's rooms stopped behind the tab")
 	}
+	opened := len(env.opened)
 	if !window.Playing() || lw.cell.pl.vp == nil {
 		t.Fatal("the room in its own window stopped")
 	}
@@ -216,6 +217,9 @@ func TestLeavingLiveTab1948(t *testing.T) {
 		if vp := l.cells[i].pl.vp; vp == nil || !vp.Playing() {
 			t.Errorf("back at the tab, room %d does not play", i+1)
 		}
+	}
+	if len(env.opened) != opened {
+		t.Error("the rooms connected again")
 	}
 	a.activateBrowserTab(other.id)
 	if !window.Playing() {

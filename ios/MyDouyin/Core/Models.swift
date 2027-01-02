@@ -683,6 +683,8 @@ struct PagedCommentResult: Hashable, Sendable {
     var canPost: Bool = false
     /// Whether the site takes a like for these comments and their replies; without it the hearts only count.
     var canLike: Bool = false
+    /// What a tap on such a heart says; "" for nothing.
+    var likeHint: String = ""
     var totalCount: Int = 0
     var searchWord: String = ""
 }
@@ -836,6 +838,7 @@ struct PlaySessionData: Hashable, Sendable {
     var skipSegments: [CoreSkipSegment] = []
     /// A live room's page on its site, to share; where its stream comes from, and "flv" or "hls" as sent (#1944).
     var webURL = ""
+    var authorURL = ""
     var streamHost = ""
     var streamProtocol = ""
     /// Where who is on mic in the live room comes from (#1973), "" where the platform does not tell.
@@ -901,10 +904,18 @@ enum VideoScaleOption: String, CaseIterable, Sendable {
     case fitTop = "置顶自适应"
     case cropZoom = "铺满裁剪"
     case stretchFill = "拉伸填满"
+    /// As 抖音's own app: from the top of the screen down to the bar at its bottom, the sides cut a little (#1991).
+    case douyin = "抖音同款"
 
     /// How a feed shows a video under this setting: 铺满裁剪 is for portrait ones, and cuts most of a landscape one away (#1461).
     func applied(toLandscape landscape: Bool) -> VideoScaleOption {
         self == .cropZoom && landscape ? .fitCenter : self
+    }
+
+    /// 抖音同款 for a picture of `aspect` on a stage of `stage`: one it would lose over a quarter of (a landscape or
+    /// 3:4 video, a tablet) is shown whole.
+    static func douyinFills(aspect: CGFloat, stage: CGFloat) -> Bool {
+        min(aspect, stage) / max(aspect, stage) >= 0.75
     }
 }
 
@@ -1007,6 +1018,10 @@ struct AppSettings: Hashable, Sendable {
     var hidesShortCaption: Bool = false
     /// 红果隐藏进度条: no progress bar over a drama but while it is paused (#1711). Kept by the app, not the core.
     var hidesHongguoProgress: Bool = false
+    /// 隐藏进度条 over a short video, paused or not: what is above it moves down (#2060). Kept by the app, not the core.
+    var hidesShortProgress: Bool = false
+    /// Nothing but 返回 at the top of the full-screen swipe player (#1980). Kept by the app, not the core.
+    var hidesShortTopKeys: Bool = false
     /// 暂停时显示居中播放图标: off, a paused short video or drama is the picture alone (#1960). Kept by the app, not the core.
     var showsPauseIcon: Bool = true
     /// B 站's home leaves out the banner, whose videos join the grid, and 继续观看; no platform's 热搜 shows in search

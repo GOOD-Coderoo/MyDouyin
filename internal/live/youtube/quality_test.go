@@ -57,8 +57,8 @@ func TestLiveQualityMenuAndManualSource(t *testing.T) {
 		if active != want {
 			t.Fatalf("requested %s active %s", selected, active)
 		}
-		if (plan.HlsURL != "") != (want == "auto") {
-			t.Fatal("manual quality silently opened auto HLS")
+		if plan.HlsURL != "" { // #2047
+			t.Fatal("a broadcast with a SABR stream opened its HLS, whose segments answer 403")
 		}
 		if plan.DesktopSource != ws {
 			t.Fatal("adaptive playback source lost")

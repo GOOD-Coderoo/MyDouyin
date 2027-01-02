@@ -498,7 +498,7 @@ internal fun NewestWorksButton(modifier: Modifier, onClick: () -> Unit) {
     )
 }
 
-/** 正在看, at the top right of the work the page was opened from. */
+/** 刚刚在看, on the work the page was opened from. */
 @Composable
 internal fun PlayingWorkBadge(modifier: Modifier) {
     PhoneText(
@@ -513,12 +513,14 @@ internal fun PlayingWorkBadge(modifier: Modifier) {
 /**
  * Keeps the grid still as works come in above (#1399). A page opened from a video shows it mid-screen until the
  * first drag, whatever loads around it; from then on the works on screen stay, the profile above them giving way.
- * Newer works load as the reader scrolls up, and one batch at once.
+ * Newer works load as the reader scrolls up, and one batch at once. On a TV [leftPlaying] stands for the first drag:
+ * the remote has gone to another work.
  */
 @Composable
 internal fun AuthorWorksPosition(
     works: List<MediaCard>, playingId: String, hasNewer: Boolean,
     grid: LazyGridState, columns: Int, headerItems: Int, tileHeight: Int, viewport: Int, loadNewer: () -> Unit,
+    leftPlaying: Boolean = false,
 ) {
     var staysAtPlaying by rememberSaveable(playingId) { mutableStateOf(true) }
     LaunchedEffect(grid) { grid.interactionSource.interactions.collect { if (it is DragInteraction.Start) staysAtPlaying = false } }
@@ -529,7 +531,7 @@ internal fun AuthorWorksPosition(
         if (before === works) return@SideEffect
         placed[0] = works
         val playing = works.indexOfFirst { it.id == playingId }
-        if (staysAtPlaying && playing >= 0) {
+        if (staysAtPlaying && !leftPlaying && playing >= 0) {
             grid.requestScrollToItem(headerItems + playing, (tileHeight - viewport) / 2)
             return@SideEffect
         }

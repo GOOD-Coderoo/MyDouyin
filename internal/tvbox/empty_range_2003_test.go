@@ -56,7 +56,7 @@ func TestStaleNetdiskLinkIsAnError2003(t *testing.T) {
 					film := staleNetdisk(t, code, sized).URL + "/film.mkv"
 					c := New(Config{})
 					if relayed {
-						c, _ = pairedTV(t, handOut(t, film).URL)
+						c, _ = pairedTV(t, handOut(t, film).URL, nil)
 						if _, err := c.spiderCall(t.Context(), spiderSite, "playerContent", nil); err != nil {
 							t.Fatal(err)
 						}
@@ -111,6 +111,10 @@ func TestOneEngineOpensAndPlaysAFilm2003(t *testing.T) {
 			io.WriteString(w, `{"status":"ok"}`)
 			return
 		}
+		if strings.Contains(r.URL.Path, "/_loopback/") {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		var p map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&p)
 		if p["method"] == "playerContent" {
@@ -123,8 +127,11 @@ func TestOneEngineOpensAndPlaysAFilm2003(t *testing.T) {
 	c.ConfigureCompanion("", "", strings.Replace(desktop.URL, "127.0.0.1", "desk.lan", 1))
 	rewrite := func(r *http.Request) (*url.URL, error) { return url.Parse(desktop.URL) }
 	c.companion().httpClient.Transport.(*http.Transport).Proxy = rewrite
-	online := false
+	online, failDetail := false, false
 	c.SetAndroidSpider(func(_ context.Context, _ string, params any) (json.RawMessage, error) {
+		if failDetail && params.(map[string]string)["method"] == "detailContent" {
+			return json.RawMessage(`{"code":1,"stage":"busy"}`), nil
+		}
 		return json.RawMessage(`{"code":0,"data":{"list":[{"vod_id":"1","vod_name":"片","vod_play_from":"夸父原","vod_play_url":"1$a"}],"parse":0,"url":"` + play + `"}}`), nil
 	}, func() bool { return online })
 
@@ -147,5 +154,19 @@ func TestOneEngineOpensAndPlaysAFilm2003(t *testing.T) {
 	if n := desktopPlays.Load(); n != 0 {
 		t.Fatalf("the desktop was asked for %d plays of the device's film", n)
 	}
+	failDetail = true
 	open(false)
+	c.directTr.Proxy = rewrite
+	resp, err := c.MediaClient().Get(play)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("relay returned %d", resp.StatusCode)
+	}
+	res, err := c.Play(t.Context(), spiderSite, "夸父原", "a")
+	if err != nil || !res.OnDevice {
+		t.Fatalf("after 502: %+v, %v", res, err)
+	}
 }

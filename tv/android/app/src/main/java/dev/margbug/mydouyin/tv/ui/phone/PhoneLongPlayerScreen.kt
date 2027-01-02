@@ -317,7 +317,6 @@ private sealed interface LongSheet {
     data class Settings(val section: SettingsSection) : LongSheet
     data class Channels(val addToGrid: Boolean) : LongSheet
     data object Comments : LongSheet
-    data object LiveInfo : LongSheet
 }
 
 private enum class SettingsSection { SPEED, SUBTITLES, DANMAKU, SKIP }
@@ -381,6 +380,7 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
     }
 
     var sheet by remember { mutableStateOf<LongSheet?>(null) }
+    var showLiveInfo by rememberSaveable { mutableStateOf(false) }
     var lock by remember { mutableStateOf(TouchLock.OPEN) }
     LaunchedEffect(fullscreen) { if (!fullscreen) lock = TouchLock.OPEN }
     var hud by remember { mutableStateOf(true) }
@@ -410,6 +410,7 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
             requestFor = vm::liveRequestFor,
             playerFor = MultiLivePlayerPool.exoPlayerFor(context.applicationContext),
             mainPlayer = { pb.player },
+            mainVolume = { pb.playerVolume },
         )
     }
     DisposableEffect(pool) { onDispose { pool.release() } }
@@ -644,6 +645,7 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                             primarySp = 13f, secondarySp = 11f, pillBackdrop = true,
                         )
                     }
+                    if (showLiveInfo && session?.isLive == true) PhoneLiveInfoOverlay(pb, session)
                     if (session != null && !lock.locked) {
                         StageGestureLayer(
                             pb = pb,
@@ -846,11 +848,10 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
             if (session == null && sheet != null && sheet !is LongSheet.Channels) LaunchedEffect(Unit) { sheet = null }
             when (val open = sheet) {
                 null -> Unit
-                LongSheet.More -> session?.let { MoreSheet(vm, it, card, grid, onOpen = { next -> sheet = next }) { sheet = null } }
+                LongSheet.More -> session?.let { MoreSheet(vm, it, card, grid, showLiveInfo, { showLiveInfo = it }, onOpen = { next -> sheet = next }) { sheet = null } }
                 is LongSheet.Picker -> session?.let { PhoneLongPickerSheet(vm, it, open.tab) { sheet = null } }
                 is LongSheet.Settings -> session?.let { SettingsSheet(vm, it, open.section) { sheet = null } }
                 is LongSheet.Channels -> ChannelsSheet(vm, pool, open.addToGrid) { sheet = null }
-                LongSheet.LiveInfo -> session?.let { PhoneLiveInfoSheet(pb, it) { sheet = null } }
                 LongSheet.Comments -> comments?.let { PhoneCommentsSheet(it, core, vm::startVerification) { sheet = null } }
             }
         }
@@ -987,7 +988,7 @@ private fun BoxScope.StageGestureLayer(
     val isFullscreen by rememberUpdatedState(fullscreen)
     val landscapeSwipes by rememberUpdatedState(swipes)
     var ripple by remember { mutableStateOf<Pair<Int, Int>?>(null) } // (delta, serial)
-    val meters = rememberStageMeters()
+    val meters = rememberStageMeters(pb)
     val sessionId = pb.session?.sessionId
     Box(
         Modifier.matchParentSize().pointerInput(sessionId, live) {
@@ -1322,7 +1323,7 @@ private fun StageBottomBar(
     }
 }
 
-/** The HUD's seek bar with chapter ticks: a press jumps, a drag previews, lifting seeks. */
+/** The HUD's seek bar with chapter ticks: a drag previews from where the video is, lifting seeks, a tap jumps. */
 @Composable
 private fun StageScrubber(
     positionMs: Long, durationMs: Long, s: PlaySession, segments: List<SkipSegment>,
@@ -1340,7 +1341,7 @@ private fun StageScrubber(
                     true
                 }
             }
-            .seekBarInput(durationMs, 8.dp, onPreview, onSeek),
+            .seekBarInput(positionMs, durationMs, 8.dp, onPreview, onSeek),
     ) {
         val inset = 8.dp.toPx()
         val thick = 3.dp.toPx()
@@ -1708,20 +1709,23 @@ internal fun LiveChatList(items: List<DanmakuItem>) {
 /** The ⋯ sheet: every playback setting, plus download, share and the cover. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MoreSheet(vm: AppViewModel, s: PlaySession, card: MediaCard?, grid: Boolean, onOpen: (LongSheet) -> Unit, onDismiss: () -> Unit) {
+private fun MoreSheet(vm: AppViewModel, s: PlaySession, card: MediaCard?, grid: Boolean, showLiveInfo: Boolean, setLiveInfo: (Boolean) -> Unit, onOpen: (LongSheet) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     PhoneBottomSheet(onDismiss = onDismiss) {
         val close: () -> Unit = { dismiss() }
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             PhoneText("播放设置", style = PhoneTypography.sheetTitle)
             val pickers = longPickerTabs(s, vm.playback.embeddedAudioTracks)
-            if (pickers.isNotEmpty() || s.isLive) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (pickers.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (LongPickerTab.QUALITY in pickers) PhoneSecondaryButton(
                     listOfNotNull(s.qualities.firstOrNull { it.active }?.label, s.routes.firstOrNull { it.active }?.name).joinToString(" · ").ifBlank { "画质与线路" },
                     { onOpen(LongSheet.Picker(LongPickerTab.QUALITY)) }, leadingIcon = PhoneIcons.Sliders,
                 )
                 if (LongPickerTab.EPISODES in pickers) PhoneSecondaryButton("选集 (${s.episodes.size})", { onOpen(LongSheet.Picker(LongPickerTab.EPISODES)) }, leadingIcon = PhoneIcons.ListIcon)
-                if (s.isLive) PhoneSecondaryButton("直播信息", { onOpen(LongSheet.LiveInfo) }, leadingIcon = PhoneIcons.Wifi)
+            }
+            if (s.isLive && !grid) SwitchRow("直播信息", "在画面上显示画质、声音和网络信息", showLiveInfo) {
+                setLiveInfo(it)
+                close()
             }
             if (s.source == Mode.BILI && !grid) {
                 SwitchRow("只听声音", "关闭视频画面，继续播放音频", vm.playback.biliAudioOnly) { vm.playback.toggleBiliAudioOnly() }
@@ -1782,7 +1786,7 @@ private fun SectionLabel(text: String) {
 
 @Composable
 private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }, verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             PhoneText(title, style = PhoneTypography.label)
             PhoneText(subtitle, style = PhoneTypography.meta, color = MyDouyinColors.current.textTertiary)

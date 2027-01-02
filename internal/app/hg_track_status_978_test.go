@@ -117,7 +117,7 @@ func TestHGTrackStatusesCardAndList978(t *testing.T) {
 			watch: []progress{
 				{hg.Series{ID: "s1", EpisodeCount: 2}, ep(2), time.Minute},
 				{hg.Series{ID: "s2", EpisodeCount: 2}, ep(1), 20 * time.Second},
-			}, want: "继续观看", seasons: []string{"第1季 已看完", "第2季 继续观看"}, resumeID: "s2"},
+			}, want: "继续观看", seasons: []string{"第1季 已看完", "第2季 继续观看第 1 集"}, resumeID: "s2"},
 		{name: "seasons all watched, next reserved", follow: []hg.Series{{ID: "t1", Title: "三季剧第1季", EpisodeCount: 2}, {ID: "t2", Title: "三季剧第2季", EpisodeCount: 2}},
 			watch: []progress{
 				{hg.Series{ID: "t1", EpisodeCount: 2}, ep(2), time.Minute},
@@ -184,7 +184,7 @@ func TestHGTrackStatusesCardAndList978(t *testing.T) {
 					tt.Frame()
 				}
 				if tc.resumeID != "" {
-					if err := tt.Click("继续观看"); err != nil {
+					if err := tt.Click(hgResumeLabel(tt)); err != nil {
 						t.Fatalf("%v: %q", err, tt.Texts())
 					}
 					tt.Frame()

@@ -201,6 +201,7 @@ type hgPlayer struct {
 	speedOpen      bool
 	volumeOpen     bool
 	subtitleOpen   bool
+	moreOpen       bool
 	dmSettingsOpen bool
 
 	// 75% next-episode pre-resolve & stream pre-warm cache (never populated from browse grids).
@@ -2711,10 +2712,10 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 		px, py, over := box.PointerPosition()
 		overBar := over && bounds.H > 0 && py >= bounds.H-72
 		overOverlay := over && !a.clear && hp.hud.overlayHovered
-		pinned := hp.paused || hp.dragging ||
+		pinned := !a.clear && a.overlaysKept() || hp.paused || hp.dragging ||
 			(len(hp.episodes) == 0 && (hp.series.IsUpcoming() || hp.listLoaded)) ||
 			hp.errInfo.Kind != hg.ErrKindNone || hp.listErr.Kind != hg.ErrKindNone ||
-			hp.qualityOpen || hp.speedOpen || hp.volumeOpen || hp.subtitleOpen || hp.dmSettingsOpen ||
+			hp.qualityOpen || hp.speedOpen || hp.volumeOpen || hp.subtitleOpen || hp.moreOpen || hp.dmSettingsOpen ||
 			c.Focused(hp.dmBox) || overBar || overOverlay // hidden, the bar would take the box and its focus away (#1905)
 		epKey := hp.epKey(hp.epIdx)
 		wantControls, hideIn := hp.hud.want(now, px, py, over, pinned)
@@ -3113,7 +3114,23 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 		return
 	}
 	fit := a.fitFor(c, hp.pl.vp, w, hgBarBase, a.drawerPanel(&hp.drawerOpen, hgDrawerWidth))
-	show := hgBarFit(w-fit.width(), a.canShowRotateButton())
+	widths := hgBarWidth
+	if !a.canShowRotateButton() {
+		widths[hgBarRotate] = 0
+	}
+	if a.hub == nil {
+		widths[hgBarFolder] = 0
+	}
+	show := hgBarFit(w-fit.width(), widths)
+	more := barMoreFits(w-fit.width(), hgBarBase, show, widths[:], int(hgBarExt), int(hgBarInput))
+	var extra []func()
+	place := func(it hgBarItem, draw func()) {
+		if show[it] {
+			draw()
+		} else if more && widths[it] > 0 {
+			extra = append(extra, draw)
+		}
+	}
 	col := ui.Column(c.Key("hg-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
 		Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.65), 180)
@@ -3130,7 +3147,7 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 			if iconButton(c.Key("hg-toggle"), icon, 16, white, label).Clicked() {
 				a.hgTogglePlay()
 			}
-			if show[hgBarNav] {
+			place(hgBarNav, func() {
 				prev := iconButton(c.Key("hg-prev-ep"), iconBack, 15, onOff(hp.epIdx > 0, white, vid.faint), "上一集")
 				if hp.epIdx <= 0 {
 					prev.Disabled(true)
@@ -3143,7 +3160,7 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 				} else if next.Clicked() {
 					a.hgPlayEpisodeSeamless(hp.epIdx + 1)
 				}
-			}
+			})
 
 			shown := at
 			if hp.dragging {
@@ -3151,81 +3168,86 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 			}
 			playerClock(c, clock(shown), clock(dur)).Margin(0, 6, 0, 4)
 
-			if show[hgBarDanmaku] && chip(c.Key("hg-danmaku"), "弹", !a.dmHidden(modeHongguo)).Label(tl(onOff(a.dmHidden(modeHongguo), "开启弹幕", "关闭弹幕"))).Clicked() {
-				a.toggleDanmaku(modeHongguo)
-				a.hgEnsureDanmaku(hp)
-			}
-			if show[hgBarDanmakuSet] {
+			place(hgBarDanmaku, func() {
+				if chip(c.Key("hg-danmaku"), "弹", !a.dmHidden(modeHongguo)).Label(tl(onOff(a.dmHidden(modeHongguo), "开启弹幕", "关闭弹幕"))).Clicked() {
+					a.toggleDanmaku(modeHongguo)
+					a.hgEnsureDanmaku(hp)
+				}
+			})
+			place(hgBarDanmakuSet, func() {
 				a.danmakuSettingsButton(c, "hg-dm-set", &hp.dmSettingsOpen, func() {
 					hp.qualityOpen, hp.speedOpen, hp.volumeOpen, hp.subtitleOpen = false, false, false, false
 				})
-			}
-			if show[hgBarInput] {
+			})
+			place(hgBarInput, func() {
 				danmakuField(c, "hg-dm", &hp.dmDraft, &hp.dmBox, func() { a.hgSendDanmaku(hp) })
-			}
+			})
 
 			ui.Box(c).Grow(1)
 
-			if show[hgBarClear] && toggleChip(c.Key("hg-clear"), "清屏", a.clear).Clicked() {
-				a.setClear(!a.clear)
-			}
-			if show[hgBarSubtitle] {
-				a.hgSubtitleMenu(c, hp)
-			}
-			if show[hgBarQuality] {
-				a.hgQualityMenu(c, hp)
-			}
-			if show[hgBarSpeed] {
-				a.hgSpeedMenu(c, hp)
-			}
+			place(hgBarClear, func() {
+				if toggleChip(c.Key("hg-clear"), "清屏", a.clear).Clicked() {
+					a.setClear(!a.clear)
+				}
+			})
+			place(hgBarSubtitle, func() { a.hgSubtitleMenu(c, hp) })
+			place(hgBarQuality, func() { a.hgQualityMenu(c, hp) })
+			place(hgBarSpeed, func() { a.hgSpeedMenu(c, hp) })
+			place(hgBarFolder, func() { a.barFolder(c, hgBookmarkItem(hp.series), nil) })
 			a.hgVolumeButton(c, hp)
 			a.fitButton(c, "hg-fit", fit)
-			if show[hgBarPip] && iconButton(c.Key("hg-pip"), iconPip, 16, onOff(a.pipOn, vid.accent, white), onOff(a.pipOn, "关闭小窗", "小窗")).Clicked() {
-				a.setPip(!a.pipOn)
-			}
-			if show[hgBarStealth] && iconButton(c.Key("hg-stealth"), iconEyeOff, 16, onOff(a.stealth.on, vid.accent, white), onOff(a.stealth.on, "关闭隐身模式", "隐身模式")).Clicked() {
-				a.toggleStealth()
-			}
+			place(hgBarPip, func() {
+				pip := iconButton(c.Key("hg-pip"), iconPip, 16, onOff(a.pipOn, vid.accent, white), onOff(a.pipOn, "关闭小窗", "小窗"))
+				a.keyBadge(c, pip, actPip)
+				if pip.Clicked() {
+					a.setPip(!a.pipOn)
+				}
+			})
+			place(hgBarImmersive, func() { a.immersiveButton(c, "hg-immersive") })
+			place(hgBarStealth, func() {
+				if iconButton(c.Key("hg-stealth"), iconEyeOff, 16, onOff(a.stealth.on, vid.accent, white), onOff(a.stealth.on, "关闭隐身模式", "隐身模式")).Clicked() {
+					a.toggleStealth()
+				}
+			})
 
-			if show[hgBarExt] {
-				a.extPlayerButton(c, "hg-ext", a.hgHandoff)
-			}
-			if show[hgBarShare] && iconButton(c.Key("hg-share"), iconShare, 16, white, "分享").Clicked() {
-				a.hgOpenShare(hp.series, hp.episodeNumber(hp.epIdx))
-			}
-			if show[hgBarDownload] {
-				a.hgDownloadButton(c, hp)
-			}
-			if show[hgBarSplit] {
-				a.splitButton(c)
-			}
+			place(hgBarExt, func() { a.extPlayerButton(c, "hg-ext", a.hgHandoff) })
+			place(hgBarShare, func() {
+				if iconButton(c.Key("hg-share"), iconShare, 16, white, "分享").Clicked() {
+					a.hgOpenShare(hp.series, hp.episodeNumber(hp.epIdx))
+				}
+			})
+			place(hgBarDownload, func() { a.hgDownloadButton(c, hp) })
+			place(hgBarSplit, func() { a.splitButton(c) })
 			if iconButton(c.Key("hg-theater"), onOff(a.theater && !a.fullScreen(), iconUnfill, iconFillWindow), 16, white, onOff(a.theater && !a.fullScreen(), "退出网页全屏", "网页全屏")).Clicked() {
 				a.toggleTheater()
 			}
 			full := a.videoFull()
-			if show[hgBarRotate] {
-				a.rotateVideoButton(c)
-			}
+			place(hgBarRotate, func() { a.rotateVideoButton(c) })
 			if iconButton(c.Key("hg-full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏")).Clicked() {
 				a.toggleFullScreen()
 			}
-			if show[hgBarComments] && chip(c.Key("hg-comments-toggle"), "评论", hp.drawerOpen && hp.drawerTab == hgDrawerTabComments).Label(tl("评论")).Clicked() {
-				a.hgToggleComments(hp)
-			}
-			if show[hgBarEpisodes] && chip(c.Key("hg-drawer-toggle"), "选集", hp.drawerOpen && hp.drawerTab == hgDrawerTabEpisodes).Label(tl("选集")).Clicked() {
-				if hp.drawerOpen && hp.drawerTab == hgDrawerTabEpisodes {
-					hp.drawerOpen = false
-				} else {
-					hp.drawerOpen = true
-					hp.drawerTab = hgDrawerTabEpisodes
+			place(hgBarComments, func() {
+				if chip(c.Key("hg-comments-toggle"), "评论", hp.drawerOpen && hp.drawerTab == hgDrawerTabComments).Label(tl("评论")).Clicked() {
+					a.hgToggleComments(hp)
 				}
-			}
+			})
+			place(hgBarEpisodes, func() {
+				if chip(c.Key("hg-drawer-toggle"), "选集", hp.drawerOpen && hp.drawerTab == hgDrawerTabEpisodes).Label(tl("选集")).Clicked() {
+					if hp.drawerOpen && hp.drawerTab == hgDrawerTabEpisodes {
+						hp.drawerOpen = false
+					} else {
+						hp.drawerOpen = true
+						hp.drawerTab = hgDrawerTabEpisodes
+					}
+				}
+			})
+			a.barMore(c, &hp.moreOpen, extra)
 		})
 	})
 }
 
-// hgBarItem is a control of 红果's bar that gives way when the stage is too
-// narrow for all of them, as barItem: in this order, the first kept longest.
+// hgBarItem is a control of 红果's bar that goes into 更多 when the stage is too
+// narrow for all of them: in this order, the first kept longest.
 // Play, the time, the volume, 网页全屏 and 全屏 always show.
 type hgBarItem int
 
@@ -3234,50 +3256,54 @@ const (
 	hgBarEpisodes
 	hgBarSplit // 分屏 (#166), before 小窗: the only way to 固定到分屏 from the player page
 	hgBarPip   // 小窗 (#150), before 评论: watched over other work, the stage often narrow
-	hgBarExt   // 外部播放 (#185)
+	hgBarSpeed
+	hgBarExt // 外部播放 (#185)
 	hgBarComments
 	hgBarDanmaku
-	hgBarSpeed
 	hgBarQuality
 	hgBarSubtitle
 	hgBarDanmakuSet
 	hgBarClear
+	hgBarFolder // 本地收藏夹 (#2028)
 	hgBarInput
 	hgBarShare    // also in the drawer when space is tight
 	hgBarDownload // 下载这一集 (#315), also in 选集 and on V
 	hgBarStealth  // 隐身模式 (#370), gives way on narrow stages before 弹幕 input
 	hgBarRotate
+	hgBarImmersive // 沉浸播放 (#2093), also on its key
 	hgBarItems
 )
 
 // hgBarWidth is how much of the bar each takes with the gap before it, as
 // laid out (measured 2026-11-29; the definition's as barWidth's, 1080P; the
 // 弹幕 input as Douyin's barInput).
-var hgBarWidth = [hgBarItems]float32{70, 49, 36, 36, 36, 49, 36, 49, 76, 49, 34, 73, 270, 36, 36, 36, rotationButtonSize + 4}
+var hgBarWidth = [hgBarItems]float32{70, 49, 36, 36, 49, 36, 49, 36, 76, 49, 34, 73, 36, 270, 36, 36, 36, rotationButtonSize + 4, 36}
 
 // hgBarBase is what the bar always shows: padding, play, the time, the
 // volume, the two fills, gaps, the least room between.
 const hgBarBase = 20 + 32 + 88 + 33 + 32 + 32 + 5*4 + 8
 
-// hgBarFit is which items a bar w wide shows.
-func hgBarFit(w float32, canRotate bool) []bool {
+// hgBarFit is which items a bar w wide shows. widths are hgBarWidth, 0 for
+// one the bar has not now.
+func hgBarFit(w float32, widths [hgBarItems]float32) []bool {
 	show := make([]bool, hgBarItems)
 	room := w - hgBarBase
-	for it := range hgBarItems {
-		if it == hgBarRotate && !canRotate {
-			continue
-		}
-		iw := hgBarWidth[it]
+	for it, iw := range widths {
 		if w > 0 && room < iw {
-			if it == hgBarInput {
+			if hgBarItem(it) == hgBarInput {
 				continue
 			}
 			break
 		}
 		room -= iw
-		show[it] = true
+		show[it] = iw > 0
 	}
 	return show
+}
+
+// hgBookmarkItem is s as 本地收藏 keeps it.
+func hgBookmarkItem(s hg.Series) hub.Item {
+	return hub.Item{Source: hub.Hongguo, ID: s.ID, Title: s.Title, Cover: s.CoverURL, TotalEpisodes: s.EpisodeCount}
 }
 
 // fitBar is which of a bar's items show in w: as many as fit after base,

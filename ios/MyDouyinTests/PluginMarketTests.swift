@@ -59,10 +59,10 @@ final class PluginMarketTests: XCTestCase {
         let window = harness.show(market)
         defer { window.isHidden = true }
 
-        await waitFor("the market", in: window) { MockURLProtocol.captured(path: "/api/v1/plugins/market").count == 1 }
+        await waitFor("the market", in: window) { MockURLProtocol.captured(path: "/api/v1/plugins/market").count == 2 }
 
         market.install(packageAt: file)
-        await waitFor("the market again", in: window) { MockURLProtocol.captured(path: "/api/v1/plugins/market").count == 2 }
+        await waitFor("the market again", in: window) { MockURLProtocol.captured(path: "/api/v1/plugins/market").count == 3 }
         let upload = try XCTUnwrap(MockURLProtocol.captured(path: "/api/v1/plugins").last)
         XCTAssertEqual(upload.request.httpMethod, "POST")
         XCTAssertEqual(upload.body, Data("PK-package".utf8))
@@ -72,6 +72,47 @@ final class PluginMarketTests: XCTestCase {
         MockURLProtocol.route("/api/v1/plugins", 400, Data(#"{"error":{"code":"bad_request","message":"\#(reason)"}}"#.utf8))
         market.install(packageAt: file)
         await waitFor("the reason", in: window) { (market.presentedViewController as? UIAlertController)?.message == reason }
+    }
+
+    /// #2065: the last market is there while the new one loads, installed plugins first. #2064: 「⋯」 uninstalls.
+    @MainActor
+    func testTheLastMarketShowsAtOnceAndAnInstalledPluginUninstalls() async throws {
+        func market(_ radio: String, _ ids: String...) -> Data {
+            let plugins = ids.map { #"{"id":"\#($0)","label":"\#($0)","version":"1.0.0","state":"not_installed"}"# }
+                + [#"{"id":"radio","label":"网络电台","description":"听全国各地的电台","version":"1.0.0","installedVersion":"1.0.0","state":"\#(radio)","capabilities":["settings"]}"#]
+            return Data("{\"plugins\":[\(plugins.joined(separator: ","))]}".utf8)
+        }
+        let harness = try DouyinHarness()
+        let path = "/api/v1/plugins/market"
+        MockURLProtocol.route(path + "?remote=false", 200, market("installed", "old"))
+        MockURLProtocol.route(path, 200, market("installed", "old", "new"))
+        MockURLProtocol.delay(path, 1.5)
+        let page = PluginMarketViewController(store: harness.store, router: harness.router)
+        let window = harness.show(page)
+        defer { window.isHidden = true }
+        let table = try XCTUnwrap(page.view.shown(UITableView.self).first)
+        func rows() -> [Int] { (0..<table.numberOfSections).map(table.numberOfRows(inSection:)) }
+
+        await waitFor("the last market", in: window) { rows() == [1, 1] }
+        XCTAssertEqual(page.tableView(table, titleForHeaderInSection: 0), "已安装")
+        await waitFor("the new one", in: window) { rows() == [1, 2] }
+        await saveScreen(window, "2064-market")
+
+        XCTAssertNil(page.tableView(table, contextMenuConfigurationForRowAt: IndexPath(row: 0, section: 1), point: .zero))
+        XCTAssertNotNil(page.tableView(table, contextMenuConfigurationForRowAt: IndexPath(row: 0, section: 0), point: .zero))
+        let more = try XCTUnwrap(page.view.shown(UIButton.self).first { $0.accessibilityLabel == "更多操作" })
+        let uninstall = try XCTUnwrap(more.menu?.children.last as? UIAction)
+        XCTAssertEqual(uninstall.title, "卸载")
+        more.sendAction(uninstall)
+        await waitFor("the question", in: window) { page.presentedViewController is UIAlertController }
+        page.dismiss(animated: false)
+
+        MockURLProtocol.route("/api/v1/plugins/radio", 200, Data(#"{"ok":true}"#.utf8))
+        MockURLProtocol.route(path + "?remote=false", 200, market("not_installed", "old", "new"))
+        page.uninstall(try XCTUnwrap(page.entry(at: IndexPath(row: 0, section: 0))))
+        await waitFor("it gone from 已安装", in: window) { rows() == [3] }
+        XCTAssertEqual(MockURLProtocol.captured(path: "/api/v1/plugins/radio").last?.request.httpMethod, "DELETE")
+        XCTAssertFalse(MockURLProtocol.captured(path: "/api/v1/modes").isEmpty, "its mode leaves the deck")
     }
 
     func testSyncNamesThePluginsLeftOut() throws {

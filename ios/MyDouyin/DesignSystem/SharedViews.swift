@@ -1,5 +1,29 @@
 import UIKit
 
+/// A finger on a seek bar, in fractions of its length: a drag moves the progress by as far as the finger goes, wherever
+/// on the bar it landed, and a tap jumps to where it was (#2079).
+struct SeekBarTouch {
+    private static let slop: CGFloat = 8
+    private let downX: CGFloat
+    private let start: CGFloat
+    private var dragFrom: CGFloat?
+
+    init(at x: CGFloat, progress: CGFloat) {
+        downX = x
+        start = progress
+    }
+
+    /// The progress with the finger at `x`, nil until it has dragged.
+    mutating func move(to x: CGFloat, length: CGFloat) -> CGFloat? {
+        let dx = x - downX
+        if dragFrom == nil, abs(dx) > Self.slop { dragFrom = downX + (dx > 0 ? Self.slop : -Self.slop) }
+        return dragFrom.map { min(max(start + (x - $0) / max(length, 1), 0), 1) }
+    }
+
+    /// Where a finger that never dragged tapped.
+    var tapX: CGFloat? { dragFrom == nil ? downX : nil }
+}
+
 /// Signature MyDouyin navigation bar pill showing the active mode's official porcelain icon,
 /// name, accent status dot, and disclosure chevron.
 @MainActor

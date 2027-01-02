@@ -162,6 +162,7 @@
     ],
     "live": [
       {
+        "platform": "huya",
         "title": "虎牙网页登录",
         "hint": "向左滑动页面，点右上角的「登录」",
         "url": "https://www.huya.com/",
@@ -180,6 +181,7 @@
         "settleSec": 3
       },
       {
+        "platform": "douyu",
         "title": "斗鱼网页登录",
         "url": "https://passport.douyu.com/index/login?passport_reg_callback=PASSPORT_REG_SUCCESS_CALLBACK\u0026passport_login_callback=PASSPORT_LOGIN_SUCCESS_CALLBACK\u0026passport_close_callback=PASSPORT_CLOSE_CALLBACK\u0026passport_dp_callback=PASSPORT_DP_CALLBACK\u0026type=login\u0026client_id=1\u0026state=https%3A%2F%2Fwww.douyu.com%2F",
         "domains": [
@@ -195,6 +197,47 @@
         ]
       },
       {
+        "platform": "twitch",
+        "title": "Twitch 网页登录",
+        "url": "https://www.twitch.tv/login",
+        "domains": [
+          "twitch.tv"
+        ],
+        "sessionCookies": [
+          "auth-token"
+        ],
+        "proxied": true
+      },
+      {
+        "platform": "kick",
+        "title": "Kick 网页登录",
+        "hint": "向左滑动页面，点右上角的「登录」",
+        "url": "https://kick.com/",
+        "domains": [
+          "kick.com"
+        ],
+        "sessionCookies": [
+          "session_token",
+          "kick_session"
+        ],
+        "visitorSession": true,
+        "proxied": true
+      },
+      {
+        "platform": "soop",
+        "title": "SOOP 网页登录",
+        "hint": "向左滑动页面，点右上角的「登录」",
+        "url": "https://www.sooplive.com/",
+        "domains": [
+          "sooplive.com"
+        ],
+        "sessionCookies": [
+          "AuthTicket"
+        ],
+        "proxied": true
+      },
+      {
+        "platform": "pandatv",
         "title": "PandaTV 网页登录",
         "url": "https://www.pandalive.co.kr/",
         "domains": [

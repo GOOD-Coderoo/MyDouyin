@@ -128,6 +128,41 @@ func TestEnglishLanguageSetting(t *testing.T) {
 	}
 }
 
+func TestVietnameseLanguageSetting(t *testing.T) {
+	defer setUILang("")
+	file := filepath.Join(t.TempDir(), "settings.json")
+	p := stub("推荐", 1)
+	a := withRoots(&app{pages: []*page{p}})
+	a.loadSettings(file)
+	tt := newTester(a)
+	tt.Frame()
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	chooseLang(t, tt, "Tiếng Việt")
+	if !tt.HasText("Cài đặt") || !tt.HasText("Giao diện") || a.pages[0] != p {
+		t.Fatalf("language switch: %q", tt.Texts())
+	}
+	flushTestSettings(t, a)
+	if data, err := os.ReadFile(file); err != nil || !strings.Contains(string(data), `"lang": "vi-VN"`) {
+		t.Fatalf("vi-VN not saved: %v", err)
+	}
+	setUILang(langEnglish)
+	if got := tl("共 12 集"); got != "12 episodes" {
+		t.Fatal(got)
+	}
+	withRoots(&app{pages: []*page{stub("推荐", 1)}}).loadSettings(file)
+	if uiLang() != langVietnamese || tl("共 12 集") != "12 tập" || tl("已关注 An") != "Đã theo dõi An" {
+		t.Fatal("failed to restore Vietnamese templates")
+	}
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.Local)
+	if count(12345) != "12,3 N" || biliCount(2_000_000) != "2 Tr" || compactCount(1_000_000_000) != "1 Tỷ" ||
+		ago(now.Add(-5*time.Minute), now) != "5 phút trước" || ago(now.AddDate(0, -1, 0), now) != "02/12/2026" {
+		t.Fatal("wrong Vietnamese number or date format")
+	}
+}
+
 // #1866: 繁體中文 shows the window in Traditional characters, is kept for the
 // next launch and in a backup, and its choices still save the same values.
 func TestTraditionalLanguageSetting1866(t *testing.T) {

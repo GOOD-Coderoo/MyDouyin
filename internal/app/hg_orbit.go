@@ -414,13 +414,16 @@ func (a *app) hgOrbitView(c *ui.Context, h *hgApp) {
 	}
 	canvas.Children(func() {
 		a.hgOrbitAmbientGlows(c, h, w, hWin)
-		if !h.orbit.hidden {
-			a.hgOrbitCards(c, h, w, hWin)
-		}
+		shift := a.orbitShift()
+		ui.Box(c.Key("hg-orbit-field")).Absolute().Top(0).Left(shift).Right(0).Bottom(0).Children(func() {
+			if !h.orbit.hidden {
+				a.hgOrbitCards(c, h, w-shift, hWin)
+			}
+			a.hgOrbitCenterHub(c, h, w-shift, hWin)
+		})
 		ui.Box(c.Key("hg-orbit-brand")).Absolute().Top(11).Left(brandBarLeft()).ZIndex(30).Children(func() {
 			a.brandSwitcher(c)
 		})
-		a.hgOrbitCenterHub(c, h, w, hWin)
 	})
 }
 

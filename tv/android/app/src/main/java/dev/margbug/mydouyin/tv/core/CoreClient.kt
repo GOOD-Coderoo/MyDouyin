@@ -47,6 +47,9 @@ import okhttp3.WebSocketListener
 internal val legacyHevcDecoder: Boolean
     get() = Build.VERSION.SDK_INT <= Build.VERSION_CODES.M
 
+internal val mstarM7642: Boolean
+    get() = Build.VERSION.SDK_INT == 28 && Build.HARDWARE.equals("m7642", ignoreCase = true)
+
 internal val legacyAmlogic: Boolean
     get() = legacyHevcDecoder && Build.HARDWARE.equals("amlogic", ignoreCase = true)
 
@@ -308,7 +311,9 @@ class CoreClient(
 
     // --- plugins ---
 
-    suspend fun pluginMarket(): PluginMarketResponse = get(v1("plugins", "market"))
+    /** The market; without [remote], as the core last read it, waiting for no site. What is installed is current either way. */
+    suspend fun pluginMarket(remote: Boolean = true): PluginMarketResponse =
+        get(v1("plugins", "market").apply { if (!remote) addQueryParameter("remote", "false") })
 
     /** Installs the market's plugin [id], or updates it when installed. */
     suspend fun installPlugin(id: String) { post<Map<String, String>, Unit>(v1("plugins", "market", id, "install"), emptyMap()) }
@@ -332,7 +337,7 @@ class CoreClient(
     suspend fun play(request: PlayRequest): PlaySession {
         val cap = if (request.quality.isEmpty() && request.maxHeight == null) playMaxHeight() else 0
         val capped = if (cap > 0) request.copy(maxHeight = cap) else request
-        val body = if (capped.source == Mode.HONGGUO && legacyHevcDecoder) {
+        val body = if (capped.source == Mode.HONGGUO && (legacyHevcDecoder || mstarM7642)) {
             capped.copy(extra = JsonObject(capped.extra + ("legacyHevc" to JsonPrimitive(true))))
         } else capped
         val playHttp = if (body.source == Mode.TVBOX) tvboxPlayHttp else http
@@ -623,9 +628,12 @@ class CoreClient(
     suspend fun qrPoll(mode: Mode, sessionId: String): QrPoll =
         get(v1("auth", mode.id, "qr", "poll").addQueryParameter("sessionId", sessionId))
 
-    internal suspend fun importAuth(mode: Mode, cookies: List<WebAuthCookie>): AuthModeStatus {
+    @Serializable
+    private class SiteCookies(val platform: String, val cookies: List<WebAuthCookie>)
+
+    internal suspend fun importAuth(mode: Mode, cookies: List<WebAuthCookie>, platform: String = ""): AuthModeStatus {
         val url = v1("auth", mode.id, "import").build()
-        return decode(AuthModeStatus.serializer(), execute("POST", url, json(cookies), authImportHttp))
+        return decode(AuthModeStatus.serializer(), execute("POST", url, if (platform.isEmpty()) json(cookies) else json(SiteCookies(platform, cookies)), authImportHttp))
     }
 
     /** Imports the token of a site that signs in without cookies ([WebLogin.tokenJs]). */

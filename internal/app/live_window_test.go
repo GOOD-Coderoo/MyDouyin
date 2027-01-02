@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -249,8 +250,8 @@ func TestLiveWindowFullGridAndDuplicateRoom(t *testing.T) {
 	if a.livePopOutCell(0) != lw || !duplicate.isClosed() || a.livePlaying() {
 		t.Fatal("duplicate grid stream was not released")
 	}
-	for i, id := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "10"} {
-		a.liveOpenRoomInSlot(i, livepkg.PlatformDouyu, id, "", "", "", "")
+	for i := range liveMaxCells {
+		a.liveOpenRoomInSlot(i, livepkg.PlatformDouyu, fmt.Sprint(i+1), "", "", "", "")
 	}
 	env.settle()
 	l := a.ml

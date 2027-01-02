@@ -56,10 +56,10 @@ func fromDesktop(settings map[string]any) {
 	}
 }
 
-// This list also limits imports. Network configuration (including passwords in URLs),
-// device capabilities and any future credentials stay on the device.
+// This list also limits imports. Server URLs can contain credentials and stay on the device.
 func portableSettings(s Settings) map[string]any {
 	return map[string]any{
+		"tvboxUseProxy": s.TVBoxUseProxy, "tvboxLocalT3": s.TVBoxLocalT3, "releaseSource": s.ReleaseSource,
 		"theme": s.Theme, "defaultSpeed": s.DefaultSpeed, "defaultMode": s.DefaultMode,
 		"hiddenModes": desktopModes(s.HiddenModes), "newModesDisabled": s.NewModesDisabled,
 		"hiddenDouyinChannels": append([]string{}, s.HiddenDouyinChannels...), "hiddenDouyinPickTabs": append([]int{}, s.HiddenDouyinPickTabs...),
@@ -125,7 +125,8 @@ func (c *Core) restoreSettingsFile(data []byte) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	cur, err := c.applySettings(patch)
+	_, replacePolicy := file.Settings["biliSponsorPolicy"]
+	cur, err := c.settingsApplied(c.env.settings.patch(patch, replacePolicy))
 	if _, ok := file.Settings["theme"]; !ok {
 		// Android stores its actual theme separately. A partial backup leaves it alone.
 		cur.Theme = ""

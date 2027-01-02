@@ -334,6 +334,10 @@ final class UnifiedBottomDockView: UIView {
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 31).cgPath
     }
 
+    func setMineTitle(_ title: String) {
+        tabButtons[.mine]?.setTitle(title)
+    }
+
     func updateSelection(tab: AppTab, accent: UIColor) {
         currentTab = tab
         currentAccent = accent
@@ -507,6 +511,11 @@ private final class UnifiedDockTabButton: UIControl {
                 self.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.94, y: 0.94) : .identity
             }
         }
+    }
+
+    func setTitle(_ title: String) {
+        titleLabel.text = title
+        accessibilityLabel = title
     }
 
     func configure(selected: Bool, accent: UIColor) {

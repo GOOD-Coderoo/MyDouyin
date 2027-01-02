@@ -111,7 +111,7 @@ internal fun liveInfoGroups(s: PlaySession, st: LiveStreamState, rates: LiveRate
     val soundOnly = audio != null && video == null && width <= 0
     return listOf(
         LiveInfoGroup("画面", if (soundOnly) emptyList() else buildList {
-            add("分辨率" to if (width > 0 && height > 0) "$width × $height" else LIVE_INFO_UNKNOWN)
+            add("分辨率" to if (width > 0 && height > 0) resolutionLabel(width, height, " × ") else LIVE_INFO_UNKNOWN)
             add("帧率" to (fps?.let { "${trimmed(it)} FPS" } ?: LIVE_INFO_UNKNOWN))
             add("视频编码" to (video?.let { codecLabel(it.sampleMimeType, it.codecs) } ?: LIVE_INFO_UNKNOWN))
             if (st.videoDecoder.isNotEmpty()) add("解码器" to st.videoDecoder)
@@ -175,6 +175,16 @@ private fun codecLabel(mime: String?, codecs: String?, compact: Boolean = false)
     return if (codecs.isNullOrBlank()) name else "$name ($codecs)"
 }
 
+/** The sizes with a name of their own, long side first. */
+private val NAMED_SIZES = mapOf(
+    (4096 to 2160) to "4K", (3840 to 2160) to "4K", (2560 to 1440) to "2K", (1920 to 1080) to "1080P", (1280 to 720) to "720P",
+    (960 to 540) to "540P", (854 to 480) to "480P", (852 to 480) to "480P", (640 to 480) to "480P", (640 to 360) to "360P",
+)
+
+/** 4K, 1080P and so on for a standard size, upright or wide; any other as its own width and height (#2025). */
+internal fun resolutionLabel(width: Int, height: Int, times: String = "×"): String =
+    NAMED_SIZES[maxOf(width, height) to minOf(width, height)] ?: "$width$times$height"
+
 @OptIn(UnstableApi::class)
 internal fun tvMediaInfo(video: Format?, audio: Format?): String {
     fun codec(format: Format): String? {
@@ -183,7 +193,7 @@ internal fun tvMediaInfo(video: Format?, audio: Format?): String {
     }
     return buildList {
         if (video != null) {
-            if (video.width > 0 && video.height > 0) add("${video.width}×${video.height}")
+            if (video.width > 0 && video.height > 0) add(resolutionLabel(video.width, video.height))
             codec(video)?.let(::add)
         }
         audio?.let(::codec)?.let(::add)

@@ -154,7 +154,7 @@ func TestBiliCardDisplaysLikeCountTagAndHoverWatchLater(t *testing.T) {
 				AID: 77, BVID: "BV1card00001", CID: 771,
 				Title:    "美食大厨实测",
 				Duration: 1588 * time.Second,
-				PubDate:  time.Now().Add(-48 * time.Hour),
+				PubText:  "2026-12-22",
 				Owner:    bili.Author{MID: 88, Name: "老东北美食"},
 				Stat:     bili.Stat{View: 756000, Danmaku: 3458, Like: 36000},
 				TName:    "美食侦探",
@@ -172,7 +172,7 @@ func TestBiliCardDisplaysLikeCountTagAndHoverWatchLater(t *testing.T) {
 	a.switchMode(modeBili)
 	waitUntil(t, a, tt, "card loaded", func() bool { return tt.HasText("美食大厨实测") })
 
-	for _, want := range []string{"75.6万", "3458", "3.6万", "26:28", "老东北美食", "美食侦探"} {
+	for _, want := range []string{"75.6万", "3458", "3.6万", "26:28", "老东北美食", "2026-12-22", "美食侦探"} {
 		if !tt.HasText(want) {
 			t.Fatalf("card missing %q in %q", want, tt.Texts())
 		}
