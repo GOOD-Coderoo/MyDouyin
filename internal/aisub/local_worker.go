@@ -165,6 +165,18 @@ func (c Config) localASRWarning() string {
 	return "GPU 加速不可用，当前使用 CPU，字幕可能延迟"
 }
 
+// Called only by the translation owner after inference. Speech and translation
+// have separate runtimes, so the ASR device does not establish this backend.
+func (c Config) localTranslationWarning() string {
+	if c.TranslateMode != TranslateLocal || !c.UseGPU || c.workers == nil || !c.workers.translation.gpuFailed {
+		return ""
+	}
+	if !c.LocalModel(true).gpu().present() {
+		return "翻译 GPU 组件未安装，当前使用 CPU，译文可能延迟；请在 AI 字幕设置中下载翻译 GPU 组件"
+	}
+	return "翻译 GPU 加速不可用，当前使用 CPU，译文可能延迟"
+}
+
 func (c Config) deviceSummary() string {
 	if c.workers == nil {
 		return ""

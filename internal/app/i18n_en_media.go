@@ -301,6 +301,9 @@ var enTextMedia = map[string]string{
 	// ../aisub/session.go
 	"字幕翻译暂不可用，请检查翻译服务设置":  "Subtitle translation is unavailable. Check the translation service settings",
 	"当前片段识别失败，后续将自动恢复：%s": "Skipped a failed segment; recognition will resume automatically: %s",
+	// ../aisub/local_worker.go: local translation has its own GPU runtime.
+	"翻译 GPU 组件未安装，当前使用 CPU，译文可能延迟；请在 AI 字幕设置中下载翻译 GPU 组件": "Translation GPU components are missing. Using CPU; translations may be delayed. Download the translation GPU components in AI subtitle settings",
+	"翻译 GPU 加速不可用，当前使用 CPU，译文可能延迟":                        "Translation GPU acceleration is unavailable. Using CPU; translations may be delayed",
 	// ../aisub/transcribe.go
 	"%s接口地址无效":               "%s API URL is invalid",
 	"%s请求已取消或超时（%w）":         "%s request canceled or timed out (%w)",

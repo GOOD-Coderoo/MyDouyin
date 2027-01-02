@@ -31,6 +31,7 @@ type translationJob struct {
 	cues      []Cue
 	preceding []string
 	detected  string
+	queuedAt  time.Time
 }
 
 type subtitleSession struct {
@@ -265,7 +266,7 @@ func (s *subtitleSession) run(cfg Config, src StreamSource, open func(context.Co
 		}
 		if jobs != nil && added > 0 {
 			select {
-			case jobs <- translationJob{cues, preceding, detected}:
+			case jobs <- translationJob{cues: cues, preceding: preceding, detected: detected, queuedAt: time.Now()}:
 			case <-s.ctx.Done():
 				return
 			}
@@ -383,18 +384,67 @@ func (s *subtitleSession) translate(t translator, jobs <-chan translationJob) {
 		if s.ctx.Err() != nil {
 			return
 		}
-		values, err := t.translate(s.ctx, job.cues, job.preceding, job.detected)
+		started := time.Now()
+		var queueWait time.Duration
+		if !job.queuedAt.IsZero() {
+			queueWait = started.Sub(job.queuedAt)
+		}
+		var firstReady time.Duration
+		var completed int
+		publish := func(i int, value string) {
+			cue := job.cues[i]
+			s.mu.Lock()
+			if s.ctx.Err() != nil {
+				s.mu.Unlock()
+				return
+			}
+			completed++
+			if completed == 1 {
+				firstReady = time.Since(started)
+			}
+			changed := s.store.SetTranslation(cue.Start, cue.Text, value)
+			s.mu.Unlock()
+			if changed {
+				s.notify()
+			}
+		}
+		var changed bool
+		var err error
+		if t.cfg.TranslateMode == TranslateLocal {
+			_, err = t.translateProgress(s.ctx, job.cues, job.preceding, job.detected, publish)
+		} else {
+			var values []string
+			values, err = t.translate(s.ctx, job.cues, job.preceding, job.detected)
+			if s.ctx.Err() != nil {
+				return
+			}
+			for i, value := range values {
+				cue := job.cues[i]
+				changed = s.store.SetTranslation(cue.Start, cue.Text, value) || changed
+			}
+		}
 		if s.ctx.Err() != nil {
 			return
 		}
-		var changed bool
-		for i, value := range values {
-			cue := job.cues[i]
-			changed = s.store.SetTranslation(cue.Start, cue.Text, value) || changed
+		if t.cfg.TranslateMode == TranslateLocal {
+			backend, gpuFallback := "not_used", false
+			if completed > 0 {
+				backend = "CPU command"
+				if t.cfg.workers != nil {
+					backend = t.cfg.workers.translation.device
+					gpuFallback = t.cfg.workers.translation.gpuFailed
+				}
+			}
+			result := "ok"
+			if err != nil {
+				result = "error"
+			}
+			log.Printf("aisub: local translation model=%s input_lines=%d completed_lines=%d queue_wait=%s first_ready=%s total=%s pending_jobs=%d backend=%q gpu_fallback=%t keep_loaded=%t result=%s",
+				t.cfg.LocalModel(true).ID, len(job.cues), completed, queueWait.Round(time.Millisecond), firstReady.Round(time.Millisecond), time.Since(started).Round(time.Millisecond), len(jobs), backend, gpuFallback, t.cfg.KeepLoaded, result)
 		}
 		s.mu.Lock()
 		if s.status.Kind == StatusRunning {
-			s.transWarn = ""
+			s.transWarn = t.cfg.localTranslationWarning()
 			if err != nil {
 				s.transWarn = "字幕翻译暂不可用，请检查翻译服务设置"
 				if t.cfg.TranslateMode == TranslateLocal {
