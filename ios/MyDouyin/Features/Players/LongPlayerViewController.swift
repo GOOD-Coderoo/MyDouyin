@@ -84,6 +84,7 @@ final class LongPlayerViewController: UIViewController {
     private var commentsTotalCount = 0
     private var commentsCanPost: Bool?
     private var commentsCanLike = false
+    private var commentsLikeHint = ""
     private var commentSortNewest = false
     private var commentReplyTarget: InlineReplyTarget?
     private var isPostingComment = false
@@ -4127,6 +4128,16 @@ final class LongPlayerViewController: UIViewController {
     /// 小红书's video notes and their comments follow its text size (#1450).
     private var textScale: CGFloat { store.settings.textScale(for: card.source) }
 
+    /// What a comment's heart does: `like`, or say why it cannot (#2017); nil where it only counts.
+    private func commentLikeAction(_ like: @escaping (LongPlayerViewController) -> Void) -> (() -> Void)? {
+        if commentsCanLike { return { [weak self] in self.map(like) } }
+        guard !commentsLikeHint.isEmpty else { return nil }
+        return { [weak self] in
+            guard let self else { return }
+            ToastPresenter.show(self.commentsLikeHint, in: self)
+        }
+    }
+
     private func makeCommentRow(item: CommentItem) -> UIView {
         let canReply = showsInlineCommentCompose
         let row = CommentRowView(
@@ -4138,7 +4149,7 @@ final class LongPlayerViewController: UIViewController {
                 self?.setInlineReplyTarget(InlineReplyTarget(root: item, replyTo: nil))
             }
         }
-        if commentsCanLike { row.onLike = { [weak self] in self?.toggleCommentLike(item.id) } }
+        row.onLike = commentLikeAction { $0.toggleCommentLike(item.id) }
         autoTranslate(item.id, item.text, translatable: item.translatable)
         row.translation = commentTranslations.byId[item.id]
         row.onTranslate = { [weak self] in self?.toggleTranslation(item.id, text: item.text) }
@@ -4188,11 +4199,7 @@ final class LongPlayerViewController: UIViewController {
                         self?.setInlineReplyTarget(InlineReplyTarget(root: item, replyTo: reply))
                     }
                 }
-                if commentsCanLike {
-                    replyRow.onLike = { [weak self] in
-                        self?.toggleReplyLike(parentId: item.id, replyId: reply.id)
-                    }
-                }
+                replyRow.onLike = commentLikeAction { $0.toggleReplyLike(parentId: item.id, replyId: reply.id) }
                 autoTranslate(reply.id, reply.text, translatable: reply.translatable)
                 replyRow.translation = commentTranslations.byId[reply.id]
                 replyRow.onTranslate = { [weak self] in self?.toggleTranslation(reply.id, text: reply.text) }
@@ -5094,6 +5101,7 @@ final class LongPlayerViewController: UIViewController {
                     self.comments = page.items
                     self.commentsCanPost = page.canPost
                     self.commentsCanLike = page.canLike
+                    self.commentsLikeHint = page.likeHint
                     if page.totalCount > 0 { self.commentsTotalCount = page.totalCount }
                 } else {
                     let known = Set(self.comments.map(\.id))

@@ -72,6 +72,8 @@ internal data class CommentThread(
     val collapsed: Set<String> = emptySet(),
     /** The first page's `canLike`: without it the hearts only count. */
     val canLike: Boolean = false,
+    /** What a tap on such a heart says (#2017); "" for nothing. */
+    val likeHint: String = "",
 )
 
 /** Who the compose bar answers: the root [parent], or its reply [replyToReplyId] by [recipient]. */
@@ -338,6 +340,7 @@ internal class CommentsController(
                         loading = false,
                         loadedOnce = true,
                         canLike = if (reset) page.canLike else t.canLike,
+                        likeHint = if (reset) page.likeHint else t.likeHint,
                         total = when {
                             page.total > 0 -> page.total
                             // More to come and no total: the page loaded is not the whole, so countFor counts on (#1863).
@@ -359,6 +362,13 @@ internal class CommentsController(
                 if (!reset) onMessage("加载更多评论失败：$message")
             }
         }
+    }
+
+    /** What a comment's heart does: [like], or say why it cannot; null where it only counts. */
+    fun likeAction(like: () -> Unit): (() -> Unit)? = when {
+        thread.canLike -> like
+        thread.likeHint.isNotEmpty() -> ({ onMessage(thread.likeHint) })
+        else -> null
     }
 
     fun selectScope(scope: CommentScope) {

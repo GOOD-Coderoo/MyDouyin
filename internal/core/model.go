@@ -317,8 +317,11 @@ type CommentPage struct {
 	CanPost bool `json:"canPost,omitempty"`
 	// CanLike is whether POST /modes/{mode}/comments/like likes these comments
 	// and their replies; without it a client shows the count and no button.
-	CanLike bool  `json:"canLike,omitempty"`
-	Total   int64 `json:"total,omitempty"`
+	CanLike bool `json:"canLike,omitempty"`
+	// LikeHint is what to tell who taps a heart that CanLike leaves out, as
+	// which login would allow it; "" for nothing.
+	LikeHint string `json:"likeHint,omitempty"`
+	Total    int64  `json:"total,omitempty"`
 	// SearchWord is what Douyin suggests searching atop a video's comments
 	// (大家都在搜), on the first page; "" when it suggests nothing.
 	SearchWord string `json:"searchWord,omitempty"`

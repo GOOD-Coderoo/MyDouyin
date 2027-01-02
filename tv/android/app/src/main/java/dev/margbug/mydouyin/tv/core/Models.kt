@@ -820,6 +820,8 @@ data class CommentPage(
     val canPost: Boolean = false,
     /** Whether `POST /modes/{mode}/comments/like` likes these comments and their replies. */
     val canLike: Boolean = false,
+    /** What to tell who taps a heart without [canLike]; "" for nothing. */
+    val likeHint: String = "",
     val total: Long = 0,
     /** Douyin's 大家都在搜 for the video, on the first page (#1683). */
     val searchWord: String = "",

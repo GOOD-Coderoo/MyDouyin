@@ -499,6 +499,8 @@ struct CoreCommentPage: Codable, Sendable, Hashable {
     @Lenient var canPost: Bool = false
     /// Whether POST /api/v1/modes/{mode}/comments/like likes these comments and their replies.
     @Lenient var canLike: Bool = false
+    /// What to tell who taps a heart without `canLike`; "" for nothing.
+    @Lenient var likeHint: String = ""
     @Lenient var total: Int64 = 0
     /// Douyin's 大家都在搜 for the video, on the first page (#1683).
     @Lenient var searchWord: String = ""

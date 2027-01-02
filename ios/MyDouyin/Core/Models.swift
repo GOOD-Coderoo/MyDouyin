@@ -683,6 +683,8 @@ struct PagedCommentResult: Hashable, Sendable {
     var canPost: Bool = false
     /// Whether the site takes a like for these comments and their replies; without it the hearts only count.
     var canLike: Bool = false
+    /// What a tap on such a heart says; "" for nothing.
+    var likeHint: String = ""
     var totalCount: Int = 0
     var searchWord: String = ""
 }

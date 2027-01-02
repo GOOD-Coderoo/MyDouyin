@@ -874,7 +874,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
     func commentResult(_ page: CoreCommentPage, source: ModeID) -> PagedCommentResult {
         PagedCommentResult(
             items: page.items.map { commentItem($0, source: source) },
-            nextCursor: page.nextCursor, hasMore: page.hasMore, canPost: page.canPost, canLike: page.canLike,
+            nextCursor: page.nextCursor, hasMore: page.hasMore, canPost: page.canPost, canLike: page.canLike, likeHint: page.likeHint,
             totalCount: Int(clamping: page.total), searchWord: page.searchWord
         )
     }

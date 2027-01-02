@@ -91,6 +91,9 @@ func TestYouTubeCommentLike2017(t *testing.T) {
 			t.Fatalf("web=%v: page %+v, replies %+v", web, page, replies)
 		}
 		if !web {
+			if page.LikeHint == "" || replies.LikeHint == "" {
+				t.Fatalf("a heart that cannot be pressed does not say why: %+v", page)
+			}
 			continue
 		}
 		var got map[string]bool

@@ -54,9 +54,12 @@ enum AuthLoginFlow {
         }
         let auth = store.authStates[mode] ?? CoreAuthState()
         let canImport = auth.canImport || mode.capabilities.contains(.cookieAuth) || mode.capabilities.contains(.webLogin)
+        var notes: [String] = []
+        if mode.needsProxy { notes.append("需要先在上方配置海外代理") }
+        if mode == .youtube { notes.append("网页登录和 Cookie 能给评论点赞，设备码登录不能") }
         let sheet = UIAlertController(
             title: "登录 \(site?.platformName ?? mode.label)",
-            message: mode.needsProxy ? "需要先在上方配置海外代理" : nil,
+            message: notes.isEmpty ? nil : notes.joined(separator: "\n"),
             preferredStyle: .actionSheet
         )
         if auth.canQr {

@@ -639,6 +639,20 @@ func (m *ytMode) noteLikeActions(items []yt.Comment) bool {
 	return can
 }
 
+// ytWebLoginHint names the logins whose comments can be liked (#2017): a code
+// login's come without the like, and an Android WebView cannot sign in to Google.
+const ytWebLoginHint = "请改用 Cookie 登录，iPhone 和 iPad 也可用网页登录"
+
+func (m *ytMode) commentLikeHint() string {
+	switch {
+	case m.webSignedIn():
+		return ""
+	case m.svc.HasSession():
+		return "设备码登录不能给评论点赞，" + ytWebLoginHint
+	}
+	return "登录后才能给评论点赞。设备码登录不行，" + ytWebLoginHint
+}
+
 func (m *ytMode) LikeComment(ctx context.Context, req CommentLikeRequest) error {
 	liker, ok := m.svc.(ytCommentLiker)
 	if !ok {
@@ -709,6 +723,9 @@ func (m *ytMode) Comments(ctx context.Context, id, cursor string) (CommentPage, 
 		m.mu.Unlock()
 	}
 	out.CanLike = m.noteLikeActions(p.Items)
+	if !out.CanLike {
+		out.LikeHint = m.commentLikeHint()
+	}
 	for _, c := range p.Items {
 		m.noteReplyToken(c.ID, c.ReplyToken)
 		out.Items = append(out.Items, Comment{
@@ -745,6 +762,9 @@ func (m *ytMode) CommentReplies(ctx context.Context, _, replyID, cursor string) 
 		NextCursor: p.Continuation,
 		HasMore:    p.Continuation != "",
 		CanLike:    m.noteLikeActions(p.Items),
+	}
+	if !out.CanLike {
+		out.LikeHint = m.commentLikeHint()
 	}
 	for _, c := range p.Items {
 		out.Items = append(out.Items, Comment{
@@ -1487,7 +1507,8 @@ func (m *ytMode) QRStart(ctx context.Context) (QRStart, error) {
 	return QRStart{
 		SessionID: sid, QRURL: code.ActivateURL, UserCode: code.UserCode, VerificationURL: code.VerificationURL,
 		ExpiresInSec: code.ExpiresIn, PollIntervalSec: code.Interval,
-		Hint: "用手机扫码，或在手机/电脑上打开 " + code.VerificationURL + " 输入代码 " + code.UserCode,
+		Hint: "用手机扫码，或在手机/电脑上打开 " + code.VerificationURL + " 输入代码 " + code.UserCode +
+			"。设备码登录不能给评论点赞，要点赞" + ytWebLoginHint,
 	}, nil
 }
 

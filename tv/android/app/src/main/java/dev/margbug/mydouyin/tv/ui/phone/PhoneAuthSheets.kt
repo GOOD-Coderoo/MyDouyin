@@ -111,6 +111,15 @@ internal enum class LoginMethod(val label: String, val hint: String) {
     WEB("网页登录", "在内置网页里登录，登录状态自动导入"),
     COOKIE("粘贴 Cookie", "粘贴浏览器里的 Cookie 请求头、cookies.txt 或导出的 JSON"),
     COMPANION("桌面伴侣同步", "同步电脑上已登录的账号"),
+    ;
+
+    /** YouTube's code login, which is also all a companion syncs, cannot like comments (#2017). */
+    fun hintFor(mode: Mode): String = if (mode != Mode.YOUTUBE) hint else when (this) {
+        QR -> "在浏览器输入设备码；不能给评论点赞"
+        COOKIE -> "能给评论点赞；粘贴 youtube.com 的 Cookie"
+        COMPANION -> "只同步设备码登录；不能给评论点赞"
+        WEB -> hint
+    }
 }
 
 /**
@@ -340,7 +349,7 @@ private fun LoginMethodsContent(vm: AppViewModel, mode: Mode, close: (then: () -
                         )
                         Column(Modifier.weight(1f)) {
                             PhoneText(if (method == LoginMethod.COOKIE && page != null) "粘贴 ${page.platformName} Cookie" else qr?.title ?: page?.title.orEmpty().ifEmpty { method.label }, style = PhoneTypography.label, maxLines = 1)
-                            PhoneText(method.hint, style = PhoneTypography.meta, color = tokens.textTertiary, maxLines = 1)
+                            PhoneText(method.hintFor(mode), style = PhoneTypography.meta, color = tokens.textTertiary, maxLines = 1)
                         }
                         PhoneIcon(PhoneIcons.ChevronRight, null, Modifier.size(14.dp), tint = tokens.textTertiary)
                     }
