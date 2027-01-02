@@ -101,7 +101,7 @@ func TestHGWatchedSummaryUnfollowedNextSeasonParity1315(t *testing.T) {
 			hgShows(t, tt, []string{"长青录第一季", "长青录第四季"}, []string{"长青录第五季"})
 
 			// Clicking 继续观看 on the multi-season card under 已看完 resumes the unfinished season.
-			hgClick(t, tt, "继续观看")
+			hgClick(t, tt, hgResumeLabel(tt))
 			if hp := h.player; hp == nil || (hp.series.ID != "1315-a5" && hp.series.ID != "1315-b3") {
 				t.Fatalf("继续观看 from 已看完 opened %+v, want unfinished next season (1315-a5 or 1315-b3)", hp)
 			}

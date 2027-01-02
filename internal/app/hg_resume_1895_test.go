@@ -81,7 +81,7 @@ func TestHGResumesNearAnEpisodesEnd1895(t *testing.T) {
 			tt.Frame()
 			goOn := func() *fakeHGVideoPlayer {
 				t.Helper()
-				hgClick(t, tt, "继续观看")
+				hgClick(t, tt, hgResumeLabel(tt))
 				waitUntil(t, a, tt, "episode 17", func() bool {
 					return h.player != nil && h.player.series.ID == "s9" && h.player.epIdx == 16 && h.player.pl.vp != nil && !h.player.loading
 				})

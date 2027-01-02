@@ -313,7 +313,7 @@ func TestHGTrackMultiSeasonFoldExpandAndActions(t *testing.T) {
 	}
 
 	// Click 继续观看 on Season 3 -> opens player specifically for gy-03.
-	click("第3季 继续观看")
+	click("第3季 继续观看第 3 集")
 	if top := a.hg.top(); top == nil || top.kind != hgPagePlayer || top.seriesID != "gy-03" {
 		t.Fatalf("expected player for gy-03, got top=%+v", top)
 	}

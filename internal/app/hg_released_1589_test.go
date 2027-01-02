@@ -77,7 +77,7 @@ func TestHGReservedSeasonOutIsAnUpdate1589(t *testing.T) {
 				hgShows(t, tt, []string{"逆江湖", "有新季", "第4季 · 未开始观看", "共6集", "继续观看", "展开 4 季"}, []string{"墨染江湖"})
 				hgClick(t, tt, "展开 4 季")
 				hgShows(t, tt, []string{"第4季 追剧", "第3季 取消追剧", "已上线"}, []string{"第4季 取消追剧"})
-				hgClick(t, tt, "继续观看")
+				hgClick(t, tt, hgResumeLabel(tt))
 				if hp := h.player; hp == nil || hp.series.ID != "n4" {
 					t.Fatalf("继续观看 opened %+v, want season 4", hp)
 				}

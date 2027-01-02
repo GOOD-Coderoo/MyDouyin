@@ -106,6 +106,18 @@ func TestBiliWatchImmersiveToggleAndDockHide(t *testing.T) {
 	if n := countText(tt, "沉浸布局测试片"); n != 1 {
 		t.Fatalf("immersive title shown %d times, want 1 (the top bar): %q", n, tt.Texts())
 	}
+	// #2053: a long title has the bar's free room, past 260 and clear of the search field.
+	video := a.bili.player.video
+	a.bili.player.video.Title = "为什么显示屏选择了144Hz？刷新率来历和屏幕超频全解析"
+	tt.Frame()
+	tt.Frame()
+	title, _ := tt.Find(a.bili.player.video.Title)
+	search, _ := tt.Find("搜索")
+	if title.W <= 300 || title.X+title.W > search.X {
+		t.Fatalf("immersive title at %v, search field at %v", title, search)
+	}
+	a.bili.player.video = video
+	tt.Frame()
 	if _, ok := tt.Access("稍后再看"); ok {
 		t.Fatal("稍后再看 shows over the comments, want it in 详情")
 	}

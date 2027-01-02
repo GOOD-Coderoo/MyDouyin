@@ -1004,7 +1004,7 @@ func hgTrackResume(g hgSeasonGroup[hgTrackEntry]) hgTrackEntry {
 }
 
 // hgTrackStatusButton is the status button of g's card, which button draws:
-// 继续观看 plays the season under way, 已看完 keeps when it was pressed (#1985),
+// 继续观看 plays the season under way and says its episode (#2066), 已看完 keeps when it was pressed (#1985),
 // for the season the card speaks for. Kept already, and for the other status,
 // it opens the drama's page.
 func (a *app) hgTrackStatusButton(st hgTrackStatus, g hgSeasonGroup[hgTrackEntry], button func(label string) ui.Element) {
@@ -1021,14 +1021,19 @@ func (a *app) hgTrackStatusButton(st hgTrackStatus, g hgSeasonGroup[hgTrackEntry
 		}
 		return
 	}
-	if !button(st.label()).Clicked() {
-		return
-	}
 	if st == hgTrackWatching {
-		a.hgOpenPlayer(hgTrackResume(g).series(), nil, 0)
+		resume, label := hgTrackResume(g), st.label()
+		if resume.EpisodeIndex > 0 {
+			label = fmt.Sprintf("继续观看第 %d 集", resume.EpisodeIndex)
+		}
+		if button(label).Clicked() {
+			a.hgOpenPlayer(resume.series(), nil, 0)
+		}
 		return
 	}
-	a.hgOpenDetail(e.series())
+	if button(st.label()).Clicked() {
+		a.hgOpenDetail(e.series())
+	}
 }
 
 func hgTrackProgressText(tab int, e hgTrackEntry) string {
