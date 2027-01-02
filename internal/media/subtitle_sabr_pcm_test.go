@@ -283,39 +283,6 @@ func TestSubtitleSABRTSPCMCallbackGapAndBounds(t *testing.T) {
 	}
 }
 
-func TestSubtitleSABRTSPCMRejectsInflightReset(t *testing.T) {
-	fragment := subtitleSABRTSFixture(t, 80*time.Millisecond, false)[0]
-	for _, reset := range []string{"pts", "init"} {
-		t.Run(reset, func(t *testing.T) {
-			const playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXT-X-MEDIA-SEQUENCE:402\n#EXTINF:5,\nseg_402.ts\n"
-			plan := &sabrPlan{}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/stream.m3u8" {
-					fmt.Fprint(w, playlist)
-					return
-				}
-				// The producer discovers a change only after this Read aligned
-				// its manifest. The fetched bytes must not become trusted PCM.
-				if reset == "pts" {
-					plan.subtitlePTSChanged.Store(true)
-				} else {
-					plan.subtitleInitChanged.Store(true)
-				}
-				_, _ = w.Write(fragment)
-			}))
-			defer server.Close()
-			clock := newLiveHLSTimeline()
-			clock.sabr = &sabrSubtitleClock{plan: plan, source: server.URL + "/stream.m3u8"}
-			clock.observe(playlist, clock.sabr.source)
-			h := &subtitleHLS{root: clock.sabr.source, live: true, playbackTimeline: clock}
-			pcm, err := h.read(t.Context(), 0, time.Second)
-			if !errors.Is(err, errLiveHLSChanged) || len(pcm.Samples) != 0 || len(h.decoded.Samples) != 0 {
-				t.Fatalf("in-flight %s reset published PCM: samples=%d cached=%d err=%v", reset, len(pcm.Samples), len(h.decoded.Samples), err)
-			}
-		})
-	}
-}
-
 func TestSubtitleSABRTSPCMRejectsNonTSBytesAndPlaylistGap(t *testing.T) {
 	for _, kind := range []string{"non_ts", "playlist_gap"} {
 		t.Run(kind, func(t *testing.T) {
@@ -330,7 +297,9 @@ func TestSubtitleSABRTSPCMRejectsNonTSBytesAndPlaylistGap(t *testing.T) {
 					fmt.Fprint(w, text)
 					return
 				}
-				fetched.Add(1)
+				if r.URL.Path == "/seg_402.ts" {
+					fetched.Add(1)
+				}
 				fmt.Fprint(w, "not a TS producer response")
 			}))
 			defer server.Close()

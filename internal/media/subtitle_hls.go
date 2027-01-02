@@ -78,7 +78,7 @@ func (h *subtitleHLS) playbackDiagnostics() SubtitlePlaybackTimelineDiagnostics 
 }
 
 func (h *subtitleHLS) fallbackPlaybackClock(err error) bool {
-	if !h.playbackTimed() || h.playbackTimeline.sabr != nil ||
+	if !h.playbackTimed() ||
 		!(errors.Is(err, errLiveHLSTimeline) || errors.Is(err, errLiveHLSChanged) || errors.Is(err, errLiveHLSFormat) || errors.Is(err, errLiveHLSHistory)) {
 		return false
 	}
@@ -93,6 +93,10 @@ func (h *subtitleHLS) fallbackPlaybackClock(err error) bool {
 	clear(h.timeline)
 	h.last, h.decoded, h.readHistory = subtitleSegment{}, SubtitlePCM{}, liveHLSReadHistory{}
 	h.vod = nil
+	if h.playbackTimeline.sabr != nil {
+		// Without the shared clock, live SABR reads its own audio playlist again.
+		h.media = h.root[:strings.LastIndexByte(h.root, '/')+1] + "audio.m3u8"
+	}
 	h.clockFallback.Store(&d)
 	return true
 }

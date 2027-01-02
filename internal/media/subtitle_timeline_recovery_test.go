@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -214,6 +215,49 @@ func TestSubtitlePlaybackTimelineRecoversInflightResetWithFreshPCM(t *testing.T)
 			}
 			if h.playbackTimed() || h.playbackDiagnostics().Reason != "manifest_discontinuity" || segmentGets.Load() < 3 || clock.snapshot().FirstSeq != 400 {
 				t.Fatalf("read did not retry with a disclosed legacy contract: shared=%v diagnostic=%+v gets=%d state=%+v", h.playbackTimed(), h.playbackDiagnostics(), segmentGets.Load(), clock.snapshot())
+			}
+		})
+	}
+}
+
+func TestSubtitleSABRInflightResetFallsBackToItsAudioPlaylist(t *testing.T) {
+	requireSubtitleDecoder(t)
+	init, fragments := subtitlePCMFMP4Fixture(t, 0)
+	const native = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:400\n#EXTINF:2,\nseg_400.ts\n"
+	for _, reason := range []string{"sabr_pts_reset", "sabr_track_reset"} {
+		t.Run(reason, func(t *testing.T) {
+			plan := &sabrPlan{}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/stream.m3u8":
+					fmt.Fprint(w, native)
+				case "/seg_400.ts":
+					// The change is found only after this Read aligned its playlist.
+					if reason == "sabr_pts_reset" {
+						plan.subtitlePTSChanged.Store(true)
+					} else {
+						plan.subtitleInitChanged.Store(true)
+					}
+				case "/audio.m3u8":
+					fmt.Fprint(w, subtitleRecoveryPlaylist(400, true, false, false))
+				case "/init.mp4":
+					_, _ = w.Write(init)
+				default:
+					_, _ = w.Write(fragments[0])
+				}
+			}))
+			defer server.Close()
+			source := server.URL + "/stream.m3u8"
+			clock := newLiveHLSTimeline()
+			clock.sabr = &sabrSubtitleClock{plan: plan, source: source}
+			clock.observe(native, source)
+			h := &subtitleHLS{root: source, live: true, playbackTimeline: clock, cache: make(map[string][]byte)}
+			pcm, err := h.read(t.Context(), 0, time.Second)
+			if err != nil || len(pcm.Samples) != 16000 || !slices.ContainsFunc(pcm.Samples, func(v int16) bool { return v != 0 }) {
+				t.Fatalf("subtitles did not go on: samples=%d err=%v", len(pcm.Samples), err)
+			}
+			if d := h.playbackDiagnostics(); h.playbackTimed() || d.Mode != "legacy" || d.Reason != reason {
+				t.Fatalf("fallback still claims the shared clock: %+v", d)
 			}
 		})
 	}
