@@ -1479,6 +1479,19 @@ private fun LazyListScope.platformAccountSettingsItems(
             }
         }
     }
+    if (Mode.LIVE !in hidden) {
+        item {
+            LaunchedEffect(vm.client) { vm.loadTabCatalog(Mode.LIVE) }
+            SettingsHeader("聚合直播 · 显示平台")
+        }
+        when (val catalog = vm.tabCatalog[Mode.LIVE]) {
+            is Load.Ready -> items(catalog.value, key = { "live-tab:${it.id}" }) { tab ->
+                SettingRow(tab.title, onOff(vm.tabShown(Mode.LIVE, tab))) { vm.toggleTab(Mode.LIVE, tab) }
+            }
+            is Load.Failed -> item { SettingRow("平台列表加载失败", "重试") { vm.loadTabCatalog(Mode.LIVE) } }
+            else -> item { Text("加载中…", color = TvColors.textDim) }
+        }
+    }
     val vis = platformSettingsVisibility(hidden, vm.modes)
     if (vis.showShortVideoQuality || vis.showShortVideoSkipLive || vis.showDouyinOptions || vis.showTikTokRegion) {
         item { SettingsHeader(shortVideoSettingsHeader(hidden)) }

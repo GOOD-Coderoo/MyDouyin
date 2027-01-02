@@ -995,6 +995,11 @@ internal fun PhoneAccountsProxyPage(vm: AppViewModel, onBack: () -> Unit, openPi
                 SectionFooter("代理只作用于海外平台与开启代理的 MyTV 源，国内平台始终直连。")
             }
         }
+        if (Mode.LIVE !in hidden) item(key = "live-tabs") {
+            PhoneSectionGroup(title = "聚合直播 · 显示平台") {
+                ModeTabs(vm, Mode.LIVE)
+            }
+        }
         item(key = "prefs") {
             val rows = buildList<@Composable () -> Unit> {
                 if (vis.showShortVideoQuality) add {

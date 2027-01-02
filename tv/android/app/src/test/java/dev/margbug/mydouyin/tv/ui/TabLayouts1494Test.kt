@@ -45,6 +45,9 @@ class TabLayouts1494Test {
                     if (req.method == "PUT") saved = CoreJson.decodeFromString(TvSettings.serializer(), body)
                     PhoneTestCore.json(CoreJson.encodeToString(TvSettings.serializer(), saved))
                 }
+                "/api/v1/modes/live/channels" -> PhoneTestCore.json(
+                    """{"channels":[{"id":"rec_huya","title":"虎牙","kind":"live"},{"id":"rec_kick","title":"Kick","kind":"live"}]}""",
+                )
                 "/api/v1/modes/bili/channels" -> PhoneTestCore.json(
                     """{"channels":[${biliTabs.joinToString(",") { (id, title) -> """{"id":"$id","title":"$title","kind":"grid"}""" }}]}""",
                 )
@@ -78,6 +81,20 @@ class TabLayouts1494Test {
     }
 
     private fun flip(title: String) = compose.onNodeWithText(title).performClick()
+
+    @Test fun livePlatformsOnTvFollowTheSavedTabs() {
+        val vm = core.readyVm(Mode.LIVE)
+        core.await { vm.channelId == "rec_huya" }
+        compose.runOnUiThread { vm.openSettingsCategory(SettingsCategory.PLATFORM_ACCOUNTS) }
+        compose.setContent { androidx.compose.runtime.CompositionLocalProvider(LocalIsTv provides true) { SettingsPane(vm) } }
+        core.await { vm.tabCatalog[Mode.LIVE] is Load.Ready }
+        flip("虎牙")
+        assertEquals("rec_kick", vm.channelId)
+        flip("Kick")
+        assertEquals(listOf("rec_kick"), ids(vm))
+        flip("虎牙")
+        assertEquals(listOf("rec_huya", "rec_kick"), ids(vm))
+    }
 
     @Test fun movingAndHidingTabsShowsAtOnceAndOutlivesARestart() {
         val vm = core.readyVm(Mode.BILI)
