@@ -148,6 +148,7 @@ func TestPluginMarketAnswersFromTheLastFetch(t *testing.T) {
 	t.Cleanup(func() { marketSources = nil })
 
 	c := startCore(t, Config{})
+	source := ""
 	states := func(path string) map[string]string {
 		t.Helper()
 		var resp struct {
@@ -159,6 +160,9 @@ func TestPluginMarketAnswersFromTheLastFetch(t *testing.T) {
 		out := map[string]string{}
 		for _, p := range resp.Plugins {
 			out[p.ID] = p.State
+			if p.ID == "extra-demo" {
+				source = p.Source
+			}
 		}
 		return out
 	}
@@ -175,6 +179,13 @@ func TestPluginMarketAnswersFromTheLastFetch(t *testing.T) {
 		if got := states(path); got["dongpian"] != MarketNotInstalled || got["extra-demo"] != MarketNotInstalled {
 			t.Errorf("%s with the source gone: %v", path, got)
 		}
+		if source != marketSources[0] {
+			t.Errorf("%s: extra-demo is from %q", path, source)
+		}
+	}
+	marketSources = nil
+	if got := states(local); got["extra-demo"] != "" {
+		t.Errorf("a source taken off still lists its plugin: %v", got)
 	}
 }
 

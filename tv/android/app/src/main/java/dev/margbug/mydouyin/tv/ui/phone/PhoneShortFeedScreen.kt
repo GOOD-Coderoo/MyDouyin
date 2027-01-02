@@ -10,12 +10,15 @@ import android.content.Intent
 import android.content.res.Configuration
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -427,7 +430,13 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         if (clean == on) return
         clean = on
         if (!on) hideControls(false)
-        vm.showToast(if (on) "已进入清屏，双指捏合可退出" else "已退出清屏")
+        vm.showToast(
+            when {
+                !on -> "已退出清屏"
+                landscapeNow -> "已清屏，轻点画面可退出"
+                else -> "已清屏，轻点画面可唤出「退出清屏」"
+            },
+        )
     }
     fun toggleControls() {
         if (clean) setClean(false) else hideControls(!hidden)
@@ -631,9 +640,17 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 pb.boost(true)
             }
         }
+        // 清屏 leaves the picture bare: 退出清屏 comes up with a tap and goes again by itself (#2069).
+        var exitShown by remember(clean) { mutableStateOf(true) }
+        var exitTaps by remember { mutableIntStateOf(0) }
+        AutoHideControlsEffect(running = clean, restart = exitTaps) { exitShown = false }
         if (gestures) {
             StageGestures(
                 vm, live,
+                onTap = {
+                    exitShown = true
+                    exitTaps++
+                },
                 onPause = playPause,
                 tapTogglesControls = douyinLandscape || !clean && tapOnlyShowsControls(hidden, session, vm.settings.doubleTapLike),
                 middlePauses = session?.isShortDrama == true && !hidden && !clean,
@@ -641,7 +658,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                     if (douyinLandscape) {
                         landscapeControls = if (clean || controlsHidden) LandscapeControls.ALL else LandscapeControls.TURN_ONLY
                         if (clean) setClean(false)
-                    } else toggleControls()
+                    } else if (!clean || !portrait) toggleControls()
                 },
                 onLike = ::likeAt,
                 quadrant = quadrantActions,
@@ -734,15 +751,15 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         }
         if (clean && !listening && !inPip && !locked) {
             // Landscape keeps the whole picture: the controls' tap or a pinch leaves clean screen (#882).
-            if (portrait) {
-                ExitCleanPill(
-                    { setClean(false) },
-                    Modifier.align(Alignment.BottomCenter)
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                        .padding(bottom = 24.dp)
-                        .alpha(controlsOpacity),
-                )
-            }
+            AnimatedVisibility(
+                portrait && exitShown,
+                Modifier.align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(bottom = 24.dp)
+                    .alpha(controlsOpacity),
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) { ExitCleanPill({ setClean(false) }) }
         } else if (chrome && session != null) {
             if (mode == ShortCellMode.LIVE) {
                 LiveGuestTags(guests.seated, vm::openLiveGuest, Modifier.matchParentSize().offset { IntOffset(0, slide.offset.roundToInt()) }.alpha(controlsOpacity))
@@ -964,6 +981,8 @@ private fun rememberShortProgress(pb: PlaybackController, sessionId: String?, re
 private fun StageGestures(
     vm: AppViewModel,
     live: Boolean,
+    /** Every tap on the picture, ahead of what it does. */
+    onTap: () -> Unit,
     onPause: () -> Unit,
     /** Whether a single tap shows or hides the controls rather than pausing: Douyin in landscape (#1080), [tapOnlyShowsControls]. */
     tapTogglesControls: Boolean,
@@ -989,6 +1008,7 @@ private fun StageGestures(
 ) {
     val pb = vm.playback
     val haptics = LocalHapticFeedback.current
+    val anyTap by rememberUpdatedState(onTap)
     val pause by rememberUpdatedState(onPause)
     val toggleControls by rememberUpdatedState(onToggleControls)
     val like by rememberUpdatedState(onLike)
@@ -1005,6 +1025,7 @@ private fun StageGestures(
             var boosted = false
             fun isStageMiddle(at: Offset): Boolean = with(60.dp.toPx()) { abs(at.x - size.width / 2f) < this && abs(at.y - size.height / 2f) < this }
             fun tapped(double: Boolean, at: Offset) {
+                anyTap()
                 if (double && bound.run(gestures.resolve(QuadrantGesture.DOUBLE_TAP, at, size), at)) return
                 val actions = pb.session?.actions
                 val pausedDrama = pb.session?.isShortDrama == true && pb.player?.playWhenReady == false

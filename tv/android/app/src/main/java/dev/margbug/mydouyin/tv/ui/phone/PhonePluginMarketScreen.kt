@@ -117,7 +117,7 @@ internal fun PhonePluginMarketScreen(vm: AppViewModel, onBack: () -> Unit) {
         vm.showToast("未找到系统文件选择器，请先安装文件管理器")
     }
 
-    LaunchedEffect(store) { store.refresh() }
+    LaunchedEffect(store) { store.open() }
 
     Column(Modifier.fillMaxSize().background(tokens.canvas)) {
         SettingsSubpageHeader(title = "插件市场", onBack = onBack)
@@ -186,14 +186,21 @@ internal fun PhonePluginMarketScreen(vm: AppViewModel, onBack: () -> Unit) {
                                 )
                             }
                         }
-                        items(shown, key = { it.id }) { item ->
-                            PluginMarketCard(
-                                vm = vm,
-                                item = item,
-                                busy = item.id in store.busy,
-                                onInstall = { store.install(item) },
-                                onUninstall = { confirmUninstall = listOf(item) },
-                            )
+                        val (fresh, installed) = shown.partition { it.pluginState == PluginState.NOT_INSTALLED }
+                        for ((title, group) in listOf("已安装" to installed, "未安装" to fresh)) {
+                            if (group.isEmpty()) continue
+                            item(key = "group:$title") {
+                                PhoneText(title, style = PhoneTypography.label, color = tokens.textSecondary, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+                            }
+                            items(group, key = { it.id }) { item ->
+                                PluginMarketCard(
+                                    vm = vm,
+                                    item = item,
+                                    busy = item.id in store.busy,
+                                    onInstall = { store.install(item) },
+                                    onUninstall = { confirmUninstall = listOf(item) },
+                                )
+                            }
                         }
                     }
                 }

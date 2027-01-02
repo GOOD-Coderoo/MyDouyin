@@ -308,7 +308,9 @@ class CoreClient(
 
     // --- plugins ---
 
-    suspend fun pluginMarket(): PluginMarketResponse = get(v1("plugins", "market"))
+    /** The market; without [remote], as the core last read it, waiting for no site. What is installed is current either way. */
+    suspend fun pluginMarket(remote: Boolean = true): PluginMarketResponse =
+        get(v1("plugins", "market").apply { if (!remote) addQueryParameter("remote", "false") })
 
     /** Installs the market's plugin [id], or updates it when installed. */
     suspend fun installPlugin(id: String) { post<Map<String, String>, Unit>(v1("plugins", "market", id, "install"), emptyMap()) }

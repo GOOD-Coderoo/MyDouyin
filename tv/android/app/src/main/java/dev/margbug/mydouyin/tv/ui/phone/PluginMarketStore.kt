@@ -8,7 +8,6 @@ import dev.margbug.mydouyin.tv.core.CoreException
 import dev.margbug.mydouyin.tv.core.ErrorAction
 import dev.margbug.mydouyin.tv.core.ErrorDetail
 import dev.margbug.mydouyin.tv.core.PluginMarketItem
-import dev.margbug.mydouyin.tv.core.PluginMarketResponse
 import dev.margbug.mydouyin.tv.ui.Load
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -99,7 +98,7 @@ internal const val LOCAL_FILE = ".file"
 
 /**
  * 设置 → 插件市场 (iOS `PluginMarketViewController`): loads `GET /api/v1/plugins/market`, installs,
- * updates and uninstalls one entry at a time per id, and reloads the market after each change.
+ * updates and uninstalls one entry at a time per id, and shows what is installed after each change.
  * [notify] shows the outcome as a toast.
  */
 internal class PluginMarketStore(
@@ -119,6 +118,15 @@ internal class PluginMarketStore(
     var busy by mutableStateOf<Set<String>>(emptySet())
         private set
 
+    /** What is installed and the market as last read come up at once; the market's answer then takes their place (#2065). */
+    fun open() {
+        val c = client ?: return refresh()
+        scope.launch {
+            showLocal(c)
+            fetch(c)
+        }
+    }
+
     fun refresh() {
         val c = client ?: run {
             load = Load.Failed(ErrorDetail(code = "core", message = "内核未就绪", action = ErrorAction.RETRY))
@@ -126,14 +134,24 @@ internal class PluginMarketStore(
         }
         if (load is Load.Ready) refreshing = true else load = Load.Loading
         scope.launch {
-            runCatching { c.pluginMarket() }.fold(::show) { load = Load.Failed(errorOf(it)) }
+            fetch(c)
             refreshing = false
         }
     }
 
-    private fun show(market: PluginMarketResponse) {
-        load = Load.Ready(market.plugins)
-        warning = market.warning
+    private suspend fun fetch(c: CoreClient) {
+        runCatching { c.pluginMarket() }
+            .onSuccess {
+                load = Load.Ready(it.plugins)
+                warning = it.warning
+            }
+            .onFailure {
+                if (load is Load.Ready) notify("插件市场刷新失败：${errorOf(it).message}") else load = Load.Failed(errorOf(it))
+            }
+    }
+
+    private suspend fun showLocal(c: CoreClient) {
+        runCatching { c.pluginMarket(remote = false) }.onSuccess { load = Load.Ready(it.plugins) }
     }
 
     /** Installs, or updates, [items] one after another; one that fails does not stop the rest (#1828). */
@@ -154,7 +172,7 @@ internal class PluginMarketStore(
             }
             onModesChanged()
             notify("已$verb ${todo.size - failed.size} 个插件" + if (failed.isEmpty()) "" else "，${failed.size} 个失败：${failed.first()}")
-            runCatching { c.pluginMarket() }.onSuccess(::show)
+            showLocal(c)
         }
     }
 
@@ -204,7 +222,7 @@ internal class PluginMarketStore(
         scope.launch {
             try {
                 block()
-                client?.let { c -> runCatching { c.pluginMarket() }.onSuccess(::show) }
+                client?.let { showLocal(it) }
             } finally {
                 busy = busy - id
             }

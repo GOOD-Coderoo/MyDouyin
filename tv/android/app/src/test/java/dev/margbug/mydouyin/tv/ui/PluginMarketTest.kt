@@ -44,6 +44,8 @@ import dev.margbug.mydouyin.tv.ui.phone.primaryAction
 import dev.margbug.mydouyin.tv.ui.phone.statusLabel
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -76,7 +78,10 @@ class PluginMarketTest {
     private val requests = CopyOnWriteArrayList<String>()
     private lateinit var server: MockWebServer
     @Volatile private var failMarket = false
+    @Volatile private var slowSites = false
     @Volatile private var saved = ""
+    /** The sites' answer waits for this; the core's own does not. */
+    private val sites = CountDownLatch(1)
 
     @Before
     fun setUp() {
@@ -92,6 +97,7 @@ class PluginMarketTest {
                 val path = request.requestUrl?.encodedPath.orEmpty()
                 val segments = path.removePrefix("/api/v1/").split('/')
                 if (failMarket && path == "/api/v1/plugins/market") return MockResponse().addHeader("Connection", "close").setResponseCode(503)
+                if (slowSites && path == "/api/v1/plugins/market" && request.requestUrl?.queryParameter("remote") != "false") sites.await(30, TimeUnit.SECONDS)
                 val body = when {
                     request.method == "PUT" && path == "/api/v1/settings" -> request.body.readUtf8().also { saved = it }
                     path == "/api/v1/modes" -> {
@@ -188,6 +194,7 @@ class PluginMarketTest {
         awaitCondition { "uninstall dongpian" in requests && vm.toast?.message == "已卸载「$longName」" }
 
         // Search and the state chips narrow the list.
+        list.performScrollToNode(hasText("可更新"))
         compose.onNodeWithText("可更新").performClick()
         awaitCondition { compose.onAllNodesWithText("网络电台").fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithText("追剧日历").assertExists()
@@ -195,6 +202,30 @@ class PluginMarketTest {
         compose.onNode(hasSetTextAction()).performTextInput("电台")
         awaitCondition { compose.onAllNodesWithText("追剧日历").fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithText("网络电台").assertExists()
+    }
+
+    /** #2065: the last market is there while the sites are still being asked, installed plugins first; #2064: one uninstalls then too. */
+    @Test
+    fun theLastMarketShowsBeforeTheSitesAnswerInstalledFirst() {
+        slowSites = true
+        val vm = createReadyVm()
+        compose.setContent { CompositionLocalProvider(LocalIsTv provides false) { AppRoot(vm) } }
+        compose.runMain { vm.showPage(Page.SETTINGS) }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("插件市场"))
+        compose.onNodeWithText("插件市场").performClick()
+        awaitCondition { compose.onAllNodesWithText(longName).fetchSemanticsNodes().isNotEmpty() }
+        val list = compose.onNode(hasScrollToIndexAction())
+        // The market has 网络电台 second; under the installed ones, it is off the screen.
+        compose.onNodeWithText("追剧日历").assertExists()
+        compose.onNodeWithText("网络电台").assertDoesNotExist()
+
+        compose.onAllNodesWithText("卸载")[0].performClick()
+        compose.onAllNodesWithText("卸载").onLast().performClick()
+        awaitCondition { vm.toast?.message == "已卸载「$longName」" }
+
+        plugins["mine"] = PluginMarketItem("mine", "新上架", version = "1.0.0")
+        sites.countDown()
+        awaitCondition { runCatching { list.performScrollToNode(hasText("新上架")) }.isSuccess }
     }
 
     /** #1828: a subscription added by its link installs all it carries at once, but never over an official plugin. */
