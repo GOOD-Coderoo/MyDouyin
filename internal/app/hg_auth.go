@@ -263,6 +263,7 @@ func (a *app) hgAccountSettingsRow(c *ui.Context, row func(label, note string, c
 		if !au.signedIn {
 			if ui.Button(c.Key("hg-settings-login"), tl("登录")).Clicked() {
 				a.settingsOpen = false
+				a.switchMode(modeHongguo) // the sign-in shows in this mode alone
 				a.hgOpenLogin()
 			}
 		} else if ui.Button(c.Key("hg-settings-logout"), tl("退出登录")).Clicked() {

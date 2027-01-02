@@ -323,8 +323,11 @@ object RemoteMachine {
                     RemoteKey.PLAY_PAUSE -> Transition(state, listOf(Effect.TogglePlayPause))
                     RemoteKey.PLAY -> Transition(state, listOf(Effect.SetPlaying(true)))
                     RemoteKey.PAUSE -> Transition(state, listOf(Effect.SetPlaying(false)))
-                    RemoteKey.FAST_FORWARD -> Transition(state, if (state.opensChannels) emptyList() else listOf(Effect.SeekBy(SKIP_STEP_SEC)))
-                    RemoteKey.REWIND -> Transition(state, if (state.opensChannels) emptyList() else listOf(Effect.SeekBy(-SKIP_STEP_SEC)))
+                    // Held, they seek once let go, as ←/→ do: a seek for each repeat asked a netdisk for the
+                    // stream again many times a second (#2101).
+                    RemoteKey.FAST_FORWARD, RemoteKey.REWIND ->
+                        if (state.opensChannels) Transition(state)
+                        else Transition(state.copy(phase = LongPhase.SeekPreview(direction(key) * SKIP_STEP_SEC, key), pendingOk = false))
                     RemoteKey.CHANNEL_UP, RemoteKey.PREVIOUS ->
                         Transition(state, if (input.repeat == 0) listOf(step(state.live, -1)) else emptyList())
                     RemoteKey.CHANNEL_DOWN, RemoteKey.NEXT ->
@@ -335,6 +338,8 @@ object RemoteMachine {
             is LongPhase.SeekPreview -> when {
                 (key == RemoteKey.LEFT || key == RemoteKey.RIGHT) && input.phase == KeyPhase.DOWN ->
                     Transition(state.copy(phase = LongPhase.SeekPreview(phase.offsetSec + direction(key) * seekStep(input.repeat, seekStepSec), key)))
+                (key == RemoteKey.FAST_FORWARD || key == RemoteKey.REWIND) && input.phase == KeyPhase.DOWN ->
+                    Transition(state.copy(phase = LongPhase.SeekPreview(phase.offsetSec + direction(key) * seekStep(input.repeat, SKIP_STEP_SEC), key)))
                 key == phase.held && input.phase == KeyPhase.UP -> commitSeek(state, phase)
                 key == RemoteKey.OK && input.phase == KeyPhase.DOWN -> commitSeek(state, phase)
                 key == RemoteKey.BACK && input.phase == KeyPhase.DOWN -> Transition(state.copy(phase = LongPhase.Playing))
@@ -449,7 +454,7 @@ object RemoteMachine {
         else -> maxOf(stepSec, 60)
     }
 
-    private fun direction(key: RemoteKey) = if (key == RemoteKey.LEFT) -1 else 1
+    private fun direction(key: RemoteKey) = if (key == RemoteKey.LEFT || key == RemoteKey.REWIND) -1 else 1
 
     private fun step(live: Boolean, delta: Int): Effect = if (live) Effect.ChannelStep(delta) else Effect.VideoStep(delta)
 

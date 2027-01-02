@@ -1950,20 +1950,25 @@ func (a *app) hgOpenWebLogin() {
 	}()
 }
 
+// hgOpenOfficialLoginModal opens the site's sign-in, whose button the site hides
+// in a page narrower than 1240 px, as the dialog's is (#2102). A click before
+// the page's scripts took the button over does nothing, so it clicks until the
+// sign-in shows.
 func hgOpenOfficialLoginModal(ctx context.Context, p *mygo.Page) {
 	u, err := url.Parse(p.URL())
 	if ctx.Err() != nil || err != nil || u.Scheme != "https" || (u.Host != hgWebLoginDomain && u.Host != "www."+hgWebLoginDomain) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	_, _ = p.EvalContext(ctx, `
 if (location.origin !== "https://hongguoduanju.com" && location.origin !== "https://www.hongguoduanju.com") return;
-if (window.__mygoHongguoLoginOpened || document.querySelector('[role="dialog"]')) return;
-const btn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent && b.textContent.trim() === '登录' && String(b.className || '').includes('pc-entry'));
-if (!btn) return;
+if (window.__mygoHongguoLoginOpened) return;
 window.__mygoHongguoLoginOpened = true;
-btn.click();`)
+for (let i = 0; i < 30 && !document.querySelector('[role="dialog"]'); i++) {
+	Array.from(document.querySelectorAll('button')).find((b) => b.textContent.trim() === '登录')?.click();
+	await new Promise((done) => setTimeout(done, 300));
+}`)
 }
 
 func hgWebSessionCookies(list []mygo.Cookie) (map[string]string, [sha256.Size]byte) {

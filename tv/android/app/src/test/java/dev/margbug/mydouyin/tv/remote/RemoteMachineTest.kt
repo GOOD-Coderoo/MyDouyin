@@ -5,9 +5,11 @@ import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.remote.RemoteKey.BACK
 import dev.margbug.mydouyin.tv.remote.RemoteKey.CHANNEL_DOWN
 import dev.margbug.mydouyin.tv.remote.RemoteKey.DOWN
+import dev.margbug.mydouyin.tv.remote.RemoteKey.FAST_FORWARD
 import dev.margbug.mydouyin.tv.remote.RemoteKey.LEFT
 import dev.margbug.mydouyin.tv.remote.RemoteKey.MENU
 import dev.margbug.mydouyin.tv.remote.RemoteKey.OK
+import dev.margbug.mydouyin.tv.remote.RemoteKey.REWIND
 import dev.margbug.mydouyin.tv.remote.RemoteKey.RIGHT
 import dev.margbug.mydouyin.tv.remote.RemoteKey.UP
 import org.junit.Assert.assertEquals
@@ -103,6 +105,16 @@ class RemoteMachineTest {
         assertTrue(d.effects.isEmpty())
         d.up(LEFT)
         assertEquals(listOf(Effect.SeekBy(-190)), d.effects)
+    }
+
+    /** #2101: a held media key asked a netdisk for the stream again at every repeat. */
+    @Test
+    fun heldFastForwardSeeksOnceWhenLetGo() {
+        val d = Driver(RemoteState.LongPlayer(false, RemoteState.BrowseContent)).down(FAST_FORWARD)
+        (1..5).forEach { d.down(FAST_FORWARD, repeat = it) }
+        assertTrue(d.effects.isEmpty())
+        d.up(FAST_FORWARD).tap(REWIND)
+        assertEquals(listOf(Effect.SeekBy(180), Effect.SeekBy(-30)), d.effects)
     }
 
     @Test

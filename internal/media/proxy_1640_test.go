@@ -42,7 +42,7 @@ func TestCoreProxyRidesOutGatewayErrorsMidResponse(t *testing.T) {
 				_, _ = w.Write(payload[start : end+1])
 			}))
 			defer srv.Close()
-			pu, release, err := ExposeCoreProxy(context.Background(), srv.URL+"/movie.mkv", StreamOptions{}, true)
+			pu, release, err := ExposeCoreProxy(context.Background(), srv.URL+"/movie.mkv?Static=true", StreamOptions{}, true)
 			if err != nil {
 				t.Fatal(err)
 			}
