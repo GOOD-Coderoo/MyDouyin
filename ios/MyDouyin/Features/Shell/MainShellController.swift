@@ -1137,6 +1137,9 @@ final class MainShellController: UIViewController {
     private func syncAccentColors() {
         let accent = Theme.accent(for: store.activeMode)
         compactTabBarController.tabBar.tintColor = isImmersiveDarkChromeActive ? .white : accent
+        let mineTitle = store.activeMode == .live ? "直播账号" : AppTab.mine.title
+        navControllers[AppTab.mine.rawValue].tabBarItem.title = mineTitle
+        unifiedBottomDock.setMineTitle(mineTitle)
         unifiedBottomDock.updateSelection(tab: selectedTab, accent: accent)
         for nav in navControllers {
             nav.navigationBar.tintColor = accent
@@ -1153,6 +1156,7 @@ final class MainShellController: UIViewController {
     }
 
     @objc private func handleModeDidChange() {
+        mineController?.followActiveMode()
         syncAccentColors()
     }
 

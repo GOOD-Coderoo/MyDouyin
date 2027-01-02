@@ -3508,8 +3508,8 @@ class AppViewModel internal constructor(
     /** 我的, on phones and tablets (#1702). */
     internal val myPage = MyPage(viewModelScope, { client }, { showToast(it) }, { showError(it) }, ::errorOf)
 
-    /** The platforms 我的 switches between: the one being browsed, then those with a whole page of the user's own. */
-    internal val myPageModes: List<Mode> get() = (listOf(mode) + MyPageModes.filter { it !in hiddenModes }).distinct()
+    internal val myPageModes: List<Mode> get() =
+        if (mode in MyPageModes) (listOf(mode) + MyPageModes.filter { it !in hiddenModes }).distinct() else listOf(mode)
 
     /** Shows the list chosen; 观看历史 and 红果's are read again each time, as what was played since belongs in them. */
     internal fun openMyList() {

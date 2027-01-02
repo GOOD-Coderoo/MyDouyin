@@ -610,6 +610,7 @@ private fun PhoneFloatingDock(
                 tabs.forEach { tab ->
                     DockTabItem(
                         tab = tab,
+                        label = if (tab == ShellTab.ME && vm.mode == Mode.LIVE) "直播账号" else tab.label,
                         active = tab == active,
                         accent = accent,
                         modifier = Modifier
@@ -735,6 +736,7 @@ internal fun dockCapsuleHeight(stretch: Float): Float = 1f - 0.14f * (stretch - 
 @Composable
 private fun DockTabItem(
     tab: ShellTab,
+    label: String,
     active: Boolean,
     accent: Color,
     modifier: Modifier = Modifier,
@@ -773,7 +775,7 @@ private fun DockTabItem(
         )
         Spacer(Modifier.height(2.dp))
         PhoneText(
-            text = tab.label,
+            text = label,
             style = PhoneTypography.dockLabel.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium),
             color = contentColor,
             maxLines = 1,

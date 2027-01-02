@@ -73,6 +73,7 @@ final class MineViewController: UIViewController {
     private let searchController = UISearchController(searchResultsController: nil)
 
     private let modePicker = UISegmentedControl()
+    private lazy var collapsedPicker = modePicker.heightAnchor.constraint(equalToConstant: 0)
     private var collectionView: UICollectionView!
 
     init(store: AppStore, router: AppRouting) {
@@ -95,7 +96,6 @@ final class MineViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Theme.canvas
-        navigationItem.title = "我的"
         navigationItem.largeTitleDisplayMode = .never
         setupViews()
         searchController.searchResultsUpdater = self
@@ -141,7 +141,8 @@ final class MineViewController: UIViewController {
     }
 
     private var modes: [ModeID] {
-        [store.activeMode] + Self.pageModes.filter { $0 != store.activeMode && !store.settings.hiddenModes.contains($0) }
+        guard Self.pageModes.contains(store.activeMode) else { return [store.activeMode] }
+        return [store.activeMode] + Self.pageModes.filter { $0 != store.activeMode && !store.settings.hiddenModes.contains($0) }
     }
 
     private func show(_ next: ModeID) {
@@ -158,6 +159,9 @@ final class MineViewController: UIViewController {
     private func rebuildModePicker() {
         guard isViewLoaded else { return }
         let modes = modes
+        navigationItem.title = mode == .live ? "直播账号" : "我的"
+        modePicker.isHidden = modes.count < 2
+        collapsedPicker.isActive = modePicker.isHidden
         modePicker.removeAllSegments()
         for (i, mode) in modes.enumerated() {
             modePicker.insertSegment(withTitle: mode.shortLabel, at: i, animated: false)

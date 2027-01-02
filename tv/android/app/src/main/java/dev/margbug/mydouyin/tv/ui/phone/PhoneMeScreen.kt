@@ -87,7 +87,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun PhoneMeScreen(vm: AppViewModel) {
     val me = vm.myPage
-    val mode = me.mode
+    val mode = if (vm.mode in MyPageModes) me.mode else vm.mode
     var privacyOpen by rememberSaveable { mutableStateOf(false) }
     if (privacyOpen) return PhonePrivacyPage(vm, mode) { privacyOpen = false }
     val grid = rememberLazyGridState() // kept while 关注 or 粉丝 is open over it
@@ -103,7 +103,7 @@ internal fun PhoneMeScreen(vm: AppViewModel) {
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PhoneText(stringResource(R.string.me_title), style = PhoneTypography.pageTitle.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+            PhoneText(if (mode == Mode.LIVE) "直播账号" else stringResource(R.string.me_title), style = PhoneTypography.pageTitle.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold), maxLines = 1)
             val modes = vm.myPageModes
             Row(
                 Modifier.weight(1f).padding(start = 16.dp).horizontalScroll(rememberScrollState()),

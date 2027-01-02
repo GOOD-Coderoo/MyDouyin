@@ -33,6 +33,7 @@ class MyPageFollowsPlatform2009Test {
     private fun open(mode: Mode): AppViewModel {
         core.route = { req, _ ->
             when (req.requestUrl!!.encodedPath) {
+                "/api/v1/modes/live/channels" -> PhoneTestCore.json("""{"channels":[{"id":"live","title":"关注","kind":"live"}]}""")
                 "/api/v1/modes/bili/channels" -> PhoneTestCore.json(
                     """{"channels":[{"id":"home","title":"首页","kind":"grid"},{"id":"hot","title":"热门","kind":"grid"},{"id":"mine","title":"我的","kind":"mine"}]}""",
                 )
@@ -54,7 +55,7 @@ class MyPageFollowsPlatform2009Test {
         core.await { vm.channels is Load.Ready }
         core.setState(
             vm, "auth",
-            AuthStatus(mapOf("bili" to AuthModeStatus(signedIn = true, account = "海边的阿岚"), "tiktok" to AuthModeStatus(signedIn = true), "douyin" to AuthModeStatus(signedIn = true))),
+            AuthStatus(mapOf("live" to AuthModeStatus(signedIn = true, account = "虎牙"), "bili" to AuthModeStatus(signedIn = true, account = "海边的阿岚"), "tiktok" to AuthModeStatus(signedIn = true), "douyin" to AuthModeStatus(signedIn = true))),
         )
         return vm
     }
@@ -62,6 +63,16 @@ class MyPageFollowsPlatform2009Test {
     private fun tapMe() {
         compose.onAllNodesWithText("我的").onLast().performClick()
         compose.waitForIdle()
+    }
+
+    @Test fun liveAccountReplacesDouyinAfterSwitching() {
+        val vm = open(Mode.DOUYIN)
+        compose.runOnUiThread { vm.selectMode(Mode.LIVE) }
+        core.await { vm.channels is Load.Ready }
+        compose.onNodeWithText("直播账号").performClick()
+        compose.onNodeWithText("虎牙").assertIsDisplayed()
+        compose.onNodeWithText("抖音").assertDoesNotExist()
+        compose.saveUiCapture("2091-live")
     }
 
     @Test fun bilisOwnContentAndHistoryAreThereWithBiliBrowsed() {
