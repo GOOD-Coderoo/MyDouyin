@@ -332,7 +332,7 @@ private fun CinemaHeader(vm: AppViewModel, s: PlaySession, detail: Detail?, info
                 vm.modeInfo(s.source).name,
                 detail?.year.orEmpty(),
                 detail?.area.orEmpty(),
-                if (s.episodes.size > 1) "共${s.episodes.size}集" else "",
+                if (s.episodes.size > 1) episodeCountLabel(s) else "",
             ).filter { it.isNotBlank() }
             PhoneText(facts.joinToString(" · "), style = PhoneTypography.meta, color = tokens.textSecondary, maxLines = 1)
             val cast = detail?.actors.orEmpty()

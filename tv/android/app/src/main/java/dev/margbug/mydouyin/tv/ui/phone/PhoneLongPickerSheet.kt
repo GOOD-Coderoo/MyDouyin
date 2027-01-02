@@ -181,7 +181,7 @@ internal fun PhoneLongPickerSheet(vm: AppViewModel, session: PlaySession, initia
                 LongPickerTab.EPISODES -> {
                     val parts = biliPartsPicker(session)
                     val onBatch: (() -> Unit)? = if (canBatch) { { batchOpen = true } } else null
-                    EpisodeGrid(parts.episodes, parts.currentIndex, onBatch) { ep ->
+                    EpisodeGrid(parts.episodes, parts.currentIndex, episodeCountLabel(session, parts.episodes.size), onBatch) { ep ->
                         if (ep.index != parts.episodes.getOrNull(parts.currentIndex)?.index) {
                             if (parts.routeId == null) vm.playEpisode(ep.index) else vm.playRouteEpisode(parts.routeId, ep)
                         }
@@ -285,7 +285,7 @@ private fun PickerSection(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun EpisodeGrid(episodes: List<Episode>, current: Int, onBatch: (() -> Unit)?, onPick: (Episode) -> Unit) {
+private fun EpisodeGrid(episodes: List<Episode>, current: Int, countLabel: String, onBatch: (() -> Unit)?, onPick: (Episode) -> Unit) {
     val currentPos = episodes.indexOfFirst { it.index == current }.coerceAtLeast(0)
     var range by remember(episodes.size) { mutableIntStateOf(currentPos / EPISODE_RANGE_SIZE) }
     var descending by remember { mutableStateOf(false) }
@@ -294,7 +294,7 @@ private fun EpisodeGrid(episodes: List<Episode>, current: Int, onBatch: (() -> U
     val shown = if (descending) slice.reversed() else slice
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            PhoneText("共 ${episodes.size} 集", style = PhoneTypography.caption, color = MyDouyinColors.current.textSecondary)
+            PhoneText(countLabel, style = PhoneTypography.caption, color = MyDouyinColors.current.textSecondary)
             Spacer(Modifier.weight(1f))
             if (onBatch != null) PhoneChip("多选下载", false, onBatch, Modifier.padding(end = 8.dp))
             PhoneChip(if (descending) "倒序" else "正序", false, { descending = !descending })

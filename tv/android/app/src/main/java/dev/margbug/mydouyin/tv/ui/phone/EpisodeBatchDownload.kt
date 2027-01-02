@@ -115,6 +115,10 @@ internal fun episodeDownloadRequest(session: PlaySession, card: MediaCard?, epis
     episodeId = episode?.id.orEmpty(),
 )
 
+/** How many episodes [session]'s picker holds: offline (no session id) only the downloaded ones, not the whole drama. */
+internal fun episodeCountLabel(session: PlaySession, count: Int = session.episodes.size): String =
+    "${if (session.sessionId.isEmpty()) "已下载" else "共"} $count 集"
+
 /** The finished downloads of [item]'s drama, one per episode in episode order, so offline play goes on to the next (#1068). */
 internal fun offlineEpisodes(items: List<DownloadItem>, item: DownloadItem): List<DownloadItem> =
     items.filter { it.source == item.source && it.id == item.id && it.phase == DownloadPhase.COMPLETED }
