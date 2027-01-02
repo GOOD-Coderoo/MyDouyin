@@ -34,6 +34,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.webkit.UserAgentMetadata
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,6 +63,8 @@ import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.ModeInfo
 import dev.margbug.mydouyin.tv.core.ToastLevel
 import dev.margbug.mydouyin.tv.core.WebAuthCookie
+import dev.margbug.mydouyin.tv.core.WebLogin
+import dev.margbug.mydouyin.tv.core.QrLogin
 import dev.margbug.mydouyin.tv.core.configureReverseWebView
 import dev.margbug.mydouyin.tv.core.holdCaptchaStill
 import dev.margbug.mydouyin.tv.core.keepCodecsUnprobed
@@ -231,6 +236,7 @@ private fun LoginMethodsContent(vm: AppViewModel, mode: Mode, close: (then: () -
     val info = vm.modeInfo(mode)
     val status = vm.auth.modes[mode.id]
     val signedIn = vm.isSignedIn(mode)
+    var pasteSite by remember { mutableStateOf<WebLogin?>(null) }
     val accent = modeAccentFor(mode, info, tokens.isDark)
     var pasting by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -251,7 +257,7 @@ private fun LoginMethodsContent(vm: AppViewModel, mode: Mode, close: (then: () -
         }
         val multi = status?.multiAccount == true
         if (pasting) {
-            CookieImportContent(vm, mode, accent, onBack = { pasting = false }, onDone = { close {} })
+            CookieImportContent(vm, mode, accent, site = pasteSite, onBack = { pasting = false }, onDone = { close {} })
         } else {
             if (vm.savedAccounts.isNotEmpty()) {
                 PhoneText("已保存账号", style = PhoneTypography.label, color = tokens.textSecondary)
@@ -300,8 +306,14 @@ private fun LoginMethodsContent(vm: AppViewModel, mode: Mode, close: (then: () -
             }
             PhoneText(if (signedIn) "重新登录" else "选择登录方式", style = PhoneTypography.label, color = tokens.textSecondary)
             PhoneSectionGroup {
-                // MyLive has a QR and a web login per platform, each a row of its own.
-                val rows = info.qrLogins.map { Triple(LoginMethod.QR, null, it) } + loginMethodsFor(mode, info, status).flatMap { method ->
+                val rows: List<Triple<LoginMethod, WebLogin?, QrLogin?>> = if (mode == Mode.LIVE) buildList {
+                    for (web in info.webLogins) {
+                        info.qrLogins.find { it.id == web.platform }?.let { add(Triple(LoginMethod.QR, null, it)) }
+                        add(Triple(LoginMethod.WEB, web, null))
+                        add(Triple(LoginMethod.COOKIE, web, null))
+                    }
+                    add(Triple(LoginMethod.COMPANION, null, null))
+                } else info.qrLogins.map { Triple(LoginMethod.QR, null, it) } + loginMethodsFor(mode, info, status).flatMap { method ->
                     if (method == LoginMethod.WEB) info.webLogins.map { Triple(method, it, null) } else listOf(Triple(method, null, null))
                 }
                 rows.forEachIndexed { i, (method, page, qr) ->
@@ -310,7 +322,7 @@ private fun LoginMethodsContent(vm: AppViewModel, mode: Mode, close: (then: () -
                             when (method) {
                                 LoginMethod.QR -> close { vm.startLogin(mode, qr = qr) }
                                 LoginMethod.WEB -> close { vm.startLogin(mode, page = page) }
-                                LoginMethod.COOKIE -> pasting = true
+                                LoginMethod.COOKIE -> { pasteSite = page; pasting = true }
                                 LoginMethod.COMPANION -> close { vm.showPage(Page.COMPANION) }
                             }
                         }.padding(horizontal = 14.dp, vertical = 13.dp),
@@ -327,7 +339,7 @@ private fun LoginMethodsContent(vm: AppViewModel, mode: Mode, close: (then: () -
                             null, Modifier.size(18.dp), tint = accent,
                         )
                         Column(Modifier.weight(1f)) {
-                            PhoneText(qr?.title ?: page?.title.orEmpty().ifEmpty { method.label }, style = PhoneTypography.label, maxLines = 1)
+                            PhoneText(if (method == LoginMethod.COOKIE && page != null) "粘贴 ${page.platformName} Cookie" else qr?.title ?: page?.title.orEmpty().ifEmpty { method.label }, style = PhoneTypography.label, maxLines = 1)
                             PhoneText(method.hint, style = PhoneTypography.meta, color = tokens.textTertiary, maxLines = 1)
                         }
                         PhoneIcon(PhoneIcons.ChevronRight, null, Modifier.size(14.dp), tint = tokens.textTertiary)
@@ -339,16 +351,18 @@ private fun LoginMethodsContent(vm: AppViewModel, mode: Mode, close: (then: () -
     }
 }
 
+private val WebLogin.platformName get() = title.removeSuffix("网页登录").trim()
+
 /** Paste a raw `Cookie:` header (`importAuthText`) or an exported JSON cookie array (`importAuth`). */
 @Composable
-private fun CookieImportContent(vm: AppViewModel, mode: Mode, accent: androidx.compose.ui.graphics.Color, onBack: () -> Unit, onDone: () -> Unit) {
+private fun CookieImportContent(vm: AppViewModel, mode: Mode, accent: androidx.compose.ui.graphics.Color, site: WebLogin? = null, onBack: () -> Unit, onDone: () -> Unit) {
     val tokens = MyDouyinColors.current
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        PhoneText("粘贴 ${vm.modeInfo(mode).label} 的 Cookie", style = PhoneTypography.label)
+        PhoneText("粘贴 ${site?.platformName ?: vm.modeInfo(mode).label} 的 Cookie", style = PhoneTypography.label)
         PhoneText("在电脑浏览器登录后，复制请求头里的 Cookie，或粘贴导出的 cookies.txt / JSON 数组。", style = PhoneTypography.meta, color = tokens.textTertiary)
         SheetField(text, { text = it; error = "" }, "Cookie: name=value; … / cookies.txt / [{\"name\": …}]", singleLine = false)
         if (error.isNotEmpty()) PhoneText(error, style = PhoneTypography.caption, color = tokens.danger)
@@ -368,8 +382,13 @@ private fun CookieImportContent(vm: AppViewModel, mode: Mode, accent: androidx.c
                     scope.launch {
                         val result = runCatching {
                             when (paste) {
-                                is CookiePaste.Json -> c.importAuth(mode, paste.cookies)
-                                is CookiePaste.Header -> c.importAuthText(mode, paste.text)
+                                is CookiePaste.Json -> c.importAuth(mode, paste.cookies, site?.platform.orEmpty())
+                                is CookiePaste.Header -> if (site == null) c.importAuthText(mode, paste.text) else {
+                                    val cookies = paste.text.split(';').filter { '=' in it }.map {
+                                        WebAuthCookie(it.substringBefore('=').trim(), it.substringAfter('=').trim(), domain = site.domains.first())
+                                    }
+                                    c.importAuth(mode, cookies, site.platform)
+                                }
                                 CookiePaste.Invalid -> error("unreachable")
                             }
                         }
@@ -406,6 +425,7 @@ internal fun PhoneLoginSheet(vm: AppViewModel) {
     val browser = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     val info = vm.modeInfo(login.mode)
+    val qrSite = info.webLogins.find { it.platform == login.site?.id }
     val accent = modeAccentFor(login.mode, info, tokens.isDark)
     var pasting by remember { mutableStateOf(false) }
     PhoneBottomSheet(onDismiss = vm::closeLogin) {
@@ -417,7 +437,7 @@ internal fun PhoneLoginSheet(vm: AppViewModel) {
         ) {
             PhoneText(login.site?.title ?: "登录 ${info.label}", style = PhoneTypography.sheetTitle)
             if (pasting) {
-                CookieImportContent(vm, login.mode, accent, onBack = { pasting = false }, onDone = { sheet.dismiss(vm::closeLogin) })
+                CookieImportContent(vm, login.mode, accent, site = qrSite, onBack = { pasting = false }, onDone = { sheet.dismiss(vm::closeLogin) })
                 return@Column
             }
             when (val s = login.start) {
@@ -472,8 +492,8 @@ internal fun PhoneLoginSheet(vm: AppViewModel) {
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (login.retry || login.start is Load.Failed) PhonePrimaryButton("刷新二维码", { vm.startLogin(login.mode, qr = login.site) }, accent = accent, height = 36.dp)
-                info.webLogins.forEach { page -> PhoneSecondaryButton(page.title.ifEmpty { "网页登录" }, { vm.startLogin(login.mode, page = page) }) }
-                if (LoginMethod.COOKIE in loginMethodsFor(login.mode, info, vm.auth.modes[login.mode.id])) PhoneSecondaryButton("粘贴 Cookie", { pasting = true })
+                info.webLogins.filter { qrSite == null || it == qrSite }.forEach { page -> PhoneSecondaryButton(page.title.ifEmpty { "网页登录" }, { vm.startLogin(login.mode, page = page) }) }
+                if (LoginMethod.COOKIE in loginMethodsFor(login.mode, info, vm.auth.modes[login.mode.id])) PhoneSecondaryButton(qrSite?.let { "粘贴 ${it.platformName} Cookie" } ?: "粘贴 Cookie", { pasting = true })
                 PhoneSecondaryButton("桌面伴侣同步", { sheet.dismiss { vm.closeLogin(); vm.showPage(Page.COMPANION) } })
             }
         }
@@ -564,7 +584,20 @@ internal fun PhoneWebLoginSheet(vm: AppViewModel) {
                                 if (e.actionMasked == MotionEvent.ACTION_DOWN) v.parent.requestDisallowInterceptTouchEvent(true)
                                 false
                             }
-                            settings.userAgentString = site.userAgentFor(login.mode, settings.userAgentString)
+                            val ua = site.userAgentFor(login.mode, settings.userAgentString)
+                            settings.userAgentString = ua
+                            if ("instagram.com" in site.domains && site.userAgent.isEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+                                // Keep the desktop viewport and Chromium client hints consistent after the login redirect.
+                                val version = ua.substringAfter("Chrome/").substringBefore(' ')
+                                val brands = listOf("Chromium", "Google Chrome").map { name ->
+                                    UserAgentMetadata.BrandVersion.Builder().setBrand(name)
+                                        .setMajorVersion(version.substringBefore('.')).setFullVersion(version).build()
+                                }
+                                val metadata = UserAgentMetadata.Builder().setBrandVersionList(brands).setFullVersion(version)
+                                    .setPlatform("Windows").setPlatformVersion("10.0.0").setArchitecture("x86")
+                                    .setBitness(64).setModel("").setMobile(false).build()
+                                WebSettingsCompat.setUserAgentMetadata(settings, metadata)
+                            }
                             settings.setSupportZoom(true)
                             settings.builtInZoomControls = true
                             settings.displayZoomControls = false

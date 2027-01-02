@@ -628,9 +628,12 @@ class CoreClient(
     suspend fun qrPoll(mode: Mode, sessionId: String): QrPoll =
         get(v1("auth", mode.id, "qr", "poll").addQueryParameter("sessionId", sessionId))
 
-    internal suspend fun importAuth(mode: Mode, cookies: List<WebAuthCookie>): AuthModeStatus {
+    @Serializable
+    private class SiteCookies(val platform: String, val cookies: List<WebAuthCookie>)
+
+    internal suspend fun importAuth(mode: Mode, cookies: List<WebAuthCookie>, platform: String = ""): AuthModeStatus {
         val url = v1("auth", mode.id, "import").build()
-        return decode(AuthModeStatus.serializer(), execute("POST", url, json(cookies), authImportHttp))
+        return decode(AuthModeStatus.serializer(), execute("POST", url, if (platform.isEmpty()) json(cookies) else json(SiteCookies(platform, cookies)), authImportHttp))
     }
 
     /** Imports the token of a site that signs in without cookies ([WebLogin.tokenJs]). */

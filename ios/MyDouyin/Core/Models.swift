@@ -836,6 +836,7 @@ struct PlaySessionData: Hashable, Sendable {
     var skipSegments: [CoreSkipSegment] = []
     /// A live room's page on its site, to share; where its stream comes from, and "flv" or "hls" as sent (#1944).
     var webURL = ""
+    var authorURL = ""
     var streamHost = ""
     var streamProtocol = ""
     /// Where who is on mic in the live room comes from (#1973), "" where the platform does not tell.

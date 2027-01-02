@@ -1126,6 +1126,7 @@ private fun ShortBottomChrome(
     val openPage = playerCreatorOpener(vm)
     val producer = session.drama?.producer
     val context = LocalContext.current
+    val douyinRoom = mode == ShortCellMode.LIVE && session.source == Mode.DOUYIN
     val verticalLive = mode == ShortCellMode.LIVE && (session.source == Mode.DOUYIN || session.source == Mode.TIKTOK)
     var chatOn by rememberSaveable(session.sessionId) { mutableStateOf(true) }
     val chat = remember(session.sessionId) { ShortLiveChat() }
@@ -1157,10 +1158,16 @@ private fun ShortBottomChrome(
                             },
                             modifier = Modifier.weight(1f),
                         )
+                        if (douyinRoom) {
+                            if (!vm.isSignedIn(Mode.DOUYIN)) Spacer(Modifier.weight(1f))
+                            PhoneIconButton(PhoneIcons.Share, "分享直播间", { share(context, session, card) },
+                                size = 36.dp, iconSize = 16.dp, tint = Color.White,
+                                containerColor = Color(0x59000000), borderColor = Color.Transparent)
+                        }
                     }
                 }
                 // A drama's 弹 is in its control bar below.
-                if (!drama) {
+                if (!drama && !douyinRoom) {
                     Row(
                         swipes.testTag(SHORT_PILLS_TAG).alpha(controlsOpacity),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1176,7 +1183,7 @@ private fun ShortBottomChrome(
                 }
                 if (look.captionShown && drama) {
                     DramaCaption(vm, session, card, swipes, Modifier.testTag(SHORT_CAPTION_TAG).alpha(look.captionAlpha))
-                } else if (look.captionShown) {
+                } else if (look.captionShown && !douyinRoom) {
                     Column(
                         Modifier.testTag(SHORT_CAPTION_TAG).alpha(look.captionAlpha),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1224,7 +1231,7 @@ private fun ShortBottomChrome(
                 delay(500)
                 vm.loadDramaEpisodes(session)
             }
-            if (look.railShown) PhoneShortRail(
+            if (look.railShown && !douyinRoom) PhoneShortRail(
                 mode = mode,
                 commentCount = episode?.let { vm.commentTotals[it] } ?: session.actions.commentCount,
                 commentLabel = when {
@@ -1785,7 +1792,7 @@ private fun enqueueDownload(vm: AppViewModel, session: PlaySession, card: MediaC
 private fun share(context: Context, session: PlaySession, card: MediaCard?) {
     val title = session.title.ifBlank { card?.title.orEmpty() }
     val link = when (session.source) {
-        Mode.DOUYIN -> douyinShareUrl(douyinShareVideoId(session, card)).orEmpty()
+        Mode.DOUYIN -> if (session.isLive) session.webUrl.ifBlank { "https://live.douyin.com/${session.id.substringAfter(':')}" } else douyinShareUrl(douyinShareVideoId(session, card)).orEmpty()
         Mode.BILI -> "https://www.bilibili.com/video/${card?.id ?: session.id}"
         Mode.HONGGUO -> "https://www.hongguoduanju.com/detail?series_id=${session.id}"
         else -> ""

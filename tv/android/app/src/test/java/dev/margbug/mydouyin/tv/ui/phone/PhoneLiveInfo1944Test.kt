@@ -39,6 +39,9 @@ import dev.margbug.mydouyin.tv.player.LiveStreamState
 import dev.margbug.mydouyin.tv.player.LongPlayerScreen
 import dev.margbug.mydouyin.tv.player.liveInfoGroups
 import dev.margbug.mydouyin.tv.player.sessionShareUrl
+import dev.margbug.mydouyin.tv.remote.KeyInput
+import dev.margbug.mydouyin.tv.remote.KeyPhase
+import dev.margbug.mydouyin.tv.remote.RemoteKey
 import dev.margbug.mydouyin.tv.remote.RemoteState
 import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.ui.AppViewModel
@@ -150,7 +153,9 @@ class PhoneLiveInfo1944Test {
     }
 
     @Test fun headerNamesTheHostAndOpensItsBiliPage() {
-        open(session())
+        vm.setTouchRouting(true)
+        val room = session()
+        open(room)
         compose.onNodeWithText("兔牙Sinar酱").assertIsDisplayed()
         compose.onNodeWithText("21678026").assertIsDisplayed()
         compose.onNodeWithText("● 直播中 · 舞见").assertIsDisplayed()
@@ -161,7 +166,12 @@ class PhoneLiveInfo1944Test {
         compose.waitForIdle()
         val ui = checkNotNull(vm.creator)
         assertEquals(Mode.BILI to "376057527", ui.source to ui.authorId)
-        assertNull("following the room is not following the account", ui.followedOverride)
+        assertNull(ui.followedOverride)
+        compose.runOnIdle {
+            check(vm.playback.session === room)
+            vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN))
+            check(vm.remote is RemoteState.LongPlayer && vm.playback.session === room)
+        }
     }
 
     @Test fun aHostWithoutAPageHereIsNotAButton() {
@@ -182,7 +192,7 @@ class PhoneLiveInfo1944Test {
         assertEquals("舰长有日历啦！~", send.getStringExtra(Intent.EXTRA_SUBJECT))
     }
 
-    @Test fun moreSheetOpensLiveInfo() {
+    @Test fun moreSheetTogglesLiveInfoOverVideo() {
         open(session())
         compose.onNodeWithContentDescription("更多").performClick()
         compose.waitForIdle()
@@ -190,10 +200,13 @@ class PhoneLiveInfo1944Test {
         compose.onNodeWithText("直播信息").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag(LIVE_INFO_TAG).assertExists()
-        compose.saveUiCapture("1944-live-info-sheet")
-        compose.onNodeWithText("cn-jsyz-ct-03-90.bilivideo.com").assertExists()
-        compose.onNodeWithText("HTTP-FLV").assertExists()
+        compose.saveUiCapture("1944-live-info-overlay")
+        compose.onNodeWithText("cn-jsyz-ct-03-90.bilivideo.com", substring = true).assertExists()
+        compose.onNodeWithText("HTTP-FLV", substring = true).assertExists()
         compose.onAllNodesWithText("-1", substring = true).assertCountEquals(0)
+        compose.onNodeWithContentDescription("更多").performClick()
+        compose.onNodeWithText("直播信息").performClick()
+        compose.onNodeWithTag(LIVE_INFO_TAG).assertDoesNotExist()
     }
 
     private val playing = LiveStreamState(

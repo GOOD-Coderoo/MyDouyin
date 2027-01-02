@@ -1798,10 +1798,16 @@ final class AppStore {
 
     /// Hands cookies to the mode (POST /api/v1/auth/{mode}/import), then the new login state.
     @discardableResult
-    func importCookies(_ cookies: [CoreCookie], for mode: ModeID) async throws -> CoreAuthState {
+    func importCookies(_ cookies: [CoreCookie], for mode: ModeID, platform: String = "") async throws -> CoreAuthState {
         let client = try await client()
         if mode == .douyin { await bridge?.importingDouyinLogin(cookies) }
-        let state = try await client.importAuth(mode: mode, payload: cookies)
+        struct SiteCookies: Encodable { let platform: String; let cookies: [CoreCookie] }
+        let state: CoreAuthState
+        if platform.isEmpty {
+            state = try await client.importAuth(mode: mode, payload: cookies)
+        } else {
+            state = try await client.importAuth(mode: mode, payload: SiteCookies(platform: platform, cookies: cookies))
+        }
         await refreshModeStatuses()
         return state
     }

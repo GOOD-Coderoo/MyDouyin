@@ -38,6 +38,7 @@ type dialFunc func(context.Context, string, *websocket.DialOptions) (socket, *ht
 type Client struct {
 	hc *http.Client
 
+	Cookies   func() string
 	BaseURL   string
 	WebURL    string
 	SearchURL string
@@ -183,7 +184,27 @@ func (c *Client) postJSON(ctx context.Context, rawURL string, payload, out any) 
 	return nil
 }
 
+func (c *Client) VerifyLogin(ctx context.Context, header string) error {
+	probe := *c
+	probe.Cookies = func() string { return header }
+	var user struct {
+		ID int64 `json:"id"`
+	}
+	if err := probe.getJSON(ctx, c.BaseURL+"/api/v1/user", &user); err != nil {
+		return err
+	}
+	if user.ID == 0 {
+		return errors.New("Kick 尚未登录")
+	}
+	return nil
+}
+
 func (c *Client) setHeaders(req *http.Request) {
+	if c.Cookies != nil && req.URL.Scheme == "https" && (req.URL.Host == "kick.com" || req.URL.Host == "web.kick.com") {
+		if header := c.Cookies(); header != "" {
+			req.Header.Set("Cookie", header)
+		}
+	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Origin", "https://kick.com")
 	req.Header.Set("Referer", "https://kick.com/")

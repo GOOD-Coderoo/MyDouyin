@@ -11,12 +11,12 @@ internal val douyinWebLogin = WebLogin(
 )
 
 internal val huyaWebLogin = WebLogin(
-    title = "虎牙网页登录", hint = "向左滑动页面，点右上角的「登录」", url = "https://www.huya.com/", domains = listOf("huya.com"),
+    platform = "huya", title = "虎牙网页登录", hint = "向左滑动页面，点右上角的「登录」", url = "https://www.huya.com/", domains = listOf("huya.com"),
     popupHosts = listOf("qq.com", "weibo.com"), sessionCookies = listOf("udb_biztoken", "udb_l", "udb_n"), settleSec = 3,
 )
 
 internal val douyuWebLogin = WebLogin(
-    title = "斗鱼网页登录", url = "https://passport.douyu.com/index/login?type=login", domains = listOf("douyu.com"),
+    platform = "douyu", title = "斗鱼网页登录", url = "https://passport.douyu.com/index/login?type=login", domains = listOf("douyu.com"),
     popupHosts = listOf("qq.com", "weibo.com"), sessionCookies = listOf("acf_auth", "wan_auth37wan"),
 )
 

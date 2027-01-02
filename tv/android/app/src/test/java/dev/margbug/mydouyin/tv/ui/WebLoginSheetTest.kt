@@ -116,7 +116,7 @@ class WebLoginSheetTest {
         val vm = open()
         core.setState(vm, "auth", AuthStatus(mapOf("live" to AuthModeStatus(canImport = true))))
         compose.runMain { vm.startLogin(Mode.LIVE, preferWeb = true) }
-        val rows = listOf("虎牙扫码登录", "斗鱼扫码登录", "虎牙网页登录", "斗鱼网页登录", LoginMethod.COOKIE.label, LoginMethod.COMPANION.label)
+        val rows = listOf("虎牙扫码登录", "虎牙网页登录", "粘贴 虎牙 Cookie", "斗鱼扫码登录", "斗鱼网页登录", "粘贴 斗鱼 Cookie", LoginMethod.COMPANION.label)
         val tops = rows.map { compose.onNodeWithText(it).getUnclippedBoundsInRoot().top }
         assertEquals(tops.sorted(), tops)
         compose.onNodeWithText("斗鱼网页登录").performClick()

@@ -2594,7 +2594,9 @@ final class ShortFeedViewController: UIViewController {
         let items: [Any]
         switch page {
         case .shortVideo:
-            if card.source == .douyin {
+            if card.source == .douyin, card.isLive {
+                items = ["https://live.douyin.com/" + String(card.id.dropFirst("live:".count))]
+            } else if card.source == .douyin {
                 items = [DouyinShareSheetController.systemShareText(for: card)]
             } else if card.source.isTimelineLayout {
                 items = XTimelinePostModel(card: card).shareItems(id: card.id)
@@ -2929,7 +2931,8 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             _ = self?.openMix(of: card, atMix: true)
         }
         cell.onShare = { [weak self] anchorView in
-            self?.presentShareActions(page, from: anchorView)
+            if card.source == .douyin && card.isLive { self?.sharePage(page, from: anchorView) }
+            else { self?.presentShareActions(page, from: anchorView) }
         }
         cell.onToggleListen = { [weak self] in
             guard let title = Self.listenTitle(for: card) else { return }
@@ -2950,6 +2953,17 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
         cell.onEnterLiveRoom = !embedded ? nil : { [weak self] in
             guard let self else { return }
             self.router.openShortFeed(items: [card], startIndex: 0, from: self)
+        }
+        cell.onSendLiveComment = { [weak self] text in
+            guard let self, let client = self.store.coreClient else { return false }
+            do {
+                let item = try await client.sendLiveComment(id: card.id, text: text)
+                self.appendLiveChat(item, for: card.id)
+                return true
+            } catch {
+                ToastPresenter.show(error.localizedDescription, in: self)
+                return false
+            }
         }
         cell.onTapLiveQuality = { [weak self] anchor in
             self?.presentQualityPicker(from: anchor)
@@ -3258,6 +3272,7 @@ private final class ShortFeedCell: UICollectionViewCell {
     var onEnterLiveRoom: (() -> Void)?
     /// Every tap on the picture, ahead of what it does.
     var onStageTap: (() -> Void)?
+    var onSendLiveComment: ((String) async -> Bool)?
     var onTapLiveQuality: ((UIView) -> Void)?
     var onOpenLiveGuest: ((CoreLiveGuest) -> Void)?
     var onScrubStateChanged: ((Bool) -> Void)?
@@ -3399,6 +3414,7 @@ private final class ShortFeedCell: UICollectionViewCell {
     private let liveChatStreamView = LiveChatStreamView()
     private let liveGuestsView = LiveGuestsView()
     private let liveBottomBar = ShortFeedPassThroughView()
+    private let liveCommentField = UITextField()
     private let liveTitleQualityButton = UIButton(type: .custom)
     private let liveDanmakuCircleButton = UIButton(type: .custom)
     private let liveShareCircleButton = UIButton(type: .system)
@@ -3502,6 +3518,9 @@ private final class ShortFeedCell: UICollectionViewCell {
         playerHost.subviews.forEach { $0.removeFromSuperview() }
         danmakuHost.subviews.forEach { $0.removeFromSuperview() }
         showPhotos([], playing: false)
+        liveCommentField.resignFirstResponder()
+        liveCommentField.text = nil
+        liveCommentField.isEnabled = true
         liveChatStreamView.clear()
         liveGuestsView.show([], on: nil)
         setVideoReady(false, animated: false)
@@ -4462,7 +4481,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         liveChatStreamView.translatesAutoresizingMaskIntoConstraints = false
         liveOverlayContainer.addSubview(liveChatStreamView)
 
-        // Bottom live controls: room title / quality pill + chat toggle + share
+        // Keep the live controls in one row above the keyboard.
         liveBottomBar.translatesAutoresizingMaskIntoConstraints = false
         liveOverlayContainer.addSubview(liveBottomBar)
 
@@ -4474,7 +4493,21 @@ private final class ShortFeedCell: UICollectionViewCell {
         liveTitleQualityButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
         liveTitleQualityButton.translatesAutoresizingMaskIntoConstraints = false
         liveTitleQualityButton.addTarget(self, action: #selector(didTapLiveQuality), for: .touchUpInside)
-        liveBottomBar.addSubview(liveTitleQualityButton)
+        liveCommentField.backgroundColor = UIColor.black.withAlphaComponent(0.36)
+        liveCommentField.layer.cornerRadius = 18
+        liveCommentField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 14, height: 1))
+        liveCommentField.leftViewMode = .always
+        liveCommentField.textColor = .white
+        liveCommentField.font = .systemFont(ofSize: 13)
+        liveCommentField.attributedPlaceholder = NSAttributedString(string: "说点什么…", attributes: [.foregroundColor: UIColor.white.withAlphaComponent(0.75)])
+        liveCommentField.returnKeyType = .send
+        liveCommentField.enablesReturnKeyAutomatically = true
+        liveCommentField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        liveCommentField.addTarget(self, action: #selector(sendLiveComment), for: .editingDidEndOnExit)
+        let controls = UIStackView(arrangedSubviews: [liveDanmakuCircleButton, liveTitleQualityButton, liveCommentField, liveShareCircleButton])
+        controls.spacing = 8
+        controls.translatesAutoresizingMaskIntoConstraints = false
+        liveBottomBar.addSubview(controls)
 
         liveDanmakuCircleButton.backgroundColor = UIColor.black.withAlphaComponent(0.36)
         liveDanmakuCircleButton.layer.cornerRadius = 18
@@ -4483,23 +4516,22 @@ private final class ShortFeedCell: UICollectionViewCell {
         liveDanmakuCircleButton.accessibilityLabel = "切换直播公屏"
         liveDanmakuCircleButton.translatesAutoresizingMaskIntoConstraints = false
         liveDanmakuCircleButton.addTarget(self, action: #selector(didTapDanmakuToggle), for: .touchUpInside)
-        liveBottomBar.addSubview(liveDanmakuCircleButton)
 
         liveShareCircleButton.backgroundColor = UIColor.black.withAlphaComponent(0.36)
         liveShareCircleButton.tintColor = .white
         liveShareCircleButton.layer.cornerRadius = 18
         liveShareCircleButton.clipsToBounds = true
         liveShareCircleButton.setImage(
-            UIImage(systemName: "arrowshape.turn.up.right.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)),
+            UIImage(systemName: "arrowshape.turn.up.right.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)),
             for: .normal
         )
         liveShareCircleButton.accessibilityLabel = "分享直播间"
         liveShareCircleButton.translatesAutoresizingMaskIntoConstraints = false
         liveShareCircleButton.addTarget(self, action: #selector(didTapLiveShare), for: .touchUpInside)
-        liveBottomBar.addSubview(liveShareCircleButton)
 
         liveTopBarTopConstraint = liveTopBar.topAnchor.constraint(equalTo: liveOverlayContainer.topAnchor, constant: 54)
         liveBottomBarBottomConstraint = liveBottomBar.bottomAnchor.constraint(equalTo: liveOverlayContainer.bottomAnchor, constant: -24)
+        liveBottomBarBottomConstraint.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
             liveTopBarTopConstraint,
@@ -4547,20 +4579,16 @@ private final class ShortFeedCell: UICollectionViewCell {
             liveBottomBarBottomConstraint,
             liveBottomBar.heightAnchor.constraint(equalToConstant: 36),
 
-            liveShareCircleButton.trailingAnchor.constraint(equalTo: liveBottomBar.trailingAnchor),
-            liveShareCircleButton.centerYAnchor.constraint(equalTo: liveBottomBar.centerYAnchor),
+            liveBottomBar.bottomAnchor.constraint(lessThanOrEqualTo: contentView.keyboardLayoutGuide.topAnchor, constant: -4),
+            controls.leadingAnchor.constraint(equalTo: liveBottomBar.leadingAnchor),
+            controls.trailingAnchor.constraint(equalTo: liveBottomBar.trailingAnchor),
+            controls.topAnchor.constraint(equalTo: liveBottomBar.topAnchor),
+            controls.bottomAnchor.constraint(equalTo: liveBottomBar.bottomAnchor),
             liveShareCircleButton.widthAnchor.constraint(equalToConstant: 36),
             liveShareCircleButton.heightAnchor.constraint(equalToConstant: 36),
 
-            liveDanmakuCircleButton.trailingAnchor.constraint(equalTo: liveShareCircleButton.leadingAnchor, constant: -10),
-            liveDanmakuCircleButton.centerYAnchor.constraint(equalTo: liveBottomBar.centerYAnchor),
             liveDanmakuCircleButton.widthAnchor.constraint(equalToConstant: 36),
             liveDanmakuCircleButton.heightAnchor.constraint(equalToConstant: 36),
-
-            liveTitleQualityButton.leadingAnchor.constraint(equalTo: liveBottomBar.leadingAnchor),
-            liveTitleQualityButton.trailingAnchor.constraint(equalTo: liveDanmakuCircleButton.leadingAnchor, constant: -10),
-            liveTitleQualityButton.centerYAnchor.constraint(equalTo: liveBottomBar.centerYAnchor),
-            liveTitleQualityButton.heightAnchor.constraint(equalToConstant: 36),
 
             liveChatStreamView.leadingAnchor.constraint(equalTo: liveOverlayContainer.leadingAnchor, constant: 12),
             liveChatStreamView.widthAnchor.constraint(equalTo: liveOverlayContainer.widthAnchor, multiplier: 0.74),
@@ -4628,6 +4656,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         )
         liveCloseButton.accessibilityLabel = embedded ? "清屏" : "退出直播间"
 
+        liveCommentField.isHidden = card.source != .douyin
         applyLiveBottomTitle(title: card.title, qualityLabel: qualityLabel)
         liveChatStreamView.setMessages(messages)
         setDanmakuEnabled(danmakuEnabled)
@@ -4661,8 +4690,9 @@ private final class ShortFeedCell: UICollectionViewCell {
 
     private func applyLiveBottomTitle(title: String, qualityLabel: String?) {
         liveTitleQualityButton.accessibilityHint = title
+        liveTitleQualityButton.isHidden = !liveCommentField.isHidden && (qualityLabel ?? "").isEmpty
         let attr = NSMutableAttributedString(
-            string: title.isEmpty ? "正在直播" : title,
+            string: liveCommentField.isHidden ? (title.isEmpty ? "正在直播" : title) : "",
             attributes: [
                 .font: UIFont.systemFont(ofSize: 13, weight: .regular),
                 .foregroundColor: UIColor(white: 1.0, alpha: 0.88),
@@ -4670,7 +4700,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         )
         if let qualityLabel, !qualityLabel.isEmpty {
             attr.append(NSAttributedString(
-                string: "  ·  \(qualityLabel) ▾",
+                string: (liveCommentField.isHidden ? "  ·  " : "") + "\(qualityLabel) ▾",
                 attributes: [
                     .font: UIFont.systemFont(ofSize: 12, weight: .semibold),
                     .foregroundColor: UIColor.white,
@@ -5576,6 +5606,18 @@ private final class ShortFeedCell: UICollectionViewCell {
 
     @objc private func didTapLiveClose() {
         onLiveClose?()
+    }
+
+    @objc private func sendLiveComment() {
+        let text = (liveCommentField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let onSendLiveComment else { return }
+        liveCommentField.isEnabled = false
+        Task { [weak self] in
+            let sent = await onSendLiveComment(text)
+            guard let self, !self.liveCommentField.isEnabled else { return }
+            if sent { self.liveCommentField.text = nil }
+            self.liveCommentField.isEnabled = true
+        }
     }
 
     @objc private func didTapLiveQuality() {

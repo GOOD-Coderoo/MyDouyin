@@ -23,6 +23,33 @@ func (f *namelessBili) LiveRoomInfo(_ context.Context, room int64) (bili.LiveRoo
 	}, nil
 }
 
+type signedLiveHost struct {
+	namelessBili
+	following int64
+}
+
+func (*signedLiveHost) LoggedIn() bool { return true }
+func (f *signedLiveHost) FollowAuthor(_ context.Context, mid int64, on bool) error {
+	f.following = 0
+	if on {
+		f.following = mid
+	}
+	return nil
+}
+
+func TestLiveAccountFollowTargetsHost(t *testing.T) {
+	fb := &signedLiveHost{}
+	swap(t, &newBiliService, func(bili.Config) tvBiliService { return fb })
+	c := startCore(t, Config{})
+	for _, on := range []bool{true, false} {
+		var actions PlayActions
+		in := Interaction{Source: ModeLive, ID: "bilibili:21678026", Action: "follow", On: on}
+		if code := call(t, c, "POST", "/api/v1/play/interact", in, &actions); code != 200 || actions.Followed != on || (fb.following == 376057527) != on {
+			t.Fatalf("follow %t: HTTP %d, host %d, state %t", on, code, fb.following, actions.Followed)
+		}
+	}
+}
+
 // A B站 room opened on its number shows its host and title, not "B站 21678026",
 // in MyLive and MyBili alike, and says where it can be shared and comes from (#1944).
 func TestBiliLiveSessionNamesItsHost(t *testing.T) {

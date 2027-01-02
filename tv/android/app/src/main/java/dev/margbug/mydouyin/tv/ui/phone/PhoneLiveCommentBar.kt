@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
@@ -110,13 +111,12 @@ internal fun LiveCommentBar(
     }
     Row(
         modifier.heightIn(min = 36.dp).clip(CircleShape).background(fill)
-            .then(if (onVideo) Modifier.border(0.5.dp, Color(0x33FFFFFF), CircleShape) else Modifier)
-            .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            .then(if (onVideo) Modifier.border(0.5.dp, Color(0x33FFFFFF), CircleShape) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (draft.isEmpty()) PhoneText("说点什么…", style = PhoneTypography.caption.copy(fontSize = 13.sp), color = hint, maxLines = 1)
+            if (draft.isEmpty()) PhoneText("说点什么…", Modifier.padding(start = 14.dp), style = PhoneTypography.caption.copy(fontSize = 13.sp), color = hint, maxLines = 1)
             BasicTextField(
                 value = draft,
                 onValueChange = { draft = it.take(LIVE_COMMENT_LIMIT) },
@@ -126,7 +126,8 @@ internal fun LiveCommentBar(
                 cursorBrush = SolidColor(LiveSendRed),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { send() }),
-                modifier = Modifier.semantics { contentDescription = "直播评论输入框" },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp).semantics { contentDescription = "直播评论输入框" },
+                decorationBox = { field -> Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) { field() } },
             )
         }
         if (draft.isNotBlank() || sending) {

@@ -1,6 +1,7 @@
 import AVFoundation
 import AVKit
 import MediaPlayer
+import SafariServices
 import UIKit
 
 /// The long videos of the list one was opened from, each played once (#1742).
@@ -547,6 +548,8 @@ final class LongPlayerViewController: UIViewController {
     // MARK: - Lifecycle
 
     /// It was playing when a page, as the creator's, covered it: it plays on once that closes (#1715).
+    private var liveInfo: LiveStreamInfoOverlay?
+    private var showingLiveCreator = false
     private var pausedByCover = false
 
     override func viewDidLoad() {
@@ -600,6 +603,7 @@ final class LongPlayerViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        showingLiveCreator = false
         store.recordHistory(card)
         scheduleAutoHideHUD()
         if pausedByCover {
@@ -626,7 +630,7 @@ final class LongPlayerViewController: UIViewController {
         }
         if isBeingDismissed {
             closeAllPlayback()
-        } else {
+        } else if !showingLiveCreator {
             pausedByCover = engine.state.isPlaying
             engine.pause()
         }
@@ -2596,11 +2600,17 @@ final class LongPlayerViewController: UIViewController {
         })
 
         if isLiveMode {
-            actions.append(UIAction(title: "直播信息", image: UIImage(systemName: "info.circle")) { [weak self] _ in
+            actions.append(UIAction(title: "直播信息", image: UIImage(systemName: "info.circle"), state: liveInfo == nil ? .off : .on) { [weak self] _ in
                 guard let self else { return }
-                LiveStreamInfoViewController.present(
-                    engine: self.engine, style: self.store.settings.appearance.resolvedInterfaceStyle, from: self
-                )
+                if let overlay = self.liveInfo {
+                    overlay.removeFromSuperview()
+                    self.liveInfo = nil
+                } else {
+                    let overlay = LiveStreamInfoOverlay()
+                    overlay.show(on: self.stageContainer, engine: self.engine)
+                    self.liveInfo = overlay
+                }
+                self.rebuildMoreMenu()
             })
         } else {
             let speeds: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
@@ -6230,9 +6240,15 @@ final class LongPlayerViewController: UIViewController {
     }
 
     @objc private func didTapCreatorRow() {
-        // Of the platforms in 聚合直播, B站 alone has the host's page in the app.
-        if let host = liveRoom, card.source == .bili || card.id.hasPrefix("bilibili:"), !host.authorId.isEmpty {
-            router.openCreator(authorId: host.authorId, name: host.author, source: .bili, from: self)
+        if let host = liveRoom, !host.authorId.isEmpty,
+           card.source == .bili || card.id.hasPrefix("bilibili:") || card.id.hasPrefix("douyin:") {
+            showingLiveCreator = true
+            router.openCreator(authorId: host.authorId, name: host.author, source: card.id.hasPrefix("douyin:") ? .douyin : .bili, from: self)
+        } else if card.source == .live, let url = URL(string: session?.authorURL ?? ""), url.scheme == "https" {
+            showingLiveCreator = true
+            let browser = SFSafariViewController(url: url)
+            browser.modalPresentationStyle = .fullScreen
+            present(browser, animated: true)
         } else if supportsCreatorProfile {
             router.openCreator(of: card, from: self)
         } else {

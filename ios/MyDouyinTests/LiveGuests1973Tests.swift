@@ -61,6 +61,16 @@ final class LiveGuests1973Tests: XCTestCase {
         }
     }
 
+    func testLiveCommentFieldTakesATouchAtItsRightEnd() async throws {
+        let feed = try await open(Self.seated)
+        let field = try XCTUnwrap(feed.view.shown(UITextField.self).first { $0.placeholder == "说点什么…" })
+        let point = field.convert(CGPoint(x: field.bounds.maxX - 12, y: field.bounds.midY), to: feed.view)
+        let target = try XCTUnwrap(feed.view.hitTest(point, with: nil))
+        XCTAssertTrue(target === field || target.isDescendant(of: field))
+        let share = try XCTUnwrap(feed.view.shown(UIButton.self).first { $0.accessibilityLabel == "分享直播间" })
+        XCTAssertGreaterThan(share.frame.minX, field.frame.maxX)
+    }
+
     /// The names alone take touches: the picture under them stays the feed's.
     func testOnlyTheNamesTakeATouch() async throws {
         let feed = try await open(Self.seated)

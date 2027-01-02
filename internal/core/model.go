@@ -435,7 +435,8 @@ type PlaySession struct {
 	IsVertical          bool              `json:"isVertical"`
 	AspectRatio         float64           `json:"aspectRatio"`
 	StreamURL           string            `json:"streamUrl"`
-	StreamType          string            `json:"streamType"`               // hls dash progressive
+	StreamType          string            `json:"streamType"` // hls dash progressive
+	AuthorURL           string            `json:"authorUrl,omitempty"`
 	WebURL              string            `json:"webUrl,omitempty"`         // a live room's page on its site, to share
 	StreamHost          string            `json:"streamHost,omitempty"`     // the CDN node a live stream comes from, which StreamURL, on this device, does not say
 	StreamProtocol      string            `json:"streamProtocol,omitempty"` // flv or hls, as that node sends it

@@ -357,6 +357,12 @@ final class CoreClient: Sendable {
         return page.items
     }
 
+    func sendLiveComment(id: String, text: String) async throws -> CoreDanmakuItem {
+        struct Response: Decodable { let item: CoreDanmakuItem }
+        let result: Response = try await send("POST", ["live", "comment"], body: ["source": "douyin", "id": id, "text": text])
+        return result.item
+    }
+
     /// Who is on mic in a live room, from its session's `liveGuestsEndpoint` (#1973).
     func liveGuests(endpoint: String) async throws -> [CoreLiveGuest] {
         let page: CoreLiveGuestsResponse = try decode(try await execute(request(try resolve(endpoint), method: "GET")))

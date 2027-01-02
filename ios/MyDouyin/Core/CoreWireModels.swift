@@ -281,6 +281,7 @@ struct CoreQRLogin: Codable, Sendable, Hashable {
 /// A site's own login page the app can show, and what tells that someone signed in there
 /// (Go `WebLogin`): built-in modes' from the core, a plugin's from its manifest.
 struct CoreWebLogin: Codable, Sendable, Hashable {
+    @Lenient var platform: String = ""
     /// What the login methods call it; "" is 内置网页登录.
     @Lenient var title: String = ""
     /// Where on the page to sign in, for a site whose login page is its home page, wider than a phone.
@@ -697,6 +698,7 @@ struct CorePlaySession: Codable, Sendable, Hashable {
     @Lenient var streamType: String = ""
     /// A live room's page on its site, the CDN node its stream comes from, and "flv" or "hls" as that sends it (#1944).
     @Lenient var webUrl: String = ""
+    @Lenient var authorUrl: String = ""
     @Lenient var streamHost: String = ""
     @Lenient var streamProtocol: String = ""
     @Lenient var headers: [String: String] = [:]

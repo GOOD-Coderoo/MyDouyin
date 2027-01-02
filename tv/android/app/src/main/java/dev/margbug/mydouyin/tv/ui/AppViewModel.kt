@@ -375,7 +375,12 @@ private const val LIVE_FOLLOW_CHANNEL = "live"
 
 /** The mode an author's page opens in: a B站 room in MyLive has its UP主's in MyBili (#1944). */
 internal fun creatorModeOf(source: Mode, id: String): Mode =
-    if (source == Mode.LIVE && id.startsWith("bilibili:")) Mode.BILI else source
+    when {
+        source != Mode.LIVE -> source
+        id.startsWith("bilibili:") -> Mode.BILI
+        id.startsWith("douyin:") -> Mode.DOUYIN
+        else -> source
+    }
 
 data class CreatorUi(
     val source: Mode,
@@ -2254,6 +2259,8 @@ class AppViewModel internal constructor(
                 lastBackAt = now
             }
             Effect.ClosePlayer -> {
+                val room = phoneNav.below as? PhoneRoute.LongPlayer
+                if (remote == RemoteState.CreatorSheet && room?.live == true && playback.request == room.request) return
                 audioPlayerMinimized = false
                 // Leaving the feed ends 听抖音 with it (iOS releases the feed's sessions on dismiss).
                 if (audio.queue?.kind == AudioLaneKind.FEED) audio.stop()
@@ -3740,7 +3747,8 @@ class AppViewModel internal constructor(
                 playbackQueue = top.queue
                 liveList = top.liveList
                 playOrigin = top.card
-                play(top.request, top.live, top.positionSec.takeIf { it > 0 })
+                if (top.live && playback.request == top.request && playback.session != null) intent(UiIntent.PlayLong(true))
+                else play(top.request, top.live, top.positionSec.takeIf { it > 0 })
             }
             is PhoneRoute.ShortFeed -> {
                 phoneNav.pop()
@@ -4155,7 +4163,7 @@ class AppViewModel internal constructor(
         // On phones 抖音's page opens at the video (#1399). A live room, a 合集 card and a 私信 video
         // (live:, mix:, dmvideo:) are not among the author's works.
         val videoId = s?.takeIf { touchRouting && source == Mode.DOUYIN }?.let(::commentTargetId).orEmpty()
-        // A MyLive room's own id is not its host's; 关注 there keeps the room in MyLive, not the account's follow.
+        // Let the host platform read its own follow state when opening a MyLive creator.
         val host = creatorModeOf(source, s?.id ?: card?.id.orEmpty())
         return CreatorUi(
             host, authorId.trim(), name, avatar, followedOverride = s?.actions?.followed?.takeIf { host == source }, playingId = videoId.takeUnless { ':' in it }.orEmpty(),
@@ -7184,7 +7192,7 @@ class AppViewModel internal constructor(
             }
             if (m == Mode.DOUYIN) bridge?.importingDouyinLogin(session.cookies)
             val result = runCatching {
-                if (session.token.isNotEmpty()) c.importAuthToken(m, session.token) else c.importAuth(m, session.cookies)
+                if (session.token.isNotEmpty()) c.importAuthToken(m, session.token) else c.importAuth(m, session.cookies, current.page.platform)
             }.getOrElse {
                 if (it is CancellationException) throw it
                 fail("无法导入登录状态，请确认已在网页中登录后重试。")

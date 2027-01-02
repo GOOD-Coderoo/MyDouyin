@@ -158,6 +158,7 @@ func newLiveMode(e *env) (adapter, error) {
 		FollowsPath:           followsPath,
 		HuyaCookies:           func() string { return liveCredential(e.profileDir, live.PlatformHuya) },
 		DouyuCookies:          func() string { return liveCredential(e.profileDir, live.PlatformDouyu) },
+		KickCookies:           func() string { return liveCredential(e.profileDir, live.PlatformKick) },
 		TwitchToken:           func() string { return liveCredential(e.profileDir, live.PlatformTwitch) },
 		SOOPCookies:           func() string { return liveCredential(e.profileDir, live.PlatformSOOP) },
 		PandaTVCookies:        func() string { return liveCredential(e.profileDir, live.PlatformPandaTV) },
@@ -444,8 +445,7 @@ func (m *liveMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	return page, err
 }
 
-// markFollowed leaves out the rooms only a platform's account follows:
-// unfollowing here does not reach the account.
+// Card menus manage the local list. The player also reads the signed-in host relationship.
 func (m *liveMode) markFollowed(items []MediaCard) {
 	fs := m.hub.Follows()
 	if fs == nil || len(items) == 0 {
@@ -1402,8 +1402,34 @@ func (m *liveMode) Interact(ctx context.Context, in Interaction) (PlayActions, e
 	if err != nil {
 		return PlayActions{}, err
 	}
+	var st live.RoomStatus
+	switch {
+	case in.Action == "follow" && p == live.PlatformBili && m.bili.LoggedIn():
+		id, err := strconv.ParseInt(rid, 10, 64)
+		if err != nil {
+			return PlayActions{}, errBadRequest("B站房间号无效")
+		}
+		room, err := m.bili.LiveRoomInfo(ctx, id)
+		if err != nil {
+			return PlayActions{}, err
+		}
+		if err := m.bili.FollowAuthor(ctx, room.UID, in.On); err != nil {
+			return PlayActions{}, err
+		}
+		st = live.RoomStatus{Anchor: room.UName, Title: room.Title, Category: firstNonEmptyString(room.AreaName, room.ParentAreaName)}
+	case in.Action == "follow" && p == live.PlatformDouyin && m.dy.SignedIn():
+		v, err := m.dy.LiveRoom(ctx, rid)
+		if err != nil {
+			return PlayActions{}, err
+		}
+		if _, err := m.dy.SetFollowed(v.AuthorUID, v.AuthorID, in.On); err != nil {
+			return PlayActions{}, err
+		}
+		st = live.RoomStatus{Anchor: v.Author, Title: v.Desc}
+	case in.On:
+		st, _ = m.hub.CheckStatus(ctx, p, rid)
+	}
 	if in.On {
-		st, _ := m.hub.CheckStatus(ctx, p, rid)
 		name := firstNonEmptyString(st.Anchor, st.Title, livePlatformLabel(p)+" "+rid)
 		groups := fs.Groups()
 		group := live.MatchGroup(st.Category, st.Title, name, groups)
@@ -1582,6 +1608,15 @@ func (m *liveMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) 
 	}
 
 	followed, ch := m.findFollowed(p, rid)
+	if p == live.PlatformDouyin && m.dy.SignedIn() {
+		followed = plan.AnchorFollowed
+	} else if p == live.PlatformBili && m.bili.LoggedIn() {
+		if uid, err := strconv.ParseInt(plan.AnchorID, 10, 64); err == nil {
+			if relation, err := m.bili.AuthorRelation(ctx, uid); err == nil {
+				followed = relation
+			}
+		}
+	}
 	canonicalID := encodeLiveRoomID(p, rid)
 	author := firstNonEmptyString(plan.Anchor, func() string {
 		if ch != nil {
@@ -1620,6 +1655,7 @@ func (m *liveMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) 
 		AspectRatio: 16.0 / 9.0,
 		StreamURL:   proxiedURL,
 		StreamType:  streamType,
+		AuthorURL:   liveAuthorURL(p, rid),
 		WebURL:      live.CanonicalURL(p, rid),
 
 		AuthorAvatar:   m.e.ImageURL(ModeLive, normalizeLiveCoverURL(plan.Avatar)),
@@ -1639,6 +1675,22 @@ func (m *liveMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) 
 			Followed:  followed,
 		},
 	}, nil
+}
+
+// These sites use the channel handle as the room ID. Open a non-playing tab when available.
+func liveAuthorURL(p live.Platform, rid string) string {
+	handle := url.PathEscape(rid)
+	switch p {
+	case live.PlatformTwitch:
+		return "https://www.twitch.tv/" + handle + "/about"
+	case live.PlatformKick:
+		return "https://kick.com/" + handle + "/videos"
+	case live.PlatformSOOP:
+		return "https://ch.sooplive.com/" + handle
+	case live.PlatformPandaTV:
+		return "https://www.pandalive.co.kr/channel/" + handle + "/notice"
+	}
+	return ""
 }
 
 // streamHost is the CDN node a stream comes from.
@@ -1739,7 +1791,7 @@ func (m *liveMode) Image(ctx context.Context, rawURL string) ([]byte, string, bo
 	return data, resp.Header.Get("Content-Type"), true, nil
 }
 
-var liveCookiePlatforms = []live.Platform{live.PlatformHuya, live.PlatformDouyu, live.PlatformTwitch, live.PlatformSOOP, live.PlatformPandaTV}
+var liveCookiePlatforms = []live.Platform{live.PlatformHuya, live.PlatformDouyu, live.PlatformTwitch, live.PlatformKick, live.PlatformSOOP, live.PlatformPandaTV}
 
 func (m *liveMode) Auth(context.Context) AuthState {
 	var parts []string
@@ -1763,6 +1815,11 @@ func (m *liveMode) ImportAuth(ctx context.Context, raw []byte) (AuthState, error
 	}
 	if header == "" {
 		return AuthState{}, errBadRequest("未解析到有效的直播登录 Cookie")
+	}
+	if platform == live.PlatformKick {
+		if err := m.hub.Kick().VerifyLogin(ctx, header); err != nil {
+			return AuthState{}, errBadRequest(err.Error())
+		}
 	}
 	if platform == live.PlatformPandaTV {
 		if err := m.hub.PandaTV().VerifyLogin(ctx, header); err != nil {
@@ -1872,6 +1929,8 @@ func parseLiveAuthImport(raw []byte) (live.Platform, string, []byte, error) {
 			explicit = live.PlatformHuya
 		case "douyu", "dy", "斗鱼":
 			explicit = live.PlatformDouyu
+		case "kick":
+			explicit = live.PlatformKick
 		case "twitch":
 			explicit = live.PlatformTwitch
 		case "pandatv":
@@ -1891,12 +1950,26 @@ func parseLiveAuthImport(raw []byte) (live.Platform, string, []byte, error) {
 	if err != nil {
 		return "", "", nil, errBadRequest("Cookie 格式不对：" + err.Error())
 	}
+	if explicit != "" {
+		for _, site := range webLogins[ModeLive] {
+			if site.Platform != string(explicit) {
+				continue
+			}
+			cs = slices.DeleteFunc(cs, func(c dy.Cookie) bool {
+				domain := strings.TrimPrefix(strings.ToLower(c.Domain), ".")
+				return domain != "" && domain != site.Domains[0] && !strings.HasSuffix(domain, "."+site.Domains[0])
+			})
+			if !slices.ContainsFunc(cs, func(c dy.Cookie) bool { return slices.Contains(site.SessionCookies, c.Name) }) {
+				return "", "", nil, errBadRequest("未找到" + livePlatformLabel(explicit) + "的登录 Cookie")
+			}
+		}
+	}
 	p := explicit
 	if p == "" {
 		p = inferred
 	}
 	if !slices.Contains(liveCookiePlatforms, p) {
-		return "", "", nil, errBadRequest("请导入虎牙、斗鱼、Twitch、SOOP 或 PandaTV 登录 Cookie")
+		return "", "", nil, errBadRequest("请导入虎牙、斗鱼、Twitch、Kick、SOOP 或 PandaTV 登录 Cookie")
 	}
 	if live.Overseas(p) {
 		cs, hdr = livehub.OverseasLogin(p, cs)
@@ -1961,6 +2034,8 @@ func parseLiveCookiePayload(raw []byte) (live.Platform, string, []dy.Cookie, err
 		switch {
 		case platform == "" && name == "auth-token":
 			platform = live.PlatformTwitch
+		case platform == "" && (name == "kick_session" || name == "session_token"):
+			platform = live.PlatformKick
 		case platform == "" && name == "sessKey":
 			platform = live.PlatformPandaTV
 		case platform == "" && name == "AuthTicket":

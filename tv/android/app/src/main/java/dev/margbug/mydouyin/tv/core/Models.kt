@@ -580,6 +580,7 @@ data class PlaySession(
     val streamType: String = "",
     /** A live room's page on its site, to share (#1944). */
     val webUrl: String = "",
+    val authorUrl: String = "",
     /** The CDN node a live stream comes from, and "flv" or "hls" as it sends it: [streamUrl] is the core's own. */
     val streamHost: String = "",
     val streamProtocol: String = "",

@@ -3,6 +3,8 @@ package dev.margbug.mydouyin.tv.ui.phone
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -12,6 +14,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import dev.margbug.mydouyin.tv.core.Aspect
+import dev.margbug.mydouyin.tv.core.AuthModeStatus
+import dev.margbug.mydouyin.tv.core.AuthStatus
 import dev.margbug.mydouyin.tv.core.CoreJson
 import dev.margbug.mydouyin.tv.core.DanmakuInfo
 import dev.margbug.mydouyin.tv.core.DanmakuMode
@@ -108,9 +112,12 @@ class LiveRoomNoComments1969Test {
     private fun keys(label: String) = compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().size
 
     @Test fun aLiveRoomsRailLeavesOutCommentsAndAVideosKeepsThem() {
-        open()
+        open { core.setState(it, "auth", AuthStatus(mapOf("douyin" to AuthModeStatus(signedIn = true)))) }
         compose.saveUiCapture("1969-live")
-        assertEquals("the room's rail", listOf(0, 0, 1, 1), listOf("评论", "弹幕", "分享和更多", "作者主页").map(::keys))
+        assertEquals(listOf(0, 0, 0, 1), listOf("评论", "弹幕", "分享和更多", "分享直播间").map(::keys))
+        compose.onNodeWithContentDescription("直播评论输入框").performTouchInput {
+            click(Offset(width * 0.9f, height / 2f))
+        }.assertIsFocused()
 
         compose.runMain { vm.stepShortFeed(1) }
         settle("d1")

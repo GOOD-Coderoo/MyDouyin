@@ -90,6 +90,9 @@ final class MetaCaptchaFrame1983Tests: XCTestCase, WKNavigationDelegate {
 
     func testOnlyTheSitesOwnLoginPageIsTurnedAway() {
         let site = CoreWebLogin(url: "https://www.instagram.com/accounts/login/", domains: ["instagram.com"])
+        let configuration = WKWebViewConfiguration()
+        XCTAssertNil(WebLoginViewController.configure(configuration, for: site, mode: "ins"))
+        XCTAssertEqual(configuration.defaultWebpagePreferences.preferredContentMode, .desktop)
         for (address, turnedAway) in [
             ("https://www.instagram.com/accounts/login/?next=x", true), ("https://www.instagram.com/common/referer_frame.php?cb=1", false),
             ("https://www.fbsbx.com/captcha/recaptcha/iframe/", false), ("https://evil.test/accounts/login/", false),

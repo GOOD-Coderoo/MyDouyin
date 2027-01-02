@@ -52,6 +52,7 @@ type Config struct {
 	HuyaCookies           func() string
 	DouyuCookies          func() string
 	TwitchToken           func() string
+	KickCookies           func() string
 	SOOPCookies           func() string
 	PandaTVCookies        func() string
 	DouyuCookiesUpdated   func([]*http.Cookie)
@@ -127,6 +128,7 @@ func New(cfg Config) (*Hub, error) {
 		downUntil:    map[live.Platform]time.Time{},
 	}
 	h.twitch.AuthToken = cfg.TwitchToken
+	h.kick.Cookies = cfg.KickCookies
 	h.soop.Cookies = cfg.SOOPCookies
 	h.pandatv.AutoProxy = cfg.PandaTVAutoProxy
 	h.pandatv.Cookies = cfg.PandaTVCookies
@@ -223,6 +225,19 @@ func OverseasLogin(p live.Platform, cookies []dy.Cookie) ([]dy.Cookie, string) {
 			if ck.Name == "auth-token" && (domain == "" || domain == "twitch.tv" || domain == "www.twitch.tv") {
 				return []dy.Cookie{ck}, ck.Value
 			}
+		case live.PlatformKick:
+			if domain != "" && domain != "kick.com" && domain != "www.kick.com" {
+				continue
+			}
+			switch ck.Name {
+			case "session_token", "kick_session":
+				authenticated = true
+			case "XSRF-TOKEN", "cf_clearance":
+			default:
+				continue
+			}
+			tickets = append(tickets, ck)
+			pairs = append(pairs, ck.Name+"="+ck.Value)
 		case live.PlatformPandaTV:
 			if domain != "" && domain != "pandalive.co.kr" && domain != "api.pandalive.co.kr" && domain != "www.pandalive.co.kr" {
 				continue
@@ -1127,6 +1142,9 @@ func (p *douyinProvider) ResolveStream(ctx context.Context, req live.StreamReque
 		RealRoomID:     v.Live.RoomID,
 		Title:          v.Desc,
 		Anchor:         v.Author,
+		AnchorID:       v.AuthorID,
+		AnchorFollowed: v.AuthorFollow > 0,
+		Avatar:         v.Avatar,
 		State:          live.StateLive,
 		FlvURL:         flvPrimary,
 		FlvFallbackURL: flvFallback,
