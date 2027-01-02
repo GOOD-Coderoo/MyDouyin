@@ -140,14 +140,22 @@ func probeGstRegistry() (hwDecoders, error) {
 	return hwDecodersFrom(gstRegistryHas(data)), nil
 }
 
-// probeGstLibrary loads libgstreamer as mygo/ui/video does, initializes it
-// (which mygo's own gst_init then finds done) and looks each decoder up in its
-// registry. A first initialization can scan every plugin; past gstProbeWait
-// the scan goes on alone and the next launch reads its registry cache.
-func probeGstLibrary() (hw hwDecoders, err error) {
-	lib, err := purego.Dlopen("libgstreamer-1.0.so.0", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+func probeGstLibrary() (hwDecoders, error) {
+	has, err := gstLibraryHas()
 	if err != nil {
 		return hwDecoders{}, err
+	}
+	return hwDecodersFrom(has), nil
+}
+
+// gstLibraryHas loads libgstreamer as mygo/ui/video does, initializes it
+// (which mygo's own gst_init then finds done) and looks elements up in its
+// registry. A first initialization can scan every plugin; past gstProbeWait
+// the scan goes on alone and the next launch reads its registry cache.
+func gstLibraryHas() (has func(element string) bool, err error) {
+	lib, err := purego.Dlopen("libgstreamer-1.0.so.0", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	if err != nil {
+		return nil, err
 	}
 	var (
 		initCheck func(argc, argv, gerr uintptr) int32
@@ -162,30 +170,47 @@ func probeGstLibrary() (hw hwDecoders, err error) {
 	purego.RegisterLibFunc(&initCheck, lib, "gst_init_check")
 	purego.RegisterLibFunc(&find, lib, "gst_element_factory_find")
 	purego.RegisterLibFunc(&unref, lib, "gst_object_unref")
-	answer := make(chan hwDecoders, 1)
-	go func() {
-		if initCheck(0, 0, 0) == 0 {
-			close(answer)
-			return
-		}
-		answer <- hwDecodersFrom(func(element string) bool {
-			factory := find(element)
-			if factory != 0 {
-				unref(factory)
-			}
-			return factory != 0
-		})
-	}()
+	ready := make(chan bool, 1)
+	go func() { ready <- initCheck(0, 0, 0) != 0 }()
 	select {
-	case hw, ok := <-answer:
+	case ok := <-ready:
 		if !ok {
-			return hwDecoders{}, errors.New("gst_init_check failed")
+			return nil, errors.New("gst_init_check failed")
 		}
-		return hw, nil
 	case <-time.After(gstProbeWait):
-		return hwDecoders{}, fmt.Errorf("initializing took over %v", gstProbeWait)
+		return nil, fmt.Errorf("initializing took over %v", gstProbeWait)
 	}
+	return func(element string) bool {
+		factory := find(element)
+		if factory != 0 {
+			unref(factory)
+		}
+		return factory != 0
+	}, nil
 }
+
+// explainPlayError is err, or what to install where a missing plugin is why.
+// The plugins are looked up once, at the first failure.
+func explainPlayError(err error) error {
+	gaps := gstGaps()
+	return gstPlayError(err, gaps.missing, gaps.vital, gaps.osRelease)
+}
+
+var gstGaps = sync.OnceValue(func() (g struct {
+	missing   []string
+	vital     bool
+	osRelease string
+}) {
+	has, err := gstLibraryHas()
+	if err != nil {
+		log.Printf("media: could not look up GStreamer's plugins: %v", err)
+		return g
+	}
+	g.missing, g.vital = gstMissing(has)
+	release, _ := os.ReadFile("/etc/os-release")
+	g.osRelease = string(release)
+	return g
+})
 
 // SupportsHEVCHardware reports whether the local GPU exposes a GStreamer
 // hardware decoder of HEVC.
@@ -671,7 +696,7 @@ func (l *Live) Frame() (ui.VideoFrame, error) {
 		return ui.VideoFrame{}, io.EOF
 	}
 	if err := l.vp.Err(); err != nil {
-		return ui.VideoFrame{}, err
+		return ui.VideoFrame{}, explainPlayError(err)
 	}
 	if l.vp.Ended() {
 		if !l.vod {
@@ -702,7 +727,7 @@ func (l *Live) WaitReady() (int, int, error) {
 		return 0, 0, io.EOF
 	}
 	if err := l.vp.Err(); err != nil {
-		return 0, 0, err
+		return 0, 0, explainPlayError(err)
 	}
 	w, h := l.vp.Size()
 	return w, h, nil

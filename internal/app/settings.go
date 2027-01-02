@@ -185,6 +185,7 @@ type settings struct {
 	LiveRecordFollow      bool               `json:"liveRecordFollow,omitempty"`
 	LiveRecordName        string             `json:"liveRecordName,omitempty"`
 	LiveGrid              string             `json:"liveGrid,omitempty"`
+	LiveGridFull          bool          `json:"liveGridFull,omitempty"`          // small panes play 原画 too (#2020)
 	LiveDanmakuOff        bool          `json:"liveDanmakuOff,omitempty"`        // MyLive's 全部弹幕 off (#1193); absent, as in older files, it is on
 	LiveIDColor           string             `json:"liveIDColor,omitempty"`    // MyLive's 主播 ID 颜色, "" green (#2039)
 	LiveHideGifts         bool          `json:"liveHideGifts,omitempty"`         // 屏蔽直播礼物消息: live chats leave out gifts (#1137)
@@ -571,6 +572,7 @@ func (s settings) equal(other settings) bool {
 		s.LiveRecordFollow == other.LiveRecordFollow &&
 		s.LiveRecordName == other.LiveRecordName &&
 		s.LiveGrid == other.LiveGrid &&
+		s.LiveGridFull == other.LiveGridFull &&
 		s.LiveDanmakuOff == other.LiveDanmakuOff &&
 		s.LiveIDColor == other.LiveIDColor &&
 		s.LiveHideGifts == other.LiveHideGifts &&
@@ -1242,6 +1244,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	if ly := liveGridLayout(s.LiveGrid); ly.rows() != nil {
 		a.liveGrid = ly
 	}
+	a.liveGridFull = s.LiveGridFull
 	a.liveDanmakuOff = s.LiveDanmakuOff
 	a.liveIDColor = normalizeLiveIDColor(s.LiveIDColor)
 	a.liveHideGifts = s.LiveHideGifts
@@ -1603,6 +1606,7 @@ func (a *app) current() settings {
 		LiveRecordFollow:      a.liveRecordFollow,
 		LiveRecordName:        a.liveRecordName,
 		LiveGrid:              string(a.liveGrid),
+		LiveGridFull:          a.liveGridFull,
 		LiveDanmakuOff:        a.liveDanmakuOff,
 		LiveIDColor:           a.liveIDColor,
 		LiveAnonymous:         a.liveAnonymous,

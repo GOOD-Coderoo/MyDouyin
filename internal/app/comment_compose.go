@@ -95,6 +95,7 @@ type commentDraft struct {
 	mention      mentionPickerState
 	picking      bool
 	sending      bool
+	verified     bool // TikTok's check passed unseen since the last try to send
 	err          string
 }
 
@@ -1187,8 +1188,17 @@ func (a *app) sendComment(sh *sheet) {
 					sh.draft.err = err.Error()
 				case errors.Is(err, tiktok.ErrVerify):
 					sh.draft.err = "TikTok 需要完成验证，验证后请再点发送"
-					a.verifyTikTok(videoID, func() {
-						sh.draft.err = "验证已完成，请再点发送"
+					// Sending again by itself could post twice. Held back a second
+					// time, the page shows for the user to look at.
+					probe := a.ttCommentsProbe(videoID)
+					if sh.draft.verified {
+						probe = nil
+					}
+					a.verifyTikTok(videoID, probe, func(err error) {
+						sh.draft.verified = err == nil
+						if err == nil {
+							sh.draft.err = "验证已完成，请再点发送"
+						}
 					})
 				case errors.Is(err, dy.ErrNeedLogin):
 					sh.draft.err = "评论未发送，请稍后重试"

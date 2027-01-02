@@ -389,7 +389,6 @@ type liveApp struct {
 	fullscreenRestoresGrid bool    // entering fullscreen from multi-cell grid temporarily set maximizedSlot
 	soloSlot               int     // -1 = off, 0..15 = solo audio slot
 	globalMuted            bool
-	autoHighest            bool
 	danmakuOn              bool
 	dmSettingsOpen         bool
 	chatOpen               bool
@@ -506,7 +505,6 @@ func newLiveApp(danmakuOn bool) *liveApp {
 		maximizedSlot: -1,
 		soloSlot:      -1,
 		pipSlot:       -1,
-		autoHighest:   true,
 		danmakuOn:     danmakuOn,
 		inputGroup:    liveAutoGroupValue,
 		statuses:      map[string]livepkg.RoomStatus{},

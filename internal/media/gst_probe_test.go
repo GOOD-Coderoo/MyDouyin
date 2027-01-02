@@ -2,6 +2,8 @@ package media
 
 import (
 	"bytes"
+	"errors"
+	"strings"
 	"testing"
 )
 
@@ -102,6 +104,45 @@ func TestGstInspectHEVCSink(t *testing.T) {
 	} {
 		if got := gstInspectHEVCSink(tc.out); got != tc.want {
 			t.Errorf("gstInspectHEVCSink(%q) = %v, want %v", tc.out, got, tc.want)
+		}
+	}
+}
+
+// #1929: a failure for want of decoders says which, and how to install them;
+// another failure stays as it is.
+func TestGstPlayErrorNamesMissingPlugins(t *testing.T) {
+	t.Parallel()
+	const mint = "NAME=\"Linux Mint\"\nID=linuxmint\nID_LIKE=\"ubuntu debian\"\n"
+	stream, plugin := errors.New("video: Internal data stream error."), errors.New("video: Your GStreamer installation is missing a plug-in.")
+	for _, tc := range []struct {
+		name     string
+		elements []string
+		err      error
+		release  string
+		want     []string // in the message; nil for err itself
+	}{
+		{"a bare Mint", []string{"hlsdemux2", "qtdemux"}, stream, mint, []string{"H.264、HEVC、AAC", "sudo apt install gstreamer1.0-libav"}},
+		{"Fedora", []string{"hlsdemux2"}, plugin, "ID=fedora\n", []string{"sudo dnf install"}},
+		{"Manjaro", []string{"hlsdemux2"}, plugin, "ID=manjaro\nID_LIKE=arch\n", []string{"sudo pacman -S gst-libav"}},
+		{"no HEVC alone", []string{"hlsdemux", "avdec_h264", "avdec_aac"}, stream, mint, nil},
+		{"no HEVC, and it says so", []string{"hlsdemux", "avdec_h264", "avdec_aac"}, plugin, mint, []string{"系统缺少 HEVC 的"}},
+		{"everything there", []string{"hlsdemux", "nvh264dec", "nvh265dec", "faad"}, stream, mint, nil},
+	} {
+		missing, vital := gstMissing(gstRegistryHas(fakeGstRegistry(tc.elements...)))
+		got := gstPlayError(tc.err, missing, vital, tc.release)
+		if tc.want == nil {
+			if got != tc.err {
+				t.Errorf("%s: %v, want the error itself", tc.name, got)
+			}
+			continue
+		}
+		if !errors.Is(got, ErrMissingPlugin) {
+			t.Errorf("%s: %v is no ErrMissingPlugin", tc.name, got)
+		}
+		for _, w := range append(tc.want, tc.err.Error()) {
+			if !strings.Contains(got.Error(), w) {
+				t.Errorf("%s: %q lacks %q", tc.name, got, w)
+			}
 		}
 	}
 }

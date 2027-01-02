@@ -133,6 +133,20 @@ func pluginCookieWebPageOptions(opts mygo.PageOptions, goos, userAgent string) m
 	return ytVerifyPageOptions(opts, goos)
 }
 
+// pluginLoginPageOptions are pluginCookieWebPageOptions for the login page, or
+// a popup of it, at rawURL. X checks its sign-in against the browser it runs
+// in, and WebView2 naming itself Firefox there does not match (#1842), so X's
+// own pages keep WebView2's user agent. Google's sign-in, which X opens in a
+// popup, still needs Firefox's.
+func pluginLoginPageOptions(opts mygo.PageOptions, goos, userAgent, rawURL string) mygo.PageOptions {
+	opts = pluginCookieWebPageOptions(opts, goos, userAgent)
+	if u, err := url.Parse(rawURL); err == nil && userAgent == "" && goos == "windows" &&
+		pluginHostMatchesAllowed(u.Hostname(), []string{"*.x.com", "*.twitter.com"}) {
+		opts.UserAgent = ""
+	}
+	return opts
+}
+
 // pluginUserAgentPageOptions gives a plugin's login page exactly the user agent
 // of the plugin's requests, when its manifest sets one (network.userAgent).
 func pluginUserAgentPageOptions(opts mygo.PageOptions, userAgent string) mygo.PageOptions {
@@ -621,7 +635,8 @@ func (a *app) pluginCreateCookieWebLogin(p *pluginApp, gen int) {
 		webSess = mygo.NewSession("plugin-cookie-login-" + p.id)
 		pageOpts.Session = webSess
 	}
-	pageOpts = pluginCookieWebPageOptions(pageOpts, runtime.GOOS, p.manifest.Network.UserAgent)
+	userAgent := p.manifest.Network.UserAgent
+	pageOpts = pluginLoginPageOptions(pageOpts, runtime.GOOS, userAgent, loginURL)
 	bgColor := onOff(pal.dark, "#16181c", "#ffffff")
 
 	// Create at about:blank first so WebKit attaches webSess's WKWebsiteDataStore
@@ -741,7 +756,7 @@ func (a *app) pluginCreateCookieWebLogin(p *pluginApp, gen int) {
 			Title:           tl("登录" + label),
 			Width:           pw,
 			Height:          ph,
-			Page:            pageOpts,
+			Page:            pluginLoginPageOptions(pageOpts, runtime.GOOS, userAgent, req.URL),
 			BackgroundColor: bgColor,
 		}
 	})

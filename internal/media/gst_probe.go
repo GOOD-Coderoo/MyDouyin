@@ -3,6 +3,8 @@ package media
 import (
 	"bytes"
 	"cmp"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +17,68 @@ var (
 	gstHEVCDecoders = []string{"vah265dec", "vaapih265dec", "nvh265dec", "vulkanh265dec"}
 	gstAV1Decoders  = []string{"vaav1dec", "vaapiav1dec", "nvav1dec", "vulkanav1dec"}
 )
+
+// gstNeeds are the elements GStreamer plays this app's streams with, any one of
+// each. Without an H.264 decoder or an HLS demuxer almost nothing plays.
+var gstNeeds = []struct {
+	name     string
+	vital    bool
+	elements []string
+}{
+	{"H.264", true, []string{"avdec_h264", "openh264dec", "vah264dec", "vaapih264dec", "nvh264dec", "v4l2h264dec", "v4l2slh264dec", "mppvideodec"}},
+	{"HEVC", false, append([]string{"avdec_h265", "libde265dec", "v4l2h265dec", "v4l2slh265dec", "mppvideodec"}, gstHEVCDecoders...)},
+	{"AAC", false, []string{"avdec_aac", "fdkaacdec", "faad"}},
+	{"HLS", true, []string{"hlsdemux2", "hlsdemux"}},
+}
+
+// ErrMissingPlugin is a playback that failed for want of a GStreamer plugin.
+var ErrMissingPlugin = errors.New("media: GStreamer plugin missing")
+
+type missingPluginError struct{ msg string }
+
+func (e *missingPluginError) Error() string { return e.msg }
+func (e *missingPluginError) Unwrap() error { return ErrMissingPlugin }
+
+// gstMissing is which of gstNeeds GStreamer lacks, and whether a vital one is.
+func gstMissing(has func(element string) bool) (names []string, vital bool) {
+	for _, n := range gstNeeds {
+		if !slices.ContainsFunc(n.elements, has) {
+			names = append(names, n.name)
+			vital = vital || n.vital
+		}
+	}
+	return names, vital
+}
+
+// gstPlayError says which plugins to install where their lack is why err
+// happened. GStreamer translates its messages, and may report only "Internal
+// data stream error.", so a missing vital plugin counts whatever err says.
+func gstPlayError(err error, missing []string, vital bool, osRelease string) error {
+	said := strings.Contains(err.Error(), "missing a plug-in") || strings.Contains(err.Error(), "has no decoder for")
+	if len(missing) == 0 || !vital && !said {
+		return err
+	}
+	return &missingPluginError{fmt.Sprintf("系统缺少 %s 的 GStreamer 插件。请在终端运行 %s ，装好后重启应用。（%s）",
+		strings.Join(missing, "、"), gstInstallCommand(osRelease), err)}
+}
+
+// gstInstallCommand installs the missing plugins on the distribution whose
+// /etc/os-release is given; Debian's, Ubuntu's and Mint's for one it does not know.
+func gstInstallCommand(osRelease string) string {
+	var ids []string
+	for line := range strings.Lines(osRelease) {
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok && (k == "ID" || k == "ID_LIKE") {
+			ids = append(ids, strings.Fields(strings.Trim(v, `"'`))...)
+		}
+	}
+	switch {
+	case slices.Contains(ids, "fedora"):
+		return "sudo dnf install gstreamer1-plugin-libav gstreamer1-plugin-openh264 gstreamer1-plugins-bad-free"
+	case slices.Contains(ids, "arch"):
+		return "sudo pacman -S gst-libav gst-plugins-bad gst-plugins-ugly"
+	}
+	return "sudo apt install gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly"
+}
 
 // hwDecoders is which hardware decoders GStreamer has.
 type hwDecoders struct{ hevc, av1 bool }

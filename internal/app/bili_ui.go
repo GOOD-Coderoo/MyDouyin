@@ -716,7 +716,7 @@ func (a *app) biliErrorBanner(c *ui.Context, key, msg string, onRetry func()) {
 	}
 	ui.Row(c.Key("bili-err:"+key)).Padding(14, 16).Gap(12).Radius(10).AlignItems(ui.Center).
 		Background(pal.raised).Border(1, pal.accent.Alpha(0.32)).Children(func() {
-		ui.Text(c, tl(msg)).FontSize(13).TextColor(pal.text).MaxLines(2).Grow(1).Shrink(1).MinWidth(0)
+		ui.Text(c, tl(msg)).FontSize(13).TextColor(pal.text).MaxLines(5).Grow(1).Shrink(1).MinWidth(0)
 		if ui.Button(c.Key("bili-retry:"+key), tl("重试")).Clicked() && onRetry != nil {
 			onRetry()
 		}

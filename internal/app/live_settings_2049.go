@@ -38,6 +38,9 @@ func (a *app) liveRecordNameRow(c *ui.Context, s *settingsUI) {
 
 // liveGridRows picks the layout that joins the toolbar's own (#2046).
 func (a *app) liveGridRows(c *ui.Context, s *settingsUI) {
+	s.row("宫格小画面清晰度", "一行有 3 路或更多时，小画面自动用 720P 左右的清晰度，省内存和显卡；放大、全屏或单独开窗时换回原画。手动选过清晰度的不受影响", func() {
+		s.seg("liveGridQuality", "宫格小画面清晰度选择", onOff(a.liveGridFull, "始终原画", "自动降低"), []string{"自动降低", "始终原画"}, func(v string) { a.liveGridFull = v == "始终原画" })
+	})
 	s.row("更多宫格", "最多 16 路。数字是每行的画面数，如 2+5 是上排 2 路、下排 5 路。选中后立即切换，并加到顶栏宫格切换的末尾", func() {
 		ui.Row(c).Wrap().Gap(6).Justify(ui.End).Shrink(1).MinWidth(0).MaxWidth(360).Children(func() {
 			if a.biliPill(c, "live-grid-none", "不添加", a.liveGrid == "") {

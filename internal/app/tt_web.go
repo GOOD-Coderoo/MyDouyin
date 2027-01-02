@@ -27,6 +27,7 @@ type ttWeb struct {
 	openFn      func(string) error // test hook overriding NewWebView
 	layout      bool
 	login       bool
+	verifying   bool // verifyTikTok is at work, its page shown (layout) or not
 	importOpen  bool
 	importing   bool
 	cookieDraft string
@@ -454,54 +455,85 @@ func (a *app) importTikTokCookies(raw string) {
 	}()
 }
 
-// verifyTikTok surfaces the TikTok WebView on the video page so the user can
-// complete TikTok's captcha or login challenge, then retries the pending action.
-func (a *app) verifyTikTok(videoID string, retry func()) {
-	if a.ttWeb.layout {
+// How long TikTok's page has to lift a hold by itself, unseen, and how often
+// the held action is tried meanwhile. Most lift within 3 s of the page loading.
+var (
+	ttQuietVerify = 8 * time.Second
+	ttVerifyEvery = 1500 * time.Millisecond
+)
+
+// ttCommentsProbe reads the first comments of videoID.
+func (a *app) ttCommentsProbe(videoID string) func() error {
+	return func() error {
+		_, err := a.tt.Comments(videoID)()
+		return err
+	}
+}
+
+// verifyTikTok loads the video's page for its scripts to pass TikTok's check
+// and repeats probe, the action TikTok held back, until it goes through. The
+// page stays hidden for ttQuietVerify and shows only if probe is still held
+// then, for the user to pass a captcha (#1963). With no probe it shows at once
+// and stays until closed. done gets nil once probe went through, else why not.
+func (a *app) verifyTikTok(videoID string, probe func() error, done func(error)) {
+	w := &a.ttWeb
+	if w.layout || w.verifying {
+		done(tiktok.ErrVerify)
 		return
 	}
 	a.ensureTikTokClient()
-	targetURL := a.ttWeb.signHomeURL()
-	if videoID != "" {
-		targetURL = tiktok.BaseURL + "/@/video/" + videoID
-	}
-	if err := a.ttWeb.open(targetURL); err != nil {
-		if !a.handleMissingWebView2(err, "TikTok 验证", func() { a.verifyTikTok(videoID, retry) }) {
+	if err := w.open(tiktok.BaseURL + "/@/video/" + videoID); err != nil {
+		done(err)
+		if !a.handleMissingWebView2(err, "TikTok 验证", func() { a.verifyTikTok(videoID, nil, func(error) {}) }) {
 			a.toast = "TikTok 验证页打不开：" + err.Error()
 		}
 		return
 	}
-	a.ttWeb.title = "完成 TikTok 验证（通过后自动继续）"
-	a.ttWeb.login = false
-	a.ttWeb.layout = true
-	a.toast = "请在页面中完成 TikTok 验证（按 Esc 可关闭）"
-	view := a.ttWeb.v
+	view, shown := w.v, false
+	show := func() {
+		if w.v != view || w.layout {
+			return
+		}
+		shown, w.layout, w.login = true, true, false
+		w.title = "完成 TikTok 验证（通过后自动继续）"
+		a.toast = "请在页面中完成 TikTok 验证（按 Esc 可关闭）"
+	}
+	if probe == nil {
+		show()
+		done(tiktok.ErrVerify)
+		return
+	}
+	w.verifying = true
 	go func() {
-		deadline := time.Now().Add(3 * time.Minute)
-		// Wait briefly for the page and captcha widget to mount before probing.
-		time.Sleep(2 * time.Second)
-		for time.Now().Before(deadline) {
-			var open bool
-			a.call(func() { open = a.ttWeb.layout && a.ttWeb.v == view })
+		start, err := time.Now(), tiktok.ErrVerify
+		for time.Since(start) < 3*time.Minute {
+			time.Sleep(ttVerifyEvery * onOff(shown, time.Duration(3), 1)) // a captcha takes the user longer
+			open := false
+			a.call(func() { open = w.v == view && w.layout == shown })
 			if !open {
-				return
+				break
 			}
-			if videoID != "" && a.tt != nil {
-				probe := a.tt.Comments(videoID)
-				if _, err := probe(); err == nil {
-					a.tt.SyncCookies()
-					a.ttWeb.finishDialog(view, func() {
-						a.toast = "TikTok 验证已通过"
-						if retry != nil {
-							retry()
-						}
-					})
-					return
+			// Once the user is at it, a failed request may be the captcha's own reload.
+			if err = probe(); err == nil || !shown && !errors.Is(err, tiktok.ErrVerify) {
+				break
+			}
+			if !shown && time.Since(start) >= ttQuietVerify {
+				a.call(show)
+			}
+		}
+		if err == nil {
+			a.tt.SyncCookies()
+		}
+		a.post(func() {
+			w.verifying = false
+			if shown && w.v == view && w.layout {
+				w.layout, w.title = false, ""
+				if err == nil {
+					a.toast = "TikTok 验证已通过"
 				}
 			}
-			time.Sleep(1500 * time.Millisecond)
-		}
-		a.ttWeb.finishDialog(view, nil)
+			done(err)
+		})
 	}()
 }
 

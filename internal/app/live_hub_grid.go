@@ -99,6 +99,7 @@ type liveCell struct {
 	hasPlan   bool
 	qualityID string
 	lineID    string
+	small     bool // its stream was asked for at a small pane's quality (liveCellSmall)
 
 	pl               players
 	surface          nativeSurface
@@ -1286,6 +1287,27 @@ func (a *app) liveOpenPlanForCell(cell *liveCell, minStage int) bool {
 	return true
 }
 
+// liveCellSmall reports whether cell's pane is small enough for 720p or so in
+// place of 原画: one of three or more in its row, a third of the window at
+// most, which is 1280 pixels of a 4K screen. Nine rooms at 1080p take 780 MB
+// of video memory on Windows, at 720p 420 MB (#2020). Enlarged, in its own
+// window or beside another mode, a room plays in full.
+func (a *app) liveCellSmall(cell *liveCell) bool {
+	l := a.ml
+	if a.liveGridFull || cell.owner != nil || cell.platform == livepkg.PlatformYouTube ||
+		l.maximizedSlot == cell.idx || a.split.on && a.split.side == modeLive {
+		return false
+	}
+	i := cell.idx
+	for _, cols := range l.layout.rows() {
+		if i < cols {
+			return cols >= 3
+		}
+		i -= cols
+	}
+	return false
+}
+
 // A nil candidate list requests a fresh plan. Cached retries share the same
 // cancellation, error reporting and playback setup with the first attempt.
 func (a *app) liveStartStream(cell *liveCell, cands []liveStreamCand) {
@@ -1301,13 +1323,16 @@ func (a *app) liveStartStream(cell *liveCell, cands []liveStreamCand) {
 	liveDelay := time.Duration(cell.delaySec) * time.Second
 
 	gen := cell.loadGen
+	if resolve {
+		cell.small = a.liveCellSmall(cell)
+	}
 	req := livepkg.StreamRequest{
 		Platform:     cell.platform,
 		RoomID:       cell.roomID,
 		VideoID:      cell.videoID,
 		QualityID:    cell.qualityID,
 		LineID:       cell.lineID,
-		AutoHighest:  cell.qualityID == "" && l.autoHighest,
+		AutoHighest:  cell.qualityID == "" && !cell.small,
 		SupportsHEVC: !cell.forceFlvFallback && liveSupportsHEVC(),
 		Password:     l.roomPasswords[cell.passwordKey()],
 	}
@@ -1719,6 +1744,11 @@ const liveMaxReconnects = 3
 
 // The background player loop also calls this after advancing the stream.
 func (a *app) liveCheckCell(c *ui.Context, cell *liveCell, now time.Time) {
+	if cell.pl.vp != nil && !cell.loading && !cell.paused && cell.qualityID == "" && len(cell.plan.Qualities) > 1 &&
+		cell.small != a.liveCellSmall(cell) && (cell.owner != nil || !a.liveCellIsOccluded(a.ml, cell.idx)) {
+		a.liveLoadStreamForCell(cell, false) // enlarged or shrunk since it opened
+		return
+	}
 	reconnect := false
 	if cell.pl.vp != nil {
 		if verr := cell.pl.vp.Err(); verr != nil && !cell.loading {
