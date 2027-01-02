@@ -1654,7 +1654,7 @@ struct OfflineDownloadGroup: Hashable {
     static func episodeTitle(_ item: CoreDownloadItem) -> String {
         let subtitle = item.subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
         // Older jobs can contain a series-wide count instead of an episode title.
-        let isSeriesCount = subtitle.range(of: #"^(?:全|共)\s*\d+\s*[集话]$"#, options: .regularExpression) != nil
+        let isSeriesCount = subtitle.range(of: #"^(?:全|共|更新至第?)\s*\d+\s*[集话]$"#, options: .regularExpression) != nil
         return subtitle.isEmpty || isSeriesCount ? "第 \(item.episodeIndex + 1) 集" : subtitle
     }
 }

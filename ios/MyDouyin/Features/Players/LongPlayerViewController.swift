@@ -4646,7 +4646,7 @@ final class LongPlayerViewController: UIViewController {
         Task { [weak self] in
             do {
                 try await self?.store.enqueueDownload(
-                    for: target, episodeIndex: index, episodeId: episode?.id ?? "", routeId: routeId, quality: quality
+                    for: target, episodeIndex: index, episodeId: episode?.id ?? "", episodeTitle: episode?.downloadTitle, routeId: routeId, quality: quality
                 )
                 guard let self else { return }
                 ToastPresenter.show("已加入离线下载", in: self)

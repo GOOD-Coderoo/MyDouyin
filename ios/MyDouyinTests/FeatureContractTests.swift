@@ -422,6 +422,7 @@ final class FeatureContractTests: XCTestCase {
         }
         XCTAssertEqual(OfflineDownloadGroup.groups(items).first?.items.map(OfflineDownloadGroup.episodeTitle), (1...80).map { "第 \($0) 集" })
         XCTAssertEqual(OfflineDownloadGroup.episodeTitle(CoreDownloadItem(subtitle: "共 134 集", episodeIndex: 12)), "第 13 集")
+        XCTAssertEqual(OfflineDownloadGroup.episodeTitle(CoreDownloadItem(subtitle: "更新至12集", episodeIndex: 4)), "第 5 集")
         XCTAssertEqual(OfflineDownloadGroup.episodeTitle(CoreDownloadItem(subtitle: "", episodeIndex: 2)), "第 3 集")
         XCTAssertEqual(OfflineDownloadGroup.episodeTitle(CoreDownloadItem(subtitle: "第2季 第1集", episodeIndex: 10)), "第2季 第1集")
         XCTAssertEqual(OfflineDownloadGroup.episodeTitle(CoreDownloadItem(subtitle: "特别篇", episodeIndex: 10)), "特别篇")
