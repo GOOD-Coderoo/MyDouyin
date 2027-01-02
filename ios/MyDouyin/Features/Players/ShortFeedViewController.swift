@@ -309,7 +309,7 @@ final class ShortFeedViewController: UIViewController {
         applyLayoutInsetsToVisibleCells(force: true)
 
         if view.window != nil, pages.indices.contains(currentIndex) {
-            store.recordHistory(pages[currentIndex].card)
+            if !isLivePreview(pages[currentIndex].card) { store.recordHistory(pages[currentIndex].card) }
         }
         onPageChanged?(currentIndex)
         startPlaybackIfVisible()
@@ -582,7 +582,7 @@ final class ShortFeedViewController: UIViewController {
         isVisible = true
         applyLayoutInsetsToVisibleCells()
         if pages.indices.contains(currentIndex) {
-            store.recordHistory(pages[currentIndex].card)
+            if !isLivePreview(pages[currentIndex].card) { store.recordHistory(pages[currentIndex].card) }
             // The full player went on to another episode of this drama (#1654).
             let entry = makePoolEntry(for: pages[currentIndex])
             if entry.request != poolEntries[currentIndex].request {
@@ -1188,10 +1188,14 @@ final class ShortFeedViewController: UIViewController {
         return pages.indices.contains(currentIndex) && (pages[currentIndex].card.extra["photoCount"]?.intValue ?? 0) > 1
     }
 
+    private func isLivePreview(_ card: MediaCard) -> Bool {
+        embedded && card.source == .douyin && card.isLive
+    }
+
     private func playbackRequest(for page: PageItem) -> PlaybackRequest {
         switch page {
         case .shortVideo(let card):
-            return PlaybackRequest(card: card)
+            return PlaybackRequest(card: card, livePreview: isLivePreview(card))
         case .dramaRecommend(let card):
             return PlaybackRequest(card: card, episodeIndex: store.dramaEpisodeLeft[card.id] ?? 0)
         case .dramaBingeEpisode(let card, let detail, let episode, _, _):
@@ -1302,8 +1306,10 @@ final class ShortFeedViewController: UIViewController {
                     viewersText: session.card.subtitle,
                     qualityLabel: session.qualities.count > 1 ? activeQuality : nil
                 )
-                followLiveGuests(at: session.liveGuestsEndpoint)
-                activeCell?.showLiveGuests(liveGuests, on: pool.activeEngine?.videoView)
+                if !isLivePreview(card) {
+                    followLiveGuests(at: session.liveGuestsEndpoint)
+                    activeCell?.showLiveGuests(liveGuests, on: pool.activeEngine?.videoView)
+                }
             } else if index == currentIndex, pages.indices.contains(index) {
                 switch pages[index] {
                 case .dramaRecommend, .dramaBingeEpisode:
@@ -1376,6 +1382,7 @@ final class ShortFeedViewController: UIViewController {
     }
 
     private func startDanmakuIfNeeded(_ session: PlaySessionData, card: MediaCard) {
+        guard !isLivePreview(card) else { return }
         guard loadedDanmakuSession != session.sessionId else { return }
         loadedDanmakuSession = session.sessionId
         guard session.danmaku.supported else {
@@ -1908,7 +1915,7 @@ final class ShortFeedViewController: UIViewController {
         pausedByIndex[index] = false
         updateTopHUDForCurrentPage()
         if pages.indices.contains(index) {
-            store.recordHistory(pages[index].card)
+            if !isLivePreview(pages[index].card) { store.recordHistory(pages[index].card) }
         }
         onPageChanged?(index)
         startPlaybackIfVisible()
@@ -2721,6 +2728,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
                     isCleanScreen: isCleanScreen,
                     danmakuEnabled: store.settings.danmakuEnabled,
                     embedded: embedded,
+                    previewOnly: isLivePreview(card),
                     messages: messages,
                     qualityLabel: store.usesMockData ? "蓝光" : nil
                 )
@@ -2972,7 +2980,8 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
         }
         // In a tab the room is a page of the feed; opened alone it has the screen, and a way out (#1694).
         cell.onEnterLiveRoom = !embedded ? nil : { [weak self] in
-            guard let self else { return }
+            guard let self, self.currentPageCard?.id == card.id else { return }
+            if self.isLivePreview(card) { self.closePlayback() }
             self.router.openShortFeed(items: [card], startIndex: 0, from: self)
         }
         cell.onSendLiveComment = { [weak self] text in
@@ -3425,6 +3434,7 @@ private final class ShortFeedCell: UICollectionViewCell {
 
     // Dedicated Douyin Vertical Live Room Overlay
     private let liveOverlayContainer = ShortFeedPassThroughView()
+    private let livePreviewButton = UIButton(type: .system)
     private let liveTopBar = ShortFeedPassThroughView()
     private let liveStreamerPill = UIView()
     private let liveAvatarButton = UIControl()
@@ -3462,6 +3472,7 @@ private final class ShortFeedCell: UICollectionViewCell {
 
     private var isPaused = false
     private var isLiveRoomMode = false
+    private var isLivePreviewMode = false
     private var isDramaMode = false
     private var isControlsHidden = false
     private var isCleanScreen = false
@@ -3530,6 +3541,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         isCaptionExpanded = false
         canExpandCaption = false
         isLiveRoomMode = false
+        isLivePreviewMode = false
         isDramaMode = false
         isControlsHidden = false
         isListening = false
@@ -4571,6 +4583,22 @@ private final class ShortFeedCell: UICollectionViewCell {
         liveBottomBarBottomConstraint = liveBottomBar.bottomAnchor.constraint(equalTo: liveOverlayContainer.bottomAnchor, constant: -24)
         liveBottomBarBottomConstraint.priority = .defaultHigh
 
+        livePreviewButton.setTitle("直播中 · 点击进入直播间", for: .normal)
+        livePreviewButton.accessibilityLabel = "点击进入直播间"
+        livePreviewButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+        livePreviewButton.setTitleColor(.white, for: .normal)
+        livePreviewButton.backgroundColor = UIColor.black.withAlphaComponent(0.6)
+        livePreviewButton.layer.cornerRadius = 22
+        livePreviewButton.contentEdgeInsets = UIEdgeInsets(top: 12, left: 18, bottom: 12, right: 18)
+        livePreviewButton.translatesAutoresizingMaskIntoConstraints = false
+        livePreviewButton.isHidden = true
+        livePreviewButton.addTarget(self, action: #selector(didTapEnterLivePreview), for: .touchUpInside)
+        liveOverlayContainer.addSubview(livePreviewButton)
+        NSLayoutConstraint.activate([
+            livePreviewButton.centerXAnchor.constraint(equalTo: liveOverlayContainer.centerXAnchor),
+            livePreviewButton.bottomAnchor.constraint(equalTo: liveBottomBar.topAnchor, constant: -30),
+        ])
+
         NSLayoutConstraint.activate([
             liveTopBarTopConstraint,
             liveTopBar.leadingAnchor.constraint(equalTo: liveOverlayContainer.leadingAnchor, constant: 12),
@@ -4660,10 +4688,12 @@ private final class ShortFeedCell: UICollectionViewCell {
         isCleanScreen: Bool,
         danmakuEnabled: Bool,
         embedded: Bool,
+        previewOnly: Bool = false,
         messages: [CoreDanmakuItem],
         qualityLabel: String?
     ) {
         isLiveRoomMode = true
+        isLivePreviewMode = previewOnly
         isPaused = false
         isDanmakuOn = danmakuEnabled
 
@@ -4673,6 +4703,10 @@ private final class ShortFeedCell: UICollectionViewCell {
         scrubberContainer.isHidden = true
         danmakuHost.isHidden = true
         liveOverlayContainer.isHidden = false
+        livePreviewButton.isHidden = !previewOnly
+        liveTopBar.isHidden = previewOnly
+        liveBottomBar.isHidden = previewOnly
+        liveGuestsView.isHidden = previewOnly
 
         liveAvatarView.configure(name: card.author, mood: card.artworkMood, fontSize: 13, avatarURL: card.authorAvatarURL)
         liveNameLabel.text = card.author.isEmpty ? card.title : card.author
@@ -4715,7 +4749,7 @@ private final class ShortFeedCell: UICollectionViewCell {
     }
 
     func showLiveGuests(_ guests: [CoreLiveGuest], on video: PlayerVideoView?) {
-        guard isLiveRoomMode else { return }
+        guard isLiveRoomMode, !isLivePreviewMode else { return }
         // The chat hides with 聊天, but keeps its place.
         liveGuestsView.rowBottom = liveChatStreamView.frame.minY
         let upright = video.flatMap { $0.orientation.isDefault && !$0.videoRect.isEmpty ? liveGuestsView.convert($0.videoRect, from: $0) : nil }
@@ -5305,7 +5339,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         liveDanmakuCircleButton.setTitleColor(ink, for: .normal)
         liveDanmakuCircleButton.layer.borderWidth = enabled ? 1.0 : 0
         liveDanmakuCircleButton.layer.borderColor = UIColor.white.withAlphaComponent(0.32).cgColor
-        liveChatStreamView.isHidden = !enabled
+        liveChatStreamView.isHidden = isLivePreviewMode || !enabled
 
         var dramaDmCfg = dramaDanmakuToggleButton.configuration
         dramaDmCfg?.baseForegroundColor = enabled ? .white : UIColor(white: 1.0, alpha: 0.45)
@@ -5422,6 +5456,7 @@ private final class ShortFeedCell: UICollectionViewCell {
             self.liveBottomBar.alpha = alpha
             self.liveStreamerPill.alpha = alpha
             self.liveViewerPill.alpha = alpha
+            self.livePreviewButton.alpha = alpha
         }
         if animated {
             UIView.animate(withDuration: 0.22, animations: updates)
@@ -5649,6 +5684,11 @@ private final class ShortFeedCell: UICollectionViewCell {
 
     @objc private func didTapDanmakuToggle() {
         onToggleDanmaku?()
+    }
+
+    @objc private func didTapEnterLivePreview() {
+        guard isLivePreviewMode else { return }
+        onEnterLiveRoom?()
     }
 
     @objc private func didTapLiveClose() {
