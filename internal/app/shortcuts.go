@@ -34,6 +34,7 @@ const (
 	scopeDouyin                     // 抖音 and TikTok's short videos
 	scopeDouyinOnly                 // 抖音 only
 	scopeHG                         // 红果短剧's episodes
+	scopeShort                      // scopeDouyin and scopeHG
 	scopeBili                       // MyBili's videos and live rooms
 	scopeFanqie                     // 番茄小说阅读
 	scopeSearch                     // the window outside the Fanqie reader
@@ -69,6 +70,12 @@ func (s keyScope) overlaps(o keyScope) bool {
 	}
 	if s == scopeFanqie || o == scopeFanqie {
 		return false
+	}
+	if o == scopeShort {
+		s, o = o, s
+	}
+	if s == scopeShort && (o == scopeDouyin || o == scopeDouyinOnly || o == scopeHG) {
+		return true
 	}
 	return s == scopeSearch || o == scopeSearch || s == scopePlayer || o == scopePlayer ||
 		s == scopeDouyin && o == scopeDouyinOnly || s == scopeDouyinOnly && o == scopeDouyin
@@ -317,8 +324,8 @@ var keyActions = [actCount]keyAction{
 		}
 		a.toast = onOff(a.dmShows(a.shortMode()), "已开启弹幕", "已关闭弹幕")
 	}},
-	// Douyin's web player's key (#2036).
-	actPip: {"pip", scopeDouyin, "打开小窗 / 回到主窗口", key1(ui.KeyU), func(a *app, _ *slot) { togglePip(a) }},
+	// Douyin's web player's key, 红果's too (#2036).
+	actPip: {"pip", scopeShort, "打开小窗 / 回到主窗口", key1(ui.KeyU), func(a *app, _ *slot) { togglePip(a) }},
 	// Shift+M as B 站's 静音, whose scope this one's leaves (#980).
 	actVideoMute:     {"videoMute", scopeAudio, "临时单视频 / 单音频静音（切换视频自动恢复）", []keyCombo{{ui.Shift, ui.KeyM}}, func(a *app, s *slot) { a.toggleActiveVideoMute(s) }},
 	actTabMute:       {"tabMute", scopeWindow, "静音 / 取消静音当前标签页（不影响其它标签页）", nil, nil},
@@ -529,7 +536,7 @@ var keyGroups = []struct {
 		actBrowserTab1, actBrowserTab2, actBrowserTab3, actBrowserTab4, actBrowserTab5, actBrowserTab6, actBrowserTab7, actBrowserTab8, actBrowserTab9}},
 	{"抖音 / TikTok", []fixedKey{{refreshKeyName, "刷新推荐、精选、关注、直播等当前列表"}}, []keyActionID{actLike, actComments, actCommentFind, actCollect, actAuthor, actFollow, actLater, actDownload, actAutoNext, actDanmaku, actPip, actNotInterested, actRecommend}},
 	{"本地视频", nil, []keyActionID{actLocalCategory, actLocalTrash}},
-	{"红果", nil, []keyActionID{actHGComments, actHGNextDrama, actHGFavorite, actHGEpisodes, actHGSeason, actHGDownload}},
+	{"红果", nil, []keyActionID{actHGComments, actHGNextDrama, actHGFavorite, actHGEpisodes, actHGSeason, actHGDownload, actPip}},
 	{"哔哩哔哩", []fixedKey{{"F5", "刷新首页、动态等当前列表或搜索结果"}}, []keyActionID{
 		actBiliDrawer, actBiliFullscreen, actBiliTheater,
 		actBiliLike, actBiliTriple, actBiliCoin, actBiliFav,
@@ -1714,7 +1721,7 @@ func (a *app) playerKeys(c *ui.Context, blocked, pip bool) {
 	}
 	for id := range actCount {
 		run, in := keyActions[id].run, keyActions[id].scope
-		active := in == scopePlayer || in == scope
+		active := in == scopePlayer || in == scope || in == scopeShort && (scope == scopeDouyin || scope == scopeHG)
 		switch id {
 		case actNotInterested:
 			active = a.canMarkNotInterested(s)

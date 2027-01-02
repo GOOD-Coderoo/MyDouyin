@@ -2431,7 +2431,7 @@ func TestVideoFeedbackMenuAndSkip(t *testing.T) {
 		t.Fatal("recommendation changed before acknowledgement")
 	}
 	reply <- nil
-	waitFor(t, a, tt, func() bool { return tt.HasText("已推荐给朋友") })
+	waitFor(t, a, tt, func() bool { return tt.HasText("已推荐给朋友") && tt.HasText("我推荐了") })
 	click("更多")
 	if !tt.HasText("取消推荐") {
 		t.Fatal("confirmed recommendation did not update the menu")

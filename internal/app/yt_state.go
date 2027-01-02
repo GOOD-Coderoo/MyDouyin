@@ -124,6 +124,7 @@ type ytPage struct {
 	filter  yt.SearchFilter // a search's 筛选
 	results *ytVideoList
 	video   yt.Video
+	resume  time.Duration // where video was left for a page over it
 	channel *ytChannelState
 }
 
@@ -554,7 +555,9 @@ func (a *app) ytEnsureActiveLoaded() {
 		}
 	}
 	if top := y.top(); top != nil {
-		if top.kind == ytPagePlayer && y.player != nil && y.player.pl.vp == nil && !y.player.loading && y.player.errMsg == "" {
+		if top.kind == ytPagePlayer && y.player == nil { // back from the channel or search opened over it (#1913)
+			a.ytOpenVideoAt(top.video, top.resume)
+		} else if top.kind == ytPagePlayer && y.player.pl.vp == nil && !y.player.loading && y.player.errMsg == "" {
 			a.ytLoadWatchAndPlay(y.player, y.player.resume)
 		}
 		return

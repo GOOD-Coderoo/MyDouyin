@@ -54,6 +54,7 @@ All shortcuts below can be customized under **Settings > Shortcuts**:
 | Episode picker (arrows to pick, `Enter` to play, `Esc` to close) | `E` |
 | Switch to next season | `Shift+E` |
 | Download current episode | `V` |
+| Open mini player / back to main window | `U` |
 
 ---
 

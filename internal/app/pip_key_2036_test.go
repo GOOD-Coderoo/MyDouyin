@@ -1,11 +1,14 @@
 package app
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/dy"
+	"douyin/internal/hg"
 )
 
 // #2036: U opens 小窗 and, in 小窗 or the main window, goes back to the main
@@ -51,6 +54,29 @@ func TestPipKeyInMiniPlayerWindow2036(t *testing.T) {
 	pt.Frame()
 	if a.pipOn || a.paused {
 		t.Fatalf("U in 小窗's own window: still open %v, paused %v", a.pipOn, a.paused)
+	}
+}
+
+func TestPipKeyHongguo2036(t *testing.T) {
+	t.Parallel()
+	svc := &playerStubHGService{resolveFn: func(_ context.Context, id string) (hg.Playback, error) {
+		return hg.Playback{EpisodeID: id, Duration: time.Minute, Streams: []hg.Stream{{Definition: "720p", Codec: "h264", URL: "https://cdn.example/1.mp4"}}}, nil
+	}}
+	a, tt, _, _ := newHGPlayerTestEnv(t, svc, time.Minute)
+	a.switchMode(modeHongguo)
+	a.hgOpenPlayer(hg.Series{ID: "s", Title: "短剧", EpisodeCount: 1}, []hg.Episode{{ID: "1", Index: 1, Duration: time.Minute}}, 0)
+	waitUntil(t, a, tt, "episode playing", func() bool { return a.hg.player.pl.vp != nil && !a.hg.player.loading })
+	tt.Key(0, ui.KeyU)
+	tt.Frame()
+	if !a.pipOn {
+		t.Fatal("U did not open 小窗")
+	}
+	pt := newPipTester(a, 270, 480)
+	pt.Frame()
+	pt.Key(0, ui.KeyU)
+	pt.Frame()
+	if a.pipOn || a.hg.player.paused {
+		t.Fatalf("U in 小窗: still open %v, paused %v", a.pipOn, a.hg.player.paused)
 	}
 }
 

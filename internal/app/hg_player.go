@@ -3180,8 +3180,12 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 			}
 			a.hgVolumeButton(c, hp)
 			a.fitButton(c, "hg-fit", fit)
-			if show[hgBarPip] && iconButton(c.Key("hg-pip"), iconPip, 16, onOff(a.pipOn, vid.accent, white), onOff(a.pipOn, "关闭小窗", "小窗")).Clicked() {
-				a.setPip(!a.pipOn)
+			if show[hgBarPip] {
+				pip := iconButton(c.Key("hg-pip"), iconPip, 16, onOff(a.pipOn, vid.accent, white), onOff(a.pipOn, "关闭小窗", "小窗"))
+				a.keyBadge(c, pip, actPip)
+				if pip.Clicked() {
+					a.setPip(!a.pipOn)
+				}
 			}
 			if show[hgBarStealth] && iconButton(c.Key("hg-stealth"), iconEyeOff, 16, onOff(a.stealth.on, vid.accent, white), onOff(a.stealth.on, "关闭隐身模式", "隐身模式")).Clicked() {
 				a.toggleStealth()

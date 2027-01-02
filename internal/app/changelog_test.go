@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseAndFilterChangelogFormats(t *testing.T) {
@@ -103,6 +104,11 @@ func TestParseRealRepoChangelogAndSettingsUI(t *testing.T) {
 	if rels[0].Version != wantVer {
 		t.Fatalf("top release = %q, want %s", rels[0].Version, wantVer)
 	}
+	for _, rel := range rels {
+		if _, err := time.Parse(time.DateOnly, rel.Date); err != nil {
+			t.Errorf("CHANGELOG.md: write %s as \"## %s - YYYY-MM-DD\", its release date (#2067)", rel.Version, rel.Version)
+		}
+	}
 	for _, kw := range []string{"隐身", "分屏", "下载", "倍速"} {
 		hits, count := filterChangelog(rels, "", kw)
 		if len(hits) == 0 || count == 0 {
@@ -128,7 +134,7 @@ func TestParseRealRepoChangelogAndSettingsUI(t *testing.T) {
 		t.Fatalf("click 查看更新日志: %v", err)
 	}
 	tt.Frame()
-	if !a.upd.changelogOpen || !tt.HasText("历史更新日志") || !tt.HasText("全部版本") || !tt.HasText("v"+wantVer) {
+	if !a.upd.changelogOpen || !tt.HasText("历史更新日志") || !tt.HasText("全部版本") || !tt.HasText("v"+wantVer) || !tt.HasText(rels[0].Date) {
 		t.Fatalf("changelog viewer did not open properly: open=%v texts=%q", a.upd.changelogOpen, tt.Texts())
 	}
 

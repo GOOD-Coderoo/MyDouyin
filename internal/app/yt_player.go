@@ -611,6 +611,9 @@ func (a *app) ytApplySpeed(speed float64) {
 func (a *app) ytStopPlayer() {
 	a.ytCheckpoint()
 	if a.yt != nil && a.yt.player != nil {
+		if top := a.yt.top(); top != nil && top.kind == ytPagePlayer && !a.yt.player.finished {
+			top.resume = a.yt.player.at()
+		}
 		a.yt.player.releasePlayer()
 		a.yt.player.chat.stopDanmaku()
 		a.yt.player.details.cancel()

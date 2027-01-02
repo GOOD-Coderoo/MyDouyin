@@ -3208,6 +3208,13 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 		if s.coCreatorsOpen && len(s.v.CoCreators) > 0 {
 			hovered = a.coCreatorList(c, p, s.v) || hovered
 		}
+		if !compact && a.mode == modeDouyin && a.videoRecommended(s) {
+			ui.Row(c.Key("recommended")).AlignSelf(ui.Start).Height(22).PaddingX(8).Gap(4).Radius(11).AlignItems(ui.Center).PassThrough().
+				Background(ui.RGBA(255, 255, 255, 0.16)).Children(func() {
+				ui.Icon(c, iconCheck).Size(12, 12).TextColor(white)
+				ui.Text(c, tl("我推荐了")).FontSize(12).FontWeight(boldWeight(600)).TextColor(white).SingleLine()
+			})
+		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			name := tl("@"+s.v.Author) + a.remark(s.v.AuthorID)
 			b := ui.ButtonBase(c.Key("author")).Shrink(1).MinWidth(0).FocusRing(false).Label(rawStr(name))
@@ -3254,7 +3261,6 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 				}
 			}
 			if !compact && a.mode == modeDouyin && s.v.Live == nil && s.v.Music.ID != "" && !a.hideMusic {
-				ui.Box(c).Grow(1)
 				a.musicChip(c, s, &hovered)
 			}
 		})

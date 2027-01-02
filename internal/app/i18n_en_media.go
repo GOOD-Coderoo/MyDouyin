@@ -276,6 +276,7 @@ var enTextMedia = map[string]string{
 	"正在取消推荐…": "Removing recommendation…",
 	"已标记不感兴趣": "Marked as not interested",
 	"已推荐给朋友":  "Recommended to friends",
+	"我推荐了":    "You recommended this",
 	"已取消推荐":   "Recommendation removed",
 	// video_rotation.go
 	"旋转画面 · %d°（长按锁定角度）":   "Rotate · %d° (hold to lock the angle)",
