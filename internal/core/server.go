@@ -374,6 +374,17 @@ func (c *Core) feed(r *http.Request) (any, error) {
 		return FeedPage{Items: []MediaCard{}}, nil
 	}
 	p, err := a.Feed(r.Context(), fq)
+	// The Yangshipin resolver is desktop-only. Mobile can play the user's
+	// satellite channels through the same TVBox routes as the live list.
+	if m == "cctv" && err == nil && len(p.Items) == 0 && !plugin.CCTVLiveBridgeAvailable() &&
+		(fq.Channel == "weishi" || filter.Get("category") == "weishi") {
+		box, err := c.modeLocked(ModeTVBox)
+		if err != nil {
+			return nil, err
+		}
+		p.Items, err = box.(*tvboxMode).satelliteChannels(r.Context())
+		return p, err
+	}
 	account := ""
 	if ho, ok := a.(historyOwner); ok {
 		account = ho.HistoryAccount()

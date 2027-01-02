@@ -47,6 +47,9 @@ import okhttp3.WebSocketListener
 internal val legacyHevcDecoder: Boolean
     get() = Build.VERSION.SDK_INT <= Build.VERSION_CODES.M
 
+internal val mstarM7642: Boolean
+    get() = Build.VERSION.SDK_INT == 28 && Build.HARDWARE.equals("m7642", ignoreCase = true)
+
 internal val legacyAmlogic: Boolean
     get() = legacyHevcDecoder && Build.HARDWARE.equals("amlogic", ignoreCase = true)
 
@@ -334,7 +337,7 @@ class CoreClient(
     suspend fun play(request: PlayRequest): PlaySession {
         val cap = if (request.quality.isEmpty() && request.maxHeight == null) playMaxHeight() else 0
         val capped = if (cap > 0) request.copy(maxHeight = cap) else request
-        val body = if (capped.source == Mode.HONGGUO && legacyHevcDecoder) {
+        val body = if (capped.source == Mode.HONGGUO && (legacyHevcDecoder || mstarM7642)) {
             capped.copy(extra = JsonObject(capped.extra + ("legacyHevc" to JsonPrimitive(true))))
         } else capped
         val playHttp = if (body.source == Mode.TVBOX) tvboxPlayHttp else http

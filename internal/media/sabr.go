@@ -1217,10 +1217,14 @@ func (p *sabrPlan) executeSABRRequestLocked(ctx context.Context, playerTimeMs in
 			p.nextBackoffUntil = time.Time{}
 			continue
 		}
+		// A response can reject the current proof and request a reload together.
+		rejected := parsed.protectionState == sabrProtectionRejected
 		if parsed.sabrError != "" {
 			trace = append(trace, "err:"+parsed.sabrError)
 			if reloads == 0 {
-				if ok, reloadErr := tryReload(false); reloadErr == nil && ok {
+				if ok, reloadErr := tryReload(rejected); reloadErr != nil {
+					return nil, reloadErr
+				} else if ok {
 					continue
 				}
 			}
@@ -1228,7 +1232,7 @@ func (p *sabrPlan) executeSABRRequestLocked(ctx context.Context, playerTimeMs in
 		}
 		if parsed.reloadToken != "" {
 			trace = append(trace, "reload")
-			ok, reloadErr := tryReload(false)
+			ok, reloadErr := tryReload(rejected)
 			if reloadErr != nil {
 				return nil, reloadErr
 			}
@@ -1236,7 +1240,7 @@ func (p *sabrPlan) executeSABRRequestLocked(ctx context.Context, playerTimeMs in
 				continue
 			}
 		}
-		if parsed.protectionState == sabrProtectionRejected {
+		if rejected {
 			trace = append(trace, "sps3")
 			if parsed.redirectURL != "" {
 				p.applyRedirectLocked(ctx, parsed.redirectURL)
@@ -1253,7 +1257,9 @@ func (p *sabrPlan) executeSABRRequestLocked(ctx context.Context, playerTimeMs in
 					continue
 				}
 			}
-			if ok, reloadErr := tryReload(true); reloadErr == nil && ok {
+			if ok, reloadErr := tryReload(true); reloadErr != nil {
+				return nil, reloadErr
+			} else if ok {
 				continue
 			}
 			return nil, errors.New("media: YouTube SABR stream protection rejected (status=3)")

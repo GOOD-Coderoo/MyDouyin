@@ -6715,7 +6715,7 @@ class AppViewModel internal constructor(
 
     fun allowInstalls() {
         val ready = update as? UpdateUi.Ready
-        if (ApkInstall.openPermissionSettings(getApplication())) {
+        if (ApkInstall.openPermissionSettings(getApplication(), directInstallFallback = showsTv && ready != null)) {
             if (ready != null) update = ready.copy(permissionAttempted = true)
             return
         }

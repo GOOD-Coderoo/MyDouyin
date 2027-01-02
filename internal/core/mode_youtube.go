@@ -1111,12 +1111,12 @@ func (m *ytMode) sabrSource(ws *yt.WatchSession, vf, af *yt.Format, solved strin
 			if nws.VideoID == "" {
 				nws.VideoID = ws.VideoID
 			}
+			if nws.PlayerJSURL == "" {
+				nws.PlayerJSURL = old.PlayerJSURL
+			}
 			nu, np, err := m.sign.prepare(ctx, nws)
 			if err != nil {
 				return media.SABRReloadResult{}, err
-			}
-			if nws.PlayerJSURL == "" {
-				nws.PlayerJSURL = old.PlayerJSURL
 			}
 			mu.Lock()
 			cur = nws

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"douyin/internal/netproxy"
+	"douyin/internal/plugin"
 	"douyin/internal/tvbox"
 )
 
@@ -583,7 +584,7 @@ func TestTVBoxLiveCustomUserAgent(t *testing.T) {
 			http.Error(w, "bad playlist ua: "+r.Header.Get("User-Agent"), http.StatusForbidden)
 			return
 		}
-		fmt.Fprintf(w, "#EXTM3U\n#EXTINF:-1 group-title=\"央视\",CCTV-1\n%s/stream/1.m3u8\n", base)
+		fmt.Fprintf(w, "#EXTM3U\n#EXTINF:-1 group-title=\"卫视\",湖南卫视\n%s/stream/1.m3u8\n", base)
 	})
 	mux.HandleFunc("/stream/1.m3u8", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -664,6 +665,16 @@ func TestTVBoxLiveCustomUserAgent(t *testing.T) {
 		t.Fatalf("groups = %+v", groups)
 	}
 	chID := groups.Groups[0].Channels[0].ID
+	bundle, _ := plugin.BuiltinBundle("cctv")
+	if _, err := c.plugins.Install(bundle); err != nil {
+		t.Fatal(err)
+	}
+	c.syncPluginModes()
+	var page FeedPage
+	api.do("GET", "/api/v1/modes/cctv/feed?channel=weishi", nil, &page)
+	if len(page.Items) != 1 || page.Items[0].Source != ModeTVBox || page.Items[0].ID != chID {
+		t.Fatalf("satellite channels = %+v", page.Items)
+	}
 
 	var sess PlaySession
 	api.do("POST", "/api/v1/play", PlayRequest{Source: ModeTVBox, ID: chID}, &sess)

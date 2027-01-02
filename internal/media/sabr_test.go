@@ -544,6 +544,29 @@ func TestSABRProxyMPEGTS(t *testing.T) {
 	}
 }
 
+func TestSABRReloadWithRejectedProof(t *testing.T) {
+	var status, reload pbWriter
+	status.varint(1, sabrProtectionRejected)
+	reload.msg(1, func(p *pbWriter) { p.str(1, "reload") })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(writeUMPParts([]umpPart{
+			{typ: umpPartStreamProtectionStatus, data: status.buf},
+			{typ: umpPartReloadPlayerResponse, data: reload.buf},
+		}))
+	}))
+	defer srv.Close()
+	p := &sabrPlan{client: srv.Client(), sabrURL: srv.URL, video: newSABRTrackState(SABRTrack{Itag: 136})}
+	var rejected bool
+	p.src.OnReload = func(_ context.Context, refused bool) (SABRReloadResult, error) {
+		rejected = refused
+		return SABRReloadResult{}, context.Canceled
+	}
+	_, err := p.executeSABRRequestLocked(t.Context(), 63000, nil)
+	if !rejected || !errors.Is(err, context.Canceled) {
+		t.Fatalf("reload rejected=%t, err=%v", rejected, err)
+	}
+}
+
 func TestSABRProtectionRefreshPoToken(t *testing.T) {
 	t.Parallel()
 	vInit, aInit, vSegs, aSegs := makeSynthSABRMedia()

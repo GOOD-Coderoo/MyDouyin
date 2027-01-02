@@ -173,6 +173,25 @@ func (t *tvboxMode) liveCard(g liveGroup, ch tvbox.LiveChannel) MediaCard {
 	}
 }
 
+func (t *tvboxMode) satelliteChannels(ctx context.Context) ([]MediaCard, error) {
+	groups, err := t.allLiveGroups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var cards []MediaCard
+	for _, g := range groups {
+		for _, ch := range g.channels {
+			if strings.Contains(ch.Name, "卫视") || strings.Contains(ch.Group, "卫视") {
+				cards = append(cards, t.liveCard(g, ch))
+			}
+		}
+	}
+	if len(cards) == 0 {
+		return nil, ErrUnsupported("请在 MyTV › 片源 中添加含卫视频道的直播列表")
+	}
+	return cards, nil
+}
+
 // liveFeed is 直播: one group's channels (filter group), the first group's
 // by default.
 func (t *tvboxMode) liveFeed(ctx context.Context, group string) (FeedPage, error) {

@@ -235,13 +235,23 @@ class PlaybackStabilityAndDiagnosticsTest {
         assertEquals(listOf("sid-B"), closed.toList())
     }
 
-    private fun openVod() {
+    private fun openVod(source: Mode = Mode.DOUYIN) {
         val session = PlaySession(
-            "private-session", Mode.DOUYIN, "item-42", streamUrl = server.url("/video").toString(),
+            "private-session", source, "item-42", streamUrl = server.url("/video").toString(),
             streamType = "mp4", qualities = listOf(QualityOption("hd", "1080P", active = true)),
             episodes = listOf(Episode(0), Episode(1)),
         )
         vm.playback.open(session, PlayRequest(session.source, session.id), startAtSec = 31)
+    }
+
+    @Test fun episodeSwitchOnM7642PausesHongguoWithoutStoppingThePlayer() {
+        org.robolectric.shadows.ShadowBuild.setHardware("m7642")
+        openVod(Mode.HONGGUO)
+        val p = checkNotNull(vm.playback.player)
+        vm.playback.onFirstFrameRendered()
+        vm.playback.prepareEpisodeSwitch()
+        assertFalse(p.playWhenReady)
+        assertEquals(Player.STATE_BUFFERING, p.playbackState)
     }
 
     @Test fun episodeSwitchStopsTheSourceAndKeepsTheMediaItem() {

@@ -24,6 +24,22 @@ func (nCompanion) YTPrepare(_ context.Context, req YTPrepare) (YTPrepared, error
 	return YTPrepared{SolvedN: "solved-" + req.OrigN}, nil
 }
 
+func TestYTTVReloadWithoutPlayerScript(t *testing.T) {
+	fresh := &yt.WatchSession{TVClient: true, ServerABRURL: "https://example.org/video?n=NEXT", UstreamerConfig: []byte("new")}
+	c := startYTCoreWith(t, fresh)
+	c.env.setOffload(nCompanion{})
+	a, err := c.mode(ModeYouTube)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := &yt.WatchSession{VideoID: "A7i_7ej5FkA", PlayerJSURL: "https://example.org/base.js"}
+	src := a.(*ytMode).sabrSource(old, &yt.Format{Itag: 136}, nil, "", nil)
+	r, err := src.OnReload(t.Context(), true)
+	if err != nil || r.ClientNameID != 7 || len(r.PoToken) != 0 || !strings.Contains(r.StreamingURL, "n=solved-NEXT") {
+		t.Fatalf("TV stream renewal failed: %v", err)
+	}
+}
+
 // A TV synced with the desktop has its youtube-session.json, the TV login,
 // and no web cookies. YouTube turns the anonymous visitor away as a bot on
 // its network; the login plays, as SmartTube's does there (#1377, #1453).

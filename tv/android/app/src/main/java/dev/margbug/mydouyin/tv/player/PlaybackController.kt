@@ -53,7 +53,7 @@ import dev.margbug.mydouyin.tv.core.SkipSegment
 import dev.margbug.mydouyin.tv.core.TvSettings
 import dev.margbug.mydouyin.tv.core.turnsForOneVideo
 import dev.margbug.mydouyin.tv.core.legacyAmlogic
-import dev.margbug.mydouyin.tv.core.legacyHevcDecoder
+import dev.margbug.mydouyin.tv.core.mstarM7642
 import java.io.EOFException
 import java.net.ProtocolException
 import java.net.SocketException
@@ -84,19 +84,21 @@ internal fun PlaySession.keepingWatchedFrom(previous: PlaySession?): PlaySession
     else copy(episodes = episodes.withWatched(previous.watchedEpisodeIds))
 
 internal val PlaySession?.needsLegacyHevcWorkaround: Boolean
-    get() = this != null && source == Mode.HONGGUO && legacyHevcDecoder &&
-        when (videoCodec.trim().lowercase().replace("h.265", "h265").substringBefore('.')) {
-            "bytevc1", "hevc", "h265", "hvc1", "hev1" -> legacyAmlogic
-            else -> false
-        }
+    get() = this != null && when (source) {
+        Mode.DOUYIN -> legacyAmlogic && !isLive
+        Mode.HONGGUO -> legacyAmlogic || mstarM7642
+        else -> false
+    }
 
-// This decoder can start successfully and still output corrupt frames (#734).
-// Keep it as a last resort for firmware without a second HEVC decoder.
+// Keep the vendor decoders last for firmware without another HEVC decoder.
 @OptIn(UnstableApi::class)
-internal fun amlogicCodecSelector(delegate: MediaCodecSelector) = MediaCodecSelector { mime, secure, tunneling ->
+internal fun legacyHevcCodecSelector(delegate: MediaCodecSelector) = MediaCodecSelector { mime, secure, tunneling ->
     val codecs = delegate.getDecoderInfos(mime, secure, tunneling)
     if (mime != MimeTypes.VIDEO_H265 || secure || tunneling) codecs
-    else codecs.sortedBy { it.name.equals("OMX.amlogic.hevc.decoder.awesome", ignoreCase = true) }
+    else codecs.sortedBy {
+        it.name.equals("OMX.amlogic.hevc.decoder.awesome", ignoreCase = true) ||
+            it.name.equals("OMX.MS.HEVC.Decoder", ignoreCase = true)
+    }
 }
 
 /**
@@ -482,12 +484,14 @@ class PlaybackController(
         endedFired = false
         clearPendingTailSeek()
         resetLiveRecovery()
+        isPlaying = false
         player?.let { p ->
             p.playWhenReady = false
+            // Keep the decoder and its source together until applyOpenedState replaces them.
+            if (mstarM7642 && session?.source == Mode.HONGGUO) return
             if (p.isCommandAvailable(Player.COMMAND_STOP)) p.stop()
         }
         closeCoreSession()
-        isPlaying = false
     }
 
     /** Ends a pending switch when resolving the next stream fails, keeping the error visible on stage. */
@@ -883,7 +887,13 @@ class PlaybackController(
     /** Live rooms ([titleKey]) the hardware decoder failed on: after two, every room starts in software. */
     private val liveHardwareFailed = HashSet<String>()
     internal val PlaySession?.decodesInSoftware: Boolean get() = this != null &&
-        (softwareVideoTitle == titleKey || isLive && (titleKey in liveHardwareFailed || liveHardwareFailed.size >= 2))
+        (softwareVideoTitle == titleKey || isLive && (titleKey in liveHardwareFailed || liveHardwareFailed.size >= 2 ||
+            isTv && (source.id == "cctv" || source == Mode.TVBOX) && streamKind == StreamType.HLS && legacyMstarAvc))
+
+    private val legacyMstarAvc by lazy {
+        android.os.Build.VERSION.SDK_INT <= 22 && hasDecoder { it.equals("OMX.MS.AVC.Decoder", ignoreCase = true) }
+    }
+
     /**
      * A video decoder broke here. A phone's feed then keeps no players warm: their decoders can be all a
      * Chromebook has, which leaves the one on screen none (#1451).
@@ -1573,7 +1583,7 @@ class PlaybackController(
         val managesFocus = !(focusGivenUp && showsTv())
         val renderers = buildRenderersFactory()
         var selector = MediaCodecSelector.DEFAULT
-        if (session.needsLegacyHevcWorkaround) selector = amlogicCodecSelector(selector)
+        if (session.needsLegacyHevcWorkaround) selector = legacyHevcCodecSelector(selector)
         builtSoftwareVideo = session.decodesInSoftware
         softwareLag.reset()
         if (builtSoftwareVideo) selector = softwareFirstVideoCodecSelector(selector)

@@ -298,6 +298,24 @@ func (m *mediaRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 	return resp, nil
 }
 
+func (m *mediaRoundTripper) proxyRequest(req *http.Request) (*http.Response, error) {
+	if !m.proxyFirst {
+		return m.c.mediaProxyTr.RoundTrip(req)
+	}
+	// Leave half the live probe's 8s idle budget for direct access. Stop
+	// the timer at headers so a continuous stream can play indefinitely.
+	ctx, cancel := context.WithCancel(req.Context())
+	timer := time.AfterFunc(4*time.Second, cancel)
+	resp, err := m.c.mediaProxyTr.RoundTrip(req.Clone(ctx))
+	timer.Stop()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	resp.Body = &releaseOnClose{ReadCloser: resp.Body, release: cancel}
+	return resp, nil
+}
+
 func (m *mediaRoundTripper) send(req *http.Request) (*http.Response, error) {
 	if req == nil || req.URL == nil {
 		return m.c.directTr.RoundTrip(req)
@@ -328,7 +346,7 @@ func (m *mediaRoundTripper) send(req *http.Request) (*http.Response, error) {
 	}
 	host := req.URL.Host
 	if m.proxyFirst || m.c.prefersProxy(host) {
-		resp, err := m.c.mediaProxyTr.RoundTrip(req)
+		resp, err := m.proxyRequest(req)
 		if err == nil && (resp == nil || resp.StatusCode < 400) {
 			return resp, err
 		}
