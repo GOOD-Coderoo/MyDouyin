@@ -157,6 +157,9 @@ type Settings struct {
 	// DouyinPauseAtEnd has a phone stop at the end of each Douyin video,
 	// whatever AutoNext is, rather than loop it or go on (#1820).
 	DouyinPauseAtEnd bool `json:"douyinPauseAtEnd"`
+	// DouyinLoopSingle has a phone play each Douyin video over until the user
+	// swipes past it, whatever AutoNext is (#1974).
+	DouyinLoopSingle bool `json:"douyinLoopSingle"`
 	// DouyinCompactRail has a phone's Douyin feed keep like, collect and
 	// listen behind one key of its right rail, which leaves four (#1845).
 	DouyinCompactRail bool `json:"douyinCompactRail"`

@@ -296,6 +296,9 @@ func (h *hongguoMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	if key, ok := strings.CutPrefix(ch, "author:"); ok && strings.TrimSpace(key) != "" {
 		return h.actorFeed(ctx, key, q.Cursor)
 	}
+	if list, ok := strings.CutPrefix(ch, "me:"); ok {
+		return h.myFeed(ctx, list, q.Filter)
+	}
 	if name, ok := hgDiscoverChannel[ch]; ok {
 		var p hg.Page[hg.Series]
 		var err error
@@ -1887,6 +1890,10 @@ func (h *hongguoMode) Comments(ctx context.Context, id, cursor string) (CommentP
 		// PostComment posts 本集评论 under seriesId:episodeId; 剧评 (bare seriesId)
 		// needs a score via /api/v1/hongguo/reviews, so no plain-text compose box.
 		CanPost: isEpisode,
+	}
+	_, out.CanLike = h.acct.(hgCommentByIDLiker)
+	if _, ok := h.acct.(hgSeriesReviewLiker); ok && !isEpisode {
+		out.CanLike = true
 	}
 	for _, c := range p.Items {
 		out.Items = append(out.Items, h.adaptComment(c))

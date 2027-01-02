@@ -424,7 +424,7 @@ private fun BrowseLayout(vm: AppViewModel, railFocus: FocusRequester, contentFoc
                 .onFocusChanged { if (it.hasFocus) vm.intent(UiIntent.FocusedContent) }
                 .focusGroup(),
         ) {
-            ContentPane(vm)
+            CompositionLocalProvider(LocalRailFocus provides railFocus) { ContentPane(vm) }
         }
         Rail(vm, railFocus, contentFocus)
     }
@@ -1251,6 +1251,8 @@ fun ErrorPane(
     error: dev.margbug.mydouyin.tv.core.ErrorDetail,
     autoFocus: Boolean = false,
     mode: Mode = vm.mode,
+    secondLabel: String? = null,
+    onSecond: () -> Unit = {},
     retry: () -> Unit,
 ) {
     // At least 240dp: a long message, as a shelled T3 source's on a phone, grows the pane instead of being cut off (#1058).
@@ -1289,5 +1291,5 @@ fun ErrorPane(
         dev.margbug.mydouyin.tv.core.ErrorAction.COMPANION -> "连接桌面伴侣" to { vm.showPage(Page.COMPANION) }
         else -> "重试" to retry
     }
-    StatusMessage(error.message.ifEmpty { "加载失败" }, pane, label, action, autoFocus)
+    StatusMessage(error.message.ifEmpty { "加载失败" }, pane, label, action, autoFocus, secondLabel, onSecond)
 }

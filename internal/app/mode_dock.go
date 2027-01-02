@@ -80,7 +80,7 @@ func liveDockSpecs() []dockSpec {
 		{id: "history", icon: iconHistory, label: "历史记录", isPage: true, root: liveDockHistory},
 	}
 	for _, p := range liveFilterPlatforms {
-		specs = append(specs, dockSpec{id: livePlatformDockID(p), label: livePlatformLabel(p)})
+		specs = append(specs, dockSpec{id: livePlatformDockID(p), label: livePlatformLabel(p), note: livePlatformOffNote})
 	}
 	return specs
 }
@@ -336,8 +336,7 @@ func (a *app) leaveHiddenDock(m appMode, id string) {
 		return
 	}
 	if m == modeLive && !sp.isPage {
-		a.livePlatformPicked(a.ml, "")
-		return
+		return // liveSyncPlatforms leaves it with the next frame
 	}
 	shown := m == a.mode || a.split.on && m == a.split.side
 	if m == modeHongguo && a.hg.top() != nil && !(shown && a.hg.root == hgRootFeed) {
@@ -636,9 +635,9 @@ func (a *app) sidebarSettings(s *settingsUI) {
 		}
 		switch m := modes[at]; m {
 		case modeDouyin:
-			a.dyDock.rows(c, s, "look-dy-dock", dyDockResetNote, a.dyDockAvailablePages(), a.leaveHiddenDockPage)
+			a.dyDock.rows(c, s, "look-dy-dock", "重置侧栏", dyDockResetNote, a.dyDockAvailablePages(), a.leaveHiddenDockPage)
 		case modeBili:
-			a.biliLayout().rows(c, s, "look-bili-dock", biliDockResetNote, nil, a.leaveHiddenBiliPage)
+			a.biliLayout().rows(c, s, "look-bili-dock", "重置侧栏", biliDockResetNote, nil, a.leaveHiddenBiliPage)
 		default:
 			a.modeDockRows(s, m)
 		}

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 var kanjuTestSecret = strings.Repeat("1234", 16)
@@ -332,6 +333,51 @@ func TestKanjuPlaysAnotherLineWhenOneFails(t *testing.T) {
 	}
 }
 
+// #1949: signed out, every official line answered 401, so whichever was picked
+// the ad-ridden direct one played. The site gives its own visitors a session first.
+func TestKanjuPlaysThePickedOfficialLineAsAVisitor(t *testing.T) {
+	t.Parallel()
+	site, inst := openKanju(t, map[string]http.HandlerFunc{
+		"/v1/playback/resolve/tok": kanjuJSON(`{"current_episode":{"id":"ep1","token":"tok"},"line_options":[
+			{"id":"l1","provider_id":"official-v","label":"1080P-官方V","url":"resolve://t-v","resolve_required":true,"preference_weight":999},
+			{"id":"l2","provider_id":"bytevod-lv2","label":"1080P-官方Z","url":"resolve://t-z","resolve_required":true,"preference_weight":998},
+			{"id":"l3","provider_id":"hongniu","label":"红牛资源","url":"https://cdn.example/a/index.m3u8","preference_weight":920}]}`),
+		"/v1/users/anonymous": func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				ID string `json:"anonymous_id"`
+			}
+			if json.NewDecoder(r.Body).Decode(&in) != nil || in.ID == "" {
+				t.Error("a visitor needs an anonymous_id")
+			}
+			http.SetCookie(w, &http.Cookie{Name: "ai_movie_session", Value: "visitor", Path: "/"})
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"object":"user.session"}`)
+		},
+		"/v1/playback/resolve-line": func(w http.ResponseWriter, r *http.Request) {
+			if ck, err := r.Cookie("ai_movie_session"); err != nil || ck.Value != "visitor" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = io.WriteString(w, `{"statusCode":401,"code":"playback_user_session_required","state":"login_required","message":"该内容需要登录后播放"}`)
+				return
+			}
+			var in struct{ Ticket string }
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			fmt.Fprintf(w, `{"line":{"url":"https://cdn.example/%s.mp4","url_kind":"mp4"}}`, in.Ticket)
+		},
+	})
+	for _, tt := range []struct{ preferred, url, provider string }{
+		{"bytevod-lv2", "https://cdn.example/t-z.mp4", "bytevod-lv2"},
+		{"official-v", "https://cdn.example/t-v.mp4", "official-v"},
+	} {
+		st, err := inst.ResolvePlayable(context.Background(), "tok", tt.preferred)
+		if err != nil || st.StreamURL != tt.url || st.ProviderID != tt.provider {
+			t.Errorf("picked %s: %s %s plays, %v", tt.preferred, st.ProviderID, st.StreamURL, err)
+		}
+	}
+	if n := len(site.requests("/v1/users/anonymous")); n != 1 {
+		t.Errorf("asked for %d sessions, want one kept for later lines", n)
+	}
+}
+
 func TestKanjuFollowsTheSiteToAnotherDomain(t *testing.T) {
 	t.Parallel()
 	newInst := func(t *testing.T) (*kanjuSite, func() error) {
@@ -503,6 +549,46 @@ func TestKanjuAccountAndProgress(t *testing.T) {
 	}
 	if err := rep.ReportPlayProgress(ctx, ev); err != nil || len(site.requests("/library/sync")) != 1 {
 		t.Fatal("progress must only sync while signed in", err)
+	}
+}
+
+// The items are as the site's own page parses them: the episode's token is in
+// resume alone.
+func TestKanjuWatchHistory(t *testing.T) {
+	site, inst := openKanju(t, map[string]http.HandlerFunc{
+		"/v1/users/me/history": func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("cursor") == "" {
+				fmt.Fprint(w, `{"object":"user.watch_history.list","items":[{"id":"wh_1","variant_id":"av_fire","title":"火场追凶","poster_url":"https://img.example/f.webp","content_kind":"series","episode_id":"ep8","episode_label":"第8集","episode_number":8,"position_seconds":106,"duration_seconds":2650,"progress":4,"card":{"genres":[]},"resume":{"episode_token":"tok8","genres":[]},"categories":{},"watched_at":"2026-12-31T16:00:00.000Z","updated_at":"2026-12-31T16:00:05.000Z"}],"meta":{"limit":100,"returned_count":1,"next_cursor":"c2"}}`)
+				return
+			}
+			fmt.Fprint(w, `{"items":[{"id":"wh_2","variant_id":"av_mom","title":"妈妈又要嫁","content_kind":"movie","episode_label":"正片","position_seconds":198,"progress":4,"card":{"poster_url":"https://img.example/m.webp"},"resume":{},"watched_at":"2026-12-30T16:00:00Z","updated_at":"2026-12-30T16:00:00Z"}],"meta":{}}`)
+		},
+		"/v1/playback/resolve/tok8": kanjuJSON(`{"current_episode":{"token":"tok8"},"line_options":[{"url":"https://cdn.example/8.mp4"}]}`),
+		"/v1/users/me":              kanjuJSON(`{"authenticated":true,"id":"u1"}`),
+		"/v1/users/me/quota":        kanjuJSON(`{}`),
+	})
+	got, err := inst.(WatchHistoryLister).WatchHistory(context.Background())
+	if err != nil || len(got) != 2 || len(site.requests("/users/me/history")) != 2 {
+		t.Fatalf("history %+v %v", got, err)
+	}
+	want := time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC).UnixMilli()
+	if r := got[0]; r.Card.ID != "av_fire" || r.Card.Title != "火场追凶" || r.Card.PosterURL != "https://img.example/f.webp" || r.EpisodeID != "ep8" ||
+		r.EpisodeToken != "tok8" || r.EpisodeNum != 8 || r.EpisodeTitle != "第8集" || r.PositionSec != 106 || r.DurationSec != 2650 || r.WatchedAt != want {
+		t.Fatalf("record %+v", r)
+	}
+	if r := got[1]; r.Card.ContentKind != "movie" || r.Card.PosterURL != "https://img.example/m.webp" || r.EpisodeTitle != "正片" {
+		t.Fatalf("film %+v", r)
+	}
+
+	// An episode without an ID resumes by that token.
+	if err := inst.ImportCookie("ai_movie_session=member"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inst.AuthStatus(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := inst.ResolvePlayable(context.Background(), "tok8", ""); err != nil || st.ResumePositionSec != 106 {
+		t.Fatalf("resume %v %v", st.ResumePositionSec, err)
 	}
 }
 

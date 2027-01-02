@@ -81,6 +81,7 @@ type slot struct {
 	lastAt    time.Duration // where the view last saw it, which a loop goes back from
 	ranOut    bool          // a seek ran into the end and looped it: watch takes it for the loop (#739)
 	reported  bool          // queued to tell Douyin it was watched (watched.go)
+	liveEntry liveEntry     // a live room's: previewed in its feed, or gone into (#1967)
 	comments  *sheet        // its comments, fetched ahead once it played a moment
 
 	clock       albumClock // a 图文 post's slideshow (album.go)
@@ -448,6 +449,7 @@ type app struct {
 	sheet                     *sheet // the comments open beside the video, or nil
 	group                     groupPreview
 	picViewer                 picViewer
+	savedPics                 map[string]int // comment pictures saved this run, by title (commentPicName)
 	liveChat                  *liveRoomView
 	liveChatHidden            bool // Douyin room preference, independent of clear and theater modes
 	liveFullscreenCompose     bool // the live comment composer floating over fullscreen video (#1637)
@@ -539,6 +541,7 @@ type app struct {
 	tabPages             map[int]*page // 精选's tabs opened, kept as they were scrolled
 	hiddenPickTabs       []int
 	settingsPickTabsOpen bool
+	settingsModeLookOpen bool // 按应用设置主题
 
 	notes           *notes // the notifications open beside the page, or nil
 	unread          int
@@ -948,6 +951,7 @@ type app struct {
 	settingsCompOpen         bool            // collapsible 客厅电视伴侣 panel
 	settingsDAVOpen          bool            // collapsible WebDAV 云同步 panel
 	settingsSponsorOpen      bool            // collapsible B 站空降助手 panel (#278)
+	settingsBiliBarOpen      bool            // collapsible MyBili 播放页底栏 panel (#1961)
 	settingsFQTTSOpen        bool            // collapsible 番茄小说听书 panel (#355)
 	sponsor                  sponsorSettings
 	settingsFile             string      // where the settings are kept, "" not to keep them
@@ -994,6 +998,8 @@ type app struct {
 	groupBox              ui.Handle
 	dyDock                dockLayout
 	biliSidebar           dockLayout
+	biliSeasonByDate      map[int64]bool // the 合集, by id, whose order was chosen since launch: by publish time, or as B站 has it (#1965)
+	biliBar               dockLayout              // the B 站 player's bar (#1961)
 	edge                  modeDock            // the mode switcher out of the window's left edge
 	edgeModesOpen         bool                // the other modes listed beside a dock at the edge over a video (#890)
 	dockOff               bool                // 边缘浮窗 off: the left edge brings no dock out
@@ -1035,6 +1041,8 @@ type app struct {
 	pluginAutoUpdate      bool
 	pluginInputPrefs      map[string]pluginInputPrefs
 	pluginThemes          map[string]string
+	modeThemes            map[string]string // the built-in modes' own "light" or "dark", by appMode.String (#2011)
+	modeAccents           map[string]string // and their own accents, each of modeAccentPresets
 	appliedThemeSource    mygo.ThemeSource
 	appliedThemeSourceSet bool
 	pluginMarketItems     []plugin.MarketItem
@@ -2841,6 +2849,20 @@ var showMainFromTray func(*app)
 
 func init() { showMainFromTray = (*app).showFromTray }
 
+// togglePip is 小窗's key: it opens 小窗, and from it goes back to the main
+// window as Escape does (#2036). Wired in init() for the same cycle.
+var togglePip func(*app)
+
+func init() {
+	togglePip = func(a *app) {
+		if a.pipOn {
+			a.leavePip()
+			return
+		}
+		a.setPip(true)
+	}
+}
+
 // showMain brings the main window back up, minimized or in the tray or not.
 func (a *app) showMain() {
 	if a.inTray && !a.bossHidden {
@@ -4376,6 +4398,9 @@ func (a *app) escape() {
 		a.orbit.hotOpen = false
 		return
 	}
+	if a.leaveLiveRoom() {
+		return
+	}
 	before := len(a.pages)
 	wasGridPlaying := before > 0 && a.cur().grid && a.cur().playing
 	a.back()
@@ -4430,11 +4455,15 @@ func (a *app) autoStep(p *page) int {
 		}
 		return i - p.idx
 	}
-	return onOff(a.reverseNext && p.ordered(), -1, 1)
+	return onOff(a.reverseNext && (p.ordered() || a.mixBeside(p)), -1, 1)
 }
 
 // hasAutoNext reports whether p has a video for 连播 to go to next.
 func (a *app) hasAutoNext(p *page) bool {
+	if a.reverseNext && a.mixBeside(p) {
+		vs, _, _, _ := a.sheet.feed(sheetTabMix).videos()
+		return workIndex(vs, a.sheet.v.ID) != 0
+	}
 	i := p.idx + a.autoStep(p)
 	if i < 0 && p.worksFeed != nil && p.worksFeed.page == p && p.worksFeed.canLoadNewer() {
 		return true
@@ -5636,9 +5665,8 @@ func (a *app) prepare(s *slot) {
 			if err == nil {
 				s.lastAt, s.resume = 0, 0
 				s.seekTarget, s.seeking = resume, resume > 0 && s.live != nil
-				if s.v.Live != nil && !s.reported && !a.isTikTok() {
-					s.reported = true
-					a.recordDouyinLiveWatch(s.v)
+				if s.v.Live != nil && !a.isTikTok() && !a.livePreviewsSlot(s) {
+					a.noteLiveWatched(s)
 				}
 			}
 			if s.live != nil && s.v.Live == nil {
@@ -6412,6 +6440,7 @@ func (a *app) moveVideo(p *page, i, d int, now time.Time) {
 	if p.idx < len(p.list) {
 		p.list[p.idx].descOpen = false
 		p.list[p.idx].descScroll = ui.ScrollState{}
+		p.list[p.idx].liveEntry = livePreviewed // come back to, it is met anew
 	}
 	if p.idx < len(p.list) && i < len(p.list) {
 		a.slides++
@@ -6679,7 +6708,7 @@ func (a *app) advanceAfterFrame(p *page, s *slot) {
 			return
 		}
 		d := a.autoStep(p)
-		if p.idx+d < 0 && (p.worksFeed == nil || p.worksFeed.page != p || !p.worksFeed.canLoadNewer()) { // 倒序连播 at the top: the video plays again
+		if d < 0 && !a.hasAutoNext(p) { // 倒序连播 at the top: the video plays again
 			a.toast = "倒序连播已到第一个视频"
 			return
 		}

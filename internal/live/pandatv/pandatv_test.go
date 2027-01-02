@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -39,7 +40,7 @@ func site(t *testing.T, media string, playStatus int, play string, wantCookie ..
 		fmt.Fprint(w, strings.ReplaceAll(play, "SRV", srv.URL))
 	})
 	mux.HandleFunc("POST /live", func(w http.ResponseWriter, r *http.Request) {
-		if q := r.FormValue("searchVal"); q != "" && q != "테스터" {
+		if q := r.FormValue("searchVal"); q != "" && q != "테스터" && q != "yoru8654" && q != "0" {
 			t.Errorf("searchVal = %q", q)
 		}
 		page := 1
@@ -48,6 +49,17 @@ func site(t *testing.T, media string, playStatus int, play string, wantCookie ..
 		}
 		rerun := strings.NewReplacer(`"tester"`, `"Rerun"`, `"onAirType":"live"`, `"onAirType":"rec"`).Replace(onAirMedia)
 		fmt.Fprintf(w, `{"result":true,"list":[%s,%s],"page":{"page":%d,"lastPage":2}}`, onAirMedia, rerun, page)
+	})
+	mux.HandleFunc("POST /live/bj_list", func(w http.ResponseWriter, r *http.Request) {
+		if r.FormValue("searchVal") == "0" {
+			fmt.Fprint(w, `{"result":false,"message":"검색어를 입력해 주세요."}`)
+			return
+		}
+		adult := strings.NewReplacer(`"tester"`, `"Yoru8654"`, `"music"`, `"adt"`, `"isLive":true`, `"isLive":true,"isAdult":true`).Replace(onAirMedia)
+		fmt.Fprintf(w, `{"result":true,"list":[
+			{"userId":"resting","userNick":"휴방","thumbUrl":"https://cdn.pandalive.co.kr/r.png"},
+			{"userId":"Yoru8654","userNick":"해솔","thumbUrl":"https://cdn.pandalive.co.kr/y.png","media":%s},
+			{"userId":"tester","userNick":"테스터","thumbUrl":"https://cdn.pandalive.co.kr/u.png","media":%s}]}`, adult, onAirMedia)
 	})
 	mux.Handle("GET /master.m3u8", http.RedirectHandler("/cdn/master.m3u8", http.StatusFound))
 	mux.HandleFunc("GET /cdn/master.m3u8", func(w http.ResponseWriter, r *http.Request) {
@@ -133,8 +145,39 @@ func TestHotAndSearch(t *testing.T) {
 	if _, more, err := c.HotRooms(t.Context(), 2); err != nil || more {
 		t.Fatalf("last page: more=%v err=%v", more, err)
 	}
-	if rooms, err := c.Search(t.Context(), " 테스터 ", 10); err != nil || len(rooms) != 2 {
-		t.Fatalf("search = %+v, %v", rooms, err)
+}
+
+// An adult room is only among the streamers, not the rooms, and a streamer
+// off air is found too (#2014).
+func TestSearchFindsStreamers(t *testing.T) {
+	c := site(t, onAirMedia, 200, "")
+	ids := func(keyword string, limit int) (out []string) {
+		rooms, err := c.Search(t.Context(), keyword, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rooms {
+			out = append(out, r.RoomID+":"+string(r.State))
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		keyword string
+		limit   int
+		want    []string
+	}{
+		{"yoru8654", 10, []string{"yoru8654:live", "tester:live", "rerun:replay", "resting:offline"}},
+		{" 테스터 ", 10, []string{"tester:live", "rerun:replay", "yoru8654:live", "resting:offline"}},
+		{"yoru8654", 1, []string{"yoru8654:live"}},
+		{"0", 10, []string{"tester:live", "rerun:replay"}}, // the streamers' list refuses it
+	} {
+		if got := ids(tc.keyword, tc.limit); !slices.Equal(got, tc.want) {
+			t.Errorf("%q = %q, want %q", tc.keyword, got, tc.want)
+		}
+	}
+	rooms, _ := c.Search(t.Context(), "yoru8654", 1)
+	if r := rooms[0]; r.Anchor != "해솔" || r.Title != "방송" || r.Avatar != "https://cdn.pandalive.co.kr/y.png" || r.Online != 12 {
+		t.Errorf("found %+v", r)
 	}
 }
 

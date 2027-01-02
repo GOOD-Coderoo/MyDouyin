@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -40,9 +41,10 @@ type liveWatched struct {
 func (a *app) liveHistory(p livepkg.Platform) []liveWatched {
 	var out []liveWatched
 	seen := map[string]int{}
+	off := a.livePlatformsOff()
 	for _, it := range a.hub.RecentOf(hub.Live) {
 		room, ok := liveDecodeHubID(it.ID)
-		if !ok || p != "" && room.Platform != p {
+		if !ok || p != "" && room.Platform != p || slices.Contains(off, room.Platform) {
 			continue
 		}
 		key := livepkg.ChannelDedupKey(livepkg.Channel{Platform: room.Platform, RoomID: room.RoomID})
@@ -99,6 +101,7 @@ func (a *app) liveHistoryShelf(c *ui.Context, l *liveApp) {
 		return
 	}
 	l.historyList.Key = func(row int) any { return rooms[row].ids[0] }
+	l.historyList.KeepOffset = true // a room watched again goes above, in view at the top
 	ui.List(c.Key("live-history-list"), &l.historyList, len(rooms), func(row int) {
 		a.liveHistoryRow(c, l, rooms[row])
 	}).Grow(1).Padding(6, 8)

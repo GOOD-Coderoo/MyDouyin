@@ -550,6 +550,12 @@ func (a *app) refreshHubHistory() {
 	a.hubUI.gen++
 	gen, rev := a.hubUI.gen, a.hubRev
 	a.hubUI.loading = true
+	// What was watched here is at hand, and a site's own history takes as long
+	// as the slowest of them to answer: after a start, show it meanwhile (#1984).
+	if len(a.hubUI.items) == 0 {
+		a.hubUI.items = a.hub.Visible(a.hub.Recent(0))
+		a.hubUI.itemsRev++
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()

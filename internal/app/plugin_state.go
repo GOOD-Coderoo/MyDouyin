@@ -633,6 +633,7 @@ type pluginApp struct {
 	homeExpand    map[string]bool // a "tiles" section shows all its cards
 	readingFilled bool            // pluginFillReading ran this session
 	readSync      pluginReadSync  // a reader plugin's reading on other devices
+	watchSync     pluginWatchSync // the account's history on the site (plugin_watch_sync.go)
 	homeCursor    string
 	homeHasMore   bool
 	homeLoaded    bool
@@ -2185,6 +2186,7 @@ func (a *app) pluginRefreshAuthFor(p *pluginApp) {
 			p.authChecked = true
 			if err == nil {
 				p.authInfo = info
+				a.pluginSyncWatchHistory(p)
 			}
 		})
 	}()
@@ -2407,6 +2409,7 @@ func (a *app) pluginReloadAfterAuth(p *pluginApp) {
 	p.homeAuto = autoPager{}
 	p.homePreload = pluginHomePreload{}
 	p.readSync = pluginReadSync{}
+	a.pluginSyncWatchHistory(p)
 
 	if pluginIsFeed(p) {
 		a.pluginFeedOnAuthChanged(p)

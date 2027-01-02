@@ -120,6 +120,8 @@ type settings struct {
 	DyCoverPreviewMouse   bool          `json:"dyCoverPreviewMouse,omitempty"`
 	BiliDockOrder         []string      `json:"biliDockOrder,omitempty"`
 	HiddenBiliDock        []string      `json:"hiddenBiliDock,omitempty"`
+	BiliBarOrder          []string      `json:"biliBarOrder,omitempty"`  // the B 站 player's bar by biliBarID, nil for default (#1961)
+	HiddenBiliBar         []string      `json:"hiddenBiliBar,omitempty"` // and what it leaves out
 	EdgeDockOff           bool          `json:"edgeDockOff,omitempty"` // the window's left edge brings no mode dock out
 	WatchBarColor         string        `json:"watchBarColor,omitempty"` // the watch bars' #rrggbb, "" for each mode's accent (#1724)
 	LocalFavDockOff       bool          `json:"localFavDockOff,omitempty"` // 本地收藏 hidden in the sidebars but 抖音's and B 站's, which list theirs (#1512)
@@ -266,6 +268,7 @@ type settings struct {
 	BiliImmersivePanel    string         `json:"biliImmersivePanel,omitempty"` // its sidebar as last left: "open", "closed" or "" (#1732)
 	BiliWindowMode        string         `json:"biliWindowMode,omitempty"`  // MyBili window mode: "" (single window) or "multi" (independent video windows, #541)
 	BiliWheelVolumeOff    bool           `json:"biliWheelVolumeOff,omitempty"`
+	BiliKeepTopBar        bool           `json:"biliKeepTopBar,omitempty"` // the top bar and tabs stay in 网页全屏 and 沉浸 (#1957)
 	BiliPauseOnSwitch     bool           `json:"biliPauseOnSwitch,omitempty"`
 	BiliFocusMainOnReturn bool           `json:"biliFocusMainOnReturn,omitempty"`
 	BiliNoHoverPreview    bool           `json:"biliNoHoverPreview,omitempty"`
@@ -336,6 +339,7 @@ type settings struct {
 	BrowserTabsByMode      bool                `json:"browserTabsByMode,omitempty"` // the tab bar shows one mode's tabs (#1731)
 	BrowserVideoTabs       bool                `json:"browserVideoTabs,omitempty"`  // a click on a video opens a tab (#1731)
 	BrowserAutoPip         bool                `json:"browserAutoPip,omitempty"`
+	BrowserPlayBehind      bool                `json:"browserPlayBehind,omitempty"` // tabs left play on (#1948)
 	BrowserTabOwnVolume    bool                `json:"browserTabOwnVolume,omitempty"` // each tab its own volume; Volume is a new tab's (#1574)
 	BrowserSleepMinutes    int                 `json:"browserSleepMinutes,omitempty"`
 	BrowserDirectPreview   bool                `json:"browserDirectPreview,omitempty"`
@@ -349,6 +353,8 @@ type settings struct {
 
 	PluginInputPrefs map[string]pluginInputPrefs `json:"pluginInputPrefs,omitempty"`
 	PluginThemes     map[string]string           `json:"pluginThemes,omitempty"` // per-plugin theme override: "light" or "dark"; absent means follow global (#1326)
+	ModeThemes       map[string]string           `json:"modeThemes,omitempty"`   // the same for the built-in modes, by appMode.String (#2011)
+	ModeAccents      map[string]string           `json:"modeAccents,omitempty"`  // the built-in modes' own #rrggbb; absent means the mode's (#2011)
 
 	// HiddenDocks are the entries hidden in the sidebars of the plugins and of
 	// every mode but 抖音 and B 站, by appMode.String (#1540).
@@ -463,6 +469,8 @@ func (s settings) equal(other settings) bool {
 		s.PluginAutoUpdate == other.PluginAutoUpdate &&
 		maps.Equal(normalizePluginInputPrefs(s.PluginInputPrefs), normalizePluginInputPrefs(other.PluginInputPrefs)) &&
 		maps.Equal(normalizePluginThemes(s.PluginThemes), normalizePluginThemes(other.PluginThemes)) &&
+		maps.Equal(normalizeModeThemes(s.ModeThemes), normalizeModeThemes(other.ModeThemes)) &&
+		maps.Equal(normalizeModeAccents(s.ModeAccents), normalizeModeAccents(other.ModeAccents)) &&
 		s.VolumeStepPercent == other.VolumeStepPercent &&
 		s.WheelVolumeStepPct == other.WheelVolumeStepPct &&
 		s.VolumeStepsRev == other.VolumeStepsRev &&
@@ -491,6 +499,8 @@ func (s settings) equal(other settings) bool {
 		s.PickPreview == other.PickPreview && s.DyCoverPreviewOff == other.DyCoverPreviewOff && s.DyCoverPreviewMouse == other.DyCoverPreviewMouse &&
 		slices.Equal(s.BiliDockOrder, other.BiliDockOrder) &&
 		slices.Equal(s.HiddenBiliDock, other.HiddenBiliDock) &&
+		slices.Equal(s.BiliBarOrder, other.BiliBarOrder) &&
+		slices.Equal(s.HiddenBiliBar, other.HiddenBiliBar) &&
 		s.EdgeDockOff == other.EdgeDockOff &&
 		s.LocalFavDockOff == other.LocalFavDockOff &&
 		normalizeHexColor(s.WatchBarColor) == normalizeHexColor(other.WatchBarColor) &&
@@ -622,6 +632,7 @@ func (s settings) equal(other settings) bool {
 		s.BiliImmersivePanel == other.BiliImmersivePanel &&
 		normalizeBiliWindowMode(s.BiliWindowMode) == normalizeBiliWindowMode(other.BiliWindowMode) &&
 		s.BiliWheelVolumeOff == other.BiliWheelVolumeOff &&
+		s.BiliKeepTopBar == other.BiliKeepTopBar &&
 		s.BiliPauseOnSwitch == other.BiliPauseOnSwitch &&
 		s.BiliFocusMainOnReturn == other.BiliFocusMainOnReturn &&
 		s.BiliNoHoverPreview == other.BiliNoHoverPreview &&
@@ -668,6 +679,7 @@ func (s settings) equal(other settings) bool {
 		s.BrowserTabsByMode == other.BrowserTabsByMode &&
 		s.BrowserVideoTabs == other.BrowserVideoTabs &&
 		s.BrowserAutoPip == other.BrowserAutoPip &&
+		s.BrowserPlayBehind == other.BrowserPlayBehind &&
 		s.BrowserTabOwnVolume == other.BrowserTabOwnVolume &&
 		normalizeBrowserSleepMinutes(s.BrowserSleepMinutes) == normalizeBrowserSleepMinutes(other.BrowserSleepMinutes) &&
 		s.BrowserDirectPreview == other.BrowserDirectPreview &&
@@ -968,6 +980,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.pluginAutoUpdate = s.PluginAutoUpdate
 	a.pluginInputPrefs = normalizePluginInputPrefs(s.PluginInputPrefs)
 	a.pluginThemes = normalizePluginThemes(s.PluginThemes)
+	a.modeThemes, a.modeAccents = normalizeModeThemes(s.ModeThemes), normalizeModeAccents(s.ModeAccents)
 	// Restoring tabs can create MyLive players.
 	a.startupVolPct = max(0, min(100, s.StartupVolumePct))
 	a.platformVolumeMemory = s.PlatformVolumeMemory
@@ -983,6 +996,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.browser.byMode = s.BrowserTabsByMode
 	a.browser.videoTabs = s.BrowserVideoTabs
 	a.browser.autoPip = s.BrowserAutoPip
+	a.browser.playBehind = s.BrowserPlayBehind
 	a.browser.ownVolume = s.BrowserTabOwnVolume
 	if load && a.settingsFile == "" { // first load only, not a backup restore
 		if a.startupVolPct > 0 {
@@ -1047,6 +1061,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 		a.setFeedGrid(s.FeedView == "grid")
 	}
 	a.biliSidebar = biliDockCatalog.parse(s.BiliDockOrder, s.HiddenBiliDock)
+	a.biliBar = biliBarCatalog.parse(s.BiliBarOrder, s.HiddenBiliBar)
 	a.hgDirect = hgDirect
 	a.hgSignerURL = strings.TrimSpace(s.HGSignerURL)
 	a.hgSignerToken = strings.TrimSpace(s.HGSignerToken)
@@ -1295,6 +1310,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.settingsSave.biliWindowMode = normalizeBiliWindowMode(s.BiliWindowMode)
 	a.settingsSave.biliFocusMainOnReturn = s.BiliFocusMainOnReturn
 	a.settingsSave.biliWheelVolumeOff = s.BiliWheelVolumeOff
+	a.settingsSave.biliKeepTopBar = s.BiliKeepTopBar
 	a.settingsSave.biliPauseOnSwitch = s.BiliPauseOnSwitch
 	a.settingsSave.biliNoHoverPreview = s.BiliNoHoverPreview
 	a.settingsSave.biliWatchLaterReverse = s.BiliWatchLaterReverse
@@ -1404,6 +1420,7 @@ func (a *app) current() settings {
 	modeOrder, hiddenModes := a.modes.names()
 	dockOrder, hiddenDock := a.dyDock.names()
 	biliOrder, hiddenBili := a.biliSidebar.names()
+	biliBarOrder, hiddenBiliBar := a.biliBar.names()
 	compMode := a.comp.effectiveMode()
 	playbackSpeed := a.playSpeed()
 	if def := a.defaultSpeedOf(a.mode); def > 0 {
@@ -1503,6 +1520,8 @@ func (a *app) current() settings {
 		DouyinCity:            a.dyCity,
 		BiliDockOrder:         biliOrder,
 		HiddenBiliDock:        hiddenBili,
+		BiliBarOrder:          biliBarOrder,
+		HiddenBiliBar:         hiddenBiliBar,
 		EdgeDockOff:           a.dockOff,
 		LocalFavDockOff:       a.localFavDockOff,
 		WatchBarColor:         a.watchBarHex,
@@ -1648,6 +1667,7 @@ func (a *app) current() settings {
 		BiliWindowMode:        a.biliWindowModeValue(),
 		BiliFocusMainOnReturn: a.settingsSave.biliFocusMainOnReturn,
 		BiliWheelVolumeOff:    a.settingsSave.biliWheelVolumeOff,
+		BiliKeepTopBar:        a.settingsSave.biliKeepTopBar,
 		BiliPauseOnSwitch:     a.settingsSave.biliPauseOnSwitch,
 		BiliNoHoverPreview:    a.settingsSave.biliNoHoverPreview,
 		BiliWatchLaterReverse: a.settingsSave.biliWatchLaterReverse,
@@ -1687,6 +1707,8 @@ func (a *app) current() settings {
 		PluginAutoUpdate:       a.pluginAutoUpdate,
 		PluginInputPrefs:       normalizePluginInputPrefs(a.pluginInputPrefs),
 		PluginThemes:           normalizePluginThemes(a.pluginThemes),
+		ModeThemes:             normalizeModeThemes(a.modeThemes),
+		ModeAccents:            normalizeModeAccents(a.modeAccents),
 		BrowserMode:            a.browser.on,
 		BrowserTabLayout:       onOff(a.browserLayout() == browserTabsTop, "", string(a.browserLayout())),
 		BrowserTabOpenPosition: onOff(a.browserTabOpenPosition() == browserTabsAfterActive, "", string(a.browserTabOpenPosition())),
@@ -1697,6 +1719,7 @@ func (a *app) current() settings {
 		BrowserTabsByMode:      a.browser.byMode,
 		BrowserVideoTabs:       a.browser.videoTabs,
 		BrowserAutoPip:         a.browser.autoPip,
+		BrowserPlayBehind:      a.browser.playBehind,
 		BrowserTabOwnVolume:    a.browser.ownVolume,
 		BrowserSleepMinutes:    normalizeBrowserSleepMinutes(a.browser.sleepMinutes),
 		BrowserDirectPreview:   a.browser.dyDirectPreview,
@@ -1740,6 +1763,7 @@ type settingsWriter struct {
 	biliWindowMode        string
 	biliFocusMainOnReturn bool
 	biliWheelVolumeOff    bool
+	biliKeepTopBar        bool
 	biliPauseOnSwitch     bool
 	biliNoHoverPreview    bool
 	biliWatchLaterReverse bool
@@ -3154,6 +3178,9 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					a.biliWatchLayout = onOff(v == "沉浸", "immersive", "")
 				})
 			})
+			s.row("播放时保留顶栏与标签页", "网页全屏与沉浸布局播放时，搜索与账户那一行和标签栏一直显示，画面排在它们下方；全屏仍只显示视频", func() {
+				ui.Switch(c.Key("biliKeepTopBar"), &a.settingsSave.biliKeepTopBar).Label(tl("播放时保留顶栏与标签页开关"))
+			})
 			density := func(scope, key, label string) {
 				labels := make([]string, len(biliGridSpecs))
 				cur := ""
@@ -3175,6 +3202,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 				density("dynamic", "biliDynamicGridDensity", "动态卡片密度选择")
 			})
 			a.biliCDNSection(s)
+			a.biliBarSettings(s)
 			s.row("视频卡片悬停预览", "鼠标停在封面上时静音播放视频片段", func() {
 				on := !a.settingsSave.biliNoHoverPreview
 				if ui.Switch(c.Key("biliHoverPreview"), &on).Label(tl("视频卡片悬停预览开关")).Changed() {
@@ -3915,6 +3943,7 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				a.applyThemeSource()
 			})
 		})
+		a.modeLookRows(s)
 		s.row("界面语言 · Language", "界面菜单与提示文字语言", func() {
 			langSegmented(c)
 		})
@@ -4150,6 +4179,7 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				a.setTabsOwnVolume(on)
 			}
 		})
+		a.browserPlayBehindRow(s)
 		s.row("切走播放标签时自动弹出小窗", "切换到其他标签页时，自动将当前正在播放的视频弹出为悬浮小窗", func() {
 			on := a.browser.autoPip
 			if ui.Switch(c.Key("browserAutoPip"), &on).Label(tl("切走播放标签时自动弹出小窗开关")).Changed() {
@@ -4235,7 +4265,7 @@ func (a *app) settingsKeysBody(s *settingsUI) {
 	s.group("", func() {
 		preset := a.keyPreset()
 		note := map[keyPreset]string{
-			presetMerged: "WASD 与 ↑↓←→ 同为切换视频与快退 / 快进",
+			presetMerged: "WASD 与 ↑↓←→ 同为切换视频与快退 / 快进；长视频和直播里 ↑ / ↓ 调音量",
 			presetSplit:  "W / S 切换视频，A / D 快退 / 快进（按住 D 倍速）；↑ / ↓ 调音量，← / → 调倍速",
 			presetCustom: "已单独修改其中的键；选一个方案可整体重设",
 		}[preset]

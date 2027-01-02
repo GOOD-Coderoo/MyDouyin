@@ -1350,7 +1350,7 @@ func (a *app) pluginContinueWatchingRail(c *ui.Context, p *pluginApp, entries []
 						ui.Icon(c, iconClose).Size(11, 11).TextColor(white)
 					})
 					if rm.Clicked() {
-						p.hist.Remove(e.VariantID)
+						a.pluginForgetWatched(p, e.VariantID)
 					}
 				})
 			}

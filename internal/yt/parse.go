@@ -1019,8 +1019,10 @@ func panelCount(header map[string]any) string {
 // parseCommentsResponse decodes both YouTube's modern Entity Store comments
 // (commentViewModel + commentEntityPayload) and legacy commentRenderer trees.
 func parseCommentsResponse(root map[string]any) CommentPage {
-	// Index modern commentEntityPayload objects by entityKey.
+	// Index modern commentEntityPayload objects by entityKey, and apart from
+	// them each comment's toolbar, its like state and what liking it sends.
 	entities := map[string]map[string]any{}
+	toolbars := map[string]map[string]any{}
 	for _, mut := range asSlice(getPath(root, "frameworkUpdates", "entityBatchUpdate", "mutations")) {
 		m := asMap(mut)
 		if m == nil {
@@ -1029,6 +1031,11 @@ func parseCommentsResponse(root map[string]any) CommentPage {
 		key := asString(m["entityKey"])
 		if payload := asMap(getPath(m, "payload", "commentEntityPayload")); payload != nil && key != "" {
 			entities[key] = payload
+		}
+		for _, kind := range []string{"engagementToolbarStateEntityPayload", "engagementToolbarSurfaceEntityPayload"} {
+			if payload := asMap(getPath(m, "payload", kind)); payload != nil && key != "" {
+				toolbars[key] = payload
+			}
 		}
 	}
 
@@ -1049,7 +1056,7 @@ func parseCommentsResponse(root map[string]any) CommentPage {
 				var c Comment
 				var ok bool
 				if vm := asMap(getPath(ct, "commentViewModel", "commentViewModel")); vm != nil {
-					c, ok = parseEntityComment(vm, entities)
+					c, ok = parseEntityComment(vm, entities, toolbars)
 				} else if cr := asMap(getPath(ct, "comment", "commentRenderer")); cr != nil {
 					c, ok = parseLegacyComment(cr)
 				}
@@ -1080,7 +1087,7 @@ func parseCommentsResponse(root map[string]any) CommentPage {
 				if inner := asMap(vm["commentViewModel"]); inner != nil {
 					vm = inner
 				}
-				if c, ok := parseEntityComment(vm, entities); ok && !seen[c.ID] {
+				if c, ok := parseEntityComment(vm, entities, toolbars); ok && !seen[c.ID] {
 					seen[c.ID] = true
 					page.Items = append(page.Items, c)
 				}
@@ -1111,7 +1118,7 @@ func parseCommentsResponse(root map[string]any) CommentPage {
 	return page
 }
 
-func parseEntityComment(vm map[string]any, entities map[string]map[string]any) (Comment, bool) {
+func parseEntityComment(vm map[string]any, entities, toolbars map[string]map[string]any) (Comment, bool) {
 	key := asString(vm["commentKey"])
 	ent := entities[key]
 	if ent == nil {
@@ -1140,9 +1147,13 @@ func parseEntityComment(vm map[string]any, entities map[string]map[string]any) (
 		Pinned:     vm["pinnedText"] != nil,
 		Hearted:    asString(toolbar["heartActiveTooltip"]) != "",
 	}
-	if c.Likes == "" {
-		c.Likes = asString(toolbar["likeCountLiked"])
+	c.Liked = asString(toolbars[asString(vm["toolbarStateKey"])]["likeState"]) == "TOOLBAR_LIKE_STATE_LIKED"
+	if liked := asString(toolbar["likeCountLiked"]); c.Liked && liked != "" || c.Likes == "" {
+		c.Likes = liked
 	}
+	surface := toolbars[asString(vm["toolbarSurfaceKey"])]
+	c.LikeAction = asString(getPath(surface, "likeCommand", "innertubeCommand", "performCommentActionEndpoint", "action"))
+	c.UnlikeAction = asString(getPath(surface, "unlikeCommand", "innertubeCommand", "performCommentActionEndpoint", "action"))
 	return c, true
 }
 

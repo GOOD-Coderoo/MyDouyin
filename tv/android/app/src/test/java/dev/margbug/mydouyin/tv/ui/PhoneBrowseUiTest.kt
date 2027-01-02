@@ -458,7 +458,7 @@ class PhoneBrowseUiTest {
 
         compose.onNodeWithText("B站视频5").performTouchInput { longClick() }
         compose.onNodeWithText("加入收藏").performClick()
-        core.await { vm.isCardCollected(MediaCard(Mode.BILI, "BV5")) }
+        core.await { vm.isCardCollected(MediaCard(Mode.BILI, "BV5")) && vm.toast?.message == "已加入收藏「B站视频5」" }
         val interact = core.requests.single { it.first.requestUrl!!.encodedPath == "/api/v1/play/interact" }.second
         assertTrue(interact, interact.contains("\"action\":\"collect\"") && interact.contains("\"id\":\"BV5\""))
         assertEquals("已加入收藏「B站视频5」", vm.toast?.message)

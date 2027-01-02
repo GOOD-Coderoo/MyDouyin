@@ -27,6 +27,7 @@ type ttMode struct {
 	c       *tiktok.Client
 	testAPI ttAPI
 	pages   *cursorPages[dy.Video]
+	people  *cursorPages[dy.User]
 	notes   *cursorPages[dy.Comment]
 	videos  *videoCache
 
@@ -43,6 +44,7 @@ type ttAPI interface {
 	Posts(secUID string) dy.Pager[dy.Video]
 	SetFollowed(uid, secUID string, on bool) (int, error)
 	PublishComment(req dy.PublishCommentReq) (dy.Comment, error)
+	SetCommentLiked(videoID, commentID string, reply, on bool) error
 }
 
 func (m *ttMode) api() ttAPI {
@@ -63,7 +65,7 @@ func newTTMode(e *env) (adapter, error) {
 			return nil, errBadRequest(err.Error())
 		}
 	}
-	m := &ttMode{e: e, c: c, pages: newCursorPages[dy.Video](), notes: newCursorPages[dy.Comment](), videos: newVideoCache()}
+	m := &ttMode{e: e, c: c, pages: newCursorPages[dy.Video](), people: newCursorPages[dy.User](), notes: newCursorPages[dy.Comment](), videos: newVideoCache()}
 	m.syncRegion()
 	return m, nil
 }
@@ -297,7 +299,7 @@ func (m *ttMode) Comments(ctx context.Context, id, cursor string) (CommentPage, 
 		return CommentPage{}, m.readErr(err)
 	}
 	out := shortComments(m.e, ModeTikTok, cs, next)
-	out.CanPost = true
+	out.CanPost, out.CanLike = true, true
 	return out, nil
 }
 
@@ -353,6 +355,16 @@ func (m *ttMode) translateTarget() string {
 		return "zh-TW"
 	}
 	return "zh-CN"
+}
+
+func (m *ttMode) LikeComment(_ context.Context, req CommentLikeRequest) error {
+	if !m.c.HasSession() {
+		return ErrNeedLogin("登录 TikTok 后才能给评论点赞")
+	}
+	if err := m.api().SetCommentLiked(req.ID, req.CommentID, req.Reply, req.Like); err != nil {
+		return m.err(err)
+	}
+	return nil
 }
 
 func (m *ttMode) PostComment(_ context.Context, req CommentPostRequest) (Comment, error) {
@@ -559,11 +571,13 @@ func (m *ttMode) SetProxy(raw string) error { return m.c.SetProxy(strings.TrimSp
 
 func (m *ttMode) Trim() {
 	m.pages.clear()
+	m.people.clear()
 	m.notes.clear()
 	m.videos.clear()
 }
 
 func (m *ttMode) Close() {
 	m.pages.pending.Wait()
+	m.people.pending.Wait()
 	m.notes.pending.Wait()
 }

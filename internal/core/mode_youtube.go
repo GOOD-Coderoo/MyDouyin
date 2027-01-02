@@ -51,6 +51,12 @@ type ytWatchLater interface {
 	RemoveFromWatchLater(ctx context.Context, videoID string) error
 }
 
+// ytCommentLiker likes a comment with what its page offers for it
+// (yt.Comment.LikeAction), which only the web sign-in's page does.
+type ytCommentLiker interface {
+	LikeComment(ctx context.Context, action string) error
+}
+
 // ytPlaylists is the account's own playlists, YouTube's collect folders.
 type ytPlaylists interface {
 	Playlists(ctx context.Context, videoID string) ([]yt.OwnPlaylist, error)
@@ -75,6 +81,8 @@ type ytMode struct {
 	comments tokenCache        // video → its comments' first token
 	totals   tokenCache        // video → how many comments its page says it has
 	replies  tokenCache        // comment ID → its replies' first token
+	likes    tokenCache        // comment ID → yt.Comment.LikeAction
+	unlikes  tokenCache        // comment ID → yt.Comment.UnlikeAction
 	channels []yt.SubChannel   // the subscribed channels, 订阅's channel filter
 	tokens   tokenCache        // video → its card's feedback token (yt.Video.FeedbackToken)
 	removed  map[string]bool   // videos taken out of 观看记录 here
@@ -611,6 +619,51 @@ func (m *ytMode) noteComments(id string, d yt.VideoDetail) {
 	}
 }
 
+// noteLikeActions keeps what liking the comments takes, and tells whether
+// any of them can be liked.
+func (m *ytMode) noteLikeActions(items []yt.Comment) bool {
+	if _, ok := m.svc.(ytCommentLiker); !ok {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	can := false
+	for _, c := range items {
+		if c.LikeAction == "" {
+			continue
+		}
+		can = true
+		m.likes.put(c.ID, c.LikeAction, 2000)
+		m.unlikes.put(c.ID, c.UnlikeAction, 2000)
+	}
+	return can
+}
+
+func (m *ytMode) LikeComment(ctx context.Context, req CommentLikeRequest) error {
+	liker, ok := m.svc.(ytCommentLiker)
+	if !ok {
+		return ErrUnsupported("YouTube 暂不能给评论点赞")
+	}
+	if !m.svc.HasSession() {
+		return ErrNeedLogin("登录 YouTube 后才能给评论点赞")
+	}
+	m.mu.Lock()
+	action := m.unlikes.m[req.CommentID]
+	if req.Like {
+		action = m.likes.m[req.CommentID]
+	}
+	m.mu.Unlock()
+	if action == "" {
+		return ErrUnsupported("这条评论暂时不能点赞，请刷新评论后再试")
+	}
+	ctx, cancel := context.WithTimeout(ctx, ytTimeout)
+	defer cancel()
+	if err := liker.LikeComment(ctx, action); err != nil {
+		return m.err(err)
+	}
+	return nil
+}
+
 func (m *ytMode) noteReplyToken(commentID, token string) {
 	if commentID == "" || token == "" {
 		return
@@ -655,12 +708,13 @@ func (m *ytMode) Comments(ctx context.Context, id, cursor string) (CommentPage, 
 		out.Total = parseCountText(m.totals.m[id])
 		m.mu.Unlock()
 	}
+	out.CanLike = m.noteLikeActions(p.Items)
 	for _, c := range p.Items {
 		m.noteReplyToken(c.ID, c.ReplyToken)
 		out.Items = append(out.Items, Comment{
 			ID: c.ID, Author: c.Author, Avatar: m.imageURL(c.Avatar), Text: c.Text,
 			TimeText: c.TimeText, LikeCount: parseCountText(c.Likes), ReplyCount: int64(c.ReplyCount),
-			Pinned: c.Pinned, Translatable: needsTranslation(c.Text),
+			Liked: c.Liked, Pinned: c.Pinned, Translatable: needsTranslation(c.Text),
 		})
 	}
 	return out, nil
@@ -690,12 +744,13 @@ func (m *ytMode) CommentReplies(ctx context.Context, _, replyID, cursor string) 
 		Items:      make([]Comment, 0, len(p.Items)),
 		NextCursor: p.Continuation,
 		HasMore:    p.Continuation != "",
+		CanLike:    m.noteLikeActions(p.Items),
 	}
 	for _, c := range p.Items {
 		out.Items = append(out.Items, Comment{
 			ID: c.ID, Author: c.Author, Avatar: m.imageURL(c.Avatar), Text: c.Text,
 			TimeText: c.TimeText, LikeCount: parseCountText(c.Likes), ReplyCount: int64(c.ReplyCount),
-			Translatable: needsTranslation(c.Text),
+			Liked: c.Liked, Translatable: needsTranslation(c.Text),
 		})
 	}
 	return out, nil
@@ -1408,11 +1463,12 @@ func activeYTAccount(acc ytAccounts) string {
 }
 
 // forgetAccount drops what belongs to the account signed out of: its
-// subscriptions, its cards' tokens and what it took out of 观看记录.
+// subscriptions, its cards' tokens, its comment likes' actions and what it
+// took out of 观看记录.
 func (m *ytMode) forgetAccount() {
 	m.mu.Lock()
 	m.channels = nil
-	m.tokens = tokenCache{}
+	m.tokens, m.likes, m.unlikes = tokenCache{}, tokenCache{}, tokenCache{}
 	clear(m.removed)
 	m.mu.Unlock()
 }

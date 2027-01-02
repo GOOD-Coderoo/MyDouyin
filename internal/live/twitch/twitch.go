@@ -43,6 +43,8 @@ const (
 // ErrChannelNotFound: no Twitch channel has that login.
 var ErrChannelNotFound = errors.New("twitch: channel not found")
 
+var errLoginExpired = errors.New("Twitch 登录已过期，请重新登录")
+
 var loginRe = regexp.MustCompile(`^[a-z0-9_]{1,25}$`)
 
 // NormalizeLogin is s as a channel login (lowercase), if it can be one.
@@ -187,6 +189,9 @@ func (c *Client) gql(ctx context.Context, query string, vars map[string]any, out
 	if err != nil {
 		return err
 	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return errLoginExpired
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("twitch: gql status %d", resp.StatusCode)
 	}
@@ -230,6 +235,10 @@ func (c *Client) CheckStatus(ctx context.Context, roomID string) (live.RoomStatu
 	if err != nil {
 		return live.RoomStatus{}, err
 	}
+	return ch.status(), nil
+}
+
+func (ch gqlChannel) status() live.RoomStatus {
 	login := strings.ToLower(ch.Login)
 	var started time.Time
 	if ch.Stream != nil {
@@ -247,7 +256,41 @@ func (c *Client) CheckStatus(ctx context.Context, roomID string) (live.RoomStatu
 		Avatar:     ch.Avatar,
 		State:      ch.state(),
 		CheckedAt:  time.Now(),
-	}, nil
+	}
+}
+
+// AccountFollows lists the channels on air the account follows (#2005). Like
+// HotRooms it takes the first page only, of 100.
+func (c *Client) AccountFollows(ctx context.Context) live.AccountFollows {
+	if c.AuthToken == nil || c.AuthToken() == "" {
+		return live.AccountFollows{Sync: live.FollowSignedOut}
+	}
+	var data struct {
+		CurrentUser *struct {
+			Followed struct {
+				Edges []struct {
+					Node *gqlChannel `json:"node"`
+				} `json:"edges"`
+				PageInfo struct {
+					HasNextPage bool `json:"hasNextPage"`
+				} `json:"pageInfo"`
+			} `json:"followedLiveUsers"`
+		} `json:"currentUser"`
+	}
+	err := c.gql(ctx, `query{currentUser{followedLiveUsers(first:100){edges{node{`+channelFields+`}}pageInfo{hasNextPage}}}}`, nil, &data)
+	if err == nil && data.CurrentUser == nil {
+		err = errLoginExpired
+	}
+	if err != nil {
+		return live.AccountFollows{Err: err}
+	}
+	out := live.AccountFollows{Sync: live.FollowSynced, Partial: data.CurrentUser.Followed.PageInfo.HasNextPage}
+	for _, e := range data.CurrentUser.Followed.Edges {
+		if e.Node != nil && e.Node.Login != "" && e.Node.Stream != nil {
+			out.Rooms = append(out.Rooms, e.Node.status())
+		}
+	}
+	return out
 }
 
 // SearchRooms finds channels matching keyword. A keyword that is itself a

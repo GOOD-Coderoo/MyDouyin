@@ -1257,7 +1257,7 @@ func (a *app) liveAuthRightPane(c *ui.Context, l *liveApp, plat livepkg.Platform
 			} else if plat == livepkg.PlatformPandaTV {
 				desc = "使用此账号播放，自动显示已关注的开播主播，暂不支持弹幕"
 			} else if overseas {
-				desc = "使用此账号获取直播流，弹幕只读，关注请在本地添加"
+				desc = "使用此账号播放，自动显示已关注的开播主播，弹幕只读"
 			}
 			ui.Text(c, tl(desc)).FontSize(12.5).TextColor(pal.muted).TextAlign(ui.Center)
 

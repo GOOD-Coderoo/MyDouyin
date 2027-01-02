@@ -1,6 +1,7 @@
 package livehub
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -42,6 +43,16 @@ func (areaUpstream) RoundTrip(r *http.Request) (*http.Response, error) {
 		body = `{"data":{"broadcasts":[{"broadCateNo":"00040066","categoryName":"PUBG"}]}}`
 	case "https://api-live.sooplive.com/api/v1/live/broadcast-main-list?lang=ko_KR&orderType=view_cnt&pageNo=1&selectType=cate&selectValue=00040066":
 		body = `{"data":{"broadcasts":[{"userId":"streamer","categoryName":"PUBG"}]}}`
+	case "https://api-live.sooplive.com/api/v1/live/broadcast-main-list?actionType=3&lang=ko_KR&orderType=view_cnt&pageNo=1&selectType=action&selectValue=all":
+		body = `{"data":{"broadcasts":[{"userId":"grownup","broadGrade":19}]}}`
+	case "https://api.pandalive.co.kr/v1/live":
+		// Three pages: who asks as an adult gets one room of them, on the last.
+		form, _ := io.ReadAll(r.Body)
+		page, adult := 1, strings.Contains(string(form), "offset=192") && r.Header.Get("Cookie") != ""
+		if strings.Contains(string(form), "offset=192") {
+			page = 3
+		}
+		body = fmt.Sprintf(`{"result":true,"list":[{"userId":"anyone","isLive":true},{"userId":"grownup","isLive":true,"isAdult":%v}],"page":{"page":%d,"lastPage":3}}`, adult, page)
 	default:
 		code = http.StatusNotFound
 	}
@@ -49,7 +60,7 @@ func (areaUpstream) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestAreasLeadToTheirRooms(t *testing.T) {
-	h, err := New(Config{HTTPClient: &http.Client{Transport: areaUpstream{}}})
+	h, err := New(Config{HTTPClient: &http.Client{Transport: areaUpstream{}}, PandaTVCookies: func() string { return "sessKey=member" }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,8 +70,8 @@ func TestAreasLeadToTheirRooms(t *testing.T) {
 	}{
 		{live.PlatformHuya, "[{ 网游竞技 [{1 英雄联盟 []}]}]", "huya:707"},
 		{live.PlatformDouyu, "[{1_1 网游竞技 [{2_270 热门游戏 []}]}]", "douyu:100"},
-		{live.PlatformPandaTV, "[]", ""},
-		{live.PlatformSOOP, "[{00040066 PUBG []}]", "soop:streamer"},
+		{live.PlatformPandaTV, "[{adult 19+ []}]", "pandatv:grownup"},
+		{live.PlatformSOOP, "[{adult 19+ []} {00040066 PUBG []}]", "soop:grownup"},
 		{live.PlatformTwitch, "[{509658 Just Chatting []}]", "twitch:guest"},
 		{live.PlatformKick, "[{minecraft Minecraft []}]", "kick:player"},
 	} {
@@ -79,6 +90,22 @@ func TestAreasLeadToTheirRooms(t *testing.T) {
 		if got := hotIDs(rooms); err != nil || got != tc.rooms {
 			t.Errorf("%s: rooms %q, %v", tc.platform, got, err)
 		}
+	}
+}
+
+// PandaTV keeps its adult rooms from a guest: the list says so, and the
+// platform still counts as within reach (#2005).
+func TestPandaTVAdultRoomsNeedLogin(t *testing.T) {
+	h, err := New(Config{HTTPClient: &http.Client{Transport: areaUpstream{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rooms, err := h.AreaRooms(t.Context(), live.PlatformPandaTV, live.AdultArea.ID)()
+	if len(rooms) != 0 || !errors.Is(err, live.ErrAdultLogin) || !h.PandaTVReachable() {
+		t.Errorf("rooms %v, %v, reachable %v", rooms, err, h.PandaTVReachable())
+	}
+	if rooms, err := h.AreaRooms(t.Context(), live.PlatformSOOP, "00040066")(); err != nil || len(rooms) != 1 || rooms[0].Adult {
+		t.Errorf("SOOP category: %+v, %v", rooms, err)
 	}
 }
 

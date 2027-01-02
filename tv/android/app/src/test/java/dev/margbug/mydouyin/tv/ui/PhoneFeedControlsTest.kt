@@ -319,8 +319,8 @@ class PhoneFeedControlsTest {
         assertTrue("the time follows the bar", time.left >= bar.right)
         compose.onNodeWithTag(SHORT_PEEK_PROGRESS_TAG).assertDoesNotExist()
 
-        // 双击暂停 (the default): a tap hides the controls, leaving the hairline at the very bottom.
-        compose.onRoot().performTouchInput { click(center) }
+        // 双击暂停 (the default): a tap off the middle, which pauses (#2030), hides the controls, leaving the hairline at the very bottom.
+        compose.onRoot().performTouchInput { click(Offset(width * 0.25f, height * 0.3f)) }
         advance(400)
         compose.onNodeWithContentDescription("播放进度").assertDoesNotExist()
         val peek = compose.onNodeWithTag(SHORT_PEEK_PROGRESS_TAG).assertExists().getBoundsInRoot()

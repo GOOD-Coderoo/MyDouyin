@@ -238,6 +238,9 @@ func (a *app) liveNoChannels(c *ui.Context, l *liveApp) {
 	keyword := l.filterKeyword()
 	ui.Column(c.Key("live-chan-empty")).Center().Padding(32, 20).Gap(8).Children(func() {
 		title, sub := a.liveEmptyFollowsText(l)
+		if n := l.followsOff(); n > 0 {
+			title, sub = "订阅的主播都在已关闭的平台", fmt.Sprintf("已收起 %d 个订阅，点上方「平台」重新开启后显示", n)
+		}
 		if t, s, ok := a.liveYouTubeEmptyFollowsText(l, keyword); ok {
 			title, sub = t, s
 		} else if l.onlyLive {

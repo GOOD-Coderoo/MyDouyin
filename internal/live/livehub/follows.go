@@ -3,7 +3,7 @@ package livehub
 import (
 	"context"
 	"log"
-	"sort"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -18,8 +18,8 @@ const biliFollowPages = 10
 // AccountFollows asks each platform's signed-in account which rooms it
 // follows are on air now (#767). Platforms answer on their own: one failing
 // (a proxy refusing the connection, an expired login) keeps the others'.
-// The answers come in the order of the platforms asked.
-func (h *Hub) AccountFollows(ctx context.Context) []live.AccountFollows {
+// The answers come in the order of the platforms asked, skip not among them.
+func (h *Hub) AccountFollows(ctx context.Context, skip ...live.Platform) []live.AccountFollows {
 	type source struct {
 		platform live.Platform
 		ask      func(context.Context) live.AccountFollows
@@ -30,24 +30,23 @@ func (h *Hub) AccountFollows(ctx context.Context) []live.AccountFollows {
 		{live.PlatformBili, h.biliFollows},
 		{live.PlatformDouyin, h.douyinFollows},
 	}
-	if h.pandatv != nil && h.pandatv.Cookies != nil && h.pandatv.Cookies() != "" {
-		asks = append(asks, source{live.PlatformPandaTV, h.pandatv.AccountFollows})
-	}
-	// Desktop-only providers opt into account sync when registered.
-	var desktop []live.Platform
+	// The other providers opt into account sync by having AccountFollows: the
+	// overseas ones, and desktop-only ones when registered.
+	var others []live.Platform
 	for platform := range h.providers {
-		if live.IsDesktopOnly(platform) {
-			desktop = append(desktop, platform)
+		if live.Overseas(platform) || live.IsDesktopOnly(platform) {
+			others = append(others, platform)
 		}
 	}
-	sort.Slice(desktop, func(i, j int) bool { return desktop[i] < desktop[j] })
-	for _, platform := range desktop {
+	slices.Sort(others)
+	for _, platform := range others {
 		if provider, ok := h.providers[platform].(interface {
 			AccountFollows(context.Context) live.AccountFollows
 		}); ok {
 			asks = append(asks, source{platform, provider.AccountFollows})
 		}
 	}
+	asks = slices.DeleteFunc(asks, func(s source) bool { return slices.Contains(skip, s.platform) })
 	out := make([]live.AccountFollows, len(asks))
 	var wg sync.WaitGroup
 	for i, a := range asks {

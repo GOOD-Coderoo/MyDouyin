@@ -269,7 +269,7 @@ func (lw *liveWindow) ensureOSWindow() {
 	if a.win == nil || lw.win != nil || lw.closed {
 		return
 	}
-	lw.winBg = a.paletteFor(a.orbitIsDark(), modeLive).bgHex
+	lw.winBg = a.paletteFor(a.isDarkFor(modeLive), modeLive).bgHex
 	r := a.liveWindowBounds(mygo.Screen.DisplayMatching(a.win.Bounds()).WorkArea)
 	opts := mygo.WindowOptions{
 		Title:    rawStr(a.osWindowTitle(lw.cell.displayTitle())),
@@ -647,7 +647,7 @@ func (lw *liveWindow) view(c *ui.Context) {
 	a.beginMenus(&lw.menus)
 	prev := pal
 	defer func() { pal = prev }()
-	pal = a.paletteFor(a.orbitIsDark(), modeLive)
+	pal = a.paletteFor(a.isDarkFor(modeLive), modeLive)
 	t := onOff(pal.dark, baseDark, baseLight)
 	t.Background, t.Text, t.TextMuted = ui.Color{}, pal.text, pal.muted
 	t.Accent, t.AccentText = pal.accent, white

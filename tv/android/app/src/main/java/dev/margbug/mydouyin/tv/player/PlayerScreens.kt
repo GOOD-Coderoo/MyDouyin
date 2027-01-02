@@ -220,7 +220,6 @@ import dev.margbug.mydouyin.tv.ui.phone.PhoneShortFeedScreen
 import dev.margbug.mydouyin.tv.ui.phone.ShortStageSlots
 import dev.margbug.mydouyin.tv.ui.phone.hasSkip
 import dev.margbug.mydouyin.tv.ui.phone.isAudioStation
-import dev.margbug.mydouyin.tv.ui.phone.shortPostedText
 import dev.margbug.mydouyin.tv.ui.phone.skipSummary
 import dev.margbug.mydouyin.tv.ui.phone.stepsEpisodes
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
@@ -691,7 +690,12 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                 if (session == null) {
                     if (audio == null) StatusMessage("正在解析播放地址…", Modifier.align(Alignment.Center))
                 } else {
-                    if (pb.buffering && audio == null) Text("缓冲中…", color = TvColors.textDim, modifier = Modifier.align(Alignment.Center))
+                    if (pb.buffering && audio == null) {
+                        Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("缓冲中…", color = TvColors.textDim)
+                            if (!chrome && !panelOpen) TvMediaInfo(pb)
+                        }
+                    }
                     pb.error?.let {
                         if (state.live && audio == null) {
                             LiveErrorOverlay(
@@ -767,6 +771,28 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
             withFrameNanos { }
             runCatching { root.requestFocus() }
         }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun TvMediaInfo(pb: PlaybackController) {
+    val player = pb.player ?: return
+    if (pb.switching || pb.error != null) return
+    val sessionId = pb.session?.sessionId
+    var info by remember(player, sessionId) { mutableStateOf("") }
+    LaunchedEffect(player, sessionId) {
+        while (true) {
+            info = tvMediaInfo(player.videoFormat, player.audioFormat)
+            delay(500)
+        }
+    }
+    if (info.isNotEmpty()) {
+        Text(
+            info, style = MaterialTheme.typography.titleSmall, color = Color.White, maxLines = 1,
+            modifier = Modifier.padding(top = 6.dp).background(Color(0x99000000), RoundedCornerShape(6.dp))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        )
     }
 }
 
@@ -1128,6 +1154,7 @@ private fun PlayerChrome(
             Text(s.title, style = MaterialTheme.typography.headlineSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val sub = listOf(s.subtitle, s.author).filter { it.isNotEmpty() }.joinToString(" · ")
             if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodyMedium, color = TvColors.textDim)
+            if (!pb.isPlaying) TvMediaInfo(pb)
         }
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(BottomScrim)
@@ -1983,6 +2010,7 @@ private fun TvShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                                 .padding(start = layout.edgeH, end = layout.edgeH, top = 40.dp, bottom = layout.edgeV + 10.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
+                            if (infoShown && !pb.isPlaying) TvMediaInfo(pb)
                             if (!cleanScreen) ShortInfo(vm, session)
                             if (docked) {
                                 ActionDock(vm, buttons, Modifier.weight(1f, fill = false), if (sidebarSupported) toggleLiveSidebar else null) {
@@ -2287,7 +2315,7 @@ private fun authorAvatarForPlayer(vm: AppViewModel, session: PlaySession?, card:
     return vm.client?.imageUrl(raw, src) ?: raw
 }
 
-/** [shortPostedText] with how long ago that was for the last month, "3天前 · 2026-12-20 · 广东" (#1792). */
+/** When and where a short video was posted, with how long ago that was for the last month, "3天前 · 2026-12-20 · 广东" (#1792). */
 internal fun tvPostedText(session: PlaySession, nowMs: Long = System.currentTimeMillis()): String {
     val day = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).parse(session.pubTime, ParsePosition(0))
     val ago = when (val days = day?.let { (nowMs - it.time).floorDiv(DateUtils.DAY_IN_MILLIS) }) {
@@ -2296,7 +2324,7 @@ internal fun tvPostedText(session: PlaySession, nowMs: Long = System.currentTime
         in 2L..30L -> "${days}天前"
         else -> ""
     }
-    return listOf(ago, shortPostedText(session)).filter { it.isNotEmpty() }.joinToString(" · ")
+    return listOf(ago, session.pubTime, session.ipLabel).filter { it.isNotBlank() }.joinToString(" · ")
 }
 
 /** Who posted what plays and what it says, along the bottom of the TV feed (#736). */

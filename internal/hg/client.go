@@ -406,6 +406,39 @@ type rawHTTPTransport struct {
 	direct bool
 }
 
+// Ad-blocking DNS refuses every *-applog*.fqnovel.com name, and log.snssdk.com
+// with them, so no device registers and neither playback nor login works
+// (#1996). security.snssdk.com registers devices the same way and is on none
+// of those lists.
+const (
+	registerHost      = "log5-applog-lq.fqnovel.com"
+	spareRegisterHost = "security.snssdk.com"
+)
+
+func spareRegisterURL(raw string) (string, bool) {
+	rest, ok := strings.CutPrefix(raw, "https://"+registerHost+"/")
+	return "https://" + spareRegisterHost + "/" + rest, ok
+}
+
+func (t *rawHTTPTransport) send(ctx context.Context, method, url string, req *sdk.Request) (*http.Response, error) {
+	hreq, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(req.Body))
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range req.Headers {
+		hreq.Header.Set(k, v)
+	}
+	resp, err := t.client.Do(hreq)
+	if err != nil && !errors.Is(err, context.Canceled) {
+		mode := "system"
+		if t.direct {
+			mode = "direct"
+		}
+		log.Printf("hongguo: anonymous %s %s (proxy=%s): %s", method, hreq.URL.Hostname(), mode, anonymousNetworkError(err))
+	}
+	return resp, err
+}
+
 func (t *rawHTTPTransport) Do(ctx context.Context, req *sdk.Request) (*sdk.Response, error) {
 	if req == nil {
 		return nil, errors.New("hg: nil request")
@@ -426,22 +459,13 @@ func (t *rawHTTPTransport) Do(ctx context.Context, req *sdk.Request) (*sdk.Respo
 	if method == "" {
 		method = http.MethodGet
 	}
-	hreq, err := http.NewRequestWithContext(ctx, method, req.URL, bytes.NewReader(req.Body))
-	if err != nil {
-		return nil, err
-	}
-	for k, v := range req.Headers {
-		hreq.Header.Set(k, v)
-	}
-	resp, err := t.client.Do(hreq)
-	if err != nil {
-		if !errors.Is(err, context.Canceled) {
-			mode := "system"
-			if t.direct {
-				mode = "direct"
-			}
-			log.Printf("hongguo: anonymous %s %s (proxy=%s): %s", method, hreq.URL.Hostname(), mode, anonymousNetworkError(err))
+	resp, err := t.send(ctx, method, req.URL, req)
+	if err != nil && ctx.Err() == nil {
+		if spare, ok := spareRegisterURL(req.URL); ok {
+			resp, err = t.send(ctx, method, spare, req)
 		}
+	}
+	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()

@@ -19,11 +19,17 @@ const (
 	defaultAPIURL     = "https://api-live.sooplive.com/api/v1/live"
 	defaultSearchURL  = "https://sch.sooplive.com/api.php"
 	defaultManagerURL = "https://livestream-manager.sooplive.com/broad_stream_assign.html"
+	defaultFollowsURL = "https://myapi.sooplive.com/api/favorite"
 	originURL         = "https://play.sooplive.com"
 	maxBodyBytes      = 2 << 20
 )
 
-var ErrRoomNotFound = errors.New("soop: room not found")
+var (
+	ErrRoomNotFound = errors.New("soop: room not found")
+	errLoginExpired = errors.New("SOOP 登录已过期，请重新登录")
+)
+
+const gradeAdult = 19 // a broadcast's grade, 0 for everyone
 
 type Client struct {
 	hc          *http.Client
@@ -31,6 +37,7 @@ type Client struct {
 	APIURL      string
 	SearchURL   string
 	ManagerURL  string
+	FollowsURL  string
 	ChatURL     string
 	backoffBase time.Duration
 }
@@ -46,6 +53,7 @@ func NewClient(hc *http.Client) *Client {
 		APIURL:      defaultAPIURL,
 		SearchURL:   defaultSearchURL,
 		ManagerURL:  defaultManagerURL,
+		FollowsURL:  defaultFollowsURL,
 		ChatURL:     "wss://%s:%d/Websocket/%s",
 		backoffBase: 3 * time.Second,
 	}
@@ -362,6 +370,7 @@ type hotBroadcast struct {
 	CurrentViewCnt int64  `json:"currentViewCnt"`
 	CategoryName   string `json:"categoryName"`
 	CategoryID     string `json:"broadCateNo"`
+	Grade          int    `json:"broadGrade"`
 }
 
 func (b hotBroadcast) room() live.SearchRoom {
@@ -374,6 +383,7 @@ func (b hotBroadcast) room() live.SearchRoom {
 		Cover:    absoluteImageURL(b.BroadThumb),
 		Online:   b.CurrentViewCnt,
 		State:    live.StateLive,
+		Adult:    b.Grade == gradeAdult,
 	}
 }
 
@@ -384,14 +394,15 @@ func absoluteImageURL(raw string) string {
 	return raw
 }
 
-// Areas lists categories represented on SOOP's popular page, in viewer order.
+// Areas lists the adult rooms, then the categories represented on SOOP's
+// popular page, in viewer order.
 func (c *Client) Areas(ctx context.Context) ([]live.Area, error) {
 	list, _, err := c.broadcasts(ctx, "", 1)
 	if err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}
-	var out []live.Area
+	out := []live.Area{live.AdultArea}
 	for _, b := range list {
 		if b.CategoryID != "" && b.CategoryName != "" && !seen[b.CategoryID] {
 			seen[b.CategoryID] = true
@@ -430,7 +441,11 @@ func (c *Client) broadcasts(ctx context.Context, area string, page int) ([]hotBr
 		"pageNo":      {strconv.Itoa(page)},
 		"lang":        {"ko_KR"},
 	}
-	if area != "" {
+	switch area {
+	case "":
+	case live.AdultArea.ID:
+		q.Set("actionType", "3") // adults only; the site's default, 2, mixes them in
+	default:
 		q.Set("selectType", "cate")
 		q.Set("selectValue", area)
 	}
@@ -462,6 +477,7 @@ type searchRow struct {
 	UserID         string `json:"user_id"`
 	CurrentViewCnt string `json:"current_view_cnt"`
 	IsPassword     string `json:"is_password"`
+	Grade          string `json:"broad_grade"`
 }
 
 type searchEnvelope struct {
@@ -482,6 +498,7 @@ func (r searchRow) room() live.SearchRoom {
 		Cover:    absoluteImageURL(r.BroadImg),
 		Online:   online,
 		State:    live.StateLive,
+		Adult:    r.Grade == strconv.Itoa(gradeAdult),
 	}
 }
 

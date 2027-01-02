@@ -14,10 +14,10 @@ import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
-import android.system.StructTimeval
 import android.webkit.WebView
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +28,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okio.AsyncTimeout
 
 /**
  * Runs this thread's looper in the place of the one that called, and goes on after a message throws. Plugins
@@ -125,11 +126,17 @@ internal class SpiderConnection(private val context: Context) : ServiceConnectio
                 }
             }
             val fd = client.fileDescriptor
-            val timeout = StructTimeval.fromMillis(LocalSpider.LIMIT_MS + 2_000)
-            Os.setsockoptTimeval(fd, OsConstants.SOL_SOCKET, OsConstants.SO_RCVTIMEO, timeout)
-            Os.setsockoptTimeval(fd, OsConstants.SOL_SOCKET, OsConstants.SO_SNDTIMEO, timeout)
-            FileOutputStream(fd).write((CoreJson.encodeToString(BridgeRequest.serializer(), request) + "\n").toByteArray())
-            val result = FileInputStream(fd).bufferedReader().readLine()
+            // setsockoptTimeval is public only from API 29. Shutdown also unblocks a stalled write.
+            val timeout = object : AsyncTimeout() {
+                override fun timedOut() {
+                    runCatching { Os.shutdown(fd, OsConstants.SHUT_RDWR) }
+                }
+            }
+            timeout.timeout(LocalSpider.LIMIT_MS + 2_000, TimeUnit.MILLISECONDS)
+            val result = timeout.withTimeout {
+                FileOutputStream(fd).write((CoreJson.encodeToString(BridgeRequest.serializer(), request) + "\n").toByteArray())
+                FileInputStream(fd).bufferedReader().readLine()
+            }
             if (result == null) buildJsonObject { put("code", 1); put("stage", "process") }
             else CoreJson.decodeFromString<JsonObject>(result)
         }

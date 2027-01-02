@@ -98,6 +98,7 @@ func (c *Core) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/silence", serveSilence)
 	mux.HandleFunc("GET /api/v1/danmaku/ws", c.liveDanmaku)
 	mode("POST /api/v1/live/comment", c.liveComment)
+	mode("GET /api/v1/live/guests", c.liveGuests)
 	mode("POST /api/v1/live/follows", c.liveFollow)
 	mode("GET /api/v1/live/follows/backup", c.liveExportFollows)
 	mode("POST /api/v1/live/follows/backup", c.liveImportFollows)

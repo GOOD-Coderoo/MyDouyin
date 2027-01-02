@@ -66,6 +66,9 @@ import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
 import dev.margbug.mydouyin.tv.ui.theme.TvIcons
 
+/** The TV's rail, for a pane whose ← would stop at something else on the way. */
+internal val LocalRailFocus = staticCompositionLocalOf<FocusRequester?> { null }
+
 internal val LocalRailDrawerDismiss = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 /**

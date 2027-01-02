@@ -933,6 +933,25 @@ type PlayProgressReporter interface {
 	ReportPlayProgress(ctx context.Context, ev PlayProgressEvent) error
 }
 
+// WatchRecord is where the account signed in left a work, on any device.
+type WatchRecord struct {
+	Card         CatalogCard `json:"card"`
+	EpisodeID    string      `json:"episode_id,omitempty"`
+	EpisodeToken string      `json:"episode_token,omitempty"`
+	EpisodeNum   int         `json:"episode_number,omitempty"`
+	EpisodeTitle string      `json:"episode_title,omitempty"`
+	PositionSec  float64     `json:"position_sec,omitempty"`
+	DurationSec  float64     `json:"duration_sec,omitempty"`
+	WatchedAt    int64       `json:"watched_at"`
+}
+
+// WatchHistoryLister is optionally implemented by plugin runtimes whose site
+// keeps the account's watch history (plugin hook watchHistory, manifest
+// capability "play_progress"), latest first.
+type WatchHistoryLister interface {
+	WatchHistory(ctx context.Context) ([]WatchRecord, error)
+}
+
 // IsLiveURLKind reports whether urlKind identifies a continuous live stream.
 func IsLiveURLKind(urlKind string) bool {
 	switch strings.ToLower(strings.TrimSpace(urlKind)) {

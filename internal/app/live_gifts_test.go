@@ -13,7 +13,7 @@ func TestLiveGiftRequiresNativeConfirmation(t *testing.T) {
 	p := stub("直播", 1)
 	p.list[0].v.Author = "主播甲"
 	room := &dy.Live{WebRID: "123"}
-	p.list[0].v.Live = room
+	p.list[0].v.Live, p.list[0].liveEntry = room, livePicked
 	gift := dy.LiveGift{ID: 463, Name: "小心心", Price: 1}
 	chat := &liveRoomView{room: room, signedIn: true, started: time.Now()}
 	a := withRoots(&app{pages: []*page{p}, liveChat: chat, signedIn: true, posted: make(chan func(), 1)})

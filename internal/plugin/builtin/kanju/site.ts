@@ -140,10 +140,9 @@ async function findLine(dead: string): Promise<string> {
   }
 }
 
-async function sendAnyLine(method: string, path: string, body?: string): Promise<Reply> {
+async function sendAnyLine(method: string, path: string, body: string | undefined, quick: boolean): Promise<Reply> {
   const origin = currentOrigin();
-  // These enrich an already successful login or playback. Don't hold it up for mirror discovery.
-  if (path.startsWith("/v1/users/me/history?") || path.startsWith("/v1/users/me/quota?")) {
+  if (quick) {
     return send(origin, method, path, body, AbortSignal.timeout(1500));
   }
   let cause: any;
@@ -187,14 +186,18 @@ function siteError(reply: Reply): SiteError {
   return new SiteError(reply.status, code, `看剧AI：${trimStr(err?.message) || code || `HTTP ${reply.status}`}`);
 }
 
-/** The site's JSON answer to path, from whichever line works. */
-export async function api(method: "GET" | "POST", path: string, payload?: unknown): Promise<any> {
+/**
+ * The site's JSON answer to path, from whichever line works. quick is for what
+ * only enriches a login or playback that already succeeded: it gives up early
+ * and looks for no other line.
+ */
+export async function api(method: "GET" | "POST", path: string, payload?: unknown, quick = false): Promise<any> {
   const body = payload === undefined ? undefined : JSON.stringify(payload);
   const secret = currentSecret();
-  let reply = await sendAnyLine(method, path, body);
+  let reply = await sendAnyLine(method, path, body, quick);
   if (reply.status === 401 && siteError(reply).code === "invalid_request_signature") {
     if (currentSecret() === secret) host.kvSet(KV_SECRET, null);
-    reply = await sendAnyLine(method, path, body);
+    reply = await sendAnyLine(method, path, body, quick);
   }
   if (reply.status < 200 || reply.status >= 300) throw siteError(reply);
   useOrigin(reply.origin);

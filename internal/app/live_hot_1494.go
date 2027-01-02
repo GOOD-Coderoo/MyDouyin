@@ -47,7 +47,7 @@ func (a *app) liveReloadHot(l *liveApp) {
 	if svc == nil {
 		return
 	}
-	a.liveListRooms(h, l.platformFilter, svc.Hot(l.session, l.platformFilter))
+	a.liveListRooms(h, l.platformFilter, svc.Hot(l.session, l.platformFilter, a.livePlatformsOff()...))
 }
 
 // liveListRooms starts h over with the rooms next pages through.
@@ -135,6 +135,8 @@ func (a *app) liveListTabs(c *ui.Context, l *liveApp) {
 
 func liveHotError(p livepkg.Platform, err error) string {
 	switch {
+	case errors.Is(err, livepkg.ErrAdultLogin):
+		return "平台只向已登录并完成成人认证的账号列出 19+ 直播，请在「账号」里登录后刷新"
 	case errors.Is(err, dy.ErrNeedLogin):
 		return "登录抖音账号后可查看抖音热门直播"
 	case errors.Is(err, dy.ErrVerify):

@@ -304,12 +304,12 @@ type liveService interface {
 	CheckStatus(ctx context.Context, platform livepkg.Platform, roomID string) (livepkg.RoomStatus, error)
 	CheckStatuses(ctx context.Context, channels []livepkg.Channel) map[string]livepkg.RoomStatus
 	ResolveStream(ctx context.Context, req livepkg.StreamRequest) (livepkg.StreamPlan, error)
-	Search(ctx context.Context, keyword string, platform livepkg.Platform) ([]livepkg.SearchRoom, error)
+	Search(ctx context.Context, keyword string, platform livepkg.Platform, skip ...livepkg.Platform) ([]livepkg.SearchRoom, error)
 	ConnectDanmaku(ctx context.Context, platform livepkg.Platform, roomID string, onMsg func(livepkg.DanmakuMsg)) error
 	CanSendDanmaku(platform livepkg.Platform) bool
 	SendDanmaku(ctx context.Context, platform livepkg.Platform, roomID, text string) (livepkg.DanmakuMsg, error)
-	AccountFollows(ctx context.Context) []livepkg.AccountFollows
-	Hot(ctx context.Context, platform livepkg.Platform) dy.Pager[livepkg.SearchRoom]
+	AccountFollows(ctx context.Context, skip ...livepkg.Platform) []livepkg.AccountFollows
+	Hot(ctx context.Context, platform livepkg.Platform, skip ...livepkg.Platform) dy.Pager[livepkg.SearchRoom]
 	Areas(ctx context.Context, platform livepkg.Platform) ([]livepkg.Area, error)
 	AreaRooms(ctx context.Context, platform livepkg.Platform, area string) dy.Pager[livepkg.SearchRoom]
 }
@@ -424,6 +424,10 @@ type liveApp struct {
 	historyList ui.ListState
 	hall        liveHall // live_hall_1680.go
 
+	off          []livepkg.Platform // the platforms switched off (live_platforms_1945.go)
+	listedOff    []livepkg.Platform // those the lists were last loaded without
+	platformMenu bool
+
 	// Drag-to-partition state
 	drag liveChanDragTrack
 
@@ -450,6 +454,8 @@ type liveApp struct {
 // newLiveGrid restores each slot's volume and the 全部弹幕 preference (#1193).
 func (a *app) newLiveGrid() *liveApp {
 	l := newLiveApp(!a.liveDanmakuOff)
+	l.off = a.livePlatformsOff()
+	l.listedOff = l.off
 	for i, cell := range l.cells {
 		cell.volume = a.liveInitialVolume(i)
 	}
@@ -1109,7 +1115,7 @@ func (a *app) liveKeys(c *ui.Context) {
 			}
 		})
 	}
-	a.volumeKeys(c, false, func(d float64) { a.liveNudgeCellVolume(l.focusedPlaySlot(), d) })
+	a.volumeKeys(c, !a.arrowsRebound(), func(d float64) { a.liveNudgeCellVolume(l.focusedPlaySlot(), d) })
 }
 
 // leaveDiscover goes from 全网搜索's results back to the subscriptions, the
@@ -1158,7 +1164,7 @@ func (l *liveApp) service() liveService {
 
 func (a *app) liveHasFollowAccount(l *liveApp) bool {
 	return slices.ContainsFunc(liveAccountPlatforms, func(p livepkg.Platform) bool {
-		return (!livepkg.Overseas(p) || p == livepkg.PlatformPandaTV) && a.livePlatformLoggedIn(l, p)
+		return a.livePlatformLoggedIn(l, p)
 	})
 }
 
@@ -1176,7 +1182,8 @@ func (a *app) liveRefreshStatuses() {
 	if svc == nil || l.follows == nil || l.checking {
 		return
 	}
-	channels := l.follows.List()
+	off := a.livePlatformsOff()
+	channels := slices.DeleteFunc(l.follows.List(), func(ch livepkg.Channel) bool { return slices.Contains(off, ch.Platform) })
 	l.checking = true
 	l.checkGen++
 	gen := l.checkGen
@@ -1192,7 +1199,7 @@ func (a *app) liveRefreshStatuses() {
 		}
 		var followed []livepkg.AccountFollows
 		if includeAccounts {
-			followed = svc.AccountFollows(ctx)
+			followed = svc.AccountFollows(ctx, off...)
 		}
 		wg.Wait()
 		cancel()
@@ -1269,11 +1276,11 @@ func (a *app) liveRunSearch(keyword string) {
 	l.discoverKeyword = kw
 	l.discoverGen++
 	gen := l.discoverGen
-	plat := l.platformFilter
+	plat, off := l.platformFilter, a.livePlatformsOff()
 
 	go func() {
 		ctx, cancel := context.WithTimeout(l.session, 18*time.Second)
-		rooms, err := svc.Search(ctx, kw, plat)
+		rooms, err := svc.Search(ctx, kw, plat, off...)
 		cancel()
 		a.post(func() {
 			if a.ml != l || l.discoverGen != gen {
@@ -1510,11 +1517,12 @@ func (a *app) liveCommitParsedInput(parsed livepkg.ParsedInput, subscribe bool) 
 		saved, added, err := l.follows.Add(ch)
 		if err == nil {
 			ch = saved
-			if !added {
-				l.inputHint = ""
+			l.inputHint = ""
+			switch {
+			case l.platformOff(ch.Platform):
+				a.toast = "这个平台已关闭：直播间照常打开，订阅在开启平台后显示"
+			case !added:
 				a.toast = "已在关注列表，已为你切入直播间"
-			} else {
-				l.inputHint = ""
 			}
 		}
 	}
@@ -1845,7 +1853,7 @@ func (l *liveApp) filteredChannels() []livepkg.Channel {
 	q := strings.ToLower(l.filterKeyword())
 	out := make([]livepkg.Channel, 0, len(all))
 	for _, ch := range all {
-		if !livepkg.IsLivePlatform(ch.Platform) {
+		if !livepkg.IsLivePlatform(ch.Platform) || l.platformOff(ch.Platform) {
 			continue
 		}
 		if l.platformFilter != "" && ch.Platform != l.platformFilter {
@@ -1875,7 +1883,7 @@ func (l *liveApp) liveCounts() (liveNow, total int) {
 		return 0, 0
 	}
 	for _, ch := range append(l.follows.List(), l.accountChannels()...) {
-		if !livepkg.IsLivePlatform(ch.Platform) {
+		if !livepkg.IsLivePlatform(ch.Platform) || l.platformOff(ch.Platform) {
 			continue
 		}
 		total++
@@ -1952,8 +1960,10 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 			if l.pendingRoomID != "" {
 				ui.Row(c.Key("live-pending-plat")).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
 					ui.Text(c, tl("选择平台：")).FontSize(11.5).TextColor(pal.muted)
-					for _, p := range livePlatforms {
-						plat := p
+					for _, plat := range livePlatforms {
+						if l.platformOff(plat) {
+							continue
+						}
 						liveFilterChip(c, "pick-plat:"+string(plat), livePlatformLogo(plat), livePlatformLabel(plat), false, livePlatformColor(plat), func() {
 							a.livePickPendingPlatform(plat)
 						})
@@ -1989,16 +1999,15 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 				liveFilterChip(c, "pf:all", nil, "全部", l.platformFilter == "", pal.accent, func() {
 					a.livePlatformPicked(l, "")
 				})
-				hidden := a.modeDockLayout(modeLive, modeDockCatalogs[modeLive])
-				for _, p := range liveFilterPlatforms {
-					if hidden.isHidden(livePlatformDockID(p), nil) {
+				for _, plat := range liveFilterPlatforms {
+					if l.platformOff(plat) {
 						continue
 					}
-					plat := p
 					liveFilterChip(c, "pf:"+string(plat), livePlatformLogo(plat), livePlatformLabel(plat), l.platformFilter == plat, livePlatformColor(plat), func() {
 						a.livePlatformPicked(l, plat)
 					})
 				}
+				a.livePlatformSwitches(c, l)
 			})
 
 			if l.discoverOpen {
@@ -2105,7 +2114,9 @@ func (a *app) liveSidebar(c *ui.Context, l *liveApp) {
 		ui.Box(c).Height(1).Background(pal.hairline)
 
 		// 3. Scrollable Shelf: Live Cross-Platform Search Results OR Followed Channels
-		if l.discoverOpen {
+		if l.allPlatformsOff() {
+			a.liveAllPlatformsOff(c, "live-side")
+		} else if l.discoverOpen {
 			a.liveDiscoverShelf(c, l)
 		} else if l.shelf == liveDockHot {
 			a.liveHotShelf(c, l)
@@ -2317,6 +2328,9 @@ func (a *app) liveDiscoverRow(c *ui.Context, l *liveApp, rm livepkg.SearchRoom) 
 
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+					if rm.Adult {
+						liveAdultBadge(c)
+					}
 					rawText(c, firstNonEmptyStr(rm.Anchor, rm.Title)).FontSize(12.5).FontWeight(boldWeight(600)).
 						TextColor(onOff(isLive || playing, pal.strong, pal.muted)).
 						SingleLine().Grow(1).Shrink(1).MinWidth(0)
@@ -2371,7 +2385,7 @@ func (a *app) liveChannelRow(c *ui.Context, l *liveApp, ch livepkg.Channel) {
 	tip := tl("点击切换，或拖动到右侧画面自动分屏")
 	if isLive {
 		if onAirFor = liveOnAirFor(st.StartedAt, a.clockNow()); onAirFor != "" {
-			tip = tl(st.StartedAt.Local().Format("15:04")+" 开播") + " · " + tip
+			tip = tl(st.StartedAt.Local().Format("2006-01-02 15:04")+" 开播") + "\n" + tip
 		}
 	}
 

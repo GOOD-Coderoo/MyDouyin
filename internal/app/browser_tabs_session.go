@@ -1737,6 +1737,7 @@ func (a *app) activateBrowserTab(id uint64) {
 				a.setPip(true)
 				a.browser.autoPipTabID = cur.id
 			}
+			a.browserPauseLeft(cur)
 			a.browserDetachTabVisuals(cur)
 		}
 	}
@@ -1764,15 +1765,22 @@ func (a *app) activateBrowserTab(id uint64) {
 		return
 	}
 
-	wasLive := a.browserTabHasSession(next) && !next.sleeping && !next.lastActiveAt.IsZero()
-	if next.sleeping {
-		next.sleeping = false
+	wasLive := a.browserTabHasSession(next) && !next.sleeping && !next.released && !next.lastActiveAt.IsZero()
+	playOn := next.playOnShow
+	if playOn && !wasLive {
+		browserUnpauseReleased(next)
 	}
+	next.sleeping, next.released, next.pausedBehind, next.playOnShow = false, false, false, false
 	next.lastActiveAt = now
 
 	a.browser.switching = true
 	if wasLive {
 		a.browserMountLiveTab(next)
+		if playOn {
+			if toggle, playing := a.browserVideoControl(); toggle != nil && !playing {
+				toggle()
+			}
+		}
 	} else {
 		a.browserMountTab(next, true)
 	}
@@ -2856,6 +2864,7 @@ func (a *app) postTab(s any, fn func()) {
 			return
 		}
 		a.browserWithTab(t, fn)
+		holdBehind(a, t)
 		if a.browserTabPlaying(t) {
 			a.browserApplyTabVolume(t) // silent while in the tray (trayHushed)
 			a.browserFollowBackground()

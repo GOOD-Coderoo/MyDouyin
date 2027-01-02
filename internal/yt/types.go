@@ -207,6 +207,10 @@ type Comment struct {
 	ReplyToken string
 	Pinned     bool
 	Hearted    bool
+	Liked      bool // by the account the page was read as
+	// LikeAction and UnlikeAction are what LikeComment takes to like the
+	// comment and to take the like back; "" on a page read signed out.
+	LikeAction, UnlikeAction string
 }
 
 // BotGuardChallenge carries the BotGuard VM program and interpreter location

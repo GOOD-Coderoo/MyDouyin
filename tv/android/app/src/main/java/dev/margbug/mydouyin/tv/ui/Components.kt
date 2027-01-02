@@ -338,15 +338,7 @@ fun ModeIcon(
     }
     val accent = accentOf(mode, info)
     val monogram = info.label.trim().take(1).ifEmpty { mode.id.take(1).uppercase() }
-    val resolvedUrl = remember(info.iconUrl, apiBaseUrl) {
-        val raw = info.iconUrl.trim()
-        when {
-            raw.isEmpty() -> ""
-            raw.startsWith("http://") || raw.startsWith("https://") -> raw
-            !apiBaseUrl.isNullOrBlank() -> "${apiBaseUrl.trimEnd('/')}/${raw.trimStart('/')}"
-            else -> ""
-        }
-    }
+    val resolvedUrl = remember(info.iconUrl, apiBaseUrl) { modeIconUrl(info, apiBaseUrl) }
     val loader = LocalImageLoader.current
     Box(
         modifier = modifier
@@ -371,6 +363,17 @@ fun ModeIcon(
                 modifier = Modifier.fillMaxSize(),
             )
         }
+    }
+}
+
+/** Where a plugin's icon is, its path in the core resolved; "" for none. */
+internal fun modeIconUrl(info: ModeInfo, apiBaseUrl: String?): String {
+    val raw = info.iconUrl.trim()
+    return when {
+        raw.isEmpty() -> ""
+        raw.startsWith("http://") || raw.startsWith("https://") -> raw
+        !apiBaseUrl.isNullOrBlank() -> "${apiBaseUrl.trimEnd('/')}/${raw.trimStart('/')}"
+        else -> ""
     }
 }
 

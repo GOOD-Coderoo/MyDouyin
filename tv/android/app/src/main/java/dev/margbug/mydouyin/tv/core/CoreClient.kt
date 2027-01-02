@@ -264,8 +264,8 @@ class CoreClient(
     suspend fun postComment(mode: Mode, id: String, text: String, replyId: String? = null, replyToReplyId: String? = null): Comment =
         post(v1("modes", mode.id, "comments"), CommentPostRequest(id, text, replyId, replyToReplyId))
 
-    suspend fun likeComment(mode: Mode, id: String, commentId: String, like: Boolean): CommentLikeResult =
-        post(v1("modes", mode.id, "comments", "like"), CommentLikeRequest(id, commentId, like))
+    suspend fun likeComment(mode: Mode, id: String, commentId: String, like: Boolean, reply: Boolean = false): CommentLikeResult =
+        post(v1("modes", mode.id, "comments", "like"), CommentLikeRequest(id, commentId, like, reply))
 
     suspend fun translateTexts(mode: Mode, texts: List<String>): List<String> =
         post<CommentTranslationTexts, CommentTranslationTexts>(v1("modes", mode.id, "comments", "translate"), CommentTranslationTexts(texts)).texts
@@ -388,6 +388,9 @@ class CoreClient(
 
     /** Fetches a session's seek preview frames from its [PlaySession.seekPreviewEndpoint] (#861). */
     suspend fun seekPreview(endpoint: String): SeekPreview = get(resolve(endpoint).newBuilder())
+
+    /** Who is on mic in the live room, from its [PlaySession.liveGuestsEndpoint] (#1973). */
+    suspend fun liveGuests(endpoint: String): List<LiveGuest> = get<LiveGuestsResponse>(resolve(endpoint).newBuilder()).guests
 
     suspend fun subtitleText(url: String): String = text(resolve(url))
 

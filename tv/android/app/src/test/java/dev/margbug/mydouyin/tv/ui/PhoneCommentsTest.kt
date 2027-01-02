@@ -10,6 +10,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -65,6 +66,7 @@ class PhoneCommentsTest {
 
     private lateinit var server: MockWebServer
     private val posts = CopyOnWriteArrayList<String>()
+    private val likes = CopyOnWriteArrayList<String>()
     @Volatile private var likeFails = false
     @Volatile private var translateFails = false
     @Volatile private var heldBack = false
@@ -86,20 +88,23 @@ class PhoneCommentsTest {
                                     replies = listOf(CommentReply("丙", "楼中楼", id = "b1"))),
                             ),
                             canPost = true,
+                            canLike = true,
                             total = 2,
                         )
                         MockResponse().addHeader("Connection", "close").setBody(CoreJson.encodeToString(page))
                     }
-                    "/api/v1/modes/douyin/comments/like" ->
+                    "/api/v1/modes/douyin/comments/like" -> {
+                        likes += request.body.readUtf8()
                         if (likeFails) MockResponse().addHeader("Connection", "close").setResponseCode(500).setBody("""{"code":"upstream","message":"点赞失败"}""")
                         else MockResponse().addHeader("Connection", "close").setBody(CoreJson.encodeToString(CommentLikeResult(liked = true)))
+                    }
                     "/api/v1/modes/youtube/comments" -> MockResponse().addHeader("Connection", "close").setBody(CoreJson.encodeToString(
                         if (url.queryParameter("id") == "uncounted") {
                             val from = url.queryParameter("cursor").orEmpty().toIntOrNull() ?: 0
                             CommentPage(List(20) { Comment("c${from + it}", text = "t") }, nextCursor = if (from == 0) "20" else "", hasMore = from == 0)
                         } else if (url.queryParameter("replyId") == null) CommentPage(items = listOf(
                             Comment("en", text = "So good", replyCount = 1, translatable = true),
-                            Comment("zh", text = "真不错"),
+                            Comment("zh", text = "真不错", likeCount = 7),
                         )) else CommentPage(items = listOf(Comment("en1", text = "Agreed", translatable = true))),
                     ))
                     "/api/v1/modes/youtube/comments/translate" -> {
@@ -198,6 +203,30 @@ class PhoneCommentsTest {
         waitFor { posts.isNotEmpty() && compose.onAllNodes(hasText("新评论")).fetchSemanticsNodes().isNotEmpty() }
         assertTrue(posts.single(), posts.single().contains("\"text\":\"新评论\""))
         assertTrue(messages.contains("评论已发布"))
+    }
+
+    /** #2017: a heart is a button only where the site takes the like; a reply's says it is one. */
+    @Test fun heartsAreButtonsOnlyWhereTheSiteTakesALike() {
+        val core = CoreClient(CoreEndpoint(apiBaseUrl = server.url("/").toString(), token = "t"))
+        var mode by mutableStateOf(Mode.DOUYIN)
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            val controller = androidx.compose.runtime.remember(mode) {
+                CommentsController(core, scope, commentTargetFor(PlaySession("s", mode, "v1", streamUrl = "")))
+            }
+            PhoneCommentsSheet(controller, core) {}
+        }
+        fun hearts() = compose.onAllNodes(hasContentDescription("点赞评论")).fetchSemanticsNodes().size
+        waitFor { hearts() == 2 }
+        compose.onNodeWithText("展开 4 条回复").performClick()
+        compose.onAllNodes(hasContentDescription("点赞评论"))[1].performClick()
+        waitFor { likes.isNotEmpty() }
+        assertEquals("""{"id":"v1","commentId":"b1","like":true,"reply":true}""", likes.single())
+
+        mode = Mode.YOUTUBE
+        waitFor { compose.onAllNodes(hasText("真不错")).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, hearts())
+        compose.onNodeWithText("7").assertExists()
     }
 
     /** #1605: a foreign comment or reply turns Chinese in place and back; a Chinese one offers nothing. */

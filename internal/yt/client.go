@@ -1533,6 +1533,17 @@ func (c *Client) SetLiked(ctx context.Context, videoID string, like bool) error 
 	return err
 }
 
+// LikeComment sends a comment's LikeAction or UnlikeAction, as the web page's
+// heart does. Only the web sign-in's comments carry one.
+func (c *Client) LikeComment(ctx context.Context, action string) error {
+	cookie := c.webCookie()
+	if !hasAuthCookie(cookie) {
+		return ErrNeedLogin
+	}
+	_, err := c.postWebAs(ctx, "comment/perform_comment_action", map[string]any{"actions": []string{action}}, cookie)
+	return err
+}
+
 func (c *Client) SetSubscribed(ctx context.Context, channelID string, subscribe bool) error {
 	if !c.hasAuth() {
 		return ErrNeedLogin
