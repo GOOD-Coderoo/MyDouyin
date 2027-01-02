@@ -253,7 +253,7 @@ type settings struct {
 	YTRegion              string        `json:"youtubeRegion,omitempty"`         // YouTube 内容地区, of yt.Regions
 	AISub                 *aisub.Config `json:"aiSub,omitempty"`                 // AI 实时字幕接口与本地模型配置
 	AISubAuto             bool          `json:"aiSubAuto,omitempty"`             // 无自带字幕时自动启用 AI 字幕
-	Lang                  string        `json:"lang,omitempty"`                  // 界面语言: "" for Simplified Chinese, "zh-Hant" for Traditional (#1866), "en" for English (#228)
+	Lang                  string        `json:"lang,omitempty"`                  // 界面语言: "" for Simplified Chinese, "zh-Hant" for Traditional (#1866), "en" for English (#228), "vi-VN" for Vietnamese (#2041)
 
 	IsolatedSearch      map[hub.Source]bool `json:"isolatedSearch,omitempty"`
 	IncognitoSources    map[hub.Source]bool `json:"incognitoSources,omitempty"`    // 按平台单独设置: where 无痕模式 differs from Incognito (#1603)

@@ -1238,8 +1238,8 @@ func feedFormatVoteCount(n int64) string {
 	if n <= 0 {
 		return "0"
 	}
-	if uiEnglish.Load() {
-		return countEnglish(n)
+	if latinUI() {
+		return compactCount(n)
 	}
 	if n >= 100_000_000 {
 		s := strings.TrimSuffix(fmt.Sprintf("%.1f", float64(n)/1e8), ".0")

@@ -2447,10 +2447,10 @@ func biliOnlineText(c *ui.Context, bp *biliPlayer, size float32) {
 func biliCountWords(s string) string {
 	num, plus := strings.CutSuffix(s, "+")
 	n := bili.ParseCount(num)
-	if !uiEnglish.Load() || n == 0 {
+	if !latinUI() || n == 0 {
 		return s
 	}
-	return countEnglish(n) + onOff(plus, "+", "")
+	return compactCount(n) + onOff(plus, "+", "")
 }
 
 // biliDanmakuSendBar renders bilibili.com's iconic player footer bar glued

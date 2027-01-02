@@ -447,7 +447,7 @@ func (a *app) dockRestW() float32 { return onOff(a.dockOpen(), dockOpenW(), dock
 
 // dockOpenW is how wide the dock opens: English has longer names, as New
 // releases and Watch history.
-func dockOpenW() float32 { return onOff(uiEnglish.Load(), dockExpandedW+36, dockExpandedW) }
+func dockOpenW() float32 { return onOff(latinUI(), dockExpandedW+36, dockExpandedW) }
 
 // orbitShift is how far right 引力场 is centered, clear of a dock kept open.
 func (a *app) orbitShift() float32 { return max(0, a.pageLeft()-contentLeft) }
@@ -1572,7 +1572,7 @@ func dockRow(c *ui.Context, key string, icon *ui.SVG, label string, on bool, act
 				Background(pal.accent).Label(tl(dot))
 		}
 		switch {
-		case look.stacked && uiEnglish.Load(): // two short lines under the icon, the dock no wider
+		case look.stacked && latinUI(): // two short lines under the icon, the dock no wider
 			size := float32(9.5)
 			for _, w := range strings.Fields(tl(label)) { // a long word smaller, not broken: Downloads
 				size = min(size, onOff(len(w) > 10, float32(7.5), onOff(len(w) > 8, float32(8.5), size)))

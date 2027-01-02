@@ -440,7 +440,7 @@ func (a *app) sideTVDock(c *ui.Context, stageH float32, away bool) {
 		Padding(9, onOff(look.stacked, dockStackedPadX, 8)).Gap(5).Radius(22).Clip().AlignItems(ui.Stretch).
 		Material(glassLook()).Shadow(0, 16, 38, -8, pal.dockShadow).ZIndex(35)
 
-	openW := onOff(uiEnglish.Load(), dockExpandedW+36, dockExpandedW)
+	openW := dockOpenW()
 	if away {
 		edge := ui.Box(c.Key("split-tv-dock-edge")).Absolute().Left(0).Top(0).Bottom(0).ZIndex(34)
 		out := edge.Hovered() || dock.Hovered()

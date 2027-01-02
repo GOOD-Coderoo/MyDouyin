@@ -270,6 +270,9 @@ func resolveUIFontWithInstalled(choice string, installed []string) uiFontResolut
 		return ""
 	}
 	if choice == "" {
+		if uiVietnamese.Load() {
+			return uiFontResolution{stack: systemUIFont}
+		}
 		return uiFontResolution{
 			stack:   appFont,
 			matched: findExactBeforeGeneric(appFont),
@@ -3490,7 +3493,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 		// Reserve the core controls first. Allocate the remaining DIP in priority
 		// order, independent of the order in which the buttons are drawn.
 		// English labels are longer than the Chinese ones.
-		label := func(zh, en float32) float32 { return onOff(uiEnglish.Load(), en, zh) }
+		label := func(zh, en float32) float32 { return onOff(latinUI(), en, zh) }
 		space := w - label(280, 320)
 		if gap > 2 { // the wider gaps
 			space -= 10
@@ -8238,6 +8241,16 @@ func ago(t, now time.Time) string {
 	switch {
 	case t.IsZero() || t.Unix() <= 0:
 		return ""
+	case uiVietnamese.Load():
+		switch {
+		case d < time.Hour:
+			return fmt.Sprintf("%d phút trước", max(1, int(d.Minutes())))
+		case d < 24*time.Hour:
+			return fmt.Sprintf("%d giờ trước", int(d.Hours()))
+		case d < 7*24*time.Hour:
+			return fmt.Sprintf("%d ngày trước", int(d.Hours()/24))
+		}
+		return t.Format("02/01/2006")
 	case uiEnglish.Load():
 		return agoEnglish(t, now, d)
 	case d < time.Hour:
@@ -8303,8 +8316,8 @@ func clock(d time.Duration) string {
 }
 
 func count(n int) string {
-	if uiEnglish.Load() {
-		return countEnglish(int64(n))
+	if latinUI() {
+		return compactCount(int64(n))
 	}
 	if n >= 10000 {
 		return fmt.Sprintf("%.1f万", float64(n)/10000)
