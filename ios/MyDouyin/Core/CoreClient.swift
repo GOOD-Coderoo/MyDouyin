@@ -259,8 +259,10 @@ final class CoreClient: Sendable {
 
     // MARK: - Plugins
 
-    func pluginMarket() async throws -> [CorePluginMarketItem] {
-        try await (get(["plugins", "market"]) as CorePluginMarketResponse).plugins
+    /// The market's plugins; without `remote`, as the core last read them, which waits for no site. What is
+    /// installed is current either way.
+    func pluginMarket(remote: Bool = true) async throws -> [CorePluginMarketItem] {
+        try await (get(["plugins", "market"], query: remote ? [:] : ["remote": "false"]) as CorePluginMarketResponse).plugins
     }
 
     /// Installs the market's plugin, or updates it when installed.

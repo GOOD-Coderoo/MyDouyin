@@ -172,6 +172,7 @@ final class ShortFeedViewController: UIViewController {
     // Floating clean-screen exit capsule (works in both embedded and modal modes)
     private let exitCleanScreenButton = UIButton(type: .system)
     private var exitCleanScreenBottomConstraint: NSLayoutConstraint!
+    private var hideCleanScreenControls: DispatchWorkItem?
 
     /// 锁屏 (#1736): over the whole feed while it is locked.
     private var lockShield: ShortFeedLockShield?
@@ -388,8 +389,31 @@ final class ShortFeedViewController: UIViewController {
             cell.setCleanScreen(isCleanScreen, animated: true)
         }
         onCleanScreenChanged?(isCleanScreen)
+        if clean {
+            revealCleanScreenControls()
+        } else {
+            hideCleanScreenControls?.cancel()
+        }
         if showToast {
-            ToastPresenter.show(isCleanScreen ? "已开启清屏模式" : "已恢复界面覆盖层", in: self)
+            ToastPresenter.show(isCleanScreen ? "已清屏，轻点画面可唤出「退出清屏」" : "已恢复界面覆盖层", in: self)
+        }
+    }
+
+    /// 清屏 leaves the picture bare: 退出清屏 and the top bar come up with a tap and go again by themselves (#2069).
+    private func revealCleanScreenControls() {
+        hideCleanScreenControls?.cancel()
+        fadeCleanScreenControls(to: 1)
+        // With VoiceOver they have to be there to be found.
+        guard !UIAccessibility.isVoiceOverRunning else { return }
+        let hide = DispatchWorkItem { [weak self] in self?.fadeCleanScreenControls(to: 0) }
+        hideCleanScreenControls = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: hide)
+    }
+
+    private func fadeCleanScreenControls(to alpha: CGFloat) {
+        UIView.animate(withDuration: 0.22, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.exitCleanScreenButton.alpha = alpha
+            self.topBar.alpha = alpha
         }
     }
 
@@ -430,10 +454,8 @@ final class ShortFeedViewController: UIViewController {
     }
 
     func toggleDramaControlsVisibility(animated: Bool = true) {
-        if isCleanScreen {
-            setCleanScreen(false, showToast: false)
-            return
-        }
+        // In 清屏 a tap brings up 退出清屏 instead (`onStageTap`).
+        guard !isCleanScreen else { return }
         setControlsHidden(!isDramaControlsHidden, animated: animated)
     }
 
@@ -2815,6 +2837,10 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             guard liveIndex == self.playingIndex else { return }
             nowPaused ? self.pool.activeEngine?.pause() : self.pool.activeEngine?.play()
         }
+        cell.onStageTap = { [weak self] in
+            guard let self, self.isCleanScreen else { return }
+            self.revealCleanScreenControls()
+        }
         cell.onToggleDramaControls = { [weak self] in
             self?.toggleDramaControlsVisibility(animated: true)
         }
@@ -3189,6 +3215,8 @@ private final class ShortFeedCell: UICollectionViewCell {
     var onToggleDanmaku: (() -> Void)?
     var onLiveClose: (() -> Void)?
     var onEnterLiveRoom: (() -> Void)?
+    /// Every tap on the picture, ahead of what it does.
+    var onStageTap: (() -> Void)?
     var onTapLiveQuality: ((UIView) -> Void)?
     var onOpenLiveGuest: ((CoreLiveGuest) -> Void)?
     var onScrubStateChanged: ((Bool) -> Void)?
@@ -5260,6 +5288,8 @@ private final class ShortFeedCell: UICollectionViewCell {
         let alpha: CGFloat = clean || controlsHidden ? 0 : 1
         let updates = {
             self.overlayContainer.alpha = alpha
+            self.topVignette.opacity = Float(alpha)
+            self.bottomVignette.opacity = Float(alpha)
             self.subtitleContainer.alpha = alpha
             self.updateProgressAlpha()
             self.liveChatStreamView.alpha = alpha
@@ -5396,6 +5426,7 @@ private final class ShortFeedCell: UICollectionViewCell {
     }
 
     @objc private func handleStageTap(_ gesture: UITapGestureRecognizer) {
+        onStageTap?()
         let now = CACurrentMediaTime()
         let pt = gesture.location(in: contentView)
 

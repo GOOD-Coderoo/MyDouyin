@@ -138,6 +138,46 @@ func TestPluginMarketListsInstallsUpdatesAndUninstalls(t *testing.T) {
 	}
 }
 
+// The apps show the last market at once, with what is installed now, and keep
+// it when its source cannot be reached (#2065).
+func TestPluginMarketAnswersFromTheLastFetch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"plugins":[{"id":"extra-demo","label":"Extra","version":"1.0.0","downloadUrl":"https://example.com/x.mdp"}]}`)
+	}))
+	marketSources = []string{srv.URL + "/index.json"}
+	t.Cleanup(func() { marketSources = nil })
+
+	c := startCore(t, Config{})
+	states := func(path string) map[string]string {
+		t.Helper()
+		var resp struct {
+			Plugins []MarketPlugin `json:"plugins"`
+		}
+		if st := call(t, c, "GET", path, nil, &resp); st != http.StatusOK {
+			t.Fatalf("GET %s status = %d", path, st)
+		}
+		out := map[string]string{}
+		for _, p := range resp.Plugins {
+			out[p.ID] = p.State
+		}
+		return out
+	}
+	const local, remote = "/api/v1/plugins/market?remote=false", "/api/v1/plugins/market"
+	if got := states(local); got["dongpian"] != MarketInstalled || got["extra-demo"] != "" {
+		t.Fatalf("before the first fetch: %v", got)
+	}
+	states(remote)
+	srv.Close()
+	if st := call(t, c, "DELETE", "/api/v1/plugins/dongpian", nil, nil); st != http.StatusOK {
+		t.Fatalf("uninstall status = %d", st)
+	}
+	for _, path := range []string{local, remote} {
+		if got := states(path); got["dongpian"] != MarketNotInstalled || got["extra-demo"] != MarketNotInstalled {
+			t.Errorf("%s with the source gone: %v", path, got)
+		}
+	}
+}
+
 // A plugin this app is too old for is listed with the reason, not offered as
 // an update, and refused before its package is downloaded (#1902).
 func TestPluginMarketRefusesWhatTheAppIsTooOldFor(t *testing.T) {

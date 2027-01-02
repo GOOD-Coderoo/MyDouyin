@@ -9,7 +9,13 @@ final class PluginMarketViewController: UIViewController {
     private enum Content {
         case loading
         case failed(String)
-        case loaded([PluginMarketEntry])
+        case loaded([Group])
+    }
+
+    /// A section of the list.
+    private struct Group: Equatable {
+        let title: String
+        var entries: [PluginMarketEntry]
     }
 
     private let store: AppStore
@@ -74,7 +80,7 @@ final class PluginMarketViewController: UIViewController {
             do {
                 let plugin = try await store.installPlugin(at: file)
                 ToastPresenter.show("已安装「\(plugin.label)」，可在模式切换面板打开", in: self)
-                self?.reload()
+                await self?.load(remote: false)
             } catch {
                 let alert = UIAlertController(title: "安装失败", message: error.localizedDescription, preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "知道了", style: .cancel))
@@ -84,33 +90,61 @@ final class PluginMarketViewController: UIViewController {
         }
     }
 
-    private var entries: [PluginMarketEntry] {
-        if case .loaded(let entries) = content { return entries }
+    private var groups: [Group] {
+        if case .loaded(let groups) = content { return groups }
         return []
     }
 
+    /// What is installed and the market as last read come up at once; the market's answer then takes their place (#2065).
     private func reload() {
         Task { [weak self] in
-            guard let self else { return }
-            do {
-                self.content = .loaded(try await self.store.pluginMarket())
-            } catch {
-                self.content = .failed(error.localizedDescription)
-            }
-            self.tableView.refreshControl?.endRefreshing()
-            self.tableView.reloadData()
+            await self?.load(remote: false)
+            await self?.load(remote: true)
         }
     }
 
+    private func load(remote: Bool) async {
+        do {
+            show(try await store.pluginMarket(remote: remote))
+        } catch {
+            if case .loaded = content {
+                ToastPresenter.show("插件市场刷新失败：\(error.localizedDescription)", in: self)
+            } else {
+                content = .failed(error.localizedDescription)
+                tableView.reloadData()
+            }
+        }
+        if remote { tableView.refreshControl?.endRefreshing() }
+    }
+
+    private func show(_ entries: [PluginMarketEntry]) {
+        let installing = Set(groups.flatMap(\.entries).filter { $0.state == .installing }.map(\.id))
+        var fresh = [
+            Group(title: "已安装", entries: entries.filter(\.isInstalled)),
+            Group(title: "未安装", entries: entries.filter { !$0.isInstalled }),
+        ].filter { !$0.entries.isEmpty }
+        for group in fresh.indices {
+            for row in fresh[group].entries.indices where installing.contains(fresh[group].entries[row].id) {
+                fresh[group].entries[row].state = .installing
+            }
+        }
+        if case .loaded(fresh) = content { return }
+        content = .loaded(fresh)
+        tableView.reloadData()
+    }
+
     @objc private func handleRefresh() {
-        reload()
+        Task { await load(remote: true) }
     }
 
     private func setState(_ state: PluginInstallState, for id: String) {
-        guard case .loaded(var list) = content, let index = list.firstIndex(where: { $0.id == id }) else { return }
-        list[index].state = state
-        content = .loaded(list)
-        tableView.reloadRows(at: [IndexPath(row: index, section: 0)], with: .none)
+        var groups = groups
+        for group in groups.indices {
+            guard let row = groups[group].entries.firstIndex(where: { $0.id == id }) else { continue }
+            groups[group].entries[row].state = state
+            content = .loaded(groups)
+            tableView.reloadRows(at: [IndexPath(row: row, section: group)], with: .none)
+        }
     }
 
     private func install(_ entry: PluginMarketEntry) {
@@ -122,7 +156,8 @@ final class PluginMarketViewController: UIViewController {
                 try await self.store.installPlugin(id: entry.id)
                 let verb = if case .updateAvailable = previous { "已更新" } else { "已安装" }
                 ToastPresenter.show("\(verb)「\(entry.label)」，可在模式切换面板打开", in: self)
-                self.reload()
+                self.setState(.installed(version: entry.version), for: entry.id)
+                await self.load(remote: false)
             } catch {
                 self.setState(previous, for: entry.id)
                 ToastPresenter.show("安装失败：\(error.localizedDescription)", in: self)
@@ -158,7 +193,7 @@ final class PluginMarketViewController: UIViewController {
         navigationController?.pushViewController(vc, animated: true)
     }
 
-    private func uninstall(_ entry: PluginMarketEntry) {
+    func uninstall(_ entry: PluginMarketEntry) {
         Task { [weak self] in
             guard let self else { return }
             do {
@@ -167,7 +202,7 @@ final class PluginMarketViewController: UIViewController {
             } catch {
                 ToastPresenter.show("卸载失败：\(error.localizedDescription)", in: self)
             }
-            self.reload()
+            await self.load(remote: false)
         }
     }
 }
@@ -179,15 +214,24 @@ extension PluginMarketViewController: UIDocumentPickerDelegate {
 }
 
 extension PluginMarketViewController: UITableViewDataSource, UITableViewDelegate {
-    func numberOfSections(in tableView: UITableView) -> Int { 1 }
-
-    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        if case .loaded(let entries) = content { return entries.count }
+    func numberOfSections(in tableView: UITableView) -> Int {
+        if case .loaded(let groups) = content { return groups.count }
         return 1
     }
 
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        if case .loaded(let groups) = content { return groups[section].entries.count }
+        return 1
+    }
+
+    func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        if case .loaded(let groups) = content { return groups[section].title }
+        return nil
+    }
+
     func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        "插件在内核里运行，安装后出现在模式切换面板对应的分组里，点「打开」直达它的页面；左滑可卸载。声明 AI 找片的插件（如懂片帝）在搜索页可选「AI 找片」。\n\n右上角「从文件安装」用的是和电脑上一样的 .zip 包，只装你信任的来源；也可以在电脑上装好，再用客厅伴侣同步过来。"
+        guard section == tableView.numberOfSections - 1 else { return nil }
+        return "插件在内核里运行，安装后出现在模式切换面板对应的分组里，点「打开」直达它的页面；点「⋯」、长按或左滑可卸载。声明 AI 找片的插件（如懂片帝）在搜索页可选「AI 找片」。\n\n右上角「从文件安装」用的是和电脑上一样的 .zip 包，只装你信任的来源；也可以在电脑上装好，再用客厅伴侣同步过来。"
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -205,9 +249,9 @@ extension PluginMarketViewController: UITableViewDataSource, UITableViewDelegate
             cell.contentConfiguration = config
             applyNativeSettingsCellChrome(cell, selectable: false)
             return cell
-        case .loaded(let entries):
+        case .loaded(let groups):
             let cell = tableView.dequeueReusableCell(withIdentifier: PluginMarketCell.reuseId, for: indexPath) as! PluginMarketCell
-            let entry = entries[indexPath.row]
+            let entry = groups[indexPath.section].entries[indexPath.row]
             cell.configure(entry, onAction: { [weak self] in
                 guard let self else { return }
                 switch entry.state {
@@ -217,9 +261,35 @@ extension PluginMarketViewController: UITableViewDataSource, UITableViewDelegate
                 }
             }, onSettings: entry.isInstalled && hasSettingsPage(entry) ? { [weak self] in
                 self?.openSettings(entry)
-            } : nil)
+            } : nil, menu: entry.isInstalled ? installedMenu(entry) : nil)
             return cell
         }
+    }
+
+    func entry(at indexPath: IndexPath) -> PluginMarketEntry? {
+        groups.isEmpty ? nil : groups[indexPath.section].entries[indexPath.row]
+    }
+
+    /// 「⋯」 and a long press on an installed plugin (#2064). The core can remove any plugin the market lists, the
+    /// preinstalled ones too; the sites built into the app are not in it.
+    private func installedMenu(_ entry: PluginMarketEntry) -> UIMenu {
+        var actions = [UIAction(title: "打开", image: UIImage(systemName: "arrow.up.forward.app")) { [weak self] _ in self?.open(entry) }]
+        if hasSettingsPage(entry) {
+            actions.append(UIAction(title: "插件设置", image: UIImage(systemName: "gearshape")) { [weak self] _ in self?.openSettings(entry) })
+        }
+        actions.append(UIAction(title: "卸载", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+            self?.confirmUninstall(entry)
+        })
+        return UIMenu(children: actions)
+    }
+
+    func tableView(
+        _ tableView: UITableView,
+        contextMenuConfigurationForRowAt indexPath: IndexPath,
+        point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard let entry = entry(at: indexPath), entry.isInstalled else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in self?.installedMenu(entry) }
     }
 
     private func hasSettingsPage(_ entry: PluginMarketEntry) -> Bool {
@@ -228,17 +298,14 @@ extension PluginMarketViewController: UITableViewDataSource, UITableViewDelegate
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        guard entries.indices.contains(indexPath.row) else { return }
-        let entry = entries[indexPath.row]
-        if entry.isInstalled { open(entry) }
+        if let entry = entry(at: indexPath), entry.isInstalled { open(entry) }
     }
 
     func tableView(
         _ tableView: UITableView,
         trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
     ) -> UISwipeActionsConfiguration? {
-        guard entries.indices.contains(indexPath.row) else { return nil }
-        let entry = entries[indexPath.row]
+        guard let entry = entry(at: indexPath) else { return nil }
         switch entry.state {
         case .installed, .updateAvailable:
             var actions: [UIContextualAction] = [
@@ -272,6 +339,8 @@ final class PluginMarketCell: UITableViewCell {
     private let summaryLabel = UILabel()
     private let metaLabel = UILabel()
     private let settingsButton = UIButton(type: .system)
+    private let moreButton = UIButton(type: .system)
+    private let buttonRow = UIStackView()
     private let actionButton = UIButton(type: .system)
     private let spinner = UIActivityIndicatorView(style: .medium)
     private var onAction: (() -> Void)?
@@ -308,33 +377,43 @@ final class PluginMarketCell: UITableViewCell {
         settingsButton.setContentHuggingPriority(.required, for: .horizontal)
         settingsButton.isHidden = true
 
+        settingsConfig.image = UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+        moreButton.configuration = settingsConfig
+        moreButton.accessibilityLabel = "更多操作"
+        moreButton.showsMenuAsPrimaryAction = true
+        moreButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
         var buttonConfig = UIButton.Configuration.filled()
         buttonConfig.cornerStyle = .capsule
         buttonConfig.buttonSize = .small
+        buttonConfig.titleLineBreakMode = .byTruncatingTail
         actionButton.configuration = buttonConfig
         actionButton.addTarget(self, action: #selector(didTapAction), for: .touchUpInside)
         actionButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        actionButton.setContentHuggingPriority(.required, for: .horizontal)
         spinner.hidesWhenStopped = true
 
         let text = UIStackView(arrangedSubviews: [titleLabel, statusLabel, summaryLabel, metaLabel])
         text.axis = .vertical
         text.spacing = 3
         text.alignment = .leading
-        let buttonRow = UIStackView(arrangedSubviews: [settingsButton, actionButton])
-        buttonRow.axis = .horizontal
+        buttonRow.addArrangedSubview(settingsButton)
+        buttonRow.addArrangedSubview(moreButton)
         buttonRow.spacing = 6
         buttonRow.alignment = .center
-        let trailing = UIStackView(arrangedSubviews: [buttonRow, spinner])
+        let trailing = UIStackView(arrangedSubviews: [actionButton, spinner, buttonRow])
         trailing.axis = .vertical
-        trailing.alignment = .center
+        trailing.spacing = 8
         let row = UIStackView(arrangedSubviews: [iconView, text, trailing])
         row.spacing = Theme.Space.md
         row.alignment = .center
         row.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(row)
 
+        // ⚙ and ⋯ side by side; larger type widens it, and the text has the rest.
+        let trailingWidth = trailing.widthAnchor.constraint(equalToConstant: 56)
+        trailingWidth.priority = .required - 1
         NSLayoutConstraint.activate([
+            trailingWidth,
             iconView.widthAnchor.constraint(equalToConstant: 40),
             iconView.heightAnchor.constraint(equalToConstant: 40),
             row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Theme.Space.md),
@@ -348,7 +427,7 @@ final class PluginMarketCell: UITableViewCell {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure(_ entry: PluginMarketEntry, onAction: @escaping () -> Void, onSettings: (() -> Void)? = nil) {
+    func configure(_ entry: PluginMarketEntry, onAction: @escaping () -> Void, onSettings: (() -> Void)? = nil, menu: UIMenu? = nil) {
         self.onAction = onAction
         self.onSettings = onSettings
         let accent = UIColor(coreHex: entry.accentHex) ?? Theme.accent(for: entry.mode)
@@ -360,6 +439,8 @@ final class PluginMarketCell: UITableViewCell {
 
         metaLabel.text = Self.metaText(for: entry)
         settingsButton.isHidden = (onSettings == nil)
+        moreButton.menu = menu
+        buttonRow.isHidden = (menu == nil)
         if var sCfg = settingsButton.configuration {
             sCfg.baseForegroundColor = accent
             settingsButton.configuration = sCfg

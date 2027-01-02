@@ -140,9 +140,22 @@ final class Wave1PlayerLiveHongguoTests: XCTestCase {
         try XCTUnwrap(findButton(id: "shortFeed.dramaClean", in: feed.view)).sendActions(for: .touchUpInside)
         XCTAssertTrue(feed.isCleanScreen)
         XCTAssertEqual(progress(), 0)
-        feed.handleStageSingleTapForTesting()
-        XCTAssertFalse(feed.isCleanScreen, "a tap leaves 清屏")
+
+        // #2069: 退出清屏 goes by itself, a tap on the picture brings it back, and nothing darkens the picture.
+        let exit = try XCTUnwrap(feed.view.shown(UIButton.self).first { $0.accessibilityLabel == "退出清屏" })
+        let vignettes = feed.view.shown(UICollectionViewCell.self).flatMap { $0.contentView.layer.sublayers ?? [] }.filter { $0 is CAGradientLayer }
+        XCTAssertFalse(vignettes.isEmpty)
+        XCTAssertTrue(vignettes.allSatisfy { $0.opacity == 0 })
+        await waitFor("退出清屏 gone", in: window) { exit.alpha == 0 }
+        await saveScreen(window, "2069-clean")
+        try feed.tapPicture(at: CGPoint(x: 60, y: 200))
+        XCTAssertTrue(feed.isCleanScreen)
+        XCTAssertEqual(exit.alpha, 1)
+        await saveScreen(window, "2069-clean-tapped")
+        exit.sendActions(for: .touchUpInside)
+        XCTAssertFalse(feed.isCleanScreen)
         XCTAssertEqual(progress(), 1)
+        XCTAssertTrue(vignettes.allSatisfy { $0.opacity == 1 })
 
         harness.store.settings.hidesHongguoProgress = true
         XCTAssertEqual(progress(), 0)
