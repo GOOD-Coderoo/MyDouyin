@@ -300,7 +300,7 @@ type ytPlayer struct {
 
 	pl       players
 	stream   extStream // what pl plays, as 外部播放 hands it over
-	extShown bool      // 外部播放 fit in the controls row as last laid out
+	barTook  float32   // what 清屏, 本地收藏夹, 外部播放 and 更多 took of the controls row as last laid out
 	loading  bool
 	status   string
 	cancel   context.CancelFunc
@@ -330,6 +330,7 @@ type ytPlayer struct {
 	volumeOpen   bool
 	subtitleOpen bool
 	audioOpen    bool
+	moreOpen     bool
 
 	audioTracks      []yt.AudioTrack
 	wantAudioTrackID string
@@ -1371,6 +1372,27 @@ func ytFormatToSABR(f yt.Format) media.SABRTrack {
 	}
 }
 
+// ytFetchSubtitles reads tr of videoID. Where YouTube gives neither the web
+// player's captions without a PO token, nor the iOS client's to this network
+// without a sign-in, it asks again with the token (#2007).
+func (a *app) ytFetchSubtitles(ctx context.Context, svc yt.Service, videoID string, tr yt.SubtitleTrack) ([]yt.SubtitleCue, error) {
+	cues, err := svc.FetchSubtitles(ctx, tr)
+	if err == nil {
+		return cues, nil
+	}
+	var token []byte
+	var merr error
+	if a.prepareYTSABR != nil {
+		_, token, merr = a.prepareYTSABR(ctx, svc, &yt.WatchSession{VideoID: videoID})
+	} else {
+		token, merr = a.ytWeb.mint(ctx, svc, videoID, false)
+	}
+	if merr != nil {
+		return nil, fmt.Errorf("%w（%v）", err, merr)
+	}
+	return svc.FetchSubtitles(ctx, tr.WithPoToken(token))
+}
+
 func (a *app) ytSelectSubtitle(yp *ytPlayer, idx int) {
 	y := a.yt
 	if y == nil || y.svc == nil || yp == nil {
@@ -1390,14 +1412,14 @@ func (a *app) ytSelectSubtitle(yp *ytPlayer, idx int) {
 	yp.subGen++
 	gen := yp.subGen
 	tr := yp.subtitles[idx]
-	svc := y.svc
+	svc, videoID := y.svc, yp.video.ID
 	wantTrans := !a.ytSubTranslateOff && !isChineseSubtitleLang(tr.Lang)
 	targetLang := a.subtitleTranslateTarget()
 	custom, useCustom := a.customTranslation()
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		cues, err := svc.FetchSubtitles(ctx, tr)
+		cues, err := a.ytFetchSubtitles(ctx, svc, videoID, tr)
 		cancel()
 		a.postTab(y, func() {
 			if a.yt != y || y.player != yp || yp.subGen != gen {
@@ -1405,6 +1427,9 @@ func (a *app) ytSelectSubtitle(yp *ytPlayer, idx int) {
 			}
 			yp.subLoading = false
 			if err != nil {
+				log.Printf("youtube: subtitles of %s: %v", yp.video.ID, err)
+				yp.activeSubIdx = -1
+				a.toast = "字幕加载失败：" + err.Error()
 				return
 			}
 			yp.subCues = cues
@@ -1420,8 +1445,8 @@ func (a *app) ytSelectSubtitle(yp *ytPlayer, idx int) {
 			var terr error
 			translated, terr = svc.TranslateSubtitles(tctx, cues, targetLang)
 			tcancel()
-			if terr != nil {
-				return
+			if terr != nil { // what was translated in time still shows
+				log.Printf("youtube: subtitle translation: %v", terr)
 			}
 		}
 		a.postTab(y, func() {
@@ -1753,7 +1778,7 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 		px, py, over := box.PointerPosition()
 		overBar := over && bounds.H > 0 && py >= bounds.H-72
 		pinned := yp.paused || yp.dragging || yp.errMsg != "" ||
-			yp.qualityOpen || yp.speedOpen || yp.volumeOpen || yp.subtitleOpen || yp.audioOpen || overBar
+			yp.qualityOpen || yp.speedOpen || yp.volumeOpen || yp.subtitleOpen || yp.audioOpen || yp.moreOpen || overBar
 		wantControls, hideIn := yp.hud.want(now, px, py, over, pinned)
 		if hideIn > 0 {
 			c.After(hideIn)
@@ -2038,11 +2063,46 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 					ui.Text(c, tl("· "+curCh)).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.72)).SingleLine().MaxWidth(240)
 				}
 			}
-			// 外部播放 shows only where the row has room for it beside all
-			// the rest: what this took in the last layout, more the button's
-			// own width then, with the least room bars keep between.
-			room := ui.Box(c.Key("yt-bar-room")).Grow(1).Bounds().W
-			yp.extShown = room+onOff(yp.extShown, float32(ytExtWidth), 0) >= ytExtWidth+8
+			// These show where the row has room for them beside all the rest,
+			// else in 更多 (#2028): the room is what was left in the last
+			// layout, and what they took of it then.
+			const (
+				split = iota
+				rotate
+				clear
+				folder
+				ext
+			)
+			room := ui.Box(c.Key("yt-bar-room")).Grow(1).Bounds().W + yp.barTook
+			widths := []float32{
+				split:  ytBarIcon,
+				rotate: onOff(a.canShowRotateButton(), float32(ytBarIcon), 0),
+				clear:  onOff(uiEnglish.Load(), float32(124), 81),
+				folder: onOff(a.hub != nil, float32(ytBarIcon), 0),
+				ext:    ytBarIcon,
+			}
+			show := fitBar(max(room, 1), 8, widths)
+			more := barMoreFits(max(room, 1), 8, show, widths, 0, -1)
+			yp.barTook = onOff(more, float32(barMoreNeed), 0)
+			var extra []func()
+			place := func(i int, draw func()) {
+				if show[i] {
+					yp.barTook += widths[i]
+					draw()
+				} else if more && widths[i] > 0 {
+					extra = append(extra, draw)
+				}
+			}
+			place(clear, func() {
+				if toggleChip(c.Key("yt-clear"), "清屏", a.clear).Clicked() {
+					a.setClear(!a.clear)
+				}
+			})
+			place(folder, func() {
+				if a.hub != nil {
+					a.barFolder(c, yp.hubItem(at), nil)
+				}
+			})
 
 			if yp.isLive() {
 				off := a.dmHidden(modeYouTube)
@@ -2109,11 +2169,10 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 			if a.theater && ytHudPill(c, "yt-drawer-btn", onOff(yp.drawerOpen, "收起栏", "展开栏"), yp.drawerOpen).Clicked() {
 				yp.drawerOpen = !yp.drawerOpen
 			}
-			if yp.extShown {
-				a.extPlayerButton(c, "yt-ext", a.ytHandoff)
-			}
-			a.splitButton(c)
-			a.rotateVideoButton(c)
+			place(ext, func() { a.extPlayerButton(c, "yt-ext", a.ytHandoff) })
+			place(split, func() { a.splitButton(c) })
+			place(rotate, func() { a.rotateVideoButton(c) })
+			a.barMore(c, &yp.moreOpen, extra)
 			if iconButton(c.Key("yt-fs-btn"), onOff(a.videoFull(), iconShrink, iconExpand), 16, white, "全屏").Clicked() {
 				a.toggleFullScreen()
 			}
@@ -2121,9 +2180,9 @@ func (a *app) ytControlsBar(c *ui.Context, yp *ytPlayer, at, dur time.Duration, 
 	})
 }
 
-// ytExtWidth is what 外部播放 takes of the controls row: the button and the
-// gap before it.
-const ytExtWidth = 32 + 8
+// ytBarIcon is what an icon button takes of the controls row, with the gap
+// before it.
+const ytBarIcon = 32 + 8
 
 func ytHudPill(c *ui.Context, key, label string, active bool) ui.Element {
 	btn := ui.ButtonBase(c.Key(key)).Height(26).PaddingX(9).Radius(6).Center().FocusRing(false).Label(tl(label))

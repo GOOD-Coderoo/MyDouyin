@@ -3553,7 +3553,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 					}
 					place(rotate, func() { a.rotateVideoButton(c) })
 					if single {
-						a.barMore(c, extra)
+						a.barMore(c, &a.barMoreOpen, extra)
 					}
 					full := a.videoFull()
 					fb := iconButton(c.Key("full"), onOff(full, iconShrink, iconExpand), 16, white, onOff(full, "退出全屏", "全屏"))
@@ -3722,16 +3722,50 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 	})
 }
 
-func (a *app) barMore(c *ui.Context, extra []func()) {
+// barMoreNeed is what barMore takes of a bar, with its gap.
+const barMoreNeed = 40
+
+// barMoreFits reports whether 更多 shows for the items of a bar w wide that
+// show leaves out, as fitBar is given them. Where the room left is too little
+// it takes that of the last items shown, but for keep and those before core,
+// which a narrow bar would rather have than 更多.
+func barMoreFits(w, base float32, show []bool, widths []float32, core, keep int) bool {
+	room, rest := w-base, false
+	for i, iw := range widths {
+		if show[i] {
+			room -= iw
+		} else if iw > 0 {
+			rest = true
+		}
+	}
+	if !rest || w <= 0 {
+		return false
+	}
+	fewer := slices.Clone(show)
+	for i := len(widths) - 1; i >= core && room < barMoreNeed; i-- {
+		if show[i] && i != keep {
+			fewer[i] = false
+			room += widths[i]
+		}
+	}
+	if room < barMoreNeed {
+		return false
+	}
+	copy(show, fewer)
+	return true
+}
+
+// barMore is 更多, which holds what a player's bar has no room for.
+func (a *app) barMore(c *ui.Context, open *bool, extra []func()) {
 	if len(extra) == 0 {
-		a.barMoreOpen = false
+		*open = false
 		return
 	}
-	b := iconButton(c.Key("bar-more"), iconMore, 16, onOff(a.barMoreOpen, vid.accent, white), "更多播放选项").Tooltip(tl("更多"))
+	b := iconButton(c.Key("bar-more"), iconMore, 16, onOff(*open, vid.accent, white), "更多播放选项").Tooltip(tl("更多"))
 	if b.Clicked() {
-		a.barMoreOpen = !a.barMoreOpen
+		*open = !*open
 	}
-	a.barMenu(c, "bar-more-menu", b, &a.barMoreOpen, 356, func() {
+	a.barMenu(c, "bar-more-menu", b, open, 356, func() {
 		ui.Row(c).Wrap().Gap(6).Padding(4).AlignItems(ui.Center).Children(func() {
 			for _, draw := range extra {
 				draw()

@@ -199,13 +199,17 @@ const barFolderNeed = 39
 // barFolderButton opens the picker for s from 抖音 and TikTok's bar, which
 // 清屏 keeps while it hides the rail, its 收藏 and its 更多 (#1367).
 func (a *app) barFolderButton(c *ui.Context, s *slot) {
-	it, ok := a.shortVideoBookmarkItem(s)
-	if !ok {
-		return
+	if it, ok := a.shortVideoBookmarkItem(s); ok {
+		a.barFolder(c, it, nil)
 	}
+}
+
+// barFolder opens the picker for it from a player's bar (#2028). bp is the
+// B站 player it stands in, if one.
+func (a *app) barFolder(c *ui.Context, it hub.Item, bp *biliPlayer) {
 	ink := onOff(a.hub.InFolder(it), starColor, white)
 	if iconButton(c.Key("local-folder"), iconFolder, 17, ink, "选择本地收藏夹").Tooltip(tl("加入本地收藏夹…")).Clicked() {
-		a.openBookmarkPicker(it, nil)
+		a.openBookmarkPicker(it, bp)
 	}
 }
 

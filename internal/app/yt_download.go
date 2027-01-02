@@ -277,7 +277,7 @@ func (a *app) ytRunDownload(job *ytDownloadJob, ws *yt.WatchSession) {
 				}
 			}
 			show("正在保存下载文件…")
-			return task.saveExtras(ctx, svc, ws)
+			return task.saveExtras(ctx, a, svc, ws)
 		}()
 		log.Printf("youtube download: %s itag %d %v: %v", task.VideoID, task.Video.Itag, time.Since(start).Round(time.Millisecond), err)
 		a.post(func() {
@@ -303,7 +303,7 @@ func ytDownloadFormat(formats []yt.Format, track media.SABRTrack) *yt.Format {
 	return nil
 }
 
-func (j ytDownloadJob) saveExtras(ctx context.Context, svc yt.Service, ws *yt.WatchSession) error {
+func (j ytDownloadJob) saveExtras(ctx context.Context, a *app, svc yt.Service, ws *yt.WatchSession) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -328,7 +328,7 @@ func (j ytDownloadJob) saveExtras(ctx context.Context, svc yt.Service, ws *yt.Wa
 	if i < 0 {
 		return errors.New("原字幕轨道已不可用")
 	}
-	cues, err := svc.FetchSubtitles(ctx, ws.Subtitles[i])
+	cues, err := a.ytFetchSubtitles(ctx, svc, j.VideoID, ws.Subtitles[i])
 	if err != nil {
 		return fmt.Errorf("字幕下载：%w", err)
 	}

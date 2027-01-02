@@ -282,6 +282,9 @@ func (h *handoffs) click(t *testing.T, a *app, tt *ui.Tester, n int) handoffCall
 	tt.Advance(300 * time.Millisecond) // the controls fade in
 	tt.Frame()
 	tt.Frame()
+	if _, ok := tt.Find("用 mpv 打开"); !ok {
+		openBarMore(t, tt) // no room for it on the bar (#2028)
+	}
 	if err := tt.Click("用 mpv 打开"); err != nil {
 		t.Fatalf("外部播放: %v; %q", err, tt.Texts())
 	}

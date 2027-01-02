@@ -351,6 +351,7 @@ type biliPlayer struct {
 	volumeOpen     bool
 	dmSettingsOpen bool
 	subtitleOpen   bool
+	moreOpen       bool
 	chaptersOpen   bool
 	chaptersReveal bool
 	epsOpen        bool   // the bar's 选集 (biliEpisodesMenu)
@@ -2606,7 +2607,7 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 		bp.clearWas = clear
 		inlineDM := !attachFooter
 		pinned := bp.paused || bp.dragging || bp.errMsg != "" ||
-			bp.audioOpen || bp.qualityOpen || bp.speedOpen || bp.volumeOpen || bp.dmSettingsOpen || bp.subtitleOpen || bp.chaptersOpen || bp.epsOpen || bp.coinOpen || bp.favOpen ||
+			bp.audioOpen || bp.qualityOpen || bp.speedOpen || bp.volumeOpen || bp.dmSettingsOpen || bp.subtitleOpen || bp.moreOpen || bp.chaptersOpen || bp.epsOpen || bp.coinOpen || bp.favOpen ||
 			(inlineDM && (c.Focused(bp.dmInputBox) || bp.dmSending)) ||
 			overBar || overOverlay ||
 			bp.sponsor.menuOpen || bp.sponsor.hovered || bp.accel.menuOpen
@@ -2940,6 +2941,7 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 		biliBarSplit: onOff(inMain, float32(36), 0), biliBarPip: onOff(inMain && !bp.audioOnly, float32(36), 0), biliBarDownload: 36, biliBarStealth: onOff(inMain, float32(36), 0), biliBarExt: 36, biliBarSpeed: 49, biliBarSubtitle: 49, biliBarDanmakuSet: 34,
 		biliBarDanmakuInput: onOff(inlineDM, float32(biliDMInputMinW+4), 0),
 		biliBarClear:        73,
+		biliBarFolder:       onOff(a.hub != nil, float32(36), 0),
 		biliBarSponsor:      onOff(strings.TrimSpace(a.sponsor.server) != "", float32(49), 0),
 		biliBarAccel:        onOff(!bp.audioOnly && bp.pb.DASH != nil, float32(49), 0),
 		biliBarRotate:       onOff(canRotate, float32(rotationButtonSize+4), 0),
@@ -2955,12 +2957,26 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 		}
 	}
 	show, dmInputW := biliBarFit(w-fit.width(), base, widths, inlineDM && !hides(biliBarIDDanmakuInput))
+	more := barMoreFits(w-fit.width(), base, show[:], widths[:], biliBarSpeed, biliBarDanmakuInput)
+	if more && show[biliBarDanmakuInput] { // 更多 comes before a longer field
+		room := w - fit.width() - base - barMoreNeed
+		for i, iw := range widths {
+			if show[i] {
+				room -= iw
+			}
+		}
+		dmInputW = min(biliDMInputMaxW, biliDMInputMinW+room)
+	}
+	rest := func(i int) bool { return more && widths[i] > 0 && !show[i] } // in 更多
 	show[biliBarEpisodes] = show[epsFit]
-	if !hasAudio || !show[biliBarAudio] || hides(biliBarIDAudio) {
+	if !show[biliBarAudio] && !(rest(biliBarAudio) && bp.moreOpen) || !hasAudio || hides(biliBarIDAudio) {
 		bp.audioOpen = false
 	}
-	if !show[biliBarEpisodes] || hides(biliBarIDEpisodes) {
+	if !show[biliBarEpisodes] && !(rest(biliBarEpisodes) && bp.moreOpen) || hides(biliBarIDEpisodes) {
 		bp.epsOpen = false
+	}
+	if rest(biliBarDanmakuInput) {
+		dmInputW = biliDMInputMaxW
 	}
 	col := ui.Column(c.Key("bili-controls")).Absolute().Left(0).Right(0).Bottom(0).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
@@ -2982,10 +2998,7 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 			if bp.dragging {
 				shown = time.Duration(float64(dur) * float64(bp.dragAt))
 			}
-			for _, id := range order {
-				if i := biliBarCatalog.byID[id].root; hides(id) || i >= 0 && !show[i] {
-					continue
-				}
+			draw := func(id string) {
 				switch id {
 				case biliBarIDNav:
 					if hasMulti {
@@ -3038,6 +3051,8 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 							bp.chaptersOpen = false
 						}
 					}
+				case biliBarIDFolder:
+					a.barFolder(c, bp.hubItem(bp.currentPos()), bp)
 				case biliBarIDSponsor:
 					if strings.TrimSpace(a.sponsor.server) != "" {
 						spWas := bp.sponsor.menuOpen
@@ -3116,6 +3131,17 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 					}
 				}
 			}
+			var extra []func()
+			for _, id := range order {
+				switch i := biliBarCatalog.byID[id].root; {
+				case hides(id):
+				case i < 0 || show[i]:
+					draw(id)
+				case rest(i):
+					extra = append(extra, func() { draw(id) })
+				}
+			}
+			a.barMore(c, &bp.moreOpen, extra)
 			if bp.speedOpen || bp.volumeOpen {
 				bp.audioOpen = false
 			}
@@ -3157,8 +3183,8 @@ func (a *app) biliInlineDanmakuInput(c *ui.Context, bp *biliPlayer, width float3
 	})
 }
 
-// The items of the B 站 player's bar that give way when it is too narrow for
-// all of them, as hgBarItem: in this order, the first kept longest. Play, the
+// The items of the B 站 player's bar that go into 更多 when it is too narrow
+// for all of them, as hgBarItem: in this order, the first kept longest. Play, the
 // time, listen, volume, 网页全屏 and 全屏 always show.
 const (
 	biliBarDrawer   = iota // the comments and the parts beside, or over, the video
@@ -3180,6 +3206,7 @@ const (
 	biliBarDownload     // 下载 (#349), also below the stage
 	biliBarDanmakuInput // inline danmaku composer when no footer sits below the stage (#547)
 	biliBarClear
+	biliBarFolder        // 本地收藏夹 (#2028), also below the stage
 	biliBarSponsor       // 空降 (#278), once a server is set
 	biliBarStealth       // 隐身模式 (#370)
 	biliBarEpisodesSpare // 选集 while the side panel, which has it too, is open
