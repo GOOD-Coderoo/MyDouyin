@@ -1541,9 +1541,7 @@ func TestDouyinQRStageTimeoutStillRunsFallbackStages(t *testing.T) {
 	}
 }
 
-// #459 / #467: 关注 channel prepends live followed creators (and survives FollowLive
-// errors), 关注直播 channel lists live followed creators, Play refreshes preview live
-// rooms and records them to hub history, and 历史 merges watched live rooms with badge.
+// #2082: a room the feed previews plays with no chat, guests or history until it is entered.
 func TestDouyinFeedPreviewDoesNotEnterRoom(t *testing.T) {
 	t.Parallel()
 	hls := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -1592,6 +1590,9 @@ func TestDouyinFeedPreviewDoesNotEnterRoom(t *testing.T) {
 	}
 }
 
+// #459 / #467: 关注 channel prepends live followed creators (and survives FollowLive
+// errors), 关注直播 channel lists live followed creators, Play refreshes preview live
+// rooms and records them to hub history, and 历史 merges watched live rooms with badge.
 func TestDouyinFollowLivePlayAndHistoryMerge(t *testing.T) {
 	t.Parallel()
 	hls := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

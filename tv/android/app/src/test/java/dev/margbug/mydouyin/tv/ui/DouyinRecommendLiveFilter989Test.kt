@@ -110,6 +110,15 @@ class DouyinRecommendLiveFilter989Test {
         core.await { vm.remote is dev.margbug.mydouyin.tv.remote.RemoteState.Browse && vm.playback.session?.id == "live:0" && roomRequests().size >= 3 && roomRequests().last().contains("\"livePreview\":true") }
     }
 
+    @Config(sdk = [35], qualifiers = "zh-rCN-w1280dp-h800dp-land-mdpi")
+    @Test fun aTabletKeepsItsFullScreenButtonOverAPreview() {
+        val vm = open(hidesLive = false)
+        core.await { vm.playback.session?.id == "live:0" }
+        compose.onNodeWithText("点击进入直播间").assertExists()
+        compose.onNodeWithContentDescription("全屏观看").performClick()
+        compose.onNodeWithContentDescription("退出全屏").assertExists()
+    }
+
     @Test fun offByDefaultTheSwipeFeedKeepsTheLiveRooms() {
         val vm = core.readyVm(Mode.DOUYIN).also { vms += it }
         assertFalse(vm.douyinRecommendHidesLive)

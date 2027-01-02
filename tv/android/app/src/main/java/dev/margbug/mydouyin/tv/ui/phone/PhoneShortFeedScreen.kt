@@ -824,21 +824,21 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 modifier = Modifier.align(Alignment.BottomCenter),
                 dockRoom = if (host.embedded && vm.dockOverFeed() && !fullScreenButton) Modifier.aboveDock() else Modifier,
             )
-            if (fullScreenButton) {
-                PhoneIconButton(
-                    if (fullScreen) PhoneIcons.Minimize else PhoneIcons.Maximize,
-                    if (fullScreen) "退出全屏" else "全屏观看",
-                    { fullScreen = !fullScreen },
-                    Modifier.align(Alignment.TopEnd)
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))
-                        .padding(12.dp)
-                        .alpha(controlsOpacity),
-                    size = 40.dp,
-                    containerColor = Color(0x66000000),
-                    borderColor = Color(0x47FFFFFF),
-                    tint = Color.White,
-                )
-            }
+        }
+        if (fullScreenButton && chrome && session != null) {
+            PhoneIconButton(
+                if (fullScreen) PhoneIcons.Minimize else PhoneIcons.Maximize,
+                if (fullScreen) "退出全屏" else "全屏观看",
+                { fullScreen = !fullScreen },
+                Modifier.align(Alignment.TopEnd)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))
+                    .padding(12.dp)
+                    .alpha(controlsOpacity),
+                size = 40.dp,
+                containerColor = Color(0x66000000),
+                borderColor = Color(0x47FFFFFF),
+                tint = Color.White,
+            )
         }
 
         if (listening) ListenStage(vm, Modifier.matchParentSize())

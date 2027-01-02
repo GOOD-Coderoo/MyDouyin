@@ -5089,11 +5089,7 @@ class AppViewModel internal constructor(
     /** A swipe on the phone feed, modal or embedded: the embedded feed steps cards, a drama opened alone its episodes. */
     internal fun stepShortFeed(delta: Int) = shortStep(delta)
 
-    /**
-     * 选集 in the embedded drama feed (iOS `openDramaBinge`): the drama on screen goes full screen on its own,
-     * where swipes step its episodes. [episodeIndex] is the episode picked, null keeps the one playing where
-     * it is. Back returns to the feed at this drama.
-     */
+    /** Enters the 抖音 room the embedded feed previews. Back returns to the feed at this card. */
     internal fun enterLivePreview() {
         val card = playbackQueue?.current ?: return
         if (!inEmbeddedFeed || remote !is RemoteState.Browse || card.source != Mode.DOUYIN || !card.isLive) return
@@ -5103,6 +5099,11 @@ class AppViewModel internal constructor(
         playQueuedCard(request = requestFor(card))
     }
 
+    /**
+     * 选集 in the embedded drama feed (iOS `openDramaBinge`): the drama on screen goes full screen on its own,
+     * where swipes step its episodes. [episodeIndex] is the episode picked, null keeps the one playing where
+     * it is. Back returns to the feed at this drama.
+     */
     internal fun openDramaBinge(episodeIndex: Int? = null) {
         val card = playbackQueue?.current ?: return
         playbackQueue = PlaybackQueue(listOf(card), 0, null)
