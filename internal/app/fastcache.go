@@ -46,13 +46,21 @@ func (a *app) hgDiscoverCachePath(channel string) string {
 	if a.cacheDir == "" {
 		return ""
 	}
+	dir := a.cacheDir
+	if a.hg != nil && a.hg.auth.signedIn {
+		id := a.hg.auth.account.BizUserID
+		if id == "" {
+			return ""
+		}
+		dir = filepath.Join(dir, fmt.Sprintf("hg-%x", sha256.Sum256([]byte(id))))
+	}
 	switch channel {
 	case "", hgDiscoverChannels[0]:
-		return filepath.Join(a.cacheDir, "hg-discover.json")
+		return filepath.Join(dir, "hg-discover.json")
 	case "真人剧":
-		return filepath.Join(a.cacheDir, "hg-discover-live.json")
+		return filepath.Join(dir, "hg-discover-live.json")
 	case "漫剧":
-		return filepath.Join(a.cacheDir, "hg-discover-comic.json")
+		return filepath.Join(dir, "hg-discover-comic.json")
 	default:
 		return ""
 	}
@@ -153,10 +161,6 @@ func (a *app) loadHGDiscoverCache(h *hgApp, channel string) {
 }
 
 func (a *app) saveHGDiscoverCache(channel string, items []hg.Series) {
-	// These files are shared across logins. Only cache guest results.
-	if api := a.hg.auth.api; api != nil && api.LoggedIn() {
-		return
-	}
 	path := a.hgDiscoverCachePath(channel)
 	if path == "" || len(items) == 0 {
 		return

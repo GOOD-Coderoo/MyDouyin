@@ -134,6 +134,7 @@ func cctvFixtureServer(t *testing.T, epgBroken *atomic.Bool) *httptest.Server {
 			}
 			slug := strings.TrimSuffix(file, "_1/index.m3u8")
 			full := [][2]string{
+				{"3200000", "1920x1080"},
 				{"1800000", "1280x720"},
 				{"1350000", "1024x576"},
 				{"900000", "854x480"},
@@ -169,6 +170,8 @@ func cctvFixtureServer(t *testing.T, epgBroken *atomic.Bool) *httptest.Server {
 
 func qualitySuffix(res string) string {
 	switch res {
+	case "1920x1080":
+		return "fhd"
 	case "1280x720":
 		return "td"
 	case "1024x576":
@@ -399,8 +402,11 @@ func TestCCTVPluginSeedInstallBrowseAndResolve(t *testing.T) {
 		t.Fatalf("unexpected stream flags: %+v", stream)
 	}
 	wantMaster := srv.URL + "/cdn/txy/ldncctvwbcd/cdrmldcctv1_1/index.m3u8"
-	if stream.StreamURL != wantMaster {
-		t.Fatalf("StreamURL = %q, want %q", stream.StreamURL, wantMaster)
+	if !strings.HasSuffix(stream.StreamURL, "_fhd.m3u8") {
+		t.Fatalf("expected 1080p, got %q", stream.StreamURL)
+	}
+	if auto, err := inst.ResolvePlayable(ctx, "cctv1", "cdn-txy"); err != nil || auto.StreamURL != wantMaster {
+		t.Fatalf("adaptive stream = %q, err=%v", auto.StreamURL, err)
 	}
 	if stream.Headers["Referer"] != "https://tv.cctv.com/" {
 		t.Fatalf("missing Referer header: %+v", stream.Headers)

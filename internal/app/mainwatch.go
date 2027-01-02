@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -48,13 +50,24 @@ func watchMainThread(ctx context.Context, post func(func()), file string, after 
 		}
 		written = true
 		still = still.Round(100 * time.Millisecond)
-		buf := make([]byte, 16<<20)
-		buf = buf[:runtime.Stack(buf, true)]
-		head := fmt.Sprintf("%s: the main thread has not answered for %v\n\n", time.Now().Format(time.RFC3339), still)
-		if err := os.WriteFile(file, append([]byte(head), buf...), 0o644); err != nil {
+		buf := fmt.Appendf(make([]byte, 0, 16<<20), "%s: the main thread has not answered for %v\n\n", time.Now().Format(time.RFC3339), still)
+		n := runtime.Stack(buf[len(buf):cap(buf)], true)
+		buf = buf[:len(buf)+n]
+		if err := os.WriteFile(file, buf, 0o644); err != nil {
 			log.Printf("douyin: main thread stalled %v: %v", still, err)
 			continue
 		}
-		log.Printf("douyin: main thread stalled %v, stacks in %s", still, file)
+		// The next stall replaces the dump. Keep the earlier call sites in app.log.
+		var sites []string
+		for line := range strings.SplitSeq(string(mainGoroutine(buf)), "\n") {
+			if strings.HasPrefix(line, "\t") {
+				site, _, _ := strings.Cut(line[1:], " +")
+				sites = append(sites, filepath.Base(site))
+				if len(sites) == 8 {
+					break
+				}
+			}
+		}
+		log.Printf("douyin: main thread stalled %v at %s, stacks in %s", still, strings.Join(sites, " <- "), file)
 	}
 }

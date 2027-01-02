@@ -74,7 +74,14 @@ func TestHGDiscoverStaleWhileRevalidateCache(t *testing.T) {
 			{ID: "c2", Title: "缓存短剧二"},
 		},
 	}
-	writeJSONAtomic(filepath.Join(dir, "hg-discover.json"), snap)
+	account := hg.Account{BizUserID: "7001"}
+	previous := &app{cacheDir: dir, hg: &hgApp{auth: hgAuth{signedIn: true, account: account}}}
+	path := previous.hgDiscoverCachePath(snap.Channel)
+	writeJSONAtomic(path, snap)
+	previous.hg.auth.account.BizUserID = "7002"
+	if path == previous.hgDiscoverCachePath(snap.Channel) || path == filepath.Join(dir, "hg-discover.json") {
+		t.Fatal("recommendation cache shared across accounts")
+	}
 
 	gate := make(chan struct{})
 	svc := &stubHGService{
@@ -100,6 +107,9 @@ func TestHGDiscoverStaleWhileRevalidateCache(t *testing.T) {
 		},
 	})
 
+	a.newHGAccount = func(hg.Service) hgAccountAPI {
+		return &fakeHGAccount{loggedIn: true, account: account}
+	}
 	h := a.ensureHG()
 	h.root = hgRootDiscover
 	l := h.discoverList(hgDiscoverChannels[0])
@@ -130,11 +140,12 @@ func TestHGDiscoverStaleWhileRevalidateCache(t *testing.T) {
 	// Wait for the async cache update to finish before TempDir cleanup.
 	writeDeadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(writeDeadline) {
-		if raw, err := os.ReadFile(a.hgDiscoverCachePath(hgDiscoverChannels[0])); err == nil && bytes.Contains(raw, []byte(`"f1"`)) {
-			break
+		if raw, err := os.ReadFile(path); err == nil && bytes.Contains(raw, []byte(`"f1"`)) {
+			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	t.Fatal("signed-in recommendations were not cached")
 }
 
 func TestHGDiscoverStaleCacheKeptOnRefreshError(t *testing.T) {

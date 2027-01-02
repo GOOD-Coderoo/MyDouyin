@@ -469,6 +469,9 @@ type rawAppFeedItem struct {
 	RcmdReasonStyle struct {
 		Text string `json:"text"`
 	} `json:"rcmd_reason_style"`
+	MultiplyDesc struct {
+		Extra string `json:"extra"`
+	} `json:"multiply_desc"`
 	DescButton struct {
 		Text string `json:"text"`
 	} `json:"desc_button"`
@@ -552,6 +555,10 @@ func (it rawAppFeedItem) toVideo() (Video, bool) {
 		reason = strings.TrimSpace(it.RcmdReasonStyle.Text)
 	}
 
+	pubText := strings.TrimLeft(it.MultiplyDesc.Extra, " ·")
+	if date, err := time.Parse("2006年1月2日", pubText); err == nil {
+		pubText = date.Format("2006-01-02")
+	}
 	var pub time.Time
 	if it.CTime > 0 {
 		pub = time.Unix(int64(it.CTime), 0)
@@ -583,6 +590,7 @@ func (it rawAppFeedItem) toVideo() (Video, bool) {
 		Cover:    NormalizeImageURL(it.Cover),
 		Duration: dur,
 		PubDate:  pub,
+		PubText:  pubText,
 		Owner: Author{
 			MID:    int64(it.Args.UpID),
 			Name:   author,

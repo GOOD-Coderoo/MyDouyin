@@ -35,7 +35,9 @@ func TestCopyPreviousExit(t *testing.T) {
 		}
 		var copied string
 		writeClipboardText = func(s string) { copied = s }
-		a.copyDiagnostics()
+		a.posted = make(chan func(), 1)
+		a.copyDiagnostics(false)
+		drainPost(t, a)
 		for _, want := range []string{"exit +0ms begin source=window", "exit +32ms MFShutdown-returned hr=0x00000000", "exit +38ms media-stopped", "previous exit incomplete, last=media-stopped", "recent line"} {
 			if !strings.Contains(copied, want) {
 				t.Errorf("copied diagnostics missing %q", want)
@@ -109,7 +111,7 @@ func TestDiagnosticsIncludesLoopbackProxy(t *testing.T) {
 			"/stream.m3u8 listen=127.0.0.1:54321 requests=1 media_requests=0 upstream_bytes=0 self_probe=(ok) system_proxy=(manual=off) locator_calls=0", ""
 	}}
 	p.failWithStall(errNoPicture, noPictureFor, false, true, 0, 0)
-	d := (&app{}).diagnostics()
+	d := (&app{}).diagnosticSnapshot().diagnostics()
 	for _, want := range []string{"\n本地代理：listen=", "player stall:", "media_requests=0", "locator_calls=0"} {
 		if !strings.Contains(d, want) {
 			t.Errorf("copied diagnostics missing %q", want)
@@ -137,7 +139,7 @@ func TestCrashReachesDiagnostics(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err == nil {
 		t.Fatalf("child did not crash: %s", out)
 	}
-	d := (&app{}).diagnostics()
+	d := (&app{}).diagnosticSnapshot().diagnostics()
 	for _, want := range []string{"版本：", "系统：", "进程资源：", "播放器 活跃 ", "--- 最近日志", "douyin: start", "--- 上次闪退", "panic: boom from a goroutine", "TestCrashReachesDiagnostics.func"} {
 		if !strings.Contains(d, want) {
 			t.Fatalf("diagnostics lack %q:\n%s", want, d)
@@ -214,7 +216,7 @@ func TestCrashLogRestoredAfterOverwrite(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err == nil {
 		t.Fatalf("child did not crash: %s", out)
 	}
-	d := (&app{}).diagnostics()
+	d := (&app{}).diagnosticSnapshot().diagnostics()
 	if !strings.Contains(d, "panic: boom after overwrite") {
 		t.Fatalf("diagnostics missed restored crash log:\n%s", d)
 	}
@@ -272,7 +274,7 @@ func TestSoftwareRenderSettingAndEnv(t *testing.T) {
 	if got := os.Getenv("MYGO_GPU"); got != "0" {
 		t.Fatalf("MYGO_GPU = %q, want 0", got)
 	}
-	if got := loaded.diagnostics(); !strings.Contains(got, "渲染模式：软件渲染（MYGO_GPU=0）") {
+	if got := loaded.diagnosticSnapshot().diagnostics(); !strings.Contains(got, "渲染模式：软件渲染（MYGO_GPU=0）") {
 		t.Fatalf("diagnostics missing software render mode:\n%s", got)
 	}
 
@@ -367,16 +369,16 @@ func TestOpenFeedbackIssueButton(t *testing.T) {
 		settingsOpen:    true,
 		settingsWasOpen: true,
 		settingsPage:    settingsAbout,
+		posted:          make(chan func(), 4),
 	})
 	tt := newTester(a)
 	tt.Frame()
 	if err := tt.Click(tl("一键反馈")); err != nil {
 		t.Fatalf("click 一键反馈: %v; texts=%q", err, tt.Texts())
 	}
-	tt.Frame()
-	if !tt.HasText(tl("已打开问题反馈页，完整诊断信息也已复制到剪贴板")) {
-		t.Fatalf("expected feedback toast on screen, got texts=%q", tt.Texts())
-	}
+	waitUntil(t, a, tt, "feedback", func() bool {
+		return tt.HasText(tl("已打开问题反馈页，完整诊断信息也已复制到剪贴板"))
+	})
 	if len(copied) != 1 || !strings.Contains(copied[0], "版本：") {
 		t.Fatalf("copied diagnostics = %q", copied)
 	}
@@ -388,7 +390,8 @@ func TestOpenFeedbackIssueButton(t *testing.T) {
 	}
 
 	openErr = errors.New("no browser")
-	a.openFeedbackIssue()
+	a.copyDiagnostics(true)
+	drain(t, a, func() bool { return strings.Contains(a.toast, "打不开浏览器") })
 	if !strings.Contains(a.toast, "打不开浏览器：no browser") {
 		t.Fatalf("error toast = %q", a.toast)
 	}

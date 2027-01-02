@@ -571,8 +571,8 @@ func (a *app) refreshHubHistory() {
 	}()
 }
 
-// hubEnsureWatched sets up every mode the timeline has entries from, so its
-// own history joins in and its covers load. A phone-only 红果 account can
+// hubEnsureWatched sets up watched built-ins. pluginHubProvider.Recent reads
+// plugin history in the background without opening the plugin. A 红果 account can
 // have a saved session or cache without a single local watch.
 func (a *app) hubEnsureWatched() {
 	seen := map[hub.Source]bool{}
@@ -591,15 +591,8 @@ func (a *app) hubEnsureWatched() {
 				seen[hub.Ximalaya] = true
 			}
 		}
-		for _, m := range a.pluginManifests() {
-			if hp := a.pluginHistoryPath(m.ID); hp != "" {
-				if _, err := os.Stat(hp); err == nil {
-					seen[hub.Source(m.ID)] = true
-				}
-			}
-		}
 	}
-	for _, src := range a.allHubSources() {
+	for _, src := range builtinHubSources {
 		if seen[src] && src != hub.TikTok { // TikTok has no history of its own and shares the app's images
 			a.hubEnsure(src)
 		}
