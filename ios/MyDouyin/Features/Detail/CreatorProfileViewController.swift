@@ -1552,7 +1552,7 @@ final class DouyinCreatorWorkCell: UICollectionViewCell {
         liveBadge.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(liveBadge)
 
-        playingBadge.configure(text: "正在看", fill: Theme.accent(for: .douyin), ink: .white)
+        playingBadge.configure(text: "刚刚在看", fill: Theme.accent(for: .douyin), ink: .white)
         playingBadge.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(playingBadge)
         contentView.layer.borderColor = UIColor(hex: 0xFE2C55).cgColor

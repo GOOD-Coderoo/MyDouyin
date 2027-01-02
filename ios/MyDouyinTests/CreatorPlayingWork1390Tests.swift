@@ -55,7 +55,7 @@ final class CreatorPlayingWork1390Tests: XCTestCase {
         await waitFor("the newer works", in: window) { grid.numberOfItems(inSection: 1) == 30 }
         await waitFor("works on both sides", in: window) { self.y(of: 497, in: grid) != nil && self.y(of: 503, in: grid) != nil }
         XCTAssertEqual(y(of: 500, in: grid) ?? -1, 422, accuracy: 60, "the video is mid-screen")
-        XCTAssertEqual(grid.visibleCells.filter { $0.shows("正在看") }.map { $0.shows("1500") }, [true], "it alone is marked")
+        XCTAssertEqual(grid.visibleCells.filter { $0.shows("刚刚在看") }.map { $0.shows("1500") }, [true], "it alone is marked")
         XCTAssertEqual(requests().filter { $0["cursor"] == "newer2" }.count, 0, "the next batch waits for a scroll")
 
         grid.setContentOffset(CGPoint(x: 0, y: 200), animated: false)
@@ -90,7 +90,7 @@ final class CreatorPlayingWork1390Tests: XCTestCase {
         MockURLProtocol.route(path, 200, page(0...17, next: "older", hero: true))
         let (creator, grid) = try await openCreator(harness)
         await waitFor("the newest works", in: window) { self.y(of: 0, in: grid) != nil }
-        XCTAssertFalse(creator.view.shows("正在看"))
+        XCTAssertFalse(creator.view.shows("刚刚在看"))
         XCTAssertEqual(grid.contentOffset.y, 0, accuracy: 1, "the page starts at its top")
     }
 

@@ -4161,9 +4161,9 @@ class AppViewModel internal constructor(
         val name = s?.author?.ifEmpty { null } ?: card?.author.orEmpty()
         val avatar = s?.authorAvatar?.ifEmpty { null } ?: card?.authorAvatarUrl.orEmpty()
         val authorToken = s?.authorToken?.ifEmpty { null } ?: card?.authorToken.orEmpty()
-        // On phones 抖音's page opens at the video (#1399). A live room, a 合集 card and a 私信 video
+        // 抖音's page opens at the video (#1399, on a TV #2088). A live room, a 合集 card and a 私信 video
         // (live:, mix:, dmvideo:) are not among the author's works.
-        val videoId = s?.takeIf { touchRouting && source == Mode.DOUYIN }?.let(::commentTargetId).orEmpty()
+        val videoId = s?.takeIf { source == Mode.DOUYIN }?.let(::commentTargetId).orEmpty()
         // Let the host platform read its own follow state when opening a MyLive creator.
         val host = creatorModeOf(source, s?.id ?: card?.id.orEmpty())
         return CreatorUi(
