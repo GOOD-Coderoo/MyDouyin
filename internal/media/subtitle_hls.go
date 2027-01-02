@@ -17,19 +17,31 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 const subtitleAudioHeader = "X-MyDouyin-Subtitle-Audio"
 
+// fMP4 access units need not end at the video/EXTINF boundary. Keep their real
+// PCM interval, but never let a malformed track allocate an unbounded segment
+// or make an arbitrarily old fragment relevant to a new read.
+const subtitleFMP4MaxLead = time.Second
+const subtitleFMP4MaxSpill = time.Second
+
+var errSubtitleFMP4Span = errors.New("HLS 音频分段时间或音画偏移超出支持范围")
+
 type subtitleHLS struct {
-	root, media string
-	live        bool
-	vod         []subtitleSegment
-	cache       map[string][]byte
-	timeline    map[int64]time.Duration
-	last        subtitleSegment
-	decoded     SubtitlePCM
+	root, media      string
+	live             bool
+	vod              []subtitleSegment
+	cache            map[string][]byte
+	timeline         map[int64]time.Duration
+	playbackTimeline *liveHLSTimeline
+	clockFallback    atomic.Pointer[SubtitlePlaybackTimelineDiagnostics]
+	readHistory      liveHLSReadHistory
+	last             subtitleSegment
+	decoded          SubtitlePCM
 }
 
 type subtitleResource struct{ url, byteRange string }
@@ -43,14 +55,125 @@ type subtitleSegment struct {
 	gap        bool
 }
 
+// Only the explicit SABR muxed-TS producer shares this audio-span contract.
+// Ordinary TS and legacy transformed live inputs retain their EXTINF behavior.
+// The adapter identity is immutable after preparation; no URL suffix is proof.
+func (h *subtitleHLS) sharedSABRTS() bool {
+	return h.playbackTimed() && h.playbackTimeline.sabr != nil
+}
+
+// The native clock is immutable evidence, not a clock we can rebase when a
+// stream changes. A reader that loses that evidence can still use the existing
+// uncalibrated live reader, but must tell its session that cue times changed
+// contract. Only the read owner changes the fallback; session probes are atomic.
+func (h *subtitleHLS) playbackTimed() bool {
+	return h.live && h.playbackTimeline != nil && h.clockFallback.Load() == nil
+}
+
+func (h *subtitleHLS) playbackDiagnostics() SubtitlePlaybackTimelineDiagnostics {
+	if d := h.clockFallback.Load(); d != nil {
+		return *d
+	}
+	return h.playbackTimeline.diagnostics()
+}
+
+func (h *subtitleHLS) fallbackPlaybackClock(err error) bool {
+	if !h.playbackTimed() || h.playbackTimeline.sabr != nil ||
+		!(errors.Is(err, errLiveHLSTimeline) || errors.Is(err, errLiveHLSChanged) || errors.Is(err, errLiveHLSFormat) || errors.Is(err, errLiveHLSHistory)) {
+		return false
+	}
+	d := h.playbackTimeline.diagnostics()
+	d.Mode, d.FirstSeq = "legacy", nil
+	if d.Reason == "" {
+		d.Reason = "timeline_unproven"
+	}
+	// Cached initialization bytes or an overlapping sequence from the old epoch
+	// cannot establish the new stream's identity, even if its path is unchanged.
+	clear(h.cache)
+	clear(h.timeline)
+	h.last, h.decoded, h.readHistory = subtitleSegment{}, SubtitlePCM{}, liveHLSReadHistory{}
+	h.vod = nil
+	h.clockFallback.Store(&d)
+	return true
+}
+
+func (h *subtitleHLS) playbackPCMError() error {
+	if h.playbackTimed() {
+		return h.playbackTimeline.snapshot().Err
+	}
+	return nil
+}
+
 func (h *subtitleHLS) read(ctx context.Context, at, length time.Duration) (SubtitlePCM, error) {
-	out := newSubtitlePCM(at, length)
+	out, err := h.readOnce(ctx, at, length)
+	if h.fallbackPlaybackClock(err) {
+		// One bounded reread drops all PCM assembled under the lost shared
+		// mapping. Fetch/parse/decode/network failures still leave through the
+		// normal error path; they never become an unbounded retry loop.
+		if err := ctx.Err(); err != nil {
+			return SubtitlePCM{}, err
+		}
+		return h.readOnce(ctx, at, length)
+	}
+	return out, err
+}
+
+func (h *subtitleHLS) readOnce(ctx context.Context, at, length time.Duration) (out SubtitlePCM, err error) {
+	// Native playlist refreshes can reject any shared clock during a fetch,
+	// decode, cached read or cancellation. No return path may publish PCM from
+	// that rejected epoch, including samples collected earlier in this call.
+	defer func() {
+		if clockErr := h.playbackPCMError(); clockErr != nil {
+			h.last, h.decoded = subtitleSegment{}, SubtitlePCM{}
+			out, err = SubtitlePCM{}, clockErr
+		} else if h.playbackTimed() && (errors.Is(err, errLiveHLSTimeline) || errors.Is(err, errLiveHLSChanged) || errors.Is(err, errLiveHLSFormat) || errors.Is(err, errLiveHLSHistory)) {
+			out = SubtitlePCM{}
+		}
+	}()
+	out = newSubtitlePCM(at, length)
 	for len(out.Samples) < cap(out.Samples) {
 		segments, complete, err := h.playlist(ctx, out.End)
 		if err != nil {
+			if clockErr := h.playbackPCMError(); clockErr != nil {
+				return SubtitlePCM{}, clockErr
+			}
 			return out, err
 		}
 		for _, seg := range segments {
+			// Legacy live sources may be transformed (for example FLV to
+			// short MAP fragments) without a proven native playback clock.
+			// Keep their existing EXTINF read contract at an unpublished edge.
+			if seg.init.url != "" && (!h.live || h.playbackTimed()) || h.sharedSABRTS() {
+				if seg.start+seg.dur+subtitleFMP4MaxSpill <= out.End || len(out.Samples) == cap(out.Samples) {
+					continue
+				}
+				if seg.gap {
+					out.pad(min(max(0, int((seg.start+seg.dur-out.End).Round(pcmTick)/pcmTick)), cap(out.Samples)-len(out.Samples)))
+					continue
+				}
+				if seg != h.last {
+					pcm, err := h.decode(ctx, seg)
+					if err != nil {
+						if clockErr := h.playbackPCMError(); clockErr != nil {
+							return SubtitlePCM{}, clockErr
+						}
+						return out, err
+					}
+					h.last, h.decoded = seg, pcm
+				}
+				// Do not pad to video start/end: the preceding audio may spill
+				// past that cut, and this fragment may start before it. appendAt
+				// only inserts silence for an actual gap between audio intervals.
+				if h.decoded.End > out.End {
+					if h.decoded.Start > out.End && h.playbackTimed() {
+						if err := h.playbackTimeline.checkReadHistory(out.End, h.readHistory, subtitleFMP4MaxSpill); err != nil {
+							return SubtitlePCM{}, err
+						}
+					}
+					out.appendAt(h.decoded.Start, h.decoded.Samples)
+				}
+				continue
+			}
 			if seg.start+seg.dur <= out.End || len(out.Samples) == cap(out.Samples) {
 				continue
 			}
@@ -72,10 +195,25 @@ func (h *subtitleHLS) read(ctx context.Context, at, length time.Duration) (Subti
 			}
 			out.pad(min(max(0, int((seg.start+seg.dur-out.End).Round(pcmTick)/pcmTick)), cap(out.Samples)-len(out.Samples)))
 		}
+		// A native epoch change may arrive after the playlist was aligned.
+		if err := h.playbackPCMError(); err != nil {
+			return SubtitlePCM{}, err
+		}
 		if len(out.Samples) == cap(out.Samples) {
 			return out, nil
 		}
 		if complete {
+			// Only a completed playlist proves there can be no later fragment
+			// covering a short audio tail before the final video boundary.
+			if len(segments) > 0 {
+				last := segments[len(segments)-1]
+				if last.init.url != "" {
+					out.pad(min(max(0, int((last.start+last.dur-out.End).Round(pcmTick)/pcmTick)), cap(out.Samples)-len(out.Samples)))
+				}
+			}
+			if len(out.Samples) == cap(out.Samples) {
+				return out, nil
+			}
 			return out, io.EOF
 		}
 		select {
@@ -88,6 +226,7 @@ func (h *subtitleHLS) read(ctx context.Context, at, length time.Duration) (Subti
 }
 
 func (h *subtitleHLS) playlist(ctx context.Context, at time.Duration) ([]subtitleSegment, bool, error) {
+	h.readHistory = liveHLSReadHistory{}
 	if h.vod != nil {
 		return h.vod, true, nil
 	}
@@ -115,7 +254,31 @@ func (h *subtitleHLS) playlist(ctx context.Context, at time.Duration) ([]subtitl
 		h.media = rawURL
 		complete := strings.Contains(text, "#EXT-X-ENDLIST")
 		if h.live && len(segments) > 0 {
-			h.alignLive(segments, at)
+			if h.playbackTimed() {
+				ready, err := h.playbackTimeline.align(segments, text)
+				if err != nil {
+					return nil, false, err
+				}
+				if !ready {
+					return nil, false, nil
+				}
+				queryAt := at
+				if segments[0].init.url != "" || h.sharedSABRTS() {
+					// Decode bounded preroll again on every seek/reread rather
+					// than depending on the previous call's single PCM cache.
+					queryAt -= subtitleFMP4MaxSpill
+				}
+				segments, h.readHistory = h.playbackTimeline.readSegments(queryAt, segments)
+				var historyOffset time.Duration
+				if len(segments) > 0 && (segments[0].init.url != "" || h.sharedSABRTS()) {
+					historyOffset = -subtitleFMP4MaxLead
+				}
+				if err := h.playbackTimeline.checkReadHistory(at, h.readHistory, historyOffset); err != nil {
+					return nil, false, err
+				}
+			} else {
+				h.alignLive(segments, at)
+			}
 		} else if complete {
 			h.vod = segments
 		}
@@ -129,6 +292,9 @@ func (h *subtitleHLS) alignLive(segments []subtitleSegment, at time.Duration) {
 	// the overlapping sequence number so sliding playlists never reset time.
 	first := max(0, len(segments)-3)
 	offset := at - segments[first].start
+	if h.timeline == nil {
+		h.timeline = make(map[int64]time.Duration)
+	}
 	for _, seg := range segments {
 		if previous, ok := h.timeline[seg.seq]; ok {
 			offset = previous - seg.start
@@ -336,6 +502,9 @@ func (h *subtitleHLS) decode(ctx context.Context, seg subtitleSegment) (Subtitle
 	if err != nil {
 		return SubtitlePCM{}, err
 	}
+	if err := h.playbackPCMError(); err != nil {
+		return SubtitlePCM{}, err
+	}
 	if seg.key != "" {
 		key, err := h.cached(ctx, subtitleResource{url: seg.key}, aes.BlockSize)
 		if err != nil {
@@ -348,6 +517,7 @@ func (h *subtitleHLS) decode(ctx context.Context, seg subtitleSegment) (Subtitle
 	}
 	var ext string
 	var audioOffset time.Duration
+	preserveSpan := seg.init.url != ""
 	if seg.init.url != "" {
 		init, err := h.cached(ctx, seg.init, 8<<20)
 		if err != nil {
@@ -364,6 +534,9 @@ func (h *subtitleHLS) decode(ctx context.Context, seg subtitleSegment) (Subtitle
 			return SubtitlePCM{}, err
 		}
 		ext = ".mp4"
+		preserveSpan = h.sharedSABRTS()
+	} else if h.sharedSABRTS() {
+		return SubtitlePCM{}, errSubtitleCodec // the explicit producer promises muxed TS bytes
 	} else {
 		u, _ := url.Parse(seg.url)
 		ext = strings.ToLower(path.Ext(u.Path))
@@ -388,11 +561,14 @@ func (h *subtitleHLS) decode(ctx context.Context, seg subtitleSegment) (Subtitle
 	}
 	done := make(chan result, 1)
 	go func() {
-		pcm, err := decodeSubtitleSegment(decodeCtx, data, ext, seg, audioOffset)
+		pcm, err := decodeSubtitleSegmentSpan(decodeCtx, data, ext, seg, audioOffset, preserveSpan)
 		done <- result{pcm, err}
 	}()
 	select {
 	case decoded := <-done:
+		if err := h.playbackPCMError(); err != nil {
+			return SubtitlePCM{}, err
+		}
 		return decoded.pcm, decoded.err
 	case <-decodeCtx.Done():
 		if ctx.Err() != nil {
@@ -403,6 +579,10 @@ func (h *subtitleHLS) decode(ctx context.Context, seg subtitleSegment) (Subtitle
 }
 
 func decodeSubtitleSegment(ctx context.Context, data []byte, ext string, seg subtitleSegment, audioOffset time.Duration) (SubtitlePCM, error) {
+	return decodeSubtitleSegmentSpan(ctx, data, ext, seg, audioOffset, seg.init.url != "")
+}
+
+func decodeSubtitleSegmentSpan(ctx context.Context, data []byte, ext string, seg subtitleSegment, audioOffset time.Duration, preserveSpan bool) (SubtitlePCM, error) {
 	file, err := os.CreateTemp("", "mydouyin-subtitle-*"+ext)
 	if err != nil {
 		return SubtitlePCM{}, errors.New("无法创建音频解码临时文件")
@@ -412,13 +592,70 @@ func decodeSubtitleSegment(ctx context.Context, data []byte, ext string, seg sub
 	if closeErr := file.Close(); writeErr != nil || closeErr != nil {
 		return SubtitlePCM{}, errors.New("无法写入音频解码临时文件")
 	}
-	out := newSubtitlePCM(seg.start, seg.dur)
+	return collectSubtitleSegmentPCMSpan(seg, audioOffset, data, preserveSpan, func(emit func(time.Duration, []int16) bool) error {
+		return decodeSubtitlePCM(ctx, file.Name(), 0, emit)
+	})
+}
+
+// collectSubtitleSegmentPCM keeps its existing MAP/non-MAP testing contract.
+func collectSubtitleSegmentPCM(seg subtitleSegment, audioOffset time.Duration, data []byte, decode func(func(time.Duration, []int16) bool) error) (SubtitlePCM, error) {
+	return collectSubtitleSegmentPCMSpan(seg, audioOffset, data, seg.init.url != "", decode)
+}
+
+// Proven audio spans are anchored to the first decoder callback, including a
+// negative preroll timestamp. Padding/clipping belongs to the requested Read,
+// not to each video fragment. The callback seam also permits exact, portable
+// timing/bounds tests without replacing a decoder globally.
+func collectSubtitleSegmentPCMSpan(seg subtitleSegment, audioOffset time.Duration, data []byte, preserveSpan bool, decode func(func(time.Duration, []int16) bool) error) (SubtitlePCM, error) {
+	var out SubtitlePCM
+	var span, slack time.Duration
+	if preserveSpan {
+		var err error
+		span, slack, err = subtitleFMP4PCMSpan(data, seg.dur, audioOffset)
+		if err != nil {
+			return SubtitlePCM{}, err
+		}
+	} else {
+		out = newSubtitlePCM(seg.start, seg.dur)
+	}
+	var boundsErr error
 	haveAudio := false
-	err = decodeSubtitlePCM(ctx, file.Name(), 0, func(at time.Duration, pcm []int16) bool {
+	err := decode(func(at time.Duration, pcm []int16) bool {
+		if preserveSpan {
+			if len(pcm) == 0 {
+				return true
+			}
+			// Check callback time/count before arithmetic, padding or append.
+			// A decoder going beyond its declared span is an error, never a
+			// silently truncated, apparently successful subtitle interval.
+			if at < -2*subtitleFMP4MaxLead || at > seg.dur+subtitleFMP4MaxLead+subtitleFMP4MaxSpill ||
+				len(pcm) > int((seg.dur+subtitleFMP4MaxLead+subtitleFMP4MaxSpill)/pcmTick) {
+				boundsErr = errSubtitleFMP4Span
+				return false
+			}
+			relative := audioOffset + at
+			if relative < -subtitleFMP4MaxLead || relative+time.Duration(len(pcm))*pcmTick > seg.dur+subtitleFMP4MaxSpill {
+				boundsErr = errSubtitleFMP4Span
+				return false
+			}
+			if !haveAudio {
+				out = newSubtitlePCM(seg.start+relative, min(span+slack, seg.dur+subtitleFMP4MaxSpill-relative))
+			}
+		}
 		haveAudio = haveAudio || len(pcm) > 0
-		out.appendAt(seg.start+audioOffset+at, pcm)
+		consumed := out.appendAt(seg.start+audioOffset+at, pcm)
+		if preserveSpan {
+			if consumed != len(pcm) {
+				boundsErr = errSubtitleFMP4Span
+				return false
+			}
+			return true
+		}
 		return len(out.Samples) < cap(out.Samples)
 	})
+	if boundsErr != nil {
+		return SubtitlePCM{}, boundsErr
+	}
 	if err != nil && !errors.Is(err, io.EOF) {
 		return SubtitlePCM{}, err
 	}
@@ -426,6 +663,41 @@ func decodeSubtitleSegment(ctx context.Context, data []byte, ext string, seg sub
 		return SubtitlePCM{}, errSubtitleCodec
 	}
 	return out, nil
+}
+
+// The audio-only remux has zero-based DTS and explicit sample durations. Its
+// span (including real internal holes) bounds the buffer; two access units of
+// slack accommodate native codec preroll/resampling without assuming that the
+// first decoded sample is at zero. Absolute lead/spill limits remain stricter.
+func subtitleFMP4PCMSpan(data []byte, videoDuration, audioOffset time.Duration) (time.Duration, time.Duration, error) {
+	if videoDuration <= 0 || videoDuration > 180*time.Second || audioOffset < -subtitleFMP4MaxLead || audioOffset > subtitleFMP4MaxLead {
+		return 0, 0, errSubtitleFMP4Span
+	}
+	meta, err := parseInitTrack(data, false)
+	if err != nil || meta.Timescale == 0 {
+		return 0, 0, errSubtitleCodec
+	}
+	samples, err := ParseMoofSegment(data, meta)
+	if err != nil || len(samples) == 0 {
+		return 0, 0, errSubtitleCodec
+	}
+	maxSpan := videoDuration + subtitleFMP4MaxLead + subtitleFMP4MaxSpill
+	maxTicks := int64(maxSpan/time.Second)*int64(meta.Timescale) + int64(maxSpan%time.Second)*int64(meta.Timescale)/int64(time.Second)
+	var end, packet int64
+	for _, sample := range samples {
+		duration := int64(sample.Dur)
+		if sample.DTS < 0 || duration == 0 || sample.DTS > maxTicks-duration {
+			return 0, 0, errSubtitleFMP4Span
+		}
+		end = max(end, sample.DTS+duration)
+		packet = max(packet, duration)
+	}
+	span := scaleSubtitleTime(end, meta.Timescale)
+	packetDuration := scaleSubtitleTime(packet, meta.Timescale)
+	if packetDuration > subtitleFMP4MaxLead || span <= 0 || audioOffset+span > videoDuration+subtitleFMP4MaxSpill {
+		return 0, 0, errSubtitleFMP4Span
+	}
+	return span, 2*packetDuration + 2*pcmTick, nil
 }
 
 func decryptSubtitleSegment(data, key []byte, ivHex string, seq int64) error {

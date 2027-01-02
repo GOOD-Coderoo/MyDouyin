@@ -346,7 +346,7 @@ func openDASH(proxyURL string, p *dashPlan, pixels bool) (*Live, error) {
 	}
 	l, err := openAsset(comp, true, pixels)
 	if err == nil {
-		l.subtitleInput = subtitleLocation{proxyURL, nil} // subtitles read the HLS
+		l.subtitleInput = subtitleLocation{url: proxyURL} // subtitles read the HLS
 	}
 	return l, err
 }
@@ -360,7 +360,7 @@ func openStream(url string, headers map[string]string, vod, pixels bool) (*Live,
 	l, err := openAsset(asset, vod, pixels)
 	if err == nil {
 		l.hls = urlExt(url, "") == ".m3u8"
-		l.subtitleInput = subtitleLocation{url, headers}
+		l.subtitleInput = subtitleLocation{url: url, headers: headers}
 	}
 	return l, err
 }

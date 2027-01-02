@@ -108,9 +108,11 @@ func openProxiedVideo(ctx context.Context, original string, release func(), vod 
 			l.route = route
 			l.diagRoute = route
 			l.subtitleInput.url = original
+			l.subtitleInput.clockDiagnostic = SubtitlePlaybackTimelineDiagnostics{Mode: "legacy", Reason: "split_player"}
 			return l, nil
 		}
 	}
+	timeline, clockDiagnostic := route.prepareSubtitleTimelineWithDiagnostics(original, vod)
 	vp, err := openVideoURL(original)
 	if err != nil {
 		if route != nil {
@@ -128,6 +130,8 @@ func openProxiedVideo(ctx context.Context, original string, release func(), vod 
 	l.route = route
 	l.diagRoute = route
 	l.subtitleInput.url = original
+	l.subtitleInput.timeline = timeline
+	l.subtitleInput.clockDiagnostic = clockDiagnostic
 	if route != nil && route.split != nil {
 		// native: the same playlist, its segments served whole once the
 		// split sound fails (restoreNative, #259)

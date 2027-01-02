@@ -67,26 +67,58 @@ func transcribe(ctx context.Context, client *http.Client, cfg Config, pcm []int1
 }
 
 func (r transcription) cues(chunk media.SubtitlePCM) []Cue {
+	cues, _ := r.cuesWithStats(chunk)
+	return cues
+}
+
+// cueFilterStats contains counts only. Ordinary logs must not retain speech,
+// returned transcript text, model prompts or signed media addresses.
+type cueFilterStats struct {
+	RawSegments, NonemptySegments, Accepted                    int
+	DropEmpty, DropNoSpeech, DropInvalidTime, DropOutsideInput int
+	TextFallback                                               bool
+}
+
+func (r transcription) cuesWithStats(chunk media.SubtitlePCM) ([]Cue, cueFilterStats) {
 	var cues []Cue
+	stats := cueFilterStats{RawSegments: len(r.Segments)}
 	if len(r.Segments) == 0 {
 		if text := strings.TrimSpace(r.Text); text != "" {
-			return []Cue{{Start: chunk.Start, End: chunk.End, Text: text}}
+			stats.Accepted, stats.TextFallback = 1, true
+			return []Cue{{Start: chunk.Start, End: chunk.End, Text: text}}, stats
 		}
-		return nil
+		return nil, stats
 	}
 	length := chunk.End - chunk.Start
 	for _, seg := range r.Segments {
 		text := strings.TrimSpace(seg.Text)
-		if text == "" || seg.NoSpeech >= 0.8 || seg.End <= seg.Start || seg.End <= 0 || seg.Start >= length.Seconds() {
+		if text == "" {
+			stats.DropEmpty++
+			continue
+		}
+		stats.NonemptySegments++
+		if seg.NoSpeech >= 0.8 {
+			stats.DropNoSpeech++
+			continue
+		}
+		if math.IsNaN(seg.Start) || math.IsNaN(seg.End) || math.IsInf(seg.Start, 0) || math.IsInf(seg.End, 0) || seg.End <= seg.Start {
+			stats.DropInvalidTime++
+			continue
+		}
+		if seg.End <= 0 || seg.Start >= length.Seconds() {
+			stats.DropOutsideInput++
 			continue
 		}
 		start := chunk.Start + time.Duration(max(0, seg.Start)*float64(time.Second))
 		end := chunk.Start + time.Duration(min(length.Seconds(), seg.End)*float64(time.Second))
 		if end > start {
 			cues = append(cues, Cue{Start: start, End: end, Text: text})
+		} else {
+			stats.DropOutsideInput++
 		}
 	}
-	return cues
+	stats.Accepted = len(cues)
+	return cues, stats
 }
 
 func writeWAV(dst io.Writer, pcm []int16) {
