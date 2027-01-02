@@ -176,7 +176,7 @@ func TestTVBoxDeadLineGivesWayOrNamesItsHost1411(t *testing.T) {
 	if st := do(true, "POST", "/api/v1/play", PlayRequest{Source: ModeTVBox, ID: "hot::two", RouteID: "route-0", EpisodeIndex: 1}, &s); st != http.StatusOK {
 		t.Fatalf("play with a line left: HTTP %d", st)
 	}
-	if len(s.Routes) != 3 || !s.Routes[2].Active || s.Routes[0].Active || s.CurrentEpisodeIndex != 0 || s.Subtitle != "第2集 · lz" {
+	if len(s.Routes) != 3 || !s.Routes[2].Active || s.Routes[0].Active || s.CurrentEpisodeIndex != 0 || s.Subtitle != "第2集 · lz · 伴侣解析" {
 		t.Errorf("session = %q, episode %d, routes %+v, want episode 2 on lz", s.Subtitle, s.CurrentEpisodeIndex, s.Routes)
 	}
 	for id, says := range map[string]string{"hot::one": "dead.example", "hot::gone": "没有返回影片内容"} {

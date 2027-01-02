@@ -928,7 +928,7 @@ class PlaybackController(
     private val liveHardwareFailed = HashSet<String>()
     internal val PlaySession?.decodesInSoftware: Boolean get() = this != null &&
         (softwareVideoTitle == titleKey || isLive && (titleKey in liveHardwareFailed || liveHardwareFailed.size >= 2 ||
-            isTv && (source.id == "cctv" || source == Mode.TVBOX) && streamKind == StreamType.HLS && legacyMstarAvc))
+            isTv && streamKind == StreamType.HLS && legacyMstarAvc))
 
     private val legacyMstarAvc by lazy {
         android.os.Build.VERSION.SDK_INT <= 22 && hasDecoder { it.equals("OMX.MS.AVC.Decoder", ignoreCase = true) }

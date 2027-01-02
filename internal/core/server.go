@@ -376,7 +376,7 @@ func (c *Core) feed(r *http.Request) (any, error) {
 	p, err := a.Feed(r.Context(), fq)
 	// The Yangshipin resolver is desktop-only. Mobile can play the user's
 	// satellite channels through the same TVBox routes as the live list.
-	if m == "cctv" && err == nil && len(p.Items) == 0 && !plugin.CCTVLiveBridgeAvailable() &&
+	if _, isPlugin := a.(*pluginMode); isPlugin && err == nil && len(p.Items) == 0 && !plugin.CCTVLiveBridgeAvailable() &&
 		(fq.Channel == "weishi" || filter.Get("category") == "weishi") {
 		box, err := c.modeLocked(ModeTVBox)
 		if err != nil {
