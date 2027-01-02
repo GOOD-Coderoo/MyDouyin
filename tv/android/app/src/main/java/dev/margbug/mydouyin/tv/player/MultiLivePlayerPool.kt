@@ -63,6 +63,8 @@ class MultiLivePlayerPool(
     private val playerFor: (CoreClient, PlaySession) -> Player,
     /** The main room's player, whose volume follows [activeIndex] too. */
     private val mainPlayer: () -> Player?,
+    /** The level the main room plays at while it is heard. */
+    private val mainVolume: () -> Float = { 1f },
 ) {
     var mode by mutableStateOf(LiveGridMode.SINGLE)
         private set
@@ -147,7 +149,7 @@ class MultiLivePlayerPool(
 
     /** Re-applies the volumes, as after the main player is rebuilt (onStart, codec recovery). */
     fun applyVolumes() {
-        mainPlayer()?.volume = if (activeIndex == 0) 1f else 0f
+        mainPlayer()?.volume = if (activeIndex == 0) mainVolume() else 0f
         tiles.forEachIndexed { i, t -> t.player?.volume = if (activeIndex == i + 1) 1f else 0f }
     }
 
@@ -162,7 +164,7 @@ class MultiLivePlayerPool(
         tiles.clear()
         activeIndex = 0
         mode = LiveGridMode.SINGLE
-        mainPlayer()?.volume = 1f
+        mainPlayer()?.volume = mainVolume()
     }
 
     private fun open(tile: LiveTile, after: Job? = null) {

@@ -16,6 +16,7 @@ final class SlideBackTransitionController: NSObject, UIViewControllerTransitioni
         let edgeWidth: CGFloat
         let allowFullWidth: ((UIPanGestureRecognizer) -> Bool)?
         let shouldBegin: ((UIPanGestureRecognizer) -> Bool)?
+        let takesBack: (() -> Bool)?
         let onWillDismiss: (() -> Void)?
         var touchStartX: CGFloat?
 
@@ -25,6 +26,7 @@ final class SlideBackTransitionController: NSObject, UIViewControllerTransitioni
             edgeWidth: CGFloat,
             allowFullWidth: ((UIPanGestureRecognizer) -> Bool)?,
             shouldBegin: ((UIPanGestureRecognizer) -> Bool)?,
+            takesBack: (() -> Bool)?,
             onWillDismiss: (() -> Void)?
         ) {
             self.viewController = viewController
@@ -32,6 +34,7 @@ final class SlideBackTransitionController: NSObject, UIViewControllerTransitioni
             self.edgeWidth = edgeWidth
             self.allowFullWidth = allowFullWidth
             self.shouldBegin = shouldBegin
+            self.takesBack = takesBack
             self.onWillDismiss = onWillDismiss
         }
     }
@@ -43,12 +46,14 @@ final class SlideBackTransitionController: NSObject, UIViewControllerTransitioni
     private weak var activePan: UIPanGestureRecognizer?
     private var hapticGenerator: UIImpactFeedbackGenerator?
 
+    /// `takesBack` does what a swipe back means first and returns true, leaving the page up.
     @discardableResult
     func attachPan(
         to viewController: UIViewController,
         edgeWidth: CGFloat = 32,
         allowFullWidth: ((UIPanGestureRecognizer) -> Bool)? = nil,
         shouldBegin: ((UIPanGestureRecognizer) -> Bool)? = nil,
+        takesBack: (() -> Bool)? = nil,
         onWillDismiss: (() -> Void)? = nil
     ) -> UIPanGestureRecognizer {
         pruneDetachedPans()
@@ -62,6 +67,7 @@ final class SlideBackTransitionController: NSObject, UIViewControllerTransitioni
             edgeWidth: edgeWidth,
             allowFullWidth: allowFullWidth,
             shouldBegin: shouldBegin,
+            takesBack: takesBack,
             onWillDismiss: onWillDismiss
         )
         return pan
@@ -176,6 +182,7 @@ final class SlideBackTransitionController: NSObject, UIViewControllerTransitioni
                   vc.transitionCoordinator == nil else {
                 return
             }
+            if attached.takesBack?() == true { return }
             let interaction = UIPercentDrivenInteractiveTransition()
             interaction.completionCurve = .easeOut
             currentInteraction = interaction

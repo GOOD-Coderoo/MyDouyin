@@ -413,12 +413,15 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
     val fullScreenButton = host.embedded && LocalTouchLayout.current == TouchLayout.Tablet
     BackHandler(enabled = fullScreen) { fullScreen = false }
     // A phone turns Douyin with 横屏 / 竖屏: the full-screen feed in its header, 推荐 with its own pill (#1021).
-    // Turned, 推荐 fills the screen and back turns it upright again.
+    // Turned, 推荐 fills the screen. Back turns either upright before it leaves (#2068); a tablet that was not turned
+    // by hand is only held that way.
     val canTurn = !fullScreenButton && !LocalInMultiWindow.current && LocalActivity.current != null &&
         (session?.source ?: card?.source) == Mode.DOUYIN
     val landscapeNow = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val turned = host.embedded && canTurn && landscapeNow
-    BackHandler(enabled = turned) { pb.turnLandscape(false) }
+    val turned = canTurn && landscapeNow &&
+        (host.embedded || LocalTouchLayout.current == TouchLayout.Phone || pb.manualLandscape == true)
+    val turnUpright = { pb.turnLandscape(false) }
+    BackHandler(enabled = turned, onBack = turnUpright)
     val turnedDouyin = canTurn && landscapeNow && LocalTouchLayout.current == TouchLayout.Phone && session?.isDouyinShortVideo == true
     // In the embedded feed, clean screen also hides the shell's header and the tablet sidebar (#866).
     val hideShell = host.embedded && (clean || hidden || fullScreen || turned || locked)
@@ -450,7 +453,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
     val haptics = LocalHapticFeedback.current
     // Full-screen landscape on a phone pans brightness and volume at its sides, as the long player did for 红果 (#1081),
     // unless 横屏上下滑动 says otherwise (#1402).
-    val meters = rememberStageMeters()
+    val meters = rememberStageMeters(pb)
     DisposableEffect(meters) { onDispose { meters.restoreBrightness() } }
     val phoneFullWindow = LocalTouchLayout.current == TouchLayout.Phone && !LocalInMultiWindow.current
     // The full-screen feed floats into picture-in-picture as the long player does: the window shows the picture alone.
@@ -483,7 +486,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
     if (swipeBack) {
         val outsideScrubber = { at: Offset -> at.y < slide.height - bottomGuardPx }
         PhoneSwipeBackRulesEffect(
-            blocked = clean || scrubMs != null || drawer || options || douyinShare || !gestures,
+            blocked = turned || clean || scrubMs != null || drawer || options || douyinShare || !gestures,
             shouldBegin = outsideScrubber,
             allowFullWidth = { turning == null && !picturesComing && outsideScrubber(it) },
         )
@@ -505,7 +508,12 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                     },
                     onCreator = if (swipesToAuthor && turning == null && !picturesComing && canOpenCreatorPage(session, card)) openPage else null,
                     // The swipe-back container moves the page with the finger instead.
-                    onBack = if (swipeBack) null else host.back,
+                    onBack = when {
+                        host.embedded -> null
+                        turned -> turnUpright
+                        swipeBack -> null
+                        else -> host.back
+                    },
                 ),
             ),
     ) {
@@ -652,7 +660,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                     exitTaps++
                 },
                 onPause = playPause,
-                tapTogglesControls = douyinLandscape || !clean && tapOnlyShowsControls(hidden, session, vm.settings.doubleTapLike),
+                tapTogglesControls = douyinLandscape || !clean && tapOnlyShowsControls(hidden, session, vm.settings.doubleTapLike, look.autoHideControls),
                 middlePauses = session?.isShortDrama == true && !hidden && !clean,
                 onToggleControls = {
                     if (douyinLandscape) {
@@ -835,7 +843,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 onFullScreen = { setClean(true) },
                 turnsPicture = !listening && session?.photos.isNullOrEmpty(),
                 onPip = if (pip?.supported == true && session != null && !listening) ({ if (!pip.enter()) vm.showToast("当前设备暂不支持画中画") }) else null,
-            ) { host.back?.invoke() }
+            ) { if (turned) turnUpright() else host.back?.invoke() }
         }
 
         if (!listening && !inPip) {

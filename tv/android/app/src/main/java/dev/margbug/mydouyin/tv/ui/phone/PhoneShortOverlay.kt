@@ -10,7 +10,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,6 +80,7 @@ import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
 import dev.margbug.mydouyin.tv.core.isShortDrama
 import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.player.VideoOrientationChoices
+import dev.margbug.mydouyin.tv.player.trackSeek
 import dev.margbug.mydouyin.tv.ui.ScaledPopup
 import dev.margbug.mydouyin.tv.ui.designsystem.AvatarBadgeView
 import dev.margbug.mydouyin.tv.ui.designsystem.MyDouyinColors
@@ -393,8 +393,8 @@ internal fun ExpandableCaption(text: String, swipes: Modifier) {
 }
 
 /**
- * The hairline progress at the bottom: 2dp, 4dp under a finger. A press jumps, a drag seeks as it
- * goes; [onScrub] gets the target while dragging (null on release) for the clock pill.
+ * The hairline progress at the bottom: 2dp, 4dp under a finger. A drag seeks as it goes, a tap
+ * jumps ([trackSeek]); [onScrub] gets the target while dragging (null on release) for the clock pill.
  */
 @Composable
 internal fun HairlineScrubber(
@@ -412,6 +412,7 @@ internal fun HairlineScrubber(
     val accent = LocalAccent.current
     val scrub by rememberUpdatedState(onScrub)
     val seek by rememberUpdatedState(onSeek)
+    val position by rememberUpdatedState(positionMs)
     val shown = scrubMs ?: positionMs
     val fraction = (shown.toFloat() / durationMs.coerceAtLeast(1)).coerceIn(0f, 1f)
     val dragging = scrubMs != null
@@ -430,21 +431,15 @@ internal fun HairlineScrubber(
                     val down = awaitFirstDown()
                     down.consume()
                     if (durationMs <= 0) return@awaitEachGesture
-                    fun at(x: Float) = (x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f).let { (it * durationMs).roundToLong() }
-                    var target = at(down.position.x)
-                    var lastSeekAt = 0L
-                    scrub(target)
+                    var lastSeekAt = down.uptimeMillis
                     try {
-                        val released = horizontalDrag(down.id) { change ->
-                            target = at(change.position.x)
+                        trackSeek(down, position, durationMs, insetPx = 0f) { target, change ->
                             scrub(target)
                             if (change.uptimeMillis - lastSeekAt > 120) {
                                 lastSeekAt = change.uptimeMillis
                                 seek(target)
                             }
-                            change.consume()
-                        }
-                        if (released) seek(target)
+                        }?.let { seek(it) }
                     } finally {
                         scrub(null)
                     }

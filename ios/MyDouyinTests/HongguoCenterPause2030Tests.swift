@@ -110,7 +110,12 @@ final class HongguoCenterPause2030Tests: XCTestCase {
         try feed.tapPicture(at: side)
         await waitFor("the controls gone", in: window) { feed.isDramaControlsHidden }
         XCTAssertFalse(feed.isCurrentPagePaused)
-        try feed.tapPicture(at: CGPoint(x: feed.view.bounds.midX, y: feed.view.bounds.midY))
+        // #2070: hidden, a tap in the middle brings them back before it pauses.
+        let middle = CGPoint(x: feed.view.bounds.midX, y: feed.view.bounds.midY)
+        try feed.tapPicture(at: middle)
+        await waitFor("the controls back", in: window) { !feed.isDramaControlsHidden }
+        XCTAssertFalse(feed.isCurrentPagePaused)
+        try feed.tapPicture(at: middle)
         await waitFor("the pause", in: window) { feed.isCurrentPagePaused }
         try feed.tapPicture(at: side)
         await waitFor("it playing on", in: window) { !feed.isCurrentPagePaused && feed.isPlayingOnScreen }

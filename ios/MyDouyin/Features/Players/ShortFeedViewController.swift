@@ -1094,6 +1094,7 @@ final class ShortFeedViewController: UIViewController {
                         if loc.x > 44, self.picturesTake(gesture.velocity(in: self.view).x) { return false }
                         return !self.isPointInBottomScrubberZone(loc)
                     },
+                    takesBack: { [weak self] in self?.turnsUpright() ?? false },
                     onWillDismiss: { [weak self] in
                         self?.endSpeedBoost()
                         self?.activeCell?.cancelPendingTap()
@@ -1923,7 +1924,19 @@ final class ShortFeedViewController: UIViewController {
 
     // MARK: - Actions & Gestures
 
+    /// On a phone turned sideways, back turns the feed upright before it leaves (#2068).
+    private func turnsUpright() -> Bool {
+        guard traitCollection.userInterfaceIdiom == .phone,
+              view.window?.windowScene?.interfaceOrientation.isLandscape == true else { return false }
+        turnWindow(to: .portrait) { [weak self] in self?.leave() }
+        return true
+    }
+
     @objc private func didTapBack() {
+        if !turnsUpright() { leave() }
+    }
+
+    private func leave() {
         closePlayback()
         if let nav = navigationController, nav.viewControllers.first !== self {
             nav.popViewController(animated: true)
@@ -5475,9 +5488,9 @@ private final class ShortFeedCell: UICollectionViewCell {
     }
 
     /// A tap over a playing drama shows or hides its controls (#1304), but in the middle, where the triangle comes up,
-    /// it pauses; a paused one plays on from a tap anywhere (#2030).
+    /// it pauses, unless they are hidden and come back first (#2070); a paused one plays on from a tap anywhere (#2030).
     private func pausesDrama(at point: CGPoint) -> Bool {
-        isPaused || max(abs(point.x - contentView.bounds.midX), abs(point.y - contentView.bounds.midY)) < 60
+        isPaused || !isControlsHidden && max(abs(point.x - contentView.bounds.midX), abs(point.y - contentView.bounds.midY)) < 60
     }
 
     private func togglePause() {
@@ -6059,6 +6072,7 @@ private final class HairlineScrubberView: UIControl {
 
     private var progress: CGFloat = 0
     private var isDragging = false
+    private var seekTouch: SeekBarTouch?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -6138,29 +6152,23 @@ private final class HairlineScrubberView: UIControl {
     }
 
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        seekTouch = SeekBarTouch(at: touch.location(in: self).x, progress: progress)
         beginScrub()
-        updateProgress(for: touch)
         return true
     }
 
     override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-        updateProgress(for: touch)
+        if let to = seekTouch?.move(to: touch.location(in: self).x, length: bounds.width) { scrub(to: to) }
         return true
     }
 
     override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
-        if let touch {
-            updateProgress(for: touch)
-        }
+        if let x = seekTouch?.tapX { scrub(to: x / max(bounds.width, 1)) }
         endScrub()
     }
 
     override func cancelTracking(with event: UIEvent?) {
         endScrub()
-    }
-
-    private func updateProgress(for touch: UITouch) {
-        scrub(to: touch.location(in: self).x / max(bounds.width, 1))
     }
 }
 

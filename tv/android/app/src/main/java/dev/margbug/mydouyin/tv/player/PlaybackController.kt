@@ -211,6 +211,12 @@ class PlaybackController(
         get() = measuredAspect?.let { it > 1f }
             ?: session?.takeUnless { switching }?.let { !it.isVertical && it.aspectRatio > 1f }
             ?: (placeholderAspect > 1f)
+    /** The player's own level under the system's volume, for what an app may not move there (#2072). */
+    internal var playerVolume = 1f
+        set(value) {
+            field = value
+            player?.volume = value
+        }
     internal var manualLandscape by mutableStateOf<Boolean?>(null)
     /** 锁定横屏 (#1021): a turn to landscape by hand outlives the swipe to the next video, until 竖屏 or the player closes. */
     internal var landscapeLocked by mutableStateOf(false)
@@ -1597,6 +1603,7 @@ class PlaybackController(
                 ).also(it::addListener)
                 it.addAnalyticsListener(DecoderSizeWatch(isTv, ::onDecoderSizeUnsupported))
                 it.videoScalingMode = videoScaling
+                it.volume = playerVolume
                 player = it
                 queuedSessionId = null
             }

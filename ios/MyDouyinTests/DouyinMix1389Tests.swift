@@ -446,4 +446,73 @@ final class DouyinMix1389Tests: XCTestCase {
         await waitFor("the feed again", in: window) { feed.presentedViewController == nil }
         XCTAssertEqual(feed.currentPageIndex, 1, "back in the feed at the video left")
     }
+
+    /// #2068: turned sideways, 返回 and a swipe back turn a 合集 upright; upright, 返回 leaves it.
+    func testBackInLandscapeTurnsUprightBeforeItLeaves() async throws {
+        let harness = try DouyinHarness()
+        MockURLProtocol.route("/api/v1/play", 200, Data("{}".utf8))
+        let root = UIViewController()
+        let window = harness.show(root)
+        self.window = window
+        putOnScreen(window)
+        harness.router.openShortFeed(items: ["1", "2"].map { harness.card($0) }, startIndex: 0, kind: .shortVideo, from: root)
+        let feed = try XCTUnwrap(root.presentedViewController as? ShortFeedViewController)
+        await waitFor("the feed up", in: window) { feed.transitionCoordinator == nil && feed.view.window != nil }
+        let back = try XCTUnwrap(feed.view.shown(UIControl.self).first { $0.accessibilityLabel == "返回" })
+        let slide = try XCTUnwrap(feed.slideBackTransition)
+        let pan = try XCTUnwrap(feed.view.gestureRecognizers?.compactMap { $0 as? UIPanGestureRecognizer }.first { $0.delegate === slide })
+        let sideways = { window.windowScene?.interfaceOrientation.isLandscape == true }
+        let backs: [() -> Void] = [
+            { back.sendActions(for: .touchUpInside) },
+            {
+                object_setClass(pan, BegunPan.self)
+                slide.perform(NSSelectorFromString("handlePan:"), with: pan)
+                object_setClass(pan, UIPanGestureRecognizer.self)
+            },
+        ]
+        for (way, goBack) in zip(["返回", "swipe"], backs) {
+            feed.turnWindow(to: .landscapeRight) { XCTFail("the phone did not turn") }
+            await waitFor("landscape", in: window) { sideways() && feed.transitionCoordinator == nil }
+            goBack()
+            await waitFor("upright after \(way)", in: window) { !sideways() && feed.transitionCoordinator == nil }
+            XCTAssertTrue(root.presentedViewController === feed, "still playing")
+        }
+        back.sendActions(for: .touchUpInside)
+        await waitFor("the feed gone", in: window) { root.presentedViewController == nil }
+    }
+
+    /// #2079: a drag moves the progress from where it is, wherever on the bar it starts; a tap jumps.
+    func testTheSeekBarDragsFromTheProgressAndATapJumps() {
+        let bar = LongPlayerScrubberView(frame: CGRect(x: 0, y: 0, width: 212, height: 32)) // 200 pt of track
+        bar.maximumValue = 100
+        bar.value = 20
+        let touch = TouchAt()
+        touch.x = 150
+        _ = bar.beginTracking(touch, with: nil)
+        XCTAssertEqual(bar.value, 20, "a press alone moves nothing")
+        touch.x = 198 // 48 pt, 8 of them slop
+        _ = bar.continueTracking(touch, with: nil)
+        XCTAssertEqual(bar.value, 40, accuracy: 0.1)
+        bar.endTracking(touch, with: nil)
+        XCTAssertEqual(bar.value, 40, accuracy: 0.1)
+
+        touch.x = 156
+        _ = bar.beginTracking(touch, with: nil)
+        bar.endTracking(touch, with: nil)
+        XCTAssertEqual(bar.value, 75, accuracy: 0.1, "a tap jumps to where it was")
+    }
+}
+
+/// A swipe just begun, which no touch of a test's can start.
+private final class BegunPan: UIPanGestureRecognizer {
+    override var state: UIGestureRecognizer.State {
+        get { .began }
+        set {}
+    }
+}
+
+/// A finger at a place of the test's choosing.
+private final class TouchAt: UITouch {
+    var x: CGFloat = 0
+    override func location(in view: UIView?) -> CGPoint { CGPoint(x: x, y: 16) }
 }

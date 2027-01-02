@@ -508,13 +508,49 @@ internal fun seekBarPosition(x: Float, width: Float, inset: Float, durationMs: L
     touchSeekPosition((x - inset) / (width - 2 * inset).coerceAtLeast(1f), durationMs)
 
 /**
- * A seek bar under a finger or a pointer (#365): a press anywhere jumps there, and a drag follows
- * it. [onPreview] gets where the press is until it lifts, then null; [onSeek] gets where it lifted.
+ * Follows a press on a seek bar until it lifts, and returns where to seek, null when it was cut short. A finger moves
+ * the position from [startMs] by as far as it drags, wherever on the bar it landed; lifted without a drag, it jumps
+ * to where it pressed (#2079). A mouse, which can aim, jumps at the press and is followed from there (#365).
+ */
+internal suspend fun AwaitPointerEventScope.trackSeek(
+    down: PointerInputChange, startMs: Long, durationMs: Long, insetPx: Float, onMove: (Long, PointerInputChange) -> Unit,
+): Long? {
+    fun positionAt(x: Float) = seekBarPosition(x, size.width.toFloat(), insetPx, durationMs)
+    val mouse = down.type == PointerType.Mouse
+    val slop = viewConfiguration.touchSlop
+    val track = (size.width - 2 * insetPx).coerceAtLeast(1f)
+    var target = if (mouse) positionAt(down.position.x) else startMs
+    var dragFrom: Float? = null
+    onMove(target, down)
+    val lifted = horizontalDrag(down.id) { change ->
+        change.consume()
+        val x = change.position.x
+        if (mouse) {
+            target = positionAt(x)
+        } else {
+            val dx = x - down.position.x
+            if (dragFrom == null && abs(dx) > slop) dragFrom = down.position.x + if (dx > 0) slop else -slop
+            val from = dragFrom ?: return@horizontalDrag
+            target = (startMs + ((x - from) / track * durationMs).roundToLong()).coerceIn(0L, durationMs)
+        }
+        onMove(target, change)
+    }
+    return when {
+        !lifted -> null
+        mouse || dragFrom != null -> target
+        else -> positionAt(down.position.x)
+    }
+}
+
+/**
+ * A seek bar under a finger or a pointer, moved by [trackSeek] from [positionMs]. [onPreview] gets where the press
+ * would seek until it lifts, then null; [onSeek] gets where it lifted.
  * The press is taken even with no duration to seek in, so it never reaches the picture behind; a
  * mouse's other buttons pass through, as [dev.margbug.mydouyin.tv.ui.tvPointerClick] lets them.
  */
 @Composable
-internal fun Modifier.seekBarInput(durationMs: Long, inset: Dp, onPreview: (Long?) -> Unit, onSeek: (Long) -> Unit): Modifier {
+internal fun Modifier.seekBarInput(positionMs: Long, durationMs: Long, inset: Dp, onPreview: (Long?) -> Unit, onSeek: (Long) -> Unit): Modifier {
+    val position by rememberUpdatedState(positionMs)
     val preview by rememberUpdatedState(onPreview)
     val seek by rememberUpdatedState(onSeek)
     return pointerInput(durationMs) {
@@ -523,16 +559,8 @@ internal fun Modifier.seekBarInput(durationMs: Long, inset: Dp, onPreview: (Long
             if (down.type == PointerType.Mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
             down.consume()
             if (durationMs <= 0) return@awaitEachGesture
-            fun positionAt(x: Float) = seekBarPosition(x, size.width.toFloat(), inset.toPx(), durationMs)
-            var at = positionAt(down.position.x)
-            preview(at)
             try {
-                if (horizontalDrag(down.id) { change ->
-                        at = positionAt(change.position.x)
-                        preview(at)
-                        change.consume()
-                    }
-                ) seek(at)
+                trackSeek(down, position, durationMs, inset.toPx()) { at, _ -> preview(at) }?.let { seek(it) }
             } finally {
                 preview(null)
             }
@@ -577,7 +605,7 @@ internal fun TouchShortSeekBar(positionMs: Long, durationMs: Long, preview: Muta
                         true
                     }
                 }
-                .seekBarInput(durationMs, 8.dp, { previewMs = it }, onSeek),
+                .seekBarInput(displayMs, durationMs, 8.dp, { previewMs = it }, onSeek),
         ) {
             val inset = 8.dp.toPx()
             val stroke = (if (dragging) 5.dp else 3.dp).toPx()

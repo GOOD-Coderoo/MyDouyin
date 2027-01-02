@@ -750,28 +750,7 @@ final class LongPlayerViewController: UIViewController {
 
     /// Turns the window; where it cannot turn, the stage fills the screen instead.
     private func requestOrientation(_ mask: UIInterfaceOrientationMask) {
-        guard let scene = view.window?.windowScene else {
-            setFillsScreen(mask != .portrait)
-            return
-        }
-        if #available(iOS 16.0, *) {
-            setNeedsUpdateOfSupportedInterfaceOrientations()
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { [weak self] _ in
-                Task { @MainActor in self?.setFillsScreen(mask != .portrait) }
-            }
-        } else {
-            let target: UIInterfaceOrientation = mask == .portrait ? .portrait : .landscapeRight
-            UIDevice.current.setValue(target.rawValue, forKey: "orientation")
-            UIViewController.attemptRotationToDeviceOrientation()
-            let wantsLandscape = mask != .portrait
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                let isLandscape = self.view.window?.windowScene?.interfaceOrientation.isLandscape ?? false
-                if isLandscape != wantsLandscape {
-                    self.setFillsScreen(wantsLandscape)
-                }
-            }
-        }
+        turnWindow(to: mask) { [weak self] in self?.setFillsScreen(mask != .portrait) }
     }
 
     // MARK: - Stage Setup
@@ -5629,34 +5608,7 @@ final class LongPlayerViewController: UIViewController {
                 panCurrentScrubTarget = target
 
                 scrubber.value = Float(target)
-                timeLabel.text = "\(MediaFormat.clock(Int(target)))/\(MediaFormat.clock(totalSeconds))"
-
-                let diff = Int(round(target - panStartSeconds))
-                let sign = diff >= 0 ? "+" : "-"
-                let chapterTitle: String?
-                let newChapter = chapterIndex(for: target)
-                if let idx = newChapter, displayedChapters.indices.contains(idx) {
-                    chapterTitle = displayedChapters[idx].title
-                } else {
-                    chapterTitle = nil
-                }
-                if newChapter != panLastChapterIndex {
-                    panLastChapterIndex = newChapter
-                    if newChapter != nil {
-                        lightHaptic.impactOccurred()
-                    }
-                }
-                scrubPreviewPill.update(
-                    timeText: "\(MediaFormat.clock(Int(target))) / \(MediaFormat.clock(totalSeconds))",
-                    deltaText: "\(sign)\(MediaFormat.clock(abs(diff)))",
-                    chapterTitle: chapterTitle
-                )
-
-                let now = CACurrentMediaTime()
-                if now - lastScrubSeekTime >= 0.06 {
-                    lastScrubSeekTime = now
-                    engine.seek(to: target, exact: false)
-                }
+                previewScrub(to: target)
 
             case .verticalAction:
                 if !isFullscreen && translation.y > 0 {
@@ -6074,33 +6026,54 @@ final class LongPlayerViewController: UIViewController {
         present(sheetVC, animated: true)
     }
 
-    @objc private func scrubberBegin() {
-        isScrubbing = true
-        lastScrubSeekTime = 0
-        panLastChapterIndex = chapterIndex(for: Double(scrubber.value))
-        hudHideTimer?.invalidate()
-    }
+    /// Shows where a drag from `panStartSeconds`, over the picture or on the bar, would land, and seeks there as it goes.
+    private func previewScrub(to target: Double) {
+        timeLabel.text = "\(MediaFormat.clock(Int(target)))/\(MediaFormat.clock(totalSeconds))"
 
-    @objc private func scrubberChanged() {
-        let target = Double(scrubber.value)
-        let sec = Int(target)
-        timeLabel.text = "\(MediaFormat.clock(sec))/\(MediaFormat.clock(totalSeconds))"
-        let now = CACurrentMediaTime()
-        if now - lastScrubSeekTime >= 0.06 {
-            lastScrubSeekTime = now
-            engine.seek(to: target, exact: false)
-        }
+        let diff = Int(round(target - panStartSeconds))
+        let sign = diff >= 0 ? "+" : "-"
+        let chapterTitle: String?
         let newChapter = chapterIndex(for: target)
+        if let idx = newChapter, displayedChapters.indices.contains(idx) {
+            chapterTitle = displayedChapters[idx].title
+        } else {
+            chapterTitle = nil
+        }
         if newChapter != panLastChapterIndex {
             panLastChapterIndex = newChapter
             if newChapter != nil {
                 lightHaptic.impactOccurred()
             }
         }
+        scrubPreviewPill.update(
+            timeText: "\(MediaFormat.clock(Int(target))) / \(MediaFormat.clock(totalSeconds))",
+            deltaText: "\(sign)\(MediaFormat.clock(abs(diff)))",
+            chapterTitle: chapterTitle
+        )
+
+        let now = CACurrentMediaTime()
+        if now - lastScrubSeekTime >= 0.06 {
+            lastScrubSeekTime = now
+            engine.seek(to: target, exact: false)
+        }
+    }
+
+    @objc private func scrubberBegin() {
+        isScrubbing = true
+        lastScrubSeekTime = 0
+        panStartSeconds = Double(scrubber.value)
+        panLastChapterIndex = chapterIndex(for: panStartSeconds)
+        hudHideTimer?.invalidate()
+    }
+
+    @objc private func scrubberChanged() {
+        previewScrub(to: Double(scrubber.value))
+        scrubPreviewPill.setVisible(true, animated: true)
     }
 
     @objc private func scrubberEnd() {
         isScrubbing = false
+        scrubPreviewPill.setVisible(false, animated: true)
         engine.seek(to: Double(scrubber.value), exact: true)
         refreshDanmakuAndSubtitleVisuals()
         scheduleAutoHideHUD()
@@ -7087,6 +7060,8 @@ final class LongPlayerScrubberView: UIControl {
     private let thumbView = UIView()
     private var markViews: [UIView] = []
     private var isDraggingThumb = false
+    private var seekTouch: SeekBarTouch?
+    private static let inset: CGFloat = 6
 
     override var intrinsicContentSize: CGSize {
         CGSize(width: UIView.noIntrinsicMetric, height: 32)
@@ -7146,30 +7121,29 @@ final class LongPlayerScrubberView: UIControl {
         thumbView.layer.cornerRadius = thumbD * 0.5
     }
 
-    private func updateValue(for touch: UITouch) {
-        let x = touch.location(in: self).x
-        let inset: CGFloat = 6
-        let usableW = max(1, bounds.width - inset * 2)
-        let fraction = Float(max(0, min(1, (x - inset) / usableW)))
-        value = minimumValue + (maximumValue - minimumValue) * fraction
+    private var trackLength: CGFloat { max(1, bounds.width - Self.inset * 2) }
+
+    private func drag(to fraction: CGFloat) {
+        value = minimumValue + (maximumValue - minimumValue) * Float(max(0, min(1, fraction)))
         sendActions(for: .valueChanged)
     }
 
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
         isDraggingThumb = true
         setNeedsLayout()
+        let progress = CGFloat((value - minimumValue) / max(0.0001, maximumValue - minimumValue))
+        seekTouch = SeekBarTouch(at: touch.location(in: self).x, progress: progress)
         sendActions(for: .touchDown)
-        updateValue(for: touch)
         return true
     }
 
     override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-        updateValue(for: touch)
+        if let to = seekTouch?.move(to: touch.location(in: self).x, length: trackLength) { drag(to: to) }
         return true
     }
 
     override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
-        if let touch { updateValue(for: touch) }
+        if let x = seekTouch?.tapX { drag(to: (x - Self.inset) / trackLength) }
         isDraggingThumb = false
         setNeedsLayout()
         sendActions(for: .touchUpInside)

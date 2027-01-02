@@ -229,6 +229,23 @@ class PhoneFeedControlsTest {
         assertTrue("paused, they stay", authorShown())
     }
 
+    /** #2070: 红果 has no likes, but under 单击暂停 a tap on controls that went by themselves brings them back first too. */
+    @Test fun aTapBringsADramasAutoHiddenControlsBackBeforeItPauses() {
+        val vm = bingeFeed {
+            it.pinTapToPause(TapToPause.SINGLE)
+            it.phoneOverlay.updateAppearance { a -> a.copy(autoHideControls = true) }
+        }
+        fun willPlay() = compose.runMain { vm.playback.player?.playWhenReady }
+        val before = willPlay()
+        advance(CONTROLS_HIDE_AFTER_MS + 200)
+        assertTrue(!controlsShown())
+        tapStage()
+        assertTrue("a tap brings them back", controlsShown())
+        assertEquals("and does not pause", before, willPlay())
+        tapStage()
+        assertEquals("shown, a tap pauses", before?.not(), willPlay())
+    }
+
     private fun tapStage() {
         compose.onRoot().performTouchInput { click(center) }
         advance(400)

@@ -30,10 +30,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.player.VerticalPan
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneText
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneTypography
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
+import kotlin.math.roundToInt
 
 /** What a vertical pan at a phone player's side sets: the window's brightness, or the media volume. */
 internal enum class MeterKind(val label: String) { BRIGHTNESS("亮度"), VOLUME("音量") }
@@ -44,7 +46,12 @@ internal enum class MeterKind(val label: String) { BRIGHTNESS("亮度"), VOLUME(
  * (160 dp at least) covers the whole range, up raising it.
  */
 @Stable
-internal class StageMeters(private val activity: Activity?, private val audio: AudioManager?, private val minSpanPx: Float) {
+internal class StageMeters(
+    private val activity: Activity?,
+    private val audio: AudioManager?,
+    private val pb: PlaybackController,
+    private val minSpanPx: Float,
+) {
     var shown by mutableStateOf<Pair<MeterKind, Float>?>(null)
         private set
     private var setBrightness = false
@@ -53,25 +60,41 @@ internal class StageMeters(private val activity: Activity?, private val audio: A
         val span = maxOf(stageHeightPx * 0.72f, minSpanPx)
         val start = when (kind) {
             MeterKind.BRIGHTNESS -> activity?.currentScreenBrightness() ?: 0.5f
-            MeterKind.VOLUME -> audio?.musicVolumeFraction() ?: 0.5f
+            MeterKind.VOLUME -> audio?.let { it.musicVolumeFraction() * pb.playerVolume } ?: 0.5f
         }
         return object : VerticalPan {
             override fun move(dy: Float) {
                 val next = (start - dy / span).coerceIn(0f, 1f)
-                when (kind) {
-                    MeterKind.BRIGHTNESS -> activity?.let {
-                        it.setScreenBrightness(next.coerceAtLeast(0.01f))
-                        setBrightness = true
+                val set = when (kind) {
+                    MeterKind.BRIGHTNESS -> {
+                        activity?.let {
+                            it.setScreenBrightness(next.coerceAtLeast(0.01f))
+                            setBrightness = true
+                        }
+                        next
                     }
-                    MeterKind.VOLUME -> audio?.setMusicVolumeFraction(next)
+                    MeterKind.VOLUME -> audio?.let { setVolume(it, next) } ?: next
                 }
-                shown = kind to next
+                shown = kind to set
             }
 
             override fun end() {
                 shown = null
             }
         }
+    }
+
+    /**
+     * Sets the volume to [fraction] and returns the one heard. Devices of fixed volume ignore an app's
+     * change to the system's (#2072), so what that leaves too loud the player turns down itself; it cannot go above it.
+     */
+    private fun setVolume(audio: AudioManager, fraction: Float): Float {
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val wanted = (fraction * max).roundToInt()
+        runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, wanted, 0) }
+        val got = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        pb.playerVolume = if (got > wanted) fraction * max / got else 1f
+        return if (got < wanted) got.toFloat() / max else fraction
     }
 
     /** Hands the window's brightness back to the system, if a pan here took it. */
@@ -83,12 +106,12 @@ internal class StageMeters(private val activity: Activity?, private val audio: A
 }
 
 @Composable
-internal fun rememberStageMeters(): StageMeters {
+internal fun rememberStageMeters(pb: PlaybackController): StageMeters {
     val activity = LocalActivity.current
     val context = LocalContext.current
     val minSpan = with(LocalDensity.current) { 160.dp.toPx() }
-    return remember(activity, context, minSpan) {
-        StageMeters(activity, context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager, minSpan)
+    return remember(activity, context, pb, minSpan) {
+        StageMeters(activity, context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager, pb, minSpan)
     }
 }
 
@@ -125,9 +148,4 @@ internal fun Activity.setScreenBrightness(value: Float) {
 private fun AudioManager.musicVolumeFraction(): Float {
     val max = getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
     return getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
-}
-
-private fun AudioManager.setMusicVolumeFraction(fraction: Float) {
-    val max = getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-    runCatching { setStreamVolume(AudioManager.STREAM_MUSIC, (fraction * max).toInt().coerceIn(0, max), 0) }
 }

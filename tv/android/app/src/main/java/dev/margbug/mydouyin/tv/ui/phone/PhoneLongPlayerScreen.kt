@@ -410,6 +410,7 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
             requestFor = vm::liveRequestFor,
             playerFor = MultiLivePlayerPool.exoPlayerFor(context.applicationContext),
             mainPlayer = { pb.player },
+            mainVolume = { pb.playerVolume },
         )
     }
     DisposableEffect(pool) { onDispose { pool.release() } }
@@ -987,7 +988,7 @@ private fun BoxScope.StageGestureLayer(
     val isFullscreen by rememberUpdatedState(fullscreen)
     val landscapeSwipes by rememberUpdatedState(swipes)
     var ripple by remember { mutableStateOf<Pair<Int, Int>?>(null) } // (delta, serial)
-    val meters = rememberStageMeters()
+    val meters = rememberStageMeters(pb)
     val sessionId = pb.session?.sessionId
     Box(
         Modifier.matchParentSize().pointerInput(sessionId, live) {
@@ -1322,7 +1323,7 @@ private fun StageBottomBar(
     }
 }
 
-/** The HUD's seek bar with chapter ticks: a press jumps, a drag previews, lifting seeks. */
+/** The HUD's seek bar with chapter ticks: a drag previews from where the video is, lifting seeks, a tap jumps. */
 @Composable
 private fun StageScrubber(
     positionMs: Long, durationMs: Long, s: PlaySession, segments: List<SkipSegment>,
@@ -1340,7 +1341,7 @@ private fun StageScrubber(
                     true
                 }
             }
-            .seekBarInput(durationMs, 8.dp, onPreview, onSeek),
+            .seekBarInput(positionMs, durationMs, 8.dp, onPreview, onSeek),
     ) {
         val inset = 8.dp.toPx()
         val thick = 3.dp.toPx()
