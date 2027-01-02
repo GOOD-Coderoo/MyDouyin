@@ -33,8 +33,8 @@ var (
 	ErrRoomNotFound = errors.New("没有找到这个 PandaTV 主播")
 	ErrIPBlocked    = errors.New("PandaTV 限制了当前网络出口的 IP，无法播放")
 	ErrNeedLogin    = errors.New("该直播间需要登录 PandaTV 或完成成人认证")
-	ErrNeedPassword = errors.New("该直播间设有密码，暂不支持播放")
-	ErrNeedPay      = errors.New("该直播间仅限粉丝或付费观众，暂不支持播放")
+	ErrFanLogin     = errors.New("该直播间仅限粉丝或付费观众，请先登录 PandaTV 账号")
+	ErrNeedPay      = errors.New("当前 PandaTV 账号没有该粉丝房的观看权限，请先在官网送出爱心取得资格，再回来重试")
 	ErrNeedCaptcha  = errors.New("PandaTV 要求人机验证，请稍后再试")
 	ErrNoHLS        = errors.New("该直播间没有提供可播放的 HLS 直播流")
 )
@@ -284,16 +284,21 @@ func (c *Client) CheckStatus(ctx context.Context, roomID string) (live.RoomStatu
 }
 
 // playError words a refusal by its code. The API's own message is Korean and
-// can carry the viewer's IP address, so it is never passed on.
-func playError(code string) error {
+// can carry the viewer's IP address, so it is never passed on. The site lets a
+// member into a fan room by spending hearts (action=spon), which is theirs to
+// do there.
+func (c *Client) playError(code string, req live.StreamRequest) error {
 	switch code {
 	case "block":
 		return ErrIPBlocked
 	case "needLogin", "needAdult":
 		return ErrNeedLogin
 	case "needPw", "wrongPw":
-		return ErrNeedPassword
+		return req.PasswordError()
 	case "needFan", "needCoin", "needCoinPurchase":
+		if c.Cookies == nil || c.Cookies() == "" {
+			return ErrFanLogin
+		}
 		return ErrNeedPay
 	case "recaptcha":
 		return ErrNeedCaptcha
@@ -352,7 +357,11 @@ func (c *Client) play(ctx context.Context, req live.StreamRequest, plan *live.St
 			HLS3 hlsList `json:"hls3"`
 		} `json:"PlayList"`
 	}
-	if err := c.post(ctx, "/live/play", url.Values{"action": {"watch"}, "userId": {plan.RoomID}}, &data); err != nil {
+	form := url.Values{"action": {"watch"}, "userId": {plan.RoomID}}
+	if req.Password != "" {
+		form.Set("password", req.Password)
+	}
+	if err := c.post(ctx, "/live/play", form, &data); err != nil {
 		return err
 	}
 	if !data.Result {
@@ -360,7 +369,7 @@ func (c *Client) play(ctx context.Context, req live.StreamRequest, plan *live.St
 			plan.State = live.StateOffline
 			return nil
 		}
-		return playError(data.ErrorData.Code)
+		return c.playError(data.ErrorData.Code, req)
 	}
 	for _, list := range []hlsList{data.PlayList.HLS, data.PlayList.HLS2, data.PlayList.HLS3} {
 		for _, item := range list {
@@ -444,7 +453,8 @@ func (c *Client) HotRooms(ctx context.Context, page int) ([]live.SearchRoom, boo
 	})
 }
 
-// Areas are the adult rooms alone: the list takes no category.
+// Areas are the adult rooms alone: the list ignores a category asked for, and
+// its rooms carry none for dance or group shows (#2048).
 func (c *Client) Areas(context.Context) ([]live.Area, error) {
 	return []live.Area{live.AdultArea}, nil
 }

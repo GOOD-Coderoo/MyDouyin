@@ -383,6 +383,27 @@ func (p *Provider) HotRooms(ctx context.Context, page int) ([]live.SearchRoom, b
 	return p.liveRooms(feed.Items, 0), false, nil
 }
 
+// areas are searches of what is on air, each ID the words searched: YouTube
+// lists no live rooms by region (#2048).
+var areas = []live.Area{
+	{ID: "K-Pop live", Name: "K-Pop"},
+	{ID: "한국 라이브", Name: "韩国"},
+	{ID: "台灣 直播", Name: "台湾"},
+	{ID: "Southeast Asia live", Name: "东南亚"},
+	{ID: "USA live", Name: "美国"},
+}
+
+func (p *Provider) Areas(context.Context) ([]live.Area, error) { return areas, nil }
+
+// AreaRooms is the one page of results for the words of area.
+func (p *Provider) AreaRooms(ctx context.Context, area string, page int) ([]live.SearchRoom, bool, error) {
+	if page > 1 {
+		return nil, false, nil
+	}
+	rooms, err := p.Search(ctx, area, 0)
+	return rooms, false, err
+}
+
 // liveRooms is the broadcasts on air among items, at most limit if above 0.
 func (p *Provider) liveRooms(items []yt.Video, limit int) []live.SearchRoom {
 	seen := make(map[string]bool)

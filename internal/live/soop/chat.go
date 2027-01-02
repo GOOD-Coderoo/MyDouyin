@@ -131,7 +131,7 @@ func (c *Client) ConnectDanmaku(ctx context.Context, roomID string, onMsg func(l
 	}
 	attempt := 0
 	for ctx.Err() == nil {
-		data, err := c.playerView(ctx, id, 0, "live")
+		data, err := c.playerView(ctx, id, 0, "live", "")
 		if err == nil && !data.IsBroadcasting {
 			err = errors.New("soop: room is offline")
 		}

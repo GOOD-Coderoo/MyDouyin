@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +45,8 @@ const (
 	liveMaxCellMessages   = 300
 )
 
+// liveGridLayout names a grid: "2x3" is 2 rows of 3, "2+5" a row of 2 over
+// one of 5 (#2046). 1+2 alone is a pane beside two stacked ones.
 type liveGridLayout string
 
 const (
@@ -56,9 +59,9 @@ const (
 	liveLayout3x3    liveGridLayout = "3x3"
 )
 
-const liveMaxCells = 9
+const liveMaxCells = 16
 
-// allLiveLayouts go by how many panes they show.
+// allLiveLayouts are the toolbar's, by how many panes they show.
 var allLiveLayouts = []liveGridLayout{
 	liveLayout1x1,
 	liveLayout1x2,
@@ -69,39 +72,64 @@ var allLiveLayouts = []liveGridLayout{
 	liveLayout3x3,
 }
 
+// liveMoreLayouts are the ones 设置 offers beside the toolbar's.
+var liveMoreLayouts = []liveGridLayout{"2+3", "2+4", "2+5", "3+4", "2x4", "3+3+4", "3+4+4", "3x4", "4+4+5", "4+5+5", "3x5", "4x4"}
+
 // liveLayoutFor is the smallest grid that shows n rooms.
 func liveLayoutFor(n int) liveGridLayout {
-	i := slices.IndexFunc(allLiveLayouts, func(ly liveGridLayout) bool { return ly.visibleCount() >= n })
-	return allLiveLayouts[i]
+	all := slices.Concat(allLiveLayouts, []liveGridLayout{"3x4", "4x4"})
+	i := slices.IndexFunc(all, func(ly liveGridLayout) bool { return ly.visibleCount() >= n })
+	return all[i]
+}
+
+// rows is how many panes each row has, nil for no grid of 1 to liveMaxCells.
+func (ly liveGridLayout) rows() []int {
+	var rows []int
+	if r, c, ok := strings.Cut(string(ly), "x"); ok {
+		n, _ := strconv.Atoi(r)
+		cols, _ := strconv.Atoi(c)
+		if n < 1 || n > liveMaxCells {
+			return nil
+		}
+		rows = slices.Repeat([]int{cols}, n)
+	} else {
+		for part := range strings.SplitSeq(string(ly), "+") {
+			cols, _ := strconv.Atoi(part)
+			rows = append(rows, cols)
+		}
+	}
+	total := 0
+	for _, cols := range rows {
+		if cols < 1 || cols > liveMaxCells {
+			return nil
+		}
+		total += cols
+	}
+	if total > liveMaxCells {
+		return nil
+	}
+	return rows
 }
 
 // cols is how many panes the top row has.
 func (ly liveGridLayout) cols() int {
-	switch ly {
-	case liveLayout1x2, liveLayout1Plus2, liveLayout2x2:
+	if ly == liveLayout1Plus2 {
 		return 2
-	case liveLayout2x3, liveLayout3x3:
-		return 3
-	default:
-		return 1
 	}
+	return ly.rows()[0]
 }
 
 func (ly liveGridLayout) visibleCount() int {
-	switch ly {
-	case liveLayout1x2, liveLayout2x1:
-		return 2
-	case liveLayout1Plus2:
-		return 3
-	case liveLayout2x2:
-		return 4
-	case liveLayout2x3:
-		return 6
-	case liveLayout3x3:
-		return 9
-	default:
-		return 1
+	n := 0
+	for _, cols := range ly.rows() {
+		n += cols
 	}
+	return n
+}
+
+// splits tells a grid whose panes are resized by the bars between them.
+func (ly liveGridLayout) splits() bool {
+	return ly == liveLayout1x2 || ly == liveLayout2x1 || ly == liveLayout1Plus2 || ly == liveLayout2x2
 }
 
 func (ly liveGridLayout) description() string {
@@ -118,8 +146,10 @@ func (ly liveGridLayout) description() string {
 		return "六宫格同看 (2x3)"
 	case liveLayout3x3:
 		return "九宫格同看 (3x3)"
-	default:
+	case liveLayout1x1:
 		return "单屏专注 (1x1)"
+	default:
+		return fmt.Sprintf("%d 路同看 (%s)", ly.visibleCount(), ly)
 	}
 }
 
@@ -354,10 +384,10 @@ type liveApp struct {
 	layoutFixed            bool    // picked in the toolbar: closing a room leaves its pane empty (#1871)
 	colPct                 float32 // 20..80 (percent for SplitPercent; 50 = 0.5 ratio)
 	rowPct                 float32 // 20..80 (percent for SplitVerticalPercent; 50 = 0.5 ratio)
-	focusedSlot            int     // 0..8
-	maximizedSlot          int     // -1 = none, 0..8 = temporarily maximized cell
+	focusedSlot            int     // 0..15
+	maximizedSlot          int     // -1 = none, 0..15 = temporarily maximized cell
 	fullscreenRestoresGrid bool    // entering fullscreen from multi-cell grid temporarily set maximizedSlot
-	soloSlot               int     // -1 = off, 0..8 = solo audio slot
+	soloSlot               int     // -1 = off, 0..15 = solo audio slot
 	globalMuted            bool
 	autoHighest            bool
 	danmakuOn              bool
@@ -366,6 +396,8 @@ type liveApp struct {
 	dyChat                 *liveWebPage            // the signed-in Douyin room page: the focused room's, or the last send's
 	pipSlot                int                     // the cell 小窗 plays, -1 for none
 	cells                  [liveMaxCells]*liveCell // Moving a room keeps its player and in-flight callbacks together.
+
+	roomPasswords map[string]string // typed this session, by liveCell.passwordKey (#2052)
 
 	// A delete asked once: its button's key and when (liveConfirmBtn).
 	confirmKey string
@@ -478,6 +510,7 @@ func newLiveApp(danmakuOn bool) *liveApp {
 		danmakuOn:     danmakuOn,
 		inputGroup:    liveAutoGroupValue,
 		statuses:      map[string]livepkg.RoomStatus{},
+		roomPasswords: map[string]string{},
 	}
 	for i := range l.cells {
 		l.cells[i] = newLiveCell(i)
@@ -964,7 +997,7 @@ func (l *liveApp) inputFocused(c *ui.Context) bool {
 		return true
 	}
 	for i := range l.cells {
-		if c.Focused(l.cells[i].chatBox) {
+		if c.Focused(l.cells[i].chatBox) || c.Focused(l.cells[i].passwordBox) {
 			return true
 		}
 	}
@@ -1029,7 +1062,7 @@ func (a *app) liveKeys(c *ui.Context) {
 	if l == nil || l.inputFocused(c) || c.FocusTakesText() {
 		return
 	}
-	soloKeys := [liveMaxCells]ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9}
+	soloKeys := []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9}
 	for idx, k := range soloKeys {
 		slotIdx := idx
 		c.OnShortcut(0, k, func() {

@@ -38,6 +38,10 @@ var (
 	// ErrAdultLogin is a list of adult rooms a platform keeps from who is not
 	// signed in as an adult.
 	ErrAdultLogin = errors.New("需要登录并完成成人认证后才能查看 19+ 直播")
+	// A room behind a password: none was given (StreamRequest.Password), or
+	// not the right one.
+	ErrRoomPassword  = errors.New("该直播间设有密码，请输入密码后进入")
+	ErrWrongPassword = errors.New("直播间密码不正确，请重新输入")
 )
 
 // AdultArea holds the 19+ rooms of the platforms that mark them (#2005).
@@ -264,6 +268,15 @@ type StreamRequest struct {
 	LineID       string   `json:"lineId,omitempty"`
 	AutoHighest  bool     `json:"autoHighest"`
 	SupportsHEVC bool     `json:"supportsHevc"`
+	Password     string   `json:"-"` // what the viewer typed for a room behind one
+}
+
+// PasswordError is why a room behind a password refused req.
+func (req StreamRequest) PasswordError() error {
+	if req.Password == "" {
+		return ErrRoomPassword
+	}
+	return ErrWrongPassword
 }
 
 // Why a live chat send failed, as the platform answered. The app words them.

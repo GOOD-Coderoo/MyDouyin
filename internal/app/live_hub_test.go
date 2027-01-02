@@ -130,6 +130,7 @@ type stubLiveBackend struct {
 	hotSkips      [][]livepkg.Platform // what each list of 热门 left out
 	searchSkips   [][]livepkg.Platform
 	areaFn        func(livepkg.Platform, string) dy.Pager[livepkg.SearchRoom]
+	resolveFn     func(livepkg.StreamRequest) error // refuses a room
 }
 
 func (s *stubLiveBackend) Areas(context.Context, livepkg.Platform) ([]livepkg.Area, error) {
@@ -219,6 +220,11 @@ func (s *stubLiveBackend) ResolveStream(_ context.Context, req livepkg.StreamReq
 	s.resolveCalls[k]++
 	s.lastRequest = req
 	seq := s.resolveCalls[k]
+	if s.resolveFn != nil {
+		if err := s.resolveFn(req); err != nil {
+			return livepkg.StreamPlan{}, err
+		}
+	}
 	if plan, ok := s.plans[k]; ok {
 		return plan, nil
 	}
@@ -836,11 +842,11 @@ func TestLiveHubNineGrid(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := a.ml
-	for i := range liveMaxCells {
+	for i := range 9 {
 		a.liveApplyDrop(liveDropSlot0+liveDropKind(i), liveChanDrag{Platform: livepkg.PlatformHuya, RoomID: fmt.Sprint(101 + i)})
 	}
 	env.settle()
-	if n := len(l.visibleRoomSlots()); n != liveMaxCells {
+	if n := len(l.visibleRoomSlots()); n != 9 {
 		t.Fatalf("%d rooms show", n)
 	}
 	shot(t, env.tt, "3x3.png")
@@ -870,7 +876,7 @@ func TestLiveHubNineGrid(t *testing.T) {
 				closes++
 			}
 		}
-		if closes != liveMaxCells-1 {
+		if closes != 8 {
 			t.Fatalf("%s: %d panes can be closed in the smallest window", lang, closes)
 		}
 	}

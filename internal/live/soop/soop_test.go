@@ -3,6 +3,7 @@ package soop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -155,5 +156,37 @@ func TestChatPacketRejectsTruncatedBody(t *testing.T) {
 	packet = packet[:len(packet)-1]
 	if _, _, ok := parseChatPacket(packet); ok {
 		t.Fatal("truncated packet accepted")
+	}
+}
+
+// #2052: a room behind a password takes the viewer's, and says when it is
+// missing or wrong. SOOP answers OK either way, without the stream's key.
+func TestPasswordRoom(t *testing.T) {
+	c, srv := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/manager" {
+			_ = json.NewEncoder(w).Encode(managerResponse{Result: "1", ViewURL: "https://cdn.sooplive.com/live.m3u8"})
+			return
+		}
+		q := r.URL.Query()
+		if q.Get("streamerId") == "grownup" {
+			_, _ = w.Write([]byte(`{"code":-8,"message":"성인 인증이 필요한 비밀번호 설정 방송입니다.","data":{"isBroadcasting":false}}`))
+			return
+		}
+		data := testPlayerData(true, q.Get("type"))
+		data.HasPassword = true
+		if q.Get("pwd") != "1234" {
+			data.AID = ""
+		}
+		_ = json.NewEncoder(w).Encode(apiEnvelope{Data: data})
+	}))
+	defer srv.Close()
+	for password, want := range map[string]error{"": live.ErrRoomPassword, "4321": live.ErrWrongPassword, "1234": nil} {
+		plan, err := c.ResolveStream(t.Context(), live.StreamRequest{RoomID: "khm11903", Password: password})
+		if !errors.Is(err, want) || plan.Title != "Ranked" || (plan.HlsURL != "") != (want == nil) {
+			t.Errorf("password %q: %+v, %v", password, plan, err)
+		}
+	}
+	if _, err := c.ResolveStream(t.Context(), live.StreamRequest{RoomID: "grownup", Password: "1234"}); !errors.Is(err, ErrAdultPassword) {
+		t.Errorf("19+ password room: %v", err)
 	}
 }
