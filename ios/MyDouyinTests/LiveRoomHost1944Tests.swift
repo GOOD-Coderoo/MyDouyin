@@ -69,8 +69,10 @@ final class LiveRoomHost1944Tests: XCTestCase {
         CMAudioFormatDescriptionCreate(allocator: nil, asbd: &sound, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &state.audio)
         (state.streamBitsPerSec, state.downloadBitsPerSec, state.bufferedSec, state.delaySec) = (6_200_000, 8 * 1_048_576, 2.34, 4)
         let known = rows(state)
+        XCTAssertEqual(LiveStreamInfo.resolution(2160, 3840), "4K")
+        XCTAssertEqual(LiveStreamInfo.resolution(1924, 1080), "1924 × 1080")
         XCTAssertEqual(["分辨率", "帧率", "视频编码", "音频编码", "声道", "采样率", "实时码率", "下载速度", "缓冲时长", "直播延迟"].map { known[$0] }, [
-            "1920 × 1080", "59.9 FPS", "H.265 / HEVC", "AAC", "立体声", "44.1 kHz", "6.20 Mbps", "1.00 MB/s", "2.3 秒", "4.0 秒",
+            "1080P", "59.9 FPS", "H.265 / HEVC", "AAC", "立体声", "44.1 kHz", "6.20 Mbps", "1.00 MB/s", "2.3 秒", "4.0 秒",
         ])
     }
 }

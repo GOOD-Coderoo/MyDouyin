@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.view.LayoutInflater
+import android.view.SurfaceView
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.OptIn
 import androidx.compose.foundation.Canvas
@@ -246,9 +247,13 @@ internal fun TouchPlayerSurface(
                 resizeMode = targetResizeMode
                 setKeepContentOnPlayerReset(keepContentOnReset)
                 setEnableComposeSurfaceSyncWorkaround(true)
+                pb.stageSurface = videoSurfaceView as? SurfaceView
             } },
             modifier = modifier.videoOrientation(orientation),
-            onRelease = { it.player = null },
+            onRelease = {
+                it.player = null
+                if (pb.stageSurface === it.videoSurfaceView) pb.stageSurface = null
+            },
             update = { view ->
                 if (view.resizeMode != targetResizeMode) view.resizeMode = targetResizeMode
                 view.setKeepContentOnPlayerReset(keepContentOnReset)

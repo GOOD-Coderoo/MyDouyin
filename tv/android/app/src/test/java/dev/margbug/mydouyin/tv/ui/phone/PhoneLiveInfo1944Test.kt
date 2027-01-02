@@ -220,7 +220,7 @@ class PhoneLiveInfo1944Test {
         val s = session()
         val groups = liveInfoGroups(s, playing, LiveRates(downloadBytesPerSec = 458_342, streamBitsPerSec = 3_738_000, fps = 29.97f))
         val rows = groups.flatMap { it.rows }.toMap()
-        assertEquals("1920 × 1080", rows["分辨率"])
+        assertEquals("1080P", rows["分辨率"])
         assertEquals("30 FPS", rows["帧率"])
         assertEquals("H.265 / HEVC (hvc1.1.6.L120)", rows["视频编码"])
         assertEquals("3 / 已渲染 1329", rows["丢帧"])

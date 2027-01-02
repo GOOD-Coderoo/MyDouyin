@@ -1734,6 +1734,12 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
                     swipeVC.appendItems(self.shownItems(appendedItems, of: key))
                 } else {
                     self.reloadFeedContent(scrollToTop: false, forceEmbeddedReload: reset && wasExplicitReset)
+                    // A page too short to scroll brings no scroll to ask for the next one (#2056).
+                    if key.mode == .douyin, loadError == nil, !self.isShowingImmersiveSwipe,
+                       reset || !self.shownItems(appendedItems, of: key).isEmpty {
+                        self.collectionView.layoutIfNeeded()
+                        self.loadMoreNearEnd()
+                    }
                 }
             }
         }
@@ -3251,8 +3257,12 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
         }
         guard scrollView === collectionView else { return }
         syncBrowseHeaderWithScroll()
-        let remaining = scrollView.contentSize.height - scrollView.contentOffset.y - scrollView.bounds.height
-        if remaining < scrollView.bounds.height, let key = currentFeedKey, feedStates[key]?.hasMore == true {
+        loadMoreNearEnd()
+    }
+
+    private func loadMoreNearEnd() {
+        let remaining = collectionView.contentSize.height - collectionView.contentOffset.y - collectionView.bounds.height
+        if remaining < collectionView.bounds.height, let key = currentFeedKey, feedStates[key]?.hasMore == true {
             loadFeed(key, reset: false)
         }
     }

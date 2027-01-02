@@ -270,8 +270,9 @@ internal fun EmbeddedPhoneShortFeed(vm: AppViewModel, mode: Mode, cards: List<Me
     var phase by remember(feedKey) { mutableStateOf(ShortPhase.FEED_PLAYING) }
     var drawerTab by remember(feedKey) { mutableStateOf(ShortDrawerTab.COMMENTS) }
     val playing = vm.embeddedFeedKey == feedKey && vm.playbackQueue?.feedKey == feedKey
-    // Douyin 推荐 turns for its 横屏 pill, or with 横屏视频自动横屏播放 for a wide video; never in a shared window (#1021, #969).
-    if (mode == Mode.DOUYIN && onTop) {
+    // Douyin 推荐 and 刷剧 (#2063) turn for their 横屏 pill, 推荐 also with 横屏视频自动横屏播放 for a wide video; never in a
+    // shared window (#1021, #969).
+    if ((mode == Mode.DOUYIN || vm.playback.session?.isShortDrama == true) && onTop) {
         val auto = vm.feedAutoLandscape && playing && vm.playback.session?.let { it.isDouyinShortVideo && it.photos.isEmpty() } == true
         TouchPlayerOrientation(vm.playback, autoLandscape = auto, orientationPref = vm.touchOrientation)
     }
@@ -280,7 +281,7 @@ internal fun EmbeddedPhoneShortFeed(vm: AppViewModel, mode: Mode, cards: List<Me
         if (!playing) {
             vm.embeddedCard(feedKey, cards)?.let { LeftVideoCover(vm, it) }
             // Under a page being swiped away the feed is not loading, only waiting.
-            if (onTop) PhoneText(
+            if (onTop && vm.playback.leftFrame == null) PhoneText(
                 if (first == null && !refreshing) "这个频道还没有视频" else "加载中…",
                 Modifier.align(Alignment.Center),
                 style = onVideo(PhoneTypography.label),
@@ -412,11 +413,11 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
     var fullScreen by rememberSaveable { mutableStateOf(false) }
     val fullScreenButton = host.embedded && LocalTouchLayout.current == TouchLayout.Tablet
     BackHandler(enabled = fullScreen) { fullScreen = false }
-    // A phone turns Douyin with 横屏 / 竖屏: the full-screen feed in its header, 推荐 with its own pill (#1021).
+    // A phone turns Douyin with 横屏 / 竖屏: the full-screen feed in its header, 推荐 with its own pill (#1021), as 刷剧 has (#2063).
     // Turned, 推荐 fills the screen. Back turns either upright before it leaves (#2068); a tablet that was not turned
     // by hand is only held that way.
     val canTurn = !fullScreenButton && !LocalInMultiWindow.current && LocalActivity.current != null &&
-        (session?.source ?: card?.source) == Mode.DOUYIN
+        ((session?.source ?: card?.source) == Mode.DOUYIN || host.embedded && session?.isShortDrama == true)
     val landscapeNow = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val turned = canTurn && landscapeNow &&
         (host.embedded || LocalTouchLayout.current == TouchLayout.Phone || pb.manualLandscape == true)
@@ -568,6 +569,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         val stageOffset = Modifier.matchParentSize().offset { IntOffset(0, slide.offset.roundToInt()) }.then(lift).testTag(SHORT_STAGE_TAG)
         slots.stage(coverUrl, stageOffset, !clean, layout)
         WarmFrame(pool, vm, stageOffset)
+        LeftFrame(pb, stageOffset)
         EpisodeLoadingCover(vm, coverUrl, slid = page?.key != null && page.key == slide.slidIn, stageOffset)
         if (slides != null && !pb.switching) PhotoStage(session!!.photos, slides, vm.client, pb.isPlaying, stageOffset)
 
@@ -781,7 +783,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             }
             ShortBottomChrome(
                 vm, session, card, mode, host,
-                turn = if (canTurn && session.isDouyinShortVideo && (host.embedded || landscapeNow)) {
+                turn = if (canTurn && (session.isDouyinShortVideo || session.isShortDrama) && (host.embedded || landscapeNow)) {
                     TurnState(landscapeNow, pb.landscapeLocked, pill = host.embedded)
                 } else null,
                 positionMs = positionMs,
@@ -1180,6 +1182,8 @@ private fun ShortBottomChrome(
                         LockKey(onLock)
                         if (turn != null) TurnPills(turn, vm.playback)
                     }
+                } else if (turn != null) {
+                    Row(swipes.alpha(controlsOpacity), horizontalArrangement = Arrangement.spacedBy(8.dp)) { TurnPills(turn, vm.playback) }
                 }
                 if (look.captionShown && drama) {
                     DramaCaption(vm, session, card, swipes, Modifier.testTag(SHORT_CAPTION_TAG).alpha(look.captionAlpha))

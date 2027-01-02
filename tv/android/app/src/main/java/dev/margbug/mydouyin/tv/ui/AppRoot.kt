@@ -42,9 +42,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
@@ -103,6 +106,7 @@ import dev.margbug.mydouyin.tv.remote.KeyPhase
 import dev.margbug.mydouyin.tv.remote.RemoteKey
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneFrostedToast
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneSwipeBackContainer
+import dev.margbug.mydouyin.tv.ui.designsystem.swipeUnderlayShift
 import dev.margbug.mydouyin.tv.ui.designsystem.SwipeBackEdgeDefault
 import dev.margbug.mydouyin.tv.ui.phone.LeftVideoCover
 import dev.margbug.mydouyin.tv.ui.phone.LocalCreatorPush
@@ -266,24 +270,28 @@ private fun ReadyRoot(vm: AppViewModel) {
     val pluginSettingsOpen = vm.pluginSettings.open
     val browseVisible = base is RemoteState.Browse || base is RemoteState.ModePicker
     val sheetHost = remember { PhoneSheetHost() }
-    if (browseVisible) {
-        holder.SaveableStateProvider("browse") {
-            CompositionLocalProvider(LocalPhoneSheetHost provides sheetHost) {
-                BrowseLayout(vm, railFocus, contentFocus, blocked = remote !is RemoteState.Browse || sleepExpired || webLoginOpen || comicReaderOpen || comicSourcesOpen || pluginSettingsOpen)
+    // How far the page over the tabs is swiped away. They show under it from here, where they stay once it has gone:
+    // composed in the page's own layer and then anew, they lost the place they were left at, as 我的's 关注 (#2058).
+    val swipedAway = remember { mutableFloatStateOf(0f) }
+    val uncovered by remember { derivedStateOf { swipedAway.floatValue > 0f } }
+    if (browseVisible || uncovered) {
+        Box(Modifier.fillMaxSize().graphicsLayer { translationX = swipeUnderlayShift(swipedAway.floatValue, size.width) }) {
+            holder.SaveableStateProvider("browse") {
+                CompositionLocalProvider(LocalPhoneSheetHost provides sheetHost) {
+                    BrowseLayout(vm, railFocus, contentFocus, blocked = remote !is RemoteState.Browse || sleepExpired || webLoginOpen || comicReaderOpen || comicSourcesOpen || pluginSettingsOpen)
+                }
             }
         }
+    }
+    if (browseVisible) {
         // Sheets opened from the tab screens, above the phone dock.
         val sheet = sheetHost.sheet
         if (!isTv && sheet != null) sheet()
     }
     if (remote is RemoteState.ModePicker) ModePickerOverlay(vm)
     val pageBlocked = remote is RemoteState.Modal || sleepExpired || webLoginOpen || comicReaderOpen || comicSourcesOpen || pluginSettingsOpen
-    // Swiping a page back reveals the tabs under it when it is the only page on the stack.
-    val browseUnderlay: @Composable () -> Unit = {
-        holder.SaveableStateProvider("browse") { BrowseLayout(vm, railFocus, contentFocus, blocked = true) }
-    }
     if (base == RemoteState.DetailSheet) holder.SaveableStateProvider("detail") {
-        SwipeBackPage(vm, enabled = !pageBlocked, underlay = browseUnderlay) {
+        SwipeBackPage(vm, enabled = !pageBlocked, swipedAway) {
             val detailUi = vm.detail
             if (!isTv && detailUi != null && vm.isFeedLayoutMode(detailUi.card.source)) {
                 PhoneZhihuDetailScreen(vm, detailUi, blocked = pageBlocked)
@@ -299,9 +307,8 @@ private fun ReadyRoot(vm: AppViewModel) {
         val leftVideo = (vm.phoneNav.below as? PhoneRoute.ShortFeed)?.queue?.current
         Box(Modifier.fillMaxSize().zIndex(if (push != null) 1f else 0f).graphicsLayer { translationX = push?.offsetPx ?: 0f }) {
             SwipeBackPage(
-                vm, enabled = !pageBlocked && push == null,
-                underlay = if (leftVideo != null) ({ LeftVideoCover(vm, leftVideo) }) else browseUnderlay,
-                underlayMaxDepth = if (leftVideo != null) vm.phoneNav.depth else 1,
+                vm, enabled = !pageBlocked && push == null, swipedAway,
+                leftVideo = if (leftVideo != null) ({ LeftVideoCover(vm, leftVideo) }) else null,
                 slidesBack = true,
             ) { CreatorScreen(vm, blocked = pageBlocked || push != null, ui = push?.page ?: vm.creator) }
         }
@@ -309,13 +316,13 @@ private fun ReadyRoot(vm: AppViewModel) {
     // Players and the reader follow a swipe back like iOS (edges 32 / 44 / 28pt); each holds it off
     // where it needs the drag itself. They are not on phoneNav, so the tabs show under them only
     // when nothing else is.
-    if (base is RemoteState.LongPlayer) SwipeBackPage(vm, !pageBlocked, browseUnderlay, edgeWidth = 32.dp, underlayMaxDepth = 0) {
+    if (base is RemoteState.LongPlayer) SwipeBackPage(vm, !pageBlocked, swipedAway, edgeWidth = 32.dp, tabsMaxDepth = 0) {
         MyDouyinTvTheme(LocalAccent.current, darkTheme = true) { LongPlayerScreen(vm, base) }
     }
-    if (base is RemoteState.ShortFeed) SwipeBackPage(vm, !pageBlocked, browseUnderlay, edgeWidth = 44.dp, underlayMaxDepth = 0) {
+    if (base is RemoteState.ShortFeed) SwipeBackPage(vm, !pageBlocked, swipedAway, edgeWidth = 44.dp, tabsMaxDepth = 0) {
         MyDouyinTvTheme(LocalAccent.current, darkTheme = true) { ShortFeedScreen(vm, base) }
     }
-    if (base is RemoteState.Reader) SwipeBackPage(vm, !pageBlocked, browseUnderlay, edgeWidth = 28.dp, underlayMaxDepth = 0) {
+    if (base is RemoteState.Reader) SwipeBackPage(vm, !pageBlocked, swipedAway, edgeWidth = 28.dp, tabsMaxDepth = 0) {
         ReaderScreen(vm, base)
     }
     if (comicReaderOpen) {
@@ -351,25 +358,28 @@ private fun ReadyRoot(vm: AppViewModel) {
 }
 
 /**
- * On a phone, a page follows a swipe back from within [edgeWidth] of the left edge; [underlay]
- * shows beneath it while phoneNav holds at most [underlayMaxDepth] pages.
+ * On a phone, a page follows a swipe back from within [edgeWidth] of the left edge. Beneath it shows the video
+ * it was opened from, else the tabs while phoneNav holds at most [tabsMaxDepth] pages: [swipedAway] has them drawn.
  */
 @Composable
 private fun SwipeBackPage(
     vm: AppViewModel,
     enabled: Boolean,
-    underlay: @Composable () -> Unit,
+    swipedAway: MutableFloatState,
+    leftVideo: (@Composable () -> Unit)? = null,
     edgeWidth: Dp = SwipeBackEdgeDefault,
-    underlayMaxDepth: Int = 1,
+    tabsMaxDepth: Int = 1,
     slidesBack: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     if (!LocalCompactTouch.current) return content()
+    val overTabs = leftVideo == null && vm.phoneNav.depth <= tabsMaxDepth
     PhoneSwipeBackContainer(
         onBack = { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) },
         enabled = enabled,
         edgeWidth = edgeWidth,
-        underlay = if (vm.phoneNav.depth <= underlayMaxDepth) underlay else null,
+        underlay = if (overTabs) ({}) else leftVideo,
+        onSwiped = if (overTabs) ({ swipedAway.floatValue = it }) else null,
         slidesBack = slidesBack,
         content = content,
     )

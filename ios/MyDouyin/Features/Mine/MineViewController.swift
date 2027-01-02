@@ -63,6 +63,8 @@ final class MineViewController: UIViewController {
     private var state = ListState()
     /// Counts the lists asked for, so that an answer to the one before is dropped.
     private var generation = 0
+    /// 关注 and 粉丝 as they were left, until another account is in use (#2058).
+    private var peoplePages: [String: MinePeopleViewController] = [:]
     private var sections: [Section] = []
     private static let statuses = [("", "全部"), ("done", "已看完"), ("unfinished", "未看完")]
     private var status = ""
@@ -113,7 +115,8 @@ final class MineViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        reload(blank: false)
+        // What was played since belongs in 观看历史 and 红果's lists; the others stay as they were left (#2058).
+        if list == nil || mode == .hongguo || list?.id == "history" || state.items.isEmpty || profiles[mode] == nil { reload(blank: false) }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -360,6 +363,7 @@ final class MineViewController: UIViewController {
 
     @objc private func accountsChanged() {
         profiles.removeAll()
+        peoplePages.removeAll()
         if view.window != nil { reload(blank: true) } else { clearList(); rebuild() }
     }
 
@@ -381,7 +385,9 @@ final class MineViewController: UIViewController {
             return present(alert, animated: true)
         }
         let list = MineList(id: title == "关注" ? "following" : "followers", title: title)
-        let page = MinePeopleViewController(mode: mode, list: list, store: store, router: router)
+        let key = "\(mode.rawValue)/\(list.id)"
+        let page = peoplePages[key] ?? MinePeopleViewController(mode: mode, list: list, store: store, router: router)
+        peoplePages[key] = page
         page.hidesBottomBarWhenPushed = true
         navigationController?.pushViewController(page, animated: true)
     }

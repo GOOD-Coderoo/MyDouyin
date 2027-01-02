@@ -3,9 +3,12 @@ package dev.margbug.mydouyin.tv.ui.phone
 import android.view.View
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -17,9 +20,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntOffset
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.player.SidewaysPan
@@ -74,7 +81,10 @@ internal class CreatorPush(
         if (open) vm.ensureCreatorFeed(ui)
         scope.launch {
             animate(offsetPx, if (open) 0f else view.width.toFloat(), animationSpec = tween(PUSH_MS)) { v, _ -> offsetPx = v }
-            if (open) vm.openCreator(ui)
+            if (open) {
+                vm.playback.captureLeftFrame()
+                vm.openCreator(ui)
+            }
             page = null
         }
     }
@@ -98,9 +108,26 @@ internal fun playerCreatorOpener(vm: AppViewModel): () -> Unit {
     return push::open
 }
 
-/** The cover of a video left for a page over it, as the player shows it until the video is back. */
+/** [PlaybackController.leftFrame] where the video was, over the stage until the video draws again. */
+@Composable
+internal fun LeftFrame(pb: PlaybackController, modifier: Modifier = Modifier) {
+    val frame = pb.leftFrame ?: return
+    val size = with(LocalDensity.current) { DpSize(frame.bounds.width().toDp(), frame.bounds.height().toDp()) }
+    Box(modifier.fillMaxSize()) {
+        Image(
+            frame.picture.asImageBitmap(), null,
+            Modifier.offset { IntOffset(frame.bounds.left, frame.bounds.top) }.requiredSize(size).testTag(LEFT_FRAME_TAG),
+            contentScale = if (frame.cropped) ContentScale.Crop else ContentScale.FillBounds,
+        )
+    }
+}
+
+internal const val LEFT_FRAME_TAG = "left_frame"
+
+/** The video left for a page over it, as it was left, or its cover where no picture of it was kept. */
 @Composable
 internal fun LeftVideoCover(vm: AppViewModel, card: MediaCard) = Box(Modifier.fillMaxSize().background(Color.Black)) {
+    if (vm.playback.leftFrame != null) return@Box LeftFrame(vm.playback)
     val wide = PlaybackController.expectedAspectFor(card) > 1f
     Cover(vm.coverUrl(card), Modifier.fillMaxSize(), contentScale = if (wide) ContentScale.Fit else ContentScale.Crop)
 }

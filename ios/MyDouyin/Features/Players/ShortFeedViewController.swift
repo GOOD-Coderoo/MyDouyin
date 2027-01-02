@@ -1950,6 +1950,26 @@ final class ShortFeedViewController: UIViewController {
         return true
     }
 
+    /// 横屏 / 竖屏 of a drama (#2063). The tabs stay upright on a phone, so 刷剧's goes on in the full-screen player.
+    private func turnDrama(_ page: PageItem) {
+        guard embedded else {
+            let upright = view.window?.windowScene?.interfaceOrientation.isLandscape == true
+            return turnWindow(to: upright ? .portrait : .landscape) { [weak self] in ToastPresenter.show("现在不能旋转屏幕", in: self) }
+        }
+        withDetail(for: page.card) { [weak self, store, router] detail in
+            guard let self, self.isVisible else { return }
+            let player = ShortFeedViewController(
+                items: [page.card], startAt: Int(self.pool.activeEngine?.state.currentSec ?? 0),
+                kind: .dramaBinge(card: page.card, detail: detail, startEpisode: self.playbackRequest(for: page).episodeIndex),
+                store: store, router: router
+            )
+            player.installSlideBackTransition()
+            self.present(player, animated: true) { [weak player] in
+                player?.turnWindow(to: .landscape) { [weak player] in ToastPresenter.show("现在不能旋转屏幕", in: player) }
+            }
+        }
+    }
+
     @objc private func didTapBack() {
         if !turnsUpright() { leave() }
     }
@@ -2897,6 +2917,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             self?.presentQualityPicker(from: anchor)
         }
         cell.onLock = { [weak self] in self?.lockScreen() }
+        cell.onTurn = { [weak self] in self?.turnDrama(page) }
         cell.onTapSpeed = { [weak self] anchor in
             self?.presentSpeedPicker(from: anchor)
         }
@@ -3257,6 +3278,7 @@ private final class ShortFeedCell: UICollectionViewCell {
     var onTapDramaQuality: ((UIView) -> Void)?
     var onTapSpeed: ((UIView) -> Void)?
     var onLock: (() -> Void)?
+    var onTurn: (() -> Void)?
     var onToggleLike: ((Bool?) -> Void)?
     var onOpenCreator: (() -> Void)?
     var onToggleFollow: (() -> Void)?
@@ -3356,6 +3378,8 @@ private final class ShortFeedCell: UICollectionViewCell {
     private let danmakuToggleButton = UIButton(type: .custom)
     private let speedButton = UIButton(type: .custom)
     private let lockButton = UIButton(type: .custom)
+    /// 横屏 / 竖屏 of a drama (#2063).
+    private let turnButton = UIButton(type: .custom)
     /// 弹, the speed and 锁屏, over a short video's caption; a drama has them in its control bar.
     private let pillRow = UIStackView()
     private let authorButton = UIButton(type: .system)
@@ -3492,6 +3516,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         let h = contentView.bounds.height
         topVignette.frame = CGRect(x: 0, y: 0, width: w, height: h * 0.22)
         bottomVignette.frame = CGRect(x: 0, y: h * 0.48, width: w, height: h * 0.52)
+        turnButton.setTitle(w > h ? "竖屏" : "横屏", for: .normal)
     }
 
     override func prepareForReuse() {
@@ -4343,6 +4368,19 @@ private final class ShortFeedCell: UICollectionViewCell {
         pillRow.addArrangedSubview(danmakuToggleButton)
         pillRow.addArrangedSubview(speedButton)
         pillRow.addArrangedSubview(lockButton)
+        turnButton.titleLabel?.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        turnButton.setTitle("横屏", for: .normal)
+        turnButton.backgroundColor = UIColor.black.withAlphaComponent(0.36)
+        turnButton.layer.cornerRadius = 13
+        turnButton.layer.borderWidth = 1
+        turnButton.layer.borderColor = UIColor.white.withAlphaComponent(0.32).cgColor
+        turnButton.accessibilityIdentifier = "shortFeed.turn"
+        turnButton.addAction(UIAction { [weak self] _ in self?.onTurn?() }, for: .touchUpInside)
+        NSLayoutConstraint.activate([
+            turnButton.widthAnchor.constraint(equalToConstant: 48),
+            turnButton.heightAnchor.constraint(equalToConstant: 26),
+        ])
+        pillRow.addArrangedSubview(turnButton)
         metaStack.addArrangedSubview(pillRow)
         metaStack.addArrangedSubview(captionStack)
         captionStack.axis = .vertical
@@ -4809,6 +4847,8 @@ private final class ShortFeedCell: UICollectionViewCell {
 
         // Meta visibility
         pillRow.isHidden = false
+        lockButton.isHidden = false
+        turnButton.isHidden = true
         danmakuToggleButton.isHidden = !showDanmakuToggle
         speedButton.isHidden = card.isLive || card.isPhotoPost
         setPlaybackSpeed(playbackSpeed)
@@ -4879,7 +4919,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         overlayContainer.isHidden = false
         scrubberContainer.isHidden = false
         liveOverlayContainer.isHidden = true
-        pillRow.isHidden = true
+        showTurnPillAlone()
         setDanmakuEnabled(danmakuEnabled)
         setDramaQualityLabel(qualityLabel)
         setPlaybackSpeed(playbackSpeed)
@@ -4932,6 +4972,13 @@ private final class ShortFeedCell: UICollectionViewCell {
         startAmbientMotionIfPlaying()
     }
 
+    /// A drama's other pills are in its bar.
+    private func showTurnPillAlone() {
+        for pill in [danmakuToggleButton, speedButton, lockButton] { pill.isHidden = true }
+        turnButton.isHidden = false
+        pillRow.isHidden = traitCollection.userInterfaceIdiom != .phone
+    }
+
     func configureDramaBinge(
         card: MediaCard,
         episode: EpisodeItem,
@@ -4959,7 +5006,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         overlayContainer.isHidden = false
         scrubberContainer.isHidden = false
         liveOverlayContainer.isHidden = true
-        pillRow.isHidden = true
+        showTurnPillAlone()
         setDanmakuEnabled(danmakuEnabled)
         setDramaQualityLabel(routeQuality)
         setPlaybackSpeed(playbackSpeed)

@@ -49,9 +49,23 @@ enum LiveStreamInfo {
     typealias Group = (title: String, rows: [(name: String, value: String)])
     static let unknown = "—"
 
+    /// 4K, 1080P and so on for a standard size, upright or wide; any other as its own width and height (#2025).
+    static func resolution(_ width: Int, _ height: Int) -> String {
+        switch (max(width, height), min(width, height)) {
+        case (4096, 2160), (3840, 2160): return "4K"
+        case (2560, 1440): return "2K"
+        case (1920, 1080): return "1080P"
+        case (1280, 720): return "720P"
+        case (960, 540): return "540P"
+        case (854, 480), (852, 480), (640, 480): return "480P"
+        case (640, 360): return "360P"
+        default: return "\(width) × \(height)"
+        }
+    }
+
     static func groups(_ session: PlaySessionData, _ state: LiveStreamState) -> [Group] {
         var picture = [
-            ("分辨率", state.size.width > 0 ? "\(Int(state.size.width)) × \(Int(state.size.height))" : unknown),
+            ("分辨率", state.size.width > 0 ? resolution(Int(state.size.width), Int(state.size.height)) : unknown),
             ("帧率", state.fps > 0 ? "\(trimmed(Double(state.fps))) FPS" : unknown),
             ("视频编码", codec(state.video)),
         ]

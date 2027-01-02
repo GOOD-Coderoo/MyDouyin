@@ -78,6 +78,8 @@ final class AppRouter: AppRouting {
     let store: AppStore
     weak var shell: MainShellController?
     private weak var activeLongPlayer: LongPlayerViewController?
+    /// The author's page pushed last.
+    private var lastCreator: CreatorProfileViewController?
 
     init(store: AppStore) {
         self.store = store
@@ -168,11 +170,17 @@ final class AppRouter: AppRouting {
     }
 
     func openCreator(authorId: String, name: String, source: ModeID, authorToken: String, at videoId: String, from presenter: UIViewController) {
+        // Swiped into again from the same video, the author's page is as it was left instead of read anew (#2056).
+        if let nav = presenter.navigationController, let last = lastCreator, last.parent == nil, last.isLoaded,
+           last.authorId == authorId, last.source == source, last.playingId == videoId {
+            return nav.pushViewController(last, animated: true)
+        }
         let vc = CreatorProfileViewController(
             authorId: authorId, initialName: name, source: source, authorToken: authorToken, playingId: videoId, store: store, router: self
         )
         vc.hidesBottomBarWhenPushed = true
         if let nav = presenter.navigationController {
+            lastCreator = vc
             nav.pushViewController(vc, animated: true)
         } else {
             presentModalNavigation(root: vc, from: presenter)

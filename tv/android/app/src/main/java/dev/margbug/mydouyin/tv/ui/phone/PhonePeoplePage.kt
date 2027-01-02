@@ -16,6 +16,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -35,7 +39,7 @@ import dev.margbug.mydouyin.tv.ui.designsystem.MyDouyinColors
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneIcon
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneIcons
 import dev.margbug.mydouyin.tv.ui.designsystem.PhonePullToRefreshBox
-import dev.margbug.mydouyin.tv.ui.designsystem.PhoneSecondaryButton
+import dev.margbug.mydouyin.tv.ui.designsystem.PhoneChip
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneText
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneTypography
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
@@ -49,16 +53,24 @@ internal fun PhonePeoplePage(vm: AppViewModel, mode: Mode, people: MyPeople, onB
     val feed = vm.feeds[key]
     val page = feed?.load?.valueOrNull
     val list = rememberLazyListState()
-    LaunchedEffect(key) { vm.openMyPeople(mode, people) }
+    LaunchedEffect(key) { vm.ensureFeed(mode, people.channel) }
+    // Douyin alone says who is on air, and gives all of them on the first page.
+    val onAir = if (mode == Mode.DOUYIN && people == MyPeople.FOLLOWING) page?.items.orEmpty().filter { it.badge.isNotEmpty() } else emptyList()
+    var onAirOnly by rememberSaveable { mutableStateOf(false) }
+    val narrowed = onAirOnly && onAir.isNotEmpty()
     Column(Modifier.fillMaxSize().background(MyDouyinColors.current.canvas)) {
         SettingsSubpageHeader(stringResource(people.label), onBack)
-        PhonePullToRefreshBox(refreshing = feed?.refreshing == true, onRefresh = { vm.openMyPeople(mode, people) }, modifier = Modifier.fillMaxSize()) {
-            if (page?.hasMore == true) LoadMoreNearEnd(list, key, page.nextCursor) { vm.loadMore(mode, people.channel) }
+        if (onAir.isNotEmpty()) Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PhoneChip(stringResource(R.string.me_everybody), selected = !narrowed, onClick = { onAirOnly = false })
+            PhoneChip("${stringResource(R.string.me_live)} ${onAir.size}", selected = narrowed, onClick = { onAirOnly = true })
+        }
+        PhonePullToRefreshBox(refreshing = feed?.refreshing == true, onRefresh = { vm.refreshMyPeople(mode, people) }, modifier = Modifier.fillMaxSize()) {
+            if (page?.hasMore == true && !narrowed) LoadMoreNearEnd(list, key, page.nextCursor) { vm.loadMore(mode, people.channel) }
             LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = phoneListBottomPadding())) {
-                itemsIndexed(page?.items.orEmpty(), key = { i, c -> "${c.id}:$i" }) { _, card -> PersonRow(vm, card) }
-                item("status") {
+                itemsIndexed(if (narrowed) onAir else page?.items.orEmpty(), key = { i, c -> "${c.id}:$i" }) { _, card -> PersonRow(vm, card) }
+                if (!narrowed) item("status") {
                     when (val load = feed?.load) {
-                        is Load.Failed -> ErrorPane(vm, load.error, autoFocus = false, mode = mode) { vm.openMyPeople(mode, people) }
+                        is Load.Failed -> ErrorPane(vm, load.error, autoFocus = false, mode = mode) { vm.ensureFeed(mode, people.channel) }
                         is Load.Ready -> when {
                             load.value.items.isEmpty() -> StatusMessage(stringResource(if (people == MyPeople.FOLLOWING) R.string.me_no_following else R.string.me_no_followers))
                             feed.loadMoreError != null -> ErrorPane(vm, feed.loadMoreError, autoFocus = false, mode = mode) { vm.loadMore(mode, people.channel) }
@@ -88,7 +100,6 @@ private fun PersonRow(vm: AppViewModel, card: MediaCard) {
             }
             if (card.subtitle.isNotBlank()) PhoneText(card.subtitle, style = PhoneTypography.meta, color = MyDouyinColors.current.textSecondary, maxLines = 1)
         }
-        if (onAir) PhoneSecondaryButton(stringResource(R.string.me_their_page), { vm.openCreator(card) })
-        else PhoneIcon(PhoneIcons.ChevronRight, null, Modifier.size(15.dp), tint = MyDouyinColors.current.textTertiary)
+        PhoneIcon(PhoneIcons.ChevronRight, null, Modifier.size(15.dp), tint = MyDouyinColors.current.textTertiary)
     }
 }

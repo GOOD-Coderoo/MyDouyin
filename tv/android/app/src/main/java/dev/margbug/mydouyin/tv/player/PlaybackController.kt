@@ -1,8 +1,15 @@
 package dev.margbug.mydouyin.tv.player
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.PixelCopy
+import android.view.SurfaceView
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -58,12 +65,14 @@ import java.io.EOFException
 import java.net.ProtocolException
 import java.net.SocketException
 import java.util.Locale
+import kotlin.coroutines.resume
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 
@@ -504,6 +513,34 @@ class PlaybackController(
         stopAudioService()
     }
 
+    /** The picture of a video as an author's page covered it, [bounds] where it was in the window. */
+    internal class LeftFrame(val picture: Bitmap, val bounds: Rect, val cropped: Boolean)
+
+    /** What stands for the video [park] keeps, until it draws on its new surface: its cover there read as a hitch (#2056). */
+    internal var leftFrame: LeftFrame? by mutableStateOf(null)
+        private set
+
+    /** The touch stage's own surface; null while there is none, or the picture is turned on a TextureView. */
+    internal var stageSurface: SurfaceView? = null
+
+    /** Takes [leftFrame] off the stage, for the page that now covers it. */
+    internal suspend fun captureLeftFrame() {
+        val surface = stageSurface ?: return
+        val size = player?.videoSize ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || !renderedFirstFrame || size.width == 0 || !surface.holder.surface.isValid) return
+        val scale = minOf(1f, maxOf(surface.width, surface.height) / maxOf(size.width, size.height).toFloat())
+        val picture = Bitmap.createBitmap((size.width * scale).toInt().coerceAtLeast(1), (size.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val copied = suspendCancellableCoroutine { done ->
+            PixelCopy.request(surface, picture, { done.resume(it) }, Handler(Looper.getMainLooper()))
+        }
+        if (copied != PixelCopy.SUCCESS) return
+        val at = IntArray(2).also(surface::getLocationInWindow)
+        leftFrame = LeftFrame(
+            picture, Rect(at[0], at[1], at[0] + surface.width, at[1] + surface.height),
+            cropped = videoScaling == C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING,
+        )
+    }
+
     /** A video left under an author's page, paused with what it had loaded, for [unpark] to play on (#1975). */
     private class Parked(
         val player: ExoPlayer,
@@ -535,8 +572,10 @@ class PlaybackController(
         // The player and the core session go with it; the rest closes as ever.
         player = null
         activeCoreSessionId = null
+        val frame = leftFrame
         close(report = false)
         parked = left
+        leftFrame = frame
         return true
     }
 
@@ -568,6 +607,7 @@ class PlaybackController(
 
     /** Gives back what [park] kept. */
     fun dropParked() {
+        leftFrame = null
         val left = parked ?: return
         parked = null
         parkedExpiry?.cancel()
@@ -1248,6 +1288,7 @@ class PlaybackController(
         // Two consecutive items can have identical dimensions and no size-change callback.
         if (measuredAspect == null) player?.videoSize?.let(::onVideoSize)
         renderedFirstFrame = true
+        leftFrame = null
         vodStreamReady = true
         preserveSeriesFrame = false
         firstFrameJob?.cancel()

@@ -428,7 +428,7 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	)
 	switch q.Channel {
 	case "", "recommend":
-		start = func() dy.Pager[dy.Video] { return m.api().Feed }
+		start = func() dy.Pager[dy.Video] { return dyWebFeed(m.api().Feed) }
 		if q.Filter.Get("orient") == "portrait" {
 			pageKey = "recommend:portrait"
 			start = func() dy.Pager[dy.Video] { return dyPortraitFeed(m.api().AppRecommend(), m.api().Feed) }
@@ -530,6 +530,37 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		}
 	}
 	return FeedPage{Items: items, Filters: filters, NextCursor: next, HasMore: next != ""}, nil
+}
+
+// dyWebFeed is the web's 推荐 with its first page read as two at once. Douyin
+// gives about 6 videos a call, mostly 2 on a session's first, whatever count
+// asks for, and takes 1.6 s over each, so a grid filled its first screen call
+// by call (#2056). The two overlap in part: 7.4 videos on average instead of
+// 2.8 in the same 1.7 s (measured 2027-01-02 as a visitor, 5 runs of each).
+func dyWebFeed(feed dy.Pager[dy.Video]) dy.Pager[dy.Video] {
+	first := true
+	return func() ([]dy.Video, error) {
+		if !first {
+			return feed()
+		}
+		var (
+			more []dy.Video
+			wg   sync.WaitGroup
+		)
+		wg.Go(func() { more, _ = feed() })
+		vs, err := feed()
+		wg.Wait()
+		if err != nil && len(more) == 0 {
+			return nil, err
+		}
+		first = false
+		for _, v := range more {
+			if !slices.ContainsFunc(vs, func(had dy.Video) bool { return cardID(had) == cardID(v) }) {
+				vs = append(vs, v)
+			}
+		}
+		return vs, nil
+	}
 }
 
 // dyPortraitFeed is 推荐 for a client whose 推荐画幅 is 仅竖屏: the App's

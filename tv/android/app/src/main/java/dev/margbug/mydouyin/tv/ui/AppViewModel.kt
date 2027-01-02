@@ -3517,10 +3517,8 @@ class AppViewModel internal constructor(
     /** 全部, 已看完 or 未看完 of 红果's list on show. */
     internal fun setMyStatus(status: String) = loadFeed(Mode.HONGGUO, myPage.list.channel, mapOf("status" to status))
 
-    /** Who is on air changes, so the list shown stays up while it is read again. */
-    internal fun openMyPeople(m: Mode, people: MyPeople) {
-        if (feeds[feedKey(m, people.channel)]?.load is Load.Ready) refreshFeed(m, people.channel) else ensureFeed(m, people.channel)
-    }
+    /** Pulled down: who is on air changes, and the list stays up while it is read again. */
+    internal fun refreshMyPeople(m: Mode, people: MyPeople) = refreshFeed(m, people.channel)
 
     /** Someone in 关注 or 粉丝: into their room while they are on air, else their page (#1986). */
     internal fun openPerson(card: MediaCard) {

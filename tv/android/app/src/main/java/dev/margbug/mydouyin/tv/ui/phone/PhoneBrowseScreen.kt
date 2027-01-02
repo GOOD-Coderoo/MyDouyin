@@ -519,7 +519,8 @@ private fun EditorialFeed(vm: AppViewModel, tab: ChannelTab) {
                 item(key = "empty") { EmptyFeed(vm, tab, state.filter) }
             } else if (page.hasMore || state.loadingMore) {
                 item(key = "more") {
-                    PhoneText("正在加载更多…", Modifier.fillMaxWidth().padding(8.dp), style = PhoneTypography.meta, color = MyDouyinColors.current.textTertiary)
+                    val failed = state.loadMoreError != null
+                    PhoneText(if (failed) "加载失败，点这里重试" else "正在加载更多…", Modifier.fillMaxWidth().clickable(enabled = failed) { vm.loadMore(mode, tab.id) }.padding(8.dp), style = PhoneTypography.meta, color = MyDouyinColors.current.textTertiary)
                 }
             }
         }

@@ -92,7 +92,7 @@
     <string name="me_likes_total">「%1$s」共获得 %2$s 个赞</string>
     <string name="me_got_it">知道了</string>
     <string name="me_live">直播中</string>
-    <string name="me_their_page">主页</string>
+    <string name="me_everybody">全部</string>
     <string name="me_no_following">还没有关注任何人</string>
     <string name="me_no_followers">还没有粉丝</string>
     <string name="me_no_bio">还没有填写简介</string>

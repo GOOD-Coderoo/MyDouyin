@@ -57,6 +57,24 @@ final class HongguoWholeDrama2031Tests: XCTestCase {
         await waitFor("the same drama playing on", in: window) { feed.isPlayingOnScreen }
         XCTAssertEqual(feed.currentPageIndex, 1)
         XCTAssertEqual(feed.currentPageCard?.id, "b")
+
+        // #2063: 横屏 goes on in the full-screen player, turned.
+        let turn = try XCTUnwrap(feed.view.shown(UIButton.self).first { $0.accessibilityIdentifier == "shortFeed.turn" })
+        XCTAssertEqual(turn.title(for: .normal), "横屏")
+        await saveScreen(window, "2063-ios-feed")
+        turn.sendActions(for: .touchUpInside)
+        await waitFor("the player, turned", in: window) {
+            feed.presentedViewController is ShortFeedViewController && self.window?.windowScene?.interfaceOrientation.isLandscape == true
+        }
+        let player = try XCTUnwrap(feed.presentedViewController as? ShortFeedViewController)
+        await waitFor("the drama in it", in: window) { player.isPlayingOnScreen }
+        XCTAssertEqual(player.currentPageCard?.id, "b")
+        XCTAssertTrue(player.view.shown(UIButton.self).contains { $0.accessibilityIdentifier == "shortFeed.turn" && $0.title(for: .normal) == "竖屏" })
+        XCTAssertTrue(player.view.shown(UIButton.self).contains { $0.accessibilityIdentifier == "shortFeed.dramaDanmakuToggle" })
+        await saveScreen(window, "2063-ios-landscape")
+        player.turnWindow(to: .portrait) {}
+        player.dismiss(animated: false)
+        await waitFor("the feed again", in: window) { feed.isPlayingOnScreen }
         feed.scrollToPage(2, animated: false)
         XCTAssertEqual(feed.currentPageCard?.id, "c", "a swipe still goes to the next drama")
     }
