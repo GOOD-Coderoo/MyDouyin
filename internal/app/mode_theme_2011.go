@@ -116,7 +116,7 @@ func (a *app) modeLookRows(s *settingsUI) {
 // colorSwatch is a round button of color in the settings; it reports a click.
 func colorSwatch(c *ui.Context, key, label, tip string, color ui.Color, selected bool) bool {
 	b := ui.ButtonBase(c.Key(key)).Size(22, 22).Radius(11).Center().FocusRing(false).
-		AccessSelected(selected).Label(label).Tooltip(tip)
+		AccessSelected(selected).Label(tl(label)).Tooltip(tl(tip))
 	if selected {
 		b.Border(2, color)
 	} else if b.Hovered() || b.FocusVisible() {
