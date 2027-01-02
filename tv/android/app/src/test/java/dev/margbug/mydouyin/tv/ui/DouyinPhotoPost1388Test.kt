@@ -277,7 +277,7 @@ class DouyinPhotoPost1388Test {
         assertTrue(offered())
         compose.runMain { vm.stepShortFeed(1) }
         compose.idleMain()
-        assertFalse("not even before the pictures arrive", offered())
+        assertTrue("over a post too (#2060), before the pictures arrive", offered())
         compose.runMain { vm.stepShortFeed(-1) }
         core.await { vm.playback.session?.id == "clip" && !vm.playback.switching }
         postArrives.countDown()
@@ -296,7 +296,7 @@ class DouyinPhotoPost1388Test {
         core.await { vm.playback.session?.id == "post" && !vm.playback.switching }
         assertEquals(null, vm.audio.queue)
         compose.idleMain()
-        assertFalse(offered())
+        assertTrue(offered())
         compose.mainClock.autoAdvance = false
         setPlaying(true)
         swipe(-300f)

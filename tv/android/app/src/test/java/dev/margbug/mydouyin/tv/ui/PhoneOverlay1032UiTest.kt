@@ -306,6 +306,19 @@ class PhoneOverlay1032UiTest {
         core.await { likes() == 1 }
     }
 
+    /** #1980: 显示顶部快捷按钮 off leaves the full-screen feed's back key alone at the top. */
+    @Test fun withoutTheTopKeysOnlyBackIsLeft() {
+        val vm = pushed()
+        compose.onNodeWithText("横屏").assertExists()
+        compose.saveUiCapture("1980-android-top")
+        compose.runMain { vm.phoneOverlay.updateAppearance { it.copy(topKeysShown = false) } }
+        compose.idleMain()
+        listOf("横屏", "方向").forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.idleMain()
+        assertTrue(vm.remote !is RemoteState.ShortFeed)
+    }
+
     @Test fun boundHoldsRunTheirActionInsteadOf2x() {
         val vm = pushed(
             bind(

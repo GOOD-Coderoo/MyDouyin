@@ -8,11 +8,11 @@ import dev.margbug.mydouyin.tv.player.TouchLockLayer
 
 /**
  * 锁定屏幕 on a phone player (#164, #1119): [TouchLockLayer] over the whole player, and while locked a back press
- * does not leave either; it brings up the unlock key with its hint, as a tap does. The state lives in the player
+ * does not leave either; it brings up the unlock key, as a tap does. The state lives in the player
  * screen, so leaving the player unlocks.
  */
 @Composable
-internal fun BoxScope.PhoneScreenLock(lock: TouchLock, controlsShown: Boolean, onChange: (TouchLock) -> Unit) {
+internal fun BoxScope.PhoneScreenLock(lock: TouchLock, controlsShown: Boolean, quiet: Boolean = false, onChange: (TouchLock) -> Unit) {
     BackHandler(enabled = lock.locked) { onChange(lock.screenTapped()) }
-    TouchLockLayer(lock, controlsShown, onChange)
+    TouchLockLayer(lock, controlsShown, quiet, onChange)
 }

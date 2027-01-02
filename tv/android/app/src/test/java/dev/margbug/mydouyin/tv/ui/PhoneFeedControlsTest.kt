@@ -316,6 +316,7 @@ class PhoneFeedControlsTest {
         assertTrue("a double tap hides them", !shareShown())
         compose.onRoot().performTouchInput { pinch(center - Offset(40f, 0f), center - Offset(200f, 0f), center + Offset(40f, 0f), center + Offset(200f, 0f)) }
         advance(400)
+        compose.saveUiCapture("1990-android-clean")
         compose.onNodeWithText("退出清屏").performClick()
         advance(400)
         assertTrue("退出清屏 shows them", shareShown())
@@ -390,6 +391,24 @@ class PhoneFeedControlsTest {
         assertTrue("kept for the next run", next.hongguoProgressHidden)
     }
 
+    /** #2060: a short video's bar goes for good, paused or not, and the caption and pills take its room. */
+    @Test fun hidingAShortVideosBarMovesItsCaptionDown() {
+        val vm = bingeFeed(clip)
+        fun bottom() = compose.onNodeWithText("@作者0").getBoundsInRoot().bottom
+        val before = bottom()
+        compose.onNodeWithContentDescription("分享和更多").performClick()
+        compose.idleMain()
+        compose.onNodeWithText("隐藏进度条").performScrollTo().performClick()
+        advance(600)
+        assertTrue(!barShown())
+        assertTrue("$before -> ${bottom()}", bottom() - before >= FEED_SCRUBBER_TOUCH_HEIGHT)
+        compose.saveUiCapture("2060-android-no-bar")
+        playing(vm, false)
+        advance(400)
+        assertTrue(!barShown())
+        assertTrue("红果 keeps its own switch", !vm.hongguoProgressHidden)
+    }
+
     // ------------------------------------------------------------------ 锁屏 (#1119)
 
     private fun lockFromMoreSheet() {
@@ -438,6 +457,7 @@ class PhoneFeedControlsTest {
         advance(600)
         compose.onNodeWithContentDescription("分享和更多").assertDoesNotExist()
         assertTrue(unlockKeyShown())
+        compose.saveUiCapture("1946-android-locked")
     }
 
     @Test fun leavingTheFeedUnlocksIt() {

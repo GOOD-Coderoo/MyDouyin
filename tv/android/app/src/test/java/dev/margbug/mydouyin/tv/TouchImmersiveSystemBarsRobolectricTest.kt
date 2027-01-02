@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.core.view.WindowCompat
@@ -315,7 +316,7 @@ class TouchImmersiveSystemBarsRobolectricTest {
         // Landscape + controls visible: header renders back button, title, and portrait toggle.
         composeRule.runOnIdle { visible = true }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("‹ 返回").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("返回").assertIsDisplayed()
         composeRule.onNodeWithText("哔哩哔哩测试视频").assertIsDisplayed()
         composeRule.onNodeWithText("竖屏").assertIsDisplayed()
 

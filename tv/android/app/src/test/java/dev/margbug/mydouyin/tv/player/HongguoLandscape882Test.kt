@@ -108,7 +108,7 @@ class HongguoLandscape882Test {
 
         // The controls carry the clock and battery, and light 返回 / 竖屏 chips.
         compose.onNodeWithTag(PLAYER_STATUS_TAG).assertExists()
-        compose.onNodeWithText("‹ 返回").assertExists()
+        compose.onNodeWithContentDescription("返回").assertExists()
         compose.onNodeWithText("竖屏").assertExists()
         // The episode sits with the title at the bottom, not over the top of the picture.
         val tag = compose.onNodeWithText("第 1 / 2 集").assertExists()

@@ -142,7 +142,8 @@ class ShortPillSwipe1783Test {
         val vm = open()
         val playing = compose.runMain { vm.playback.player?.playWhenReady }
         compose.onNodeWithContentDescription("锁定屏幕").performClick()
-        core.await { vm.toast?.message == "已锁定屏幕" }
+        compose.onNodeWithContentDescription("解锁屏幕").assertExists()
+        assertNull("without a word (#1946)", vm.toast)
         assertEquals(playing, compose.runMain { vm.playback.player?.playWhenReady })
         assertEquals("d0", vm.playback.session?.id)
     }

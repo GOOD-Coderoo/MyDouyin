@@ -879,6 +879,8 @@ final class AppStore {
         static let videoMirror = "MyDouyin.local.videoMirror"
         static let hidesShortCaption = "MyDouyin.local.hidesShortCaption"
         static let hidesHongguoProgress = "MyDouyin.local.hidesHongguoProgress"
+        static let hidesShortProgress = "MyDouyin.local.hidesShortProgress"
+        static let hidesShortTopKeys = "MyDouyin.local.hidesShortTopKeys"
         static let showsPauseIcon = "MyDouyin.local.showsPauseIcon"
         static let hidesBiliBanner = "MyDouyin.local.hidesBiliBanner"
         static let hidesBiliResume = "MyDouyin.local.hidesBiliResume"
@@ -928,6 +930,8 @@ final class AppStore {
         }
         settings.hidesShortCaption = defaults.bool(forKey: LocalSettingsKey.hidesShortCaption)
         settings.hidesHongguoProgress = defaults.bool(forKey: LocalSettingsKey.hidesHongguoProgress)
+        settings.hidesShortProgress = defaults.bool(forKey: LocalSettingsKey.hidesShortProgress)
+        settings.hidesShortTopKeys = defaults.bool(forKey: LocalSettingsKey.hidesShortTopKeys)
         settings.showsPauseIcon = defaults.object(forKey: LocalSettingsKey.showsPauseIcon) as? Bool ?? true
         settings.hidesBiliBanner = defaults.bool(forKey: LocalSettingsKey.hidesBiliBanner)
         settings.hidesBiliResume = defaults.bool(forKey: LocalSettingsKey.hidesBiliResume)
@@ -957,6 +961,8 @@ final class AppStore {
         defaults.set(settings.videoMirror.rawValue, forKey: LocalSettingsKey.videoMirror)
         defaults.set(settings.hidesShortCaption, forKey: LocalSettingsKey.hidesShortCaption)
         defaults.set(settings.hidesHongguoProgress, forKey: LocalSettingsKey.hidesHongguoProgress)
+        defaults.set(settings.hidesShortProgress, forKey: LocalSettingsKey.hidesShortProgress)
+        defaults.set(settings.hidesShortTopKeys, forKey: LocalSettingsKey.hidesShortTopKeys)
         defaults.set(settings.showsPauseIcon, forKey: LocalSettingsKey.showsPauseIcon)
         defaults.set(settings.hidesBiliBanner, forKey: LocalSettingsKey.hidesBiliBanner)
         defaults.set(settings.hidesBiliResume, forKey: LocalSettingsKey.hidesBiliResume)

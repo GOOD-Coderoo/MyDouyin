@@ -77,7 +77,7 @@ final class LiveGuests1973Tests: XCTestCase {
         XCTAssertEqual(first.minY, second.minY, accuracy: 1)
         XCTAssertEqual(first.maxX, second.minX, accuracy: 1)
         if let window { await saveShot(window, "1973-ios-row") }
-        feed.setCleanScreen(true, showToast: false)
+        feed.setCleanScreen(true)
         await waitFor("清屏", in: window) { feed.view.shown(LiveGuestsView.self).first?.alpha == 0 }
     }
 

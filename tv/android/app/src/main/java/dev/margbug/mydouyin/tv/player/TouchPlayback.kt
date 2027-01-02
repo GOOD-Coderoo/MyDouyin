@@ -108,6 +108,8 @@ import dev.margbug.mydouyin.tv.core.VideoScaleMode
 import dev.margbug.mydouyin.tv.ui.DeviceStatus
 import dev.margbug.mydouyin.tv.ui.LocalInMultiWindow
 import dev.margbug.mydouyin.tv.ui.ScaledPopup
+import dev.margbug.mydouyin.tv.ui.designsystem.PhoneIcon
+import dev.margbug.mydouyin.tv.ui.designsystem.PhoneIcons
 import dev.margbug.mydouyin.tv.ui.rememberDeviceStatus
 import dev.margbug.mydouyin.tv.ui.TouchScreenOrientation
 import dev.margbug.mydouyin.tv.ui.formatTime
@@ -379,6 +381,8 @@ internal fun TouchPlayerHeader(
     /** Whether 方向 is offered: not over pictures or while only the sound plays. */
     turnsPicture: Boolean = true,
     onPip: (() -> Unit)? = null,
+    /** 显示顶部快捷按钮 (#1980): off, only the back key and the landscape clock are left. */
+    keysShown: Boolean = true,
     onBack: () -> Unit,
 ) {
     val activity = LocalActivity.current
@@ -404,11 +408,14 @@ internal fun TouchPlayerHeader(
         modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color(0xA6000000), Color(0x4D000000), Color.Transparent)))
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        HeaderChip("‹ 返回", onBack)
+        Box(
+            Modifier.size(32.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onBack),
+            contentAlignment = Alignment.Center,
+        ) { PhoneIcon(PhoneIcons.ArrowLeft, "返回", Modifier.size(22.dp), tint = Color.White) }
         Box(Modifier.weight(1f)) {
             if (title.isNotEmpty()) {
                 Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -416,6 +423,7 @@ internal fun TouchPlayerHeader(
         }
         // Landscape hides the status bar, so the controls bring its clock and battery (#882).
         if (landscape) PlayerStatus(MaterialTheme.typography.labelLarge)
+        if (!keysShown) return@Row
         if (turnsPicture) Box {
             HeaderChip(if (orientation.isDefault) "方向" else "方向 ·") { orientationMenuOpen = true }
             if (orientationMenuOpen) {
@@ -443,7 +451,7 @@ internal fun TouchPlayerHeader(
                 }
             }
         }
-        if (onPip != null && !multiWindow) PipButton(onPip)
+        if (onPip != null && !multiWindow) PipButton(onPip, size = 32.dp)
         if (multiWindow) {
             // A floating window cannot turn: 全屏 fills it with the picture instead (#969).
             onFullScreen?.let { HeaderChip("全屏", it) }
@@ -466,13 +474,14 @@ internal fun PlayerStatus(style: TextStyle, modifier: Modifier = Modifier) {
 
 /** A rounded window with a smaller one in its corner, the platform's picture-in-picture glyph. */
 @Composable
-internal fun PipButton(onClick: () -> Unit) {
+internal fun PipButton(onClick: () -> Unit, size: Dp = 40.dp) {
     Box(
-        Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onClick).semantics { contentDescription = "画中画" },
+        Modifier.size(size).clip(CircleShape).clickable(onClick = onClick).semantics { contentDescription = "画中画" },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(20.dp)) {
+        Canvas(Modifier.size(size / 2)) {
             val stroke = 1.8.dp.toPx()
+            val size = this.size
             drawRoundRect(Color.White, topLeft = Offset(stroke / 2, size.height * 0.15f), size = Size(size.width - stroke, size.height * 0.7f), cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(stroke))
             drawRoundRect(Color.White, topLeft = Offset(size.width * 0.5f, size.height * 0.48f), size = Size(size.width * 0.36f, size.height * 0.26f), cornerRadius = CornerRadius(1.5.dp.toPx()))
         }
@@ -493,10 +502,10 @@ internal fun playerStatusText(s: DeviceStatus): String = buildString {
 @Composable
 private fun HeaderChip(text: String, onClick: () -> Unit) {
     Text(
-        text, style = MaterialTheme.typography.labelLarge, color = Color.White, maxLines = 1,
+        text, style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1,
         modifier = Modifier.clip(CircleShape).background(Color(0x33000000)).border(0.5.dp, Color(0x4DFFFFFF), CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 9.dp, vertical = 4.dp),
     )
 }
 
@@ -662,10 +671,11 @@ internal enum class TouchLock {
 
 /**
  * The lock button, shown with the player's controls. Locked, a layer over the whole player takes every
- * touch (taps, double taps, long presses, swipes) and only shows the icon for [TouchLock.ICON_MS].
+ * touch (taps, double taps, long presses, swipes) and only shows the icon for [TouchLock.ICON_MS]. [quiet], as over
+ * the swipe feed, the icon is small and faint, without a word beside it (#1946).
  */
 @Composable
-internal fun BoxScope.TouchLockLayer(lock: TouchLock, controlsShown: Boolean, onChange: (TouchLock) -> Unit) {
+internal fun BoxScope.TouchLockLayer(lock: TouchLock, controlsShown: Boolean, quiet: Boolean, onChange: (TouchLock) -> Unit) {
     val current by rememberUpdatedState(lock)
     val change by rememberUpdatedState(onChange)
     var taps by remember { mutableIntStateOf(0) }
@@ -692,17 +702,17 @@ internal fun BoxScope.TouchLockLayer(lock: TouchLock, controlsShown: Boolean, on
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
-                Modifier.size(48.dp).clip(CircleShape).background(Color(0x99000000))
+                Modifier.size(if (quiet) 32.dp else 48.dp).clip(CircleShape).background(Color(if (quiet) 0x33000000 else 0x99000000))
                     .clickable { change(current.iconTapped()) }
                     .semantics { contentDescription = if (lock.locked) "解锁屏幕" else "锁定屏幕" },
                 contentAlignment = Alignment.Center,
             ) {
                 Image(
                     if (lock.locked) TvIcons.Lock else TvIcons.LockOpen, null,
-                    colorFilter = ColorFilter.tint(Color.White), modifier = Modifier.size(24.dp),
+                    colorFilter = ColorFilter.tint(Color.White), modifier = Modifier.size(if (quiet) 16.dp else 24.dp),
                 )
             }
-            if (lock.locked) {
+            if (lock.locked && !quiet) {
                 Text(
                     "已锁屏，点锁头解锁", style = MaterialTheme.typography.labelLarge, color = Color.White,
                     modifier = Modifier.background(Color(0x99000000), RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 6.dp),

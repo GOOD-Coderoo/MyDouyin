@@ -40,6 +40,8 @@ final class SettingsViewController: UIViewController {
         case ambientGlow
         case shortVideoScale
         case shortCaption
+        case shortTopKeys
+        case shortProgress
         case hongguoProgress
     }
 
@@ -730,6 +732,42 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 }
                 return cell
 
+            case .shortTopKeys:
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: SettingsSwitchCell.reuseId,
+                    for: indexPath
+                ) as! SettingsSwitchCell
+                cell.configure(
+                    symbol: "eye.slash",
+                    badgeColor: SettingsPalette.slate,
+                    title: "隐藏短视频顶部按钮",
+                    subtitle: "全屏播放页顶部只留返回，清屏可从分享里开",
+                    isOn: store.settings.hidesShortTopKeys
+                ) { [weak self] isOn in
+                    self?.mutateSettingsWithoutReload {
+                        self?.store.settings.hidesShortTopKeys = isOn
+                    }
+                }
+                return cell
+
+            case .shortProgress:
+                let cell = tableView.dequeueReusableCell(
+                    withIdentifier: SettingsSwitchCell.reuseId,
+                    for: indexPath
+                ) as! SettingsSwitchCell
+                cell.configure(
+                    symbol: "eye.slash",
+                    badgeColor: SettingsPalette.slate,
+                    title: "隐藏短视频进度条",
+                    subtitle: "作者、标题和按钮移到底部，红果另有开关",
+                    isOn: store.settings.hidesShortProgress
+                ) { [weak self] isOn in
+                    self?.mutateSettingsWithoutReload {
+                        self?.store.settings.hidesShortProgress = isOn
+                    }
+                }
+                return cell
+
             case .hongguoProgress:
                 let cell = tableView.dequeueReusableCell(
                     withIdentifier: SettingsSwitchCell.reuseId,
@@ -1129,7 +1167,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 presentLaunchPageModePicker(from: indexPath)
             case .shortVideoScale:
                 presentVideoScalePicker(from: indexPath)
-            case .ambientGlow, .shortCaption, .hongguoProgress:
+            case .ambientGlow, .shortCaption, .shortTopKeys, .shortProgress, .hongguoProgress:
                 break
             }
 

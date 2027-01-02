@@ -2025,7 +2025,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         embeddedKey = nil
         embeddedLeadingItemKey = nil
         if isEmbeddedCleanScreen {
-            existing.setCleanScreen(false, showToast: false)
+            existing.setCleanScreen(false)
             applyEmbeddedCleanScreen(false, animated: false)
         }
         guard existing.parent === self else { return }

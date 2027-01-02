@@ -2,8 +2,10 @@ package dev.margbug.mydouyin.tv.ui.phone
 
 import android.content.res.Resources
 import android.text.format.DateUtils
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -98,6 +100,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -465,20 +468,39 @@ internal fun ScrubClockPill(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** Floating bottom-right pill so clean-screen mode can always be left. */
+/** Floating bottom-right pill so clean-screen mode can always be left: small and see-through (#1990). */
 @Composable
 internal fun ExitCleanPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
     Row(
-        modifier.clip(CircleShape).background(Color(0x8C000000)).border(1.dp, Color(0x33FFFFFF), CircleShape)
+        modifier.clip(CircleShape).background(Color(0x1F000000))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        PhoneIcon(PhoneIcons.EyeOff, null, Modifier.size(14.dp), tint = Color.White)
-        PhoneText("退出清屏", style = PhoneTypography.meta.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
+        PhoneIcon(PhoneIcons.EyeOff, null, Modifier.size(10.dp), tint = Color.White)
+        PhoneText("退出清屏", style = onVideo(PhoneTypography.meta.copy(fontSize = 10.sp)))
     }
 }
+
+/** 已清屏, for half a second as it comes on (#1990). */
+@Composable
+internal fun CleanHint(modifier: Modifier = Modifier) {
+    var shown by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        delay(CLEAN_HINT_MS)
+        shown = false
+    }
+    AnimatedVisibility(shown, modifier, exit = fadeOut(tween(120))) {
+        PhoneText(
+            "已清屏",
+            Modifier.clip(CircleShape).background(Color(0x1F000000)).padding(horizontal = 8.dp, vertical = 3.dp),
+            style = onVideo(PhoneTypography.meta.copy(fontSize = 11.sp)),
+        )
+    }
+}
+
+private const val CLEAN_HINT_MS = 400L
 
 @Composable
 internal fun TopPill(text: String, modifier: Modifier = Modifier) {
@@ -691,7 +713,7 @@ internal class ShortMoreActions(
     /** 精简右侧栏 (#1845), null where the setting does not apply. */
     val compactRail: Boolean?,
     val onCompactRail: (Boolean) -> Unit,
-    /** 隐藏进度条 (#1500), null where the setting does not apply. */
+    /** 隐藏进度条, a drama's (#1500) or a short video's (#2060), null for a live room, which has none. */
     val progressHidden: Boolean?,
     val onProgressHidden: (Boolean) -> Unit,
     /** 界面显隐与防烧屏's 显示作者与简介, turned around (#1673). */

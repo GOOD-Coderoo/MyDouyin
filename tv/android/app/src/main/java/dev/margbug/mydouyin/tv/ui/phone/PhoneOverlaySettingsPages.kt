@@ -99,6 +99,11 @@ internal fun PhoneOverlaySettingsPage(vm: AppViewModel, onBack: () -> Unit, open
                 SettingsSliderRow("顶部透明度", formatPct(a.topAlpha), a.topAlpha, MIN_OVERLAY_ALPHA, 1f, a.topBar != OverlayTopBar.HIDDEN) { v ->
                     set { it.copy(topAlpha = v) }
                 }
+                PhoneHairlineDivider()
+                SettingsSwitchRow(
+                    PhoneIcons.EyeOff, "显示顶部快捷按钮", a.topKeysShown,
+                    subtitle = "全屏播放页右上角的方向、画中画和横屏，关闭后只留返回",
+                ) { on -> set { it.copy(topKeysShown = on) } }
             }
         }
         item(key = "rail") {
@@ -124,6 +129,11 @@ internal fun PhoneOverlaySettingsPage(vm: AppViewModel, onBack: () -> Unit, open
                 }
                 PhoneHairlineDivider()
                 SettingsValueRow(PhoneIcons.Sliders, "进度条颜色", a.progressColor.label) { openPicker(progressColorPicker(prefs)) }
+                PhoneHairlineDivider()
+                SettingsSwitchRow(
+                    PhoneIcons.EyeOff, "隐藏短视频进度条", a.progressHidden,
+                    subtitle = "作者、简介和按钮移到屏幕底部，左右滑动画面仍可快进快退；红果另有开关",
+                ) { on -> set { it.copy(progressHidden = on) } }
             }
         }
         item(key = "autoHide") {

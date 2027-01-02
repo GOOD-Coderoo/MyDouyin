@@ -168,6 +168,34 @@ final class Wave1PlayerLiveHongguoTests: XCTestCase {
         XCTAssertTrue(relaunched.settings.hidesHongguoProgress)
     }
 
+    /// #2060, #1980: a short video's bar gives its room to the caption, and the top can be 返回 alone.
+    func testAShortVideoWithoutItsBarAndTopKeys() async throws {
+        let harness = try DouyinHarness()
+        let feed = ShortFeedViewController(items: [harness.card("a")], embedded: false, store: harness.store, router: harness.router)
+        let window = harness.show(feed)
+        defer { window.isHidden = true }
+        await waitFor("the feed", in: window) { self.findButton(id: "shortFeed.lock", in: feed.view)?.window != nil }
+        func lockY() throws -> CGFloat {
+            window.layoutIfNeeded()
+            let lock = try XCTUnwrap(findButton(id: "shortFeed.lock", in: feed.view))
+            return lock.convert(lock.bounds, to: window).maxY
+        }
+        func top(_ label: String) -> Bool { feed.view.shown(UIControl.self).contains { $0.accessibilityLabel == label } }
+        let before = try lockY()
+        await saveScreen(window, "wave6-before")
+        XCTAssertTrue(top("切换清屏模式"))
+
+        harness.store.settings.hidesShortProgress = true
+        harness.store.settings.hidesShortTopKeys = true
+        await saveScreen(window, "wave6-after")
+        XCTAssertEqual(try lockY(), before + 18, accuracy: 0.5)
+        XCTAssertEqual(findView(id: "shortFeed.progress", in: feed.view)?.alpha, 0)
+        XCTAssertTrue(top("返回"))
+        XCTAssertFalse(top("切换清屏模式"))
+        let relaunched = AppStore(repository: MockMediaRepository.shared, defaults: try XCTUnwrap(UserDefaults(suiteName: "DouyinHarness")))
+        XCTAssertTrue(relaunched.settings.hidesShortProgress && relaunched.settings.hidesShortTopKeys)
+    }
+
     /// #1735: 倍速 is a tap away over the video, and what is picked there ends with the video.
     func testASpeedPickedOverAVideoIsForThatVideoAlone() async throws {
         let harness = try DouyinHarness()
