@@ -34,7 +34,7 @@ internal fun resolveMeasuredVideoAspect(size: VideoSize, session: PlaySession?):
 
 internal fun tvVideoSurfaceSize(width: Dp, height: Dp, aspect: Float, mode: VideoScaleMode): DpSize =
     when (mode) {
-        VideoScaleMode.FIT_CENTER, VideoScaleMode.FIT_TOP -> fittedVideoSize(width, height, aspect)
+        VideoScaleMode.FIT_CENTER, VideoScaleMode.FIT_TOP, VideoScaleMode.DOUYIN_FILL -> fittedVideoSize(width, height, aspect)
         VideoScaleMode.CROP_ZOOM -> DpSize(maxOf(width, height * aspect), maxOf(height, width / aspect))
         VideoScaleMode.STRETCH_FILL -> DpSize(width, height)
     }

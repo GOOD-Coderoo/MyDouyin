@@ -1522,10 +1522,15 @@ enum class VideoScaleMode(val id: String, val label: String) {
     @SerialName("fit_top") FIT_TOP("fit_top", "置顶自适应"),
     @SerialName("crop_zoom") CROP_ZOOM("crop_zoom", "铺满裁剪"),
     @SerialName("stretch_fill") STRETCH_FILL("stretch_fill", "拉伸填满"),
+    /** As 抖音's own app: from the top of the screen down to the bar at its bottom, the sides cut a little (#1991). */
+    @SerialName("douyin_fill") DOUYIN_FILL("douyin_fill", "抖音同款"),
     ;
 
     companion object {
         val DEFAULT: VideoScaleMode = FIT_CENTER
+
+        /** What a TV offers: [DOUYIN_FILL] is for an upright screen. */
+        val TV: List<VideoScaleMode> = entries - DOUYIN_FILL
     }
 }
 

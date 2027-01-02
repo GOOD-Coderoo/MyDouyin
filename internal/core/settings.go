@@ -23,11 +23,12 @@ const (
 	VideoScaleFitTop      = "fit_top"
 	VideoScaleCropZoom    = "crop_zoom"
 	VideoScaleStretchFill = "stretch_fill"
+	VideoScaleDouyinFill  = "douyin_fill" // as 抖音's own app: from the top of the screen down to its bottom bar (#1991)
 )
 
 func validShortVideoScale(v string) bool {
 	switch v {
-	case VideoScaleFitCenter, VideoScaleFitTop, VideoScaleCropZoom, VideoScaleStretchFill:
+	case VideoScaleFitCenter, VideoScaleFitTop, VideoScaleCropZoom, VideoScaleStretchFill, VideoScaleDouyinFill:
 		return true
 	default:
 		return false
@@ -87,7 +88,7 @@ type Settings struct {
 	SubtitleBilingual bool     `json:"subtitleBilingual"`
 	SubtitleSize      float64  `json:"subtitleSize"`
 	OLEDBlack         bool     `json:"oledBlack"`       // pure black instead of the blurred ambience beside 9:16
-	ShortVideoScale   string   `json:"shortVideoScale"` // fit_center | fit_top | crop_zoom | stretch_fill
+	ShortVideoScale   string   `json:"shortVideoScale"` // fit_center | fit_top | crop_zoom | stretch_fill | douyin_fill
 	SkipIntroOutro    bool     `json:"skipIntroOutro"`
 	LoudnessNorm      bool     `json:"loudnessNorm"`
 	DefaultSpeed      float64  `json:"defaultSpeed"`

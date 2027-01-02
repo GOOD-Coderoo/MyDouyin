@@ -127,7 +127,7 @@ import kotlinx.coroutines.isActive
 internal val PhoneDockBottomClearance = 104.dp
 
 /** What the floating dock itself takes above the navigation bar: its 62dp and 8dp on each side. */
-private val PhoneDockHeight = 78.dp
+internal val PhoneDockHeight = 78.dp
 
 /** The touch destinations, shared by the phone dock and the tablet sidebar (iOS `AppTab`). */
 internal enum class ShellTab(val label: String, val icon: ImageVector) {

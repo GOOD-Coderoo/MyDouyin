@@ -344,7 +344,7 @@ func TestShortVideoScaleDefaultsPersistenceAndValidation(t *testing.T) {
 		t.Fatalf("unknown persisted ShortVideoScale = %q, want %q", got, VideoScaleFitCenter)
 	}
 
-	// Valid patch persists across openSettings for all 4 modes.
+	// Valid patch persists across openSettings for every mode.
 	storePath := filepath.Join(t.TempDir(), "persisted-settings.json")
 	st := openSettings(storePath)
 	allModes := []string{
@@ -352,6 +352,7 @@ func TestShortVideoScaleDefaultsPersistenceAndValidation(t *testing.T) {
 		VideoScaleFitTop,
 		VideoScaleCropZoom,
 		VideoScaleStretchFill,
+		VideoScaleDouyinFill,
 	}
 	for _, mode := range allModes {
 		patch, err := json.Marshal(map[string]any{"shortVideoScale": mode})

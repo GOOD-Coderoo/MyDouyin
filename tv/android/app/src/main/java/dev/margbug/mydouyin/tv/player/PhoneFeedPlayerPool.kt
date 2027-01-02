@@ -16,6 +16,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
@@ -262,21 +264,24 @@ internal fun coreMediaSource(core: CoreClient, s: PlaySession, metadata: MediaMe
  * SurfaceView, so the active page can show it until the main player has its own first frame.
  */
 @Composable
-internal fun WarmSlotFrame(slot: PhoneFeedPlayerPool.Slot, scale: VideoScaleMode, modifier: Modifier = Modifier) {
+internal fun WarmSlotFrame(slot: PhoneFeedPlayerPool.Slot, scale: VideoScaleMode, bottomBar: Dp, modifier: Modifier = Modifier) {
     val player = slot.player ?: return
     val orientation by VideoOrientationStore.remember()
     BoxWithConstraints(modifier.fillMaxSize().clipToBounds()) {
-        val fit = fittedVideoSize(maxWidth, maxHeight, orientation.shownAspect(slot.aspect))
-        val size = when (scale) {
+        val aspect = orientation.shownAspect(slot.aspect)
+        val layout = resolveTouchStageLayout(scale, maxWidth, maxHeight, aspect, bottomBar = bottomBar)
+        val stage = layout.stageSize?.takeIf { layout.mode == VideoScaleMode.DOUYIN_FILL } ?: DpSize(maxWidth, maxHeight)
+        val fit = fittedVideoSize(stage.width, stage.height, aspect)
+        val size = when (layout.mode) {
             VideoScaleMode.FIT_CENTER, VideoScaleMode.FIT_TOP -> fit
-            VideoScaleMode.STRETCH_FILL -> DpSize(maxWidth, maxHeight)
-            VideoScaleMode.CROP_ZOOM -> {
-                val grow = maxOf(maxWidth / fit.width, maxHeight / fit.height)
+            VideoScaleMode.STRETCH_FILL -> stage
+            VideoScaleMode.CROP_ZOOM, VideoScaleMode.DOUYIN_FILL -> {
+                val grow = maxOf(stage.width / fit.width, stage.height / fit.height)
                 DpSize(fit.width * grow, fit.height * grow)
             }
         }
         val align = if (scale == VideoScaleMode.FIT_TOP) Alignment.TopCenter else Alignment.Center
-        Box(Modifier.fillMaxSize(), contentAlignment = align) {
+        Box(Modifier.size(stage), contentAlignment = align) {
             AndroidView(
                 factory = { TextureView(it) },
                 modifier = Modifier.requiredSize(size).videoOrientation(orientation),

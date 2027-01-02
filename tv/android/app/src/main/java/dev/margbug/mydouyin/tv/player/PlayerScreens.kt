@@ -1701,7 +1701,7 @@ private fun BottomDrawer(
                     DrawerTab.SPEED -> items(PlaybackController.SPEEDS) { sp ->
                         PillButton(speedText(sp), { pb.setPlaybackSpeed(sp); picked() }, selected = pb.speed == sp)
                     }
-                    DrawerTab.SCALE -> items(VideoScaleMode.entries) { mode ->
+                    DrawerTab.SCALE -> items(VideoScaleMode.TV) { mode ->
                         PillButton(mode.label, { vm.chooseTvLongVideoScale(mode); picked() }, selected = vm.tvLongVideoScale == mode)
                     }
                     DrawerTab.ORIENTATION -> {
@@ -3228,7 +3228,7 @@ private fun PlaybackOptionsPanel(vm: AppViewModel, s: PlaySession, modifier: Mod
         }
         Text("画面缩放", style = MaterialTheme.typography.titleMedium, color = TvColors.text)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            VideoScaleMode.entries.forEach { mode ->
+            VideoScaleMode.TV.forEach { mode ->
                 val selected = vm.shortVideoScale(s.source) == mode
                 PillButton(
                     mode.label,

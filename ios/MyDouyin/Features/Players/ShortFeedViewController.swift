@@ -752,6 +752,7 @@ final class ShortFeedViewController: UIViewController {
 
     private func applyLayoutInsetsToVisibleCells(force: Bool = false) {
         guard isViewLoaded else { return }
+        fitDouyinStage()
         let next = OverlayInsets(
             top: view.safeAreaInsets.top,
             bottom: resolvedBottomInset,
@@ -1228,9 +1229,21 @@ final class ShortFeedViewController: UIViewController {
 
     private func fitCover(of cell: ShortFeedCell, at index: Int) {
         guard poolEntries.indices.contains(index) else { return }
-        let scale = store.videoScale(for: poolEntries[index].request.card.source)
-            .applied(toLandscape: pool.isLandscape(poolEntries[index], at: index))
+        let scale = pool.scale(of: poolEntries[index], at: index)
         cell.setCoverLetterboxed(scale == .fitCenter || scale == .fitTop)
+        cell.pictureBar = scale == .douyin ? douyinBar : 0
+    }
+
+    /// What 抖音同款 leaves under the picture: the tab bar in a tab, 抖音's own 48 pt comment bar elsewhere (#1991).
+    private var douyinBar: CGFloat { max(resolvedBottomInset, 48) }
+
+    private func fitDouyinStage() {
+        let size = view.bounds.size
+        guard size.width > 0, size.height > douyinBar else { return }
+        pool.douyinStageAspect = size.width / (size.height - douyinBar)
+        for case let cell as ShortFeedCell in collectionView.visibleCells {
+            if let index = collectionView.indexPath(for: cell)?.item { fitCover(of: cell, at: index) }
+        }
     }
 
     private func mountPlayerInActiveCell() {
@@ -1795,7 +1808,7 @@ final class ShortFeedViewController: UIViewController {
         let picture = pool.activeEngine?.videoView.videoRect.height ?? 0
         let lift = Self.stageLift(
             covered: covered, stageHeight: height,
-            pictureHeight: picture > 0 && activeCell?.showsPhotos != true ? min(picture, height) : height,
+            pictureHeight: picture > 0 && activeCell?.showsPhotos != true && activeCell?.pictureBar == 0 ? min(picture, height) : height,
             topInset: view.safeAreaInsets.top
         )
         if lift != stageLift { stageLift = lift }
@@ -3313,6 +3326,7 @@ private final class ShortFeedCell: UICollectionViewCell {
 
     // Stage
     private let stageArtwork = MediaArtworkView()
+    private lazy var stageArtworkBottomConstraint = stageArtwork.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
     private let photoStage = ShortPhotoStageView()
     /// Holds the feed's `PlayerVideoView` while this cell is the page being watched.
     private let playerHost = UIView()
@@ -3577,7 +3591,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         guard videoView.superview !== playerHost else { return }
         playerHost.subviews.forEach { $0.removeFromSuperview() }
         videoView.removeFromSuperview()
-        videoView.frame = playerHost.bounds
+        videoView.frame = pictureFrame
         videoView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         playerHost.addSubview(videoView)
     }
@@ -3588,6 +3602,19 @@ private final class ShortFeedCell: UICollectionViewCell {
         overlayView.frame = danmakuHost.bounds
         overlayView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         danmakuHost.addSubview(overlayView)
+    }
+
+    /// What the picture and its cover leave free at the bottom of the stage (抖音同款).
+    var pictureBar: CGFloat = 0 {
+        didSet {
+            guard oldValue != pictureBar else { return }
+            stageArtworkBottomConstraint.constant = -pictureBar
+            playerHost.subviews.first?.frame = pictureFrame
+        }
+    }
+
+    private var pictureFrame: CGRect {
+        CGRect(x: 0, y: 0, width: playerHost.bounds.width, height: playerHost.bounds.height - pictureBar)
     }
 
     /// The cover is shown whole where the video behind it will be (#1461).
@@ -3825,7 +3852,7 @@ private final class ShortFeedCell: UICollectionViewCell {
             stageArtwork.topAnchor.constraint(equalTo: contentView.topAnchor),
             stageArtwork.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             stageArtwork.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            stageArtwork.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            stageArtworkBottomConstraint,
 
             danmakuTopConstraint,
             danmakuHost.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),

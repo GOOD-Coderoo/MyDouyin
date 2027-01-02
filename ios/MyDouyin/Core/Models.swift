@@ -902,10 +902,18 @@ enum VideoScaleOption: String, CaseIterable, Sendable {
     case fitTop = "置顶自适应"
     case cropZoom = "铺满裁剪"
     case stretchFill = "拉伸填满"
+    /// As 抖音's own app: from the top of the screen down to the bar at its bottom, the sides cut a little (#1991).
+    case douyin = "抖音同款"
 
     /// How a feed shows a video under this setting: 铺满裁剪 is for portrait ones, and cuts most of a landscape one away (#1461).
     func applied(toLandscape landscape: Bool) -> VideoScaleOption {
         self == .cropZoom && landscape ? .fitCenter : self
+    }
+
+    /// 抖音同款 for a picture of `aspect` on a stage of `stage`: one it would lose over a quarter of (a landscape or
+    /// 3:4 video, a tablet) is shown whole.
+    static func douyinFills(aspect: CGFloat, stage: CGFloat) -> Bool {
+        min(aspect, stage) / max(aspect, stage) >= 0.75
     }
 }
 

@@ -1362,7 +1362,7 @@ private fun LazyListScope.generalSettingsItems(
     item { SettingRow("竖屏氛围光", if (s.oledPureBlack) "OLED 纯黑" else "柔光") { set { it.copy(oledPureBlack = !it.oledPureBlack) } } }
     item {
         SettingRow("短视频画面缩放", s.shortVideoScale.label) {
-            set { it.copy(shortVideoScale = cycle(VideoScaleMode.entries, it.shortVideoScale)) }
+            set { it.copy(shortVideoScale = cycle(if (isTv) VideoScaleMode.TV else VideoScaleMode.entries, it.shortVideoScale)) }
         }
     }
     item { SettingsHeader("浏览与隐私") }

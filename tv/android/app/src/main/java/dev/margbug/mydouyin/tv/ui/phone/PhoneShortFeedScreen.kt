@@ -44,6 +44,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -90,9 +92,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -146,9 +148,9 @@ import dev.margbug.mydouyin.tv.player.TouchStageGestures
 import dev.margbug.mydouyin.tv.player.shortFeedTap
 import dev.margbug.mydouyin.tv.player.TouchStageLayout
 import dev.margbug.mydouyin.tv.player.VerticalPan
+import dev.margbug.mydouyin.tv.core.VideoScaleMode
 import dev.margbug.mydouyin.tv.player.WarmSlotFrame
 import dev.margbug.mydouyin.tv.player.canOpenCreatorPage as canOpenDouyinCreatorPage
-import dev.margbug.mydouyin.tv.player.coverContentScale
 import dev.margbug.mydouyin.tv.player.feedPoolCapacity
 import dev.margbug.mydouyin.tv.player.forVideo
 import dev.margbug.mydouyin.tv.player.isLowRamDevice
@@ -525,9 +527,16 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         }
         // The embedded feed sits under the shell's floating header.
         val topChrome = topSafeInset + if (host.embedded) EmbeddedHeaderHeight else TouchPlayerHeaderHeight
+        val stageWidth = maxWidth
         val stageHeight = maxHeight
         val orientation by VideoOrientationStore.remember()
-        val layout = resolveTouchStageLayout(vm.playingVideoScale.forVideo(pb.isLandscapeVideo), maxWidth, maxHeight, orientation.shownAspect(pb.videoAspect), topSafeInset)
+        val overDock = host.embedded && vm.dockOverFeed() && !fullScreenButton
+        // What 抖音同款 leaves under the picture: the dock in a tab, 抖音's own 48 dp comment bar elsewhere (#1991).
+        val bottomBar = if (inPip) 0.dp else maxOf(
+            48.dp,
+            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (overDock) PhoneDockHeight else 0.dp,
+        )
+        val layout = resolveTouchStageLayout(vm.playingVideoScale.forVideo(pb.isLandscapeVideo), maxWidth, maxHeight, orientation.shownAspect(pb.videoAspect), topSafeInset, bottomBar)
         if (!portrait && !layout.fillsParent && !vm.settings.oledPureBlack && coverUrl.isNotEmpty()) {
             Cover(coverUrl, Modifier.matchParentSize().blur(48.dp), alpha = 0.32f, placeholder = Color.Black)
             Box(Modifier.matchParentSize().background(Color(0x66000000)))
@@ -546,9 +555,11 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                         .background(Color.Black),
                 ) {
                     if (neighbor is MediaCard) {
-                        val scale = vm.shortVideoScale(neighbor.source).forVideo(PlaybackController.expectedAspectFor(neighbor) > 1f)
+                        val aspect = PlaybackController.expectedAspectFor(neighbor)
+                        val next = resolveTouchStageLayout(vm.shortVideoScale(neighbor.source).forVideo(aspect > 1f), stageWidth, stageHeight, aspect, topSafeInset, bottomBar)
+                        val shown = next.stageSize?.takeIf { next.mode == VideoScaleMode.DOUYIN_FILL }
                         // The stage is black in the light theme too, whose own placeholder is near white (#1881).
-                        Cover(coverOf(neighbor), Modifier.fillMaxSize(), contentScale = scale.coverContentScale(), placeholder = Color.Black)
+                        Cover(coverOf(neighbor), if (shown != null) Modifier.size(shown) else Modifier.fillMaxSize(), contentScale = next.coverScale, placeholder = Color.Black)
                     } else {
                         EpisodeSlideCard(coverUrl, at + 1, loading = false, modifier = Modifier.fillMaxSize())
                     }
@@ -569,7 +580,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         }
         val stageOffset = Modifier.matchParentSize().offset { IntOffset(0, slide.offset.roundToInt()) }.then(lift).testTag(SHORT_STAGE_TAG)
         slots.stage(coverUrl, stageOffset, !clean, layout)
-        WarmFrame(pool, vm, stageOffset)
+        WarmFrame(pool, vm, bottomBar, stageOffset)
         LeftFrame(pb, stageOffset)
         EpisodeLoadingCover(vm, coverUrl, slid = page?.key != null && page.key == slide.slidIn, stageOffset)
         if (slides != null && !pb.switching) PhotoStage(session!!.photos, slides, vm.client, pb.isPlaying, stageOffset)
@@ -702,7 +713,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         val controlsOpacity = look.effectiveControlsAlpha()
         val guests = seatGuests(
             rememberLiveGuests(vm, session.takeUnless { livePreview }),
-            layout.stageSize?.takeIf { orientation.isDefault }?.let { DpRect(DpOffset((maxWidth - it.width) / 2, pictureTop), it) },
+            layout.stageSize?.takeIf { orientation.isDefault && layout.mode != VideoScaleMode.DOUYIN_FILL }?.let { DpRect(DpOffset((maxWidth - it.width) / 2, pictureTop), it) },
             DpSize(maxWidth, maxHeight),
             floor = if (portrait) maxHeight * FEED_GUESTS_FLOOR else maxHeight - 56.dp,
         )
@@ -822,7 +833,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 onPlayPause = playPause,
                 onLock = ::lockScreen,
                 modifier = Modifier.align(Alignment.BottomCenter),
-                dockRoom = if (host.embedded && vm.dockOverFeed() && !fullScreenButton) Modifier.aboveDock() else Modifier,
+                dockRoom = if (overDock) Modifier.aboveDock() else Modifier,
             )
         }
         if (fullScreenButton && chrome && session != null) {
@@ -1855,10 +1866,10 @@ private fun rememberWarmPool(vm: AppViewModel, cards: List<MediaCard>?, index: I
 
 /** Frame 0 of the page now on screen from the warm pool, until the main player draws its own. */
 @Composable
-private fun WarmFrame(pool: PhoneFeedPlayerPool, vm: AppViewModel, modifier: Modifier) {
+private fun WarmFrame(pool: PhoneFeedPlayerPool, vm: AppViewModel, bottomBar: Dp, modifier: Modifier) {
     val pb = vm.playback
     val index = vm.playbackQueue?.index ?: return
     val slot = pool.slotFor(index) ?: return
     if (pb.renderedFirstFrame || !slot.ready || pb.error != null) return
-    WarmSlotFrame(slot, vm.playingVideoScale.forVideo(slot.aspect > 1f), modifier)
+    WarmSlotFrame(slot, vm.playingVideoScale.forVideo(slot.aspect > 1f), bottomBar, modifier)
 }

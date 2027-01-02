@@ -131,13 +131,13 @@ import kotlin.math.roundToLong
 @OptIn(UnstableApi::class)
 internal fun VideoScaleMode.playerResizeMode(): Int = when (this) {
     VideoScaleMode.FIT_CENTER, VideoScaleMode.FIT_TOP -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-    VideoScaleMode.CROP_ZOOM, VideoScaleMode.STRETCH_FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+    VideoScaleMode.CROP_ZOOM, VideoScaleMode.STRETCH_FILL, VideoScaleMode.DOUYIN_FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
 }
 
 /** The decoder scaling for a touch stage: 铺满裁切 crops the frame to the view, keeping its aspect (#866). */
 @OptIn(UnstableApi::class)
 internal fun VideoScaleMode.videoScalingMode(): Int = when (this) {
-    VideoScaleMode.CROP_ZOOM -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+    VideoScaleMode.CROP_ZOOM, VideoScaleMode.DOUYIN_FILL -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
     else -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT
 }
 
@@ -147,7 +147,7 @@ internal fun VideoScaleMode.forVideo(landscape: Boolean): VideoScaleMode =
 
 internal fun VideoScaleMode.coverContentScale(): ContentScale = when (this) {
     VideoScaleMode.FIT_CENTER, VideoScaleMode.FIT_TOP -> ContentScale.Fit
-    VideoScaleMode.CROP_ZOOM -> ContentScale.Crop
+    VideoScaleMode.CROP_ZOOM, VideoScaleMode.DOUYIN_FILL -> ContentScale.Crop
     VideoScaleMode.STRETCH_FILL -> ContentScale.FillBounds
 }
 
@@ -181,7 +181,7 @@ internal fun stageLift(covered: Float, stageHeight: Float, pictureTop: Float, pi
 
 /**
  * Resolves the mobile short-video stage geometry and Media3 resize mode for a user-selected
- * [VideoScaleMode] (#519).
+ * [VideoScaleMode] (#519). [bottomBar] is what 抖音同款 leaves free under the picture.
  */
 @OptIn(UnstableApi::class)
 internal fun resolveTouchStageLayout(
@@ -190,6 +190,7 @@ internal fun resolveTouchStageLayout(
     stageHeight: Dp,
     videoAspect: Float,
     topSafeInset: Dp = 0.dp,
+    bottomBar: Dp = 0.dp,
 ): TouchStageLayout {
     val safeW = stageWidth.coerceAtLeast(0.dp)
     val safeH = stageHeight.coerceAtLeast(0.dp)
@@ -224,6 +225,23 @@ internal fun resolveTouchStageLayout(
             topPadding = 0.dp,
             stageSize = null,
         )
+        VideoScaleMode.DOUYIN_FILL -> {
+            val stage = DpSize(safeW, (safeH - bottomBar).coerceAtLeast(0.dp))
+            val shape = stage.width / stage.height
+            // One that would lose over a quarter of itself (a landscape or 3:4 video, a tablet) is shown whole.
+            if (minOf(videoAspect, shape) / maxOf(videoAspect, shape) < 0.75f) {
+                resolveTouchStageLayout(VideoScaleMode.FIT_CENTER, stageWidth, stageHeight, videoAspect)
+            } else {
+                TouchStageLayout(
+                    mode = mode,
+                    resizeMode = mode.playerResizeMode(),
+                    coverScale = mode.coverContentScale(),
+                    alignment = Alignment.TopCenter,
+                    topPadding = 0.dp,
+                    stageSize = stage,
+                )
+            }
+        }
     }
 }
 
@@ -238,7 +256,7 @@ internal fun TouchPlayerSurface(
     val orientation by VideoOrientationStore.remember()
     val texture = !orientation.isDefault
     // A TextureView is clipped to the stage, so there the view crops rather than the decoder.
-    val viewCrops = texture && scale == VideoScaleMode.CROP_ZOOM
+    val viewCrops = texture && (scale == VideoScaleMode.CROP_ZOOM || scale == VideoScaleMode.DOUYIN_FILL)
     val targetResizeMode = if (viewCrops) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else scale.playerResizeMode()
     val targetScaling = if (viewCrops) C.VIDEO_SCALING_MODE_SCALE_TO_FIT else scale.videoScalingMode()
     key(texture) {

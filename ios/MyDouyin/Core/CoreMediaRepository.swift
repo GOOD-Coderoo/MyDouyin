@@ -1170,6 +1170,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
 
     private static let scaleIDs: [(VideoScaleOption, String)] = [
         (.fitCenter, "fit_center"), (.fitTop, "fit_top"), (.cropZoom, "crop_zoom"), (.stretchFill, "stretch_fill"),
+        (.douyin, "douyin_fill"),
     ]
 
     /// The core's five Bilibili audio tiers (internal/bili audioTiers) with their settings-page labels.
