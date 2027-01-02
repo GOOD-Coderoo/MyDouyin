@@ -120,7 +120,8 @@ func (a *app) liveHistoryRow(c *ui.Context, l *liveApp, w liveWatched) {
 		open := ui.ButtonBase(c.Key(key + ":open")).Row().Grow(1).MinWidth(0).Height(46).Gap(9).
 			AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(rawStr(name)).
 			Tooltip(tl("点击观看，或直接拖入右侧画面分区")).
-			Drag(room).ContextMenu(a.liveRoomMenu(room))
+			Drag(room)
+		liveMenu(open, a.liveRoomMenu(room))
 		a.browserCardInput(open, openInTab)
 		open.Children(func() {
 			liveRoomThumb(c, l, livepkg.SearchRoom{Platform: room.Platform, Cover: room.Cover})

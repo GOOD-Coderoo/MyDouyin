@@ -2504,7 +2504,7 @@ func (a *app) liveCellStage(c *ui.Context, l *liveApp, cell *liveCell, paneKey s
 	if lw != nil {
 		stage.ContextMenu(lw.menu)
 	} else if hasRoom {
-		stage.ContextMenu(func(m *ui.Menu) { a.liveCellMenu(m, slotIdx) })
+		liveMenu(stage, func(m *ui.Menu) { a.liveCellMenu(m, slotIdx) })
 	}
 	if cell.owner != lw || cell.idx != slotIdx || hasRoom && !cell.hasRoom() {
 		return // The menu moved or closed this room.
@@ -2761,7 +2761,7 @@ const (
 	liveHeadSubscribe
 	liveHeadPopOut
 	liveHeadWebsite
-	liveHeadSwap
+	liveHeadCopyStream
 	liveHeadQuality
 	liveHeadLine
 	liveHeadItems
@@ -2795,7 +2795,7 @@ func (a *app) liveCellHeadFit(c *ui.Context, l *liveApp, cell *liveCell, w float
 	want(liveHeadSubscribe, !subbed, chip(tl("订阅"), 10, boldWeight(600)))
 	want(liveHeadPopOut, !full, button)
 	want(liveHeadWebsite, cell.platform == livepkg.PlatformYouTube, button)
-	want(liveHeadSwap, grid && cell.idx > 0 && !isMax && !full, button)
+	want(liveHeadCopyStream, cell.activeURL != "", button)
 	want(liveHeadQuality, len(cell.plan.Qualities) > 0, chip(rawStr(cell.qualityShown()), 10.5, 500))
 	want(liveHeadLine, len(cell.plan.Lines) > 1 && (!grid || isMax || full), chip(rawStr(cell.lineShown()), 10.5, 500))
 	show := fitBar(w, base, need[:])
@@ -2884,12 +2884,9 @@ func (a *app) liveCellHeaderContent(c *ui.Context, l *liveApp, slotIdx int, pane
 		a.liveCellLineMenu(c, l, cell, paneKey, false)
 	}
 
-	// A side cell to the main one's place, the main one to its place
-	if show[liveHeadSwap] {
-		if liveHeadButton(c, paneKey+"-swap", iconSwap, iconCol, "与主画面互换").
-			Tooltip(tl("与 #1 主画面互换位置，不重新缓冲")).Clicked() {
-			a.liveSwapCells(0, slotIdx)
-		}
+	if show[liveHeadCopyStream] && liveHeadButton(c, paneKey+"-copy-stream", iconCopy, iconCol, "复制直播流").
+		Tooltip(tl("复制当前直播流地址")).Clicked() {
+		a.liveCopy(cell, cell.activeURL, "已复制直播流")
 	}
 
 	if show[liveHeadPopOut] && liveHeadButton(c, paneKey+"-pop", iconExternalWindow, iconCol, "独立窗口播放").Tooltip(tl("独立窗口播放")).Clicked() {
@@ -3113,7 +3110,7 @@ func (a *app) liveCellBar(c *ui.Context, l *liveApp, cell *liveCell, paneKey str
 }
 
 // liveCellMenu is a cell's right-click menu: what its bars do, and what
-// they have no room for (画质, 线路, 互换, 复制链接).
+// they have no room for (画质, 线路, 互换, liveLinkItems).
 func (a *app) liveCellMenu(m *ui.Menu, slotIdx int) {
 	l := a.ensureLive()
 	cell := l.cells[slotIdx]
@@ -3174,18 +3171,13 @@ func (a *app) liveCellMenu(m *ui.Menu, slotIdx int) {
 	if vis > 1 && !full && m.Item(tl(onOff(isMax, "还原网格", "放大画面"))).Chosen() {
 		a.liveToggleMaximize(slotIdx)
 	}
-	if m.Item(tl("复制直播间链接")).Chosen() {
-		a.biliCopy(cell.liveWatchURL(), "已复制直播间链接")
-	}
+	a.liveLinkItems(m, cell)
 	if m.Item(tl("关闭画面")).Danger().Chosen() {
 		a.liveCloseCell(slotIdx)
 	}
 }
 
 func (a *app) liveStreamMenu(m *ui.Menu, cell *liveCell) {
-	if cell.platform == livepkg.PlatformYouTube && m.Item(tl("在浏览器中观看")).Chosen() {
-		a.liveOpenBrowser(cell)
-	}
 	if len(cell.plan.Qualities) > 1 {
 		m.Submenu(tl("画质"), func(m *ui.Menu) {
 			for _, q := range cell.plan.Qualities {

@@ -2317,7 +2317,8 @@ func (a *app) liveDiscoverRow(c *ui.Context, l *liveApp, rm livepkg.SearchRoom) 
 			AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).
 			Label(rawStr(firstNonEmptyStr(rm.Anchor, rm.Title))).
 			Tooltip(tl("点击观看，或直接拖入右侧画面分区")).
-			Drag(dragPayload).ContextMenu(a.liveRoomMenu(dragPayload))
+			Drag(dragPayload)
+		liveMenu(openBtn, a.liveRoomMenu(dragPayload))
 		a.browserCardInput(openBtn, openInTab)
 		openBtn.Children(func() {
 			if l.shelf == liveDockHot && !l.discoverOpen {
@@ -2464,7 +2465,8 @@ func (a *app) liveChannelRow(c *ui.Context, l *liveApp, ch livepkg.Channel) {
 			AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).
 			Label(rawStr(ch.Name)).
 			Tooltip(rawStr(tip)).
-			Drag(dragPayload).ContextMenu(a.liveRoomMenu(dragPayload))
+			Drag(dragPayload)
+		liveMenu(mainBtn, a.liveChannelMenu(ch, dragPayload))
 		a.browserCardInput(mainBtn, openInTab)
 		mainBtn.Children(func() {
 			liveAnchorFace(c, l, ch.Platform, st.Avatar, 36, st.State != livepkg.StateOffline || playing, isLive)
@@ -2476,7 +2478,11 @@ func (a *app) liveChannelRow(c *ui.Context, l *liveApp, ch livepkg.Channel) {
 					}
 					rawText(c, ch.Name).FontSize(12.5).FontWeight(boldWeight(600)).
 						TextColor(onOff(st.State == livepkg.StateOffline && !playing, pal.muted, pal.strong)).
-						SingleLine().Grow(1).Shrink(1).MinWidth(0)
+						SingleLine().Shrink(1).MinWidth(0)
+					if liveShowsID(ch.Platform) {
+						rawText(c, "("+ch.RoomID+")").FontSize(12).FontWeight(500).MarginStart(-4). // the row's gap
+																TextColor(ui.Hex(firstNonEmptyStr(a.liveIDColor, liveIDColors[0].hex))).SingleLine().Shrink(1).MinWidth(0)
+					}
 				})
 				sub := strings.TrimSpace(st.Title)
 				if sub == "" {

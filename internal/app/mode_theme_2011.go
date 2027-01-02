@@ -113,21 +113,26 @@ func (a *app) modeLookRows(s *settingsUI) {
 	})
 }
 
+// colorSwatch is a round button of color in the settings; it reports a click.
+func colorSwatch(c *ui.Context, key, label, tip string, color ui.Color, selected bool) bool {
+	b := ui.ButtonBase(c.Key(key)).Size(22, 22).Radius(11).Center().FocusRing(false).
+		AccessSelected(selected).Label(label).Tooltip(tip)
+	if selected {
+		b.Border(2, color)
+	} else if b.Hovered() || b.FocusVisible() {
+		b.Background(pal.press)
+	}
+	b.Children(func() { ui.Box(c).Size(12, 12).Radius(6).Background(color) })
+	return b.Clicked()
+}
+
 // modeAccentSwatches are mode's usual accent, which puts it back, and the
 // presets.
 func (a *app) modeAccentSwatches(c *ui.Context, mode appMode, name string) {
 	cur := a.modeAccents[mode.String()]
 	ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
 		swatch := func(hex, label string, color ui.Color) {
-			b := ui.ButtonBase(c.Key("mode-accent-"+mode.String()+hex)).Size(22, 22).Radius(11).Center().FocusRing(false).
-				AccessSelected(cur == hex).Label(tl(fmt.Sprintf("%s主题色：%s", name, label))).Tooltip(tl(label))
-			if cur == hex {
-				b.Border(2, color)
-			} else if b.Hovered() || b.FocusVisible() {
-				b.Background(pal.press)
-			}
-			b.Children(func() { ui.Box(c).Size(12, 12).Radius(6).Background(color) })
-			if b.Clicked() {
+			if colorSwatch(c, "mode-accent-"+mode.String()+hex, tl(fmt.Sprintf("%s主题色：%s", name, label)), tl(label), color, cur == hex) {
 				a.setModeAccent(mode, hex)
 			}
 		}

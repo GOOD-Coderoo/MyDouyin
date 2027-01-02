@@ -184,6 +184,7 @@ type settings struct {
 	LiveRecordDir         string             `json:"liveRecordDir,omitempty"`
 	LiveRecordFollow      bool               `json:"liveRecordFollow,omitempty"`
 	LiveDanmakuOff        bool          `json:"liveDanmakuOff,omitempty"`        // MyLive's 全部弹幕 off (#1193); absent, as in older files, it is on
+	LiveIDColor           string             `json:"liveIDColor,omitempty"`    // MyLive's 主播 ID 颜色, "" green (#2039)
 	LiveHideGifts         bool          `json:"liveHideGifts,omitempty"`         // 屏蔽直播礼物消息: live chats leave out gifts (#1137)
 	TurnToastsOff         bool          `json:"turnToastsOff,omitempty"`         // 点赞 / 收藏操作提示 off (#976)
 	WorksStepOff          bool          `json:"worksStepOff,omitempty"`          // 打开「TA的作品」时优先切换作者作品 off (#1003)
@@ -567,6 +568,7 @@ func (s settings) equal(other settings) bool {
 		s.LiveRecordDir == other.LiveRecordDir &&
 		s.LiveRecordFollow == other.LiveRecordFollow &&
 		s.LiveDanmakuOff == other.LiveDanmakuOff &&
+		s.LiveIDColor == other.LiveIDColor &&
 		s.LiveHideGifts == other.LiveHideGifts &&
 		s.TurnToastsOff == other.TurnToastsOff &&
 		s.WorksStepOff == other.WorksStepOff &&
@@ -1233,6 +1235,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.setLiveChatHidden(s.LiveChatHidden)
 	a.liveRecordDir, a.liveRecordFollow = s.LiveRecordDir, s.LiveRecordFollow
 	a.liveDanmakuOff = s.LiveDanmakuOff
+	a.liveIDColor = normalizeLiveIDColor(s.LiveIDColor)
 	a.liveHideGifts = s.LiveHideGifts
 	a.turnToastsOff = s.TurnToastsOff
 	a.worksStepOff = s.WorksStepOff
@@ -1591,6 +1594,7 @@ func (a *app) current() settings {
 		LiveRecordDir:         a.liveRecordDir,
 		LiveRecordFollow:      a.liveRecordFollow,
 		LiveDanmakuOff:        a.liveDanmakuOff,
+		LiveIDColor:           a.liveIDColor,
 		LiveAnonymous:         a.liveAnonymous,
 		LiveHideGifts:         a.liveHideGifts,
 		TurnToastsOff:         a.turnToastsOff,
@@ -3386,6 +3390,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 				})
 			}
 			a.startPageRow(c, s.row, modeLive)
+			a.liveIDColorRow(s)
 			s.row("直播默认清晰度", "打开直播间时默认优先选择的清晰度档位", func() {
 				cur := a.liveQuality
 				if cur == "" || !slices.Contains(liveQualityChoices, cur) {

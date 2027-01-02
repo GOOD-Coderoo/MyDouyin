@@ -433,12 +433,7 @@ func (lw *liveWindow) menu(m *ui.Menu) {
 		lw.dockToMain()
 		return
 	}
-	if m.Item(tl("复制直播间链接")).Chosen() {
-		lw.toast = "已复制直播间链接"
-		if err := copyText(cell.liveWatchURL()); err != nil {
-			lw.toast = "复制失败：" + err.Error()
-		}
-	}
+	a.liveLinkItems(m, cell)
 	if m.Item(tl("关闭窗口")).Shortcut(ui.Cmd, ui.KeyW).Danger().Chosen() {
 		lw.close()
 	}

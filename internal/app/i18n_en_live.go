@@ -59,8 +59,6 @@ var enTextLive = map[string]string{
 	"确认删除":                            "Confirm delete",
 	"再点一次确认删除":                        "Click again to delete",
 	"互动切到画面 %d":                       "Chat on pane %d",
-	"与主画面互换":                          "Swap with main pane",
-	"与 #1 主画面互换位置，不重新缓冲":              "Swap places with main pane #1, no rebuffering",
 	"与 #1 主画面互换":                      "Swap with main pane #1",
 	"与 #%d 互换":                        "Swap with #%d",
 	"移到 #%d":                          "Move to #%d",

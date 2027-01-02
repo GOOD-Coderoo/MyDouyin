@@ -187,13 +187,13 @@ func (p *Provider) ResolveStream(ctx context.Context, req live.StreamRequest) (l
 	plan.Headers = yt.MediaHeadersFor(sess)
 	plan.Referer = plan.Headers["Referer"]
 	plan.Qualities = playbackQualities(sess, req.QualityID)
-	manual := !plan.Qualities[0].Active
-	if !manual && sess != nil && validManifest(sess.HLSManifestURL) {
-		plan.HlsURL = sess.HLSManifestURL
-		plan.Lines = []live.Line{{ID: "hls", Label: "YouTube", Protocol: "hls", URL: plan.HlsURL, Active: true}}
-	}
+	// As MyYouTube plays it (yt.WatchSession.PlaysHLS): the segments of the web
+	// HLS manifest answer 403 where there is a SABR stream (#2047).
 	if len(AdaptiveFormats(sess)) > 0 {
 		plan.DesktopSource = sess
+	} else if validManifest(sess.HLSManifestURL) {
+		plan.HlsURL = sess.HLSManifestURL
+		plan.Lines = []live.Line{{ID: "hls", Label: "YouTube", Protocol: "hls", URL: plan.HlsURL, Active: true}}
 	}
 	return plan, nil
 }
