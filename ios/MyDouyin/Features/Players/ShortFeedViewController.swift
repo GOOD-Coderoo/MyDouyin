@@ -3401,8 +3401,13 @@ private final class ShortFeedCell: UICollectionViewCell {
     private let danmakuToggleButton = UIButton(type: .custom)
     private let speedButton = UIButton(type: .custom)
     private let lockButton = UIButton(type: .custom)
-    /// 横屏 / 竖屏 of a drama (#2063).
+    /// 横屏 / 竖屏 of a drama (#2063): under its picture, as 红果's own app has it (#2104), or where the picture leaves no
+    /// room there, in `turnSlot` over the caption.
     private let turnButton = UIButton(type: .custom)
+    private let turnSlot = UIView()
+    private var turnTop: NSLayoutConstraint!
+    private var turnUnderPicture: [NSLayoutConstraint] = []
+    private var turnInSlot: [NSLayoutConstraint] = []
     /// 弹, the speed and 锁屏, over a short video's caption; a drama has them in its control bar.
     private let pillRow = UIStackView()
     private let authorButton = UIButton(type: .system)
@@ -3542,6 +3547,22 @@ private final class ShortFeedCell: UICollectionViewCell {
         topVignette.frame = CGRect(x: 0, y: 0, width: w, height: h * 0.22)
         bottomVignette.frame = CGRect(x: 0, y: h * 0.48, width: w, height: h * 0.52)
         turnButton.setTitle(w > h ? "竖屏" : "横屏", for: .normal)
+        placeTurnButton()
+    }
+
+    private func placeTurnButton() {
+        guard !turnButton.isHidden else { return }
+        overlayContainer.layoutIfNeeded()
+        let size = contentView.bounds.size
+        var bottom = size.height
+        if let video = playerHost.subviews.first as? PlayerVideoView, !video.videoRect.isEmpty {
+            bottom = contentView.convert(video.videoRect, from: video).maxY
+        }
+        let slot = overlayContainer.convert(turnSlot.bounds, from: turnSlot)
+        let fits = size.height > size.width && bottom + 12 <= slot.minY
+        turnTop.constant = bottom + 12
+        NSLayoutConstraint.deactivate(fits ? turnInSlot : turnUnderPicture)
+        NSLayoutConstraint.activate(fits ? turnUnderPicture : turnInSlot)
     }
 
     override func prepareForReuse() {
@@ -3625,6 +3646,7 @@ private final class ShortFeedCell: UICollectionViewCell {
     /// The cover stays up until the first video frame is on screen, and while the feed listens.
     func setVideoReady(_ ready: Bool, animated: Bool = true) {
         isVideoReady = ready
+        placeTurnButton()
         let coverAlpha: CGFloat = ready && !playerHost.subviews.isEmpty && !isListening ? 0 : 1
         guard stageArtwork.alpha != coverAlpha else { return }
         if animated {
@@ -4415,12 +4437,23 @@ private final class ShortFeedCell: UICollectionViewCell {
         turnButton.layer.borderColor = UIColor.white.withAlphaComponent(0.32).cgColor
         turnButton.accessibilityIdentifier = "shortFeed.turn"
         turnButton.addAction(UIAction { [weak self] _ in self?.onTurn?() }, for: .touchUpInside)
+        turnButton.isHidden = true
+        turnButton.translatesAutoresizingMaskIntoConstraints = false
+        overlayContainer.addSubview(turnButton)
+        pillRow.addArrangedSubview(turnSlot)
+        metaStack.addArrangedSubview(pillRow)
+        turnTop = turnButton.topAnchor.constraint(equalTo: overlayContainer.topAnchor)
+        turnUnderPicture = [turnTop, turnButton.centerXAnchor.constraint(equalTo: overlayContainer.centerXAnchor)]
+        turnInSlot = [
+            turnButton.leadingAnchor.constraint(equalTo: turnSlot.leadingAnchor),
+            turnButton.topAnchor.constraint(equalTo: turnSlot.topAnchor),
+        ]
         NSLayoutConstraint.activate([
             turnButton.widthAnchor.constraint(equalToConstant: 48),
             turnButton.heightAnchor.constraint(equalToConstant: 26),
-        ])
-        pillRow.addArrangedSubview(turnButton)
-        metaStack.addArrangedSubview(pillRow)
+            turnSlot.widthAnchor.constraint(equalToConstant: 48),
+            turnSlot.heightAnchor.constraint(equalToConstant: 26),
+        ] + turnInSlot)
         metaStack.addArrangedSubview(captionStack)
         captionStack.axis = .vertical
         captionStack.alignment = .leading
@@ -4910,6 +4943,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         pillRow.isHidden = false
         lockButton.isHidden = false
         turnButton.isHidden = true
+        turnSlot.isHidden = true
         danmakuToggleButton.isHidden = !showDanmakuToggle
         speedButton.isHidden = card.isLive || card.isPhotoPost
         setPlaybackSpeed(playbackSpeed)
@@ -5036,8 +5070,11 @@ private final class ShortFeedCell: UICollectionViewCell {
     /// A drama's other pills are in its bar.
     private func showTurnPillAlone() {
         for pill in [danmakuToggleButton, speedButton, lockButton] { pill.isHidden = true }
-        turnButton.isHidden = false
-        pillRow.isHidden = traitCollection.userInterfaceIdiom != .phone
+        let phone = traitCollection.userInterfaceIdiom == .phone
+        turnButton.isHidden = !phone
+        turnSlot.isHidden = false
+        pillRow.isHidden = !phone
+        setNeedsLayout()
     }
 
     func configureDramaBinge(
@@ -5791,6 +5828,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         captionLabel.numberOfLines = isCaptionExpanded ? 6 : collapsedCaptionLines
         refreshCaptionExpandButton()
         UIView.animate(withDuration: 0.2) {
+            self.placeTurnButton()
             self.overlayContainer.layoutIfNeeded()
         }
     }

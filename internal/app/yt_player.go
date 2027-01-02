@@ -347,6 +347,7 @@ type ytPlayer struct {
 	subtitles    []yt.SubtitleTrack
 	activeSubIdx int
 	subCues      []yt.SubtitleCue
+	subSecond    *secondSub
 	subLoading   bool
 	subGen       int
 
@@ -1401,7 +1402,7 @@ func (a *app) ytSelectSubtitle(yp *ytPlayer, idx int) {
 	yp.subtitleOpen = false
 	if idx < 0 || idx >= len(yp.subtitles) {
 		yp.activeSubIdx = -1
-		yp.subCues = nil
+		yp.subCues, yp.subSecond = nil, nil
 		yp.subLoading = false
 		yp.subGen++
 		return
@@ -1456,6 +1457,19 @@ func (a *app) ytSelectSubtitle(yp *ytPlayer, idx int) {
 			yp.subCues = translated
 		})
 	}()
+}
+
+func (a *app) ytLoadSecondSub(yp *ytPlayer, tr yt.SubtitleTrack) {
+	svc, videoID := a.yt.svc, yp.video.ID
+	a.loadSecondSub(a.yt, &yp.subSecond, tr.BaseURL, func() (subtitleAt, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		cues, err := a.ytFetchSubtitles(ctx, svc, videoID, tr)
+		return func(at time.Duration) string {
+			cue, _ := ytActiveCue(cues, at)
+			return cue.Text
+		}, err
+	})
 }
 
 // ytCustomTranslate translates cues with the custom AI or local translator.
@@ -1828,20 +1842,23 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 		hasNative := !a.ytSubtitlesOff && yp.activeSubIdx >= 0 && (yp.subLoading || len(yp.subCues) > 0)
 		if !a.syncAndDrawAISubtitle(c, "yt", yp.aiSubSource(), at, yp.paused, hasNative, bottomOffset, bounds.H) {
 			if hasNative { // in 清屏 too, as tvSubtitleOverlay
-				if cue, ok := ytActiveCue(yp.subCues, at); ok {
+				cue, ok := ytActiveCue(yp.subCues, at)
+				if second := yp.subSecond.text(at); ok || second != "" {
 					ui.Column(c.Key("yt-sub-overlay")).Absolute().Left(32).Right(32).Bottom(bottomOffset).
 						AlignItems(ui.Center).PassThrough().ZIndex(12).Children(func() {
 						size := a.subtitleFont(bounds.H)
 						ui.Column(c).Padding(size*0.38, size*0.85).Gap(3).Radius(8).AlignItems(ui.Center).
 							Background(ui.RGBA(0, 0, 0, 0.72)).PassThrough().Children(func() {
-							if cue.Translated != "" && cue.Translated != cue.Text {
-								ui.Text(c, tl(cue.Translated)).FontSize(size).FontWeight(boldWeight(600)).TextColor(white)
-								if !a.ytSubTransOnly { // the original, smaller under it
-									ui.Text(c, tl(cue.Text)).FontSize(size * 0.78).TextColor(ui.RGBA(255, 255, 255, 0.78))
+							a.subtitleLines(c, size, second, func() {
+								if cue.Translated != "" && cue.Translated != cue.Text {
+									ui.Text(c, tl(cue.Translated)).FontSize(size).FontWeight(boldWeight(600)).TextColor(white)
+									if !a.ytSubTransOnly { // the original, smaller under it
+										ui.Text(c, tl(cue.Text)).FontSize(size * 0.78).TextColor(ui.RGBA(255, 255, 255, 0.78))
+									}
+								} else if ok {
+									ui.Text(c, tl(cue.Text)).FontSize(size).FontWeight(500).TextColor(white)
 								}
-							} else {
-								ui.Text(c, tl(cue.Text)).FontSize(size).FontWeight(500).TextColor(white)
-							}
+							})
 						})
 					})
 				}
@@ -2831,12 +2848,20 @@ func (a *app) ytSubtitleItems(c *ui.Context, yp *ytPlayer) {
 			if tr.Auto {
 				label += " (自动)"
 			}
-			if choice(c.Key(fmt.Sprintf("ytsub:%d", i)), label, !a.aiSub.on && yp.activeSubIdx == i).Clicked() {
+			row := a.subTrackRow(c, subRow{
+				second: &yp.subSecond, key: tr.BaseURL, name: label,
+				offered: !a.aiSub.on && yp.activeSubIdx >= 0 && yp.activeSubIdx != i,
+				load:    func() { a.ytLoadSecondSub(yp, tr) },
+			}, func() ui.Element {
+				return choice(c.Key(fmt.Sprintf("ytsub:%d", i)), label, !a.aiSub.on && yp.activeSubIdx == i)
+			})
+			if row.Clicked() {
 				yp.subtitleOpen = false
 				a.preferNativeSubtitles(key)
 				a.ytSelectSubtitle(yp, i)
 			}
 		}
+		a.secondSubOrder(c, yp.subSecond)
 	}
 	a.aiSubMenuItems(c, "yt-sub", func() { yp.subtitleOpen = false }, func() { a.ytSelectSubtitle(yp, -1) })
 	a.subtitleSizeRow(c, "ytsub-size")

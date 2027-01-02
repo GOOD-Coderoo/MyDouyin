@@ -117,13 +117,7 @@ func (a *app) ensureSubtitle(s *slot) {
 	if s.subLoading {
 		return
 	}
-	fetch := a.fetchSubtitle
-	if fetch == nil && a.tt != nil {
-		fetch = a.tt.FetchSubtitle
-	}
-	if sc := s.sidecars; sc != nil && strings.HasPrefix(track.URL, localSubtitleScheme) {
-		fetch = func(url string) ([]tiktok.SubtitleCue, error) { return sc.cuesOf(url), nil }
-	}
+	fetch := a.slotSubtitleFetcher(s, track)
 	if fetch == nil {
 		return
 	}
@@ -147,6 +141,17 @@ func (a *app) ensureSubtitle(s *slot) {
 			}
 		})
 	}()
+}
+
+// slotSubtitleFetcher reads track, from s's sidecars where it is one of them.
+func (a *app) slotSubtitleFetcher(s *slot, track dy.SubtitleTrack) func(string) ([]tiktok.SubtitleCue, error) {
+	if sc := s.sidecars; sc != nil && strings.HasPrefix(track.URL, localSubtitleScheme) {
+		return func(url string) ([]tiktok.SubtitleCue, error) { return sc.cuesOf(url), nil }
+	}
+	if a.fetchSubtitle == nil && a.tt != nil {
+		return a.tt.FetchSubtitle
+	}
+	return a.fetchSubtitle
 }
 
 // nativeSubs reports whether s has subtitle tracks of its own: TikTok's, or
@@ -395,19 +400,23 @@ func (a *app) toggleCommentTranslation(sh *sheet, cm dy.Comment) {
 // subtitleOverlay renders the active WebVTT cue above the bottom caption/controls safe zone.
 func (a *app) subtitleOverlay(c *ui.Context, s *slot, at time.Duration, bottomInset, stageH float32) {
 	cues := a.activeSubtitleCues(s)
-	if !a.nativeSubs(s) || a.subtitlesOff || a.clear || a.listen || len(cues) == 0 {
+	if !a.nativeSubs(s) || a.subtitlesOff || a.clear || a.listen {
 		return
 	}
-	text := tiktok.ActiveSubtitle(cues, at)
-	if text == "" {
+	text, second := tiktok.ActiveSubtitle(cues, at), s.subSecond.text(at)
+	if text == "" && second == "" {
 		return
 	}
 	ui.Row(c.Key("subtitle-layer")).Absolute().Left(84).Right(84).Bottom(bottomInset).
 		Justify(ui.Center).AlignItems(ui.End).PassThrough().ZIndex(6).Children(func() {
 		size := a.subtitleFont(stageH)
-		ui.Box(c.Key("subtitle-pill")).MaxWidth(size*42).Padding(size*0.38, size*0.85).Radius(10).
+		ui.Column(c.Key("subtitle-pill")).MaxWidth(size*42).Padding(size*0.38, size*0.85).Gap(3).Radius(10).AlignItems(ui.Center).
 			Background(ui.RGBA(0, 0, 0, 0.62)).PassThrough().Children(func() {
-			ui.Text(c, tl(text)).FontSize(size).FontWeight(boldWeight(600)).TextColor(white).MaxLines(3).PassThrough()
+			a.subtitleLines(c, size, second, func() {
+				if text != "" {
+					ui.Text(c, tl(text)).FontSize(size).FontWeight(boldWeight(600)).TextColor(white).MaxLines(3).PassThrough()
+				}
+			})
 		})
 	})
 }
@@ -481,7 +490,7 @@ func (a *app) subtitleMenu(c *ui.Context, s *slot) {
 			a.subtitleOpen = false
 			a.setAISubEnabled(false)
 			if hasSubs {
-				a.subtitlesOff = true
+				a.subtitlesOff, s.subSecond = true, nil
 			}
 		}
 		if hasSubs {
@@ -497,7 +506,19 @@ func (a *app) subtitleMenu(c *ui.Context, s *slot) {
 			}
 			for i, tr := range s.v.Subtitles {
 				selected := !a.aiSub.on && !a.subtitlesOff && i == s.subTrack
-				if choice(c, tr.Label, selected).Clicked() {
+				row := a.subTrackRow(c, subRow{
+					second: &s.subSecond, key: tr.URL, name: tr.Label,
+					offered: !a.aiSub.on && !a.subtitlesOff && i != s.subTrack,
+					load: func() {
+						if fetch := a.slotSubtitleFetcher(s, tr); fetch != nil {
+							a.loadSecondSub(s, &s.subSecond, tr.URL, func() (subtitleAt, error) {
+								cues, err := fetch(tr.URL)
+								return cuesAt(cues), err
+							})
+						}
+					},
+				}, func() ui.Element { return choice(c, tr.Label, selected) })
+				if row.Clicked() {
 					a.subtitleOpen = false
 					a.preferNativeSubtitles(key)
 					a.subtitlesOff = false
@@ -513,6 +534,7 @@ func (a *app) subtitleMenu(c *ui.Context, s *slot) {
 					}
 				}
 			}
+			a.secondSubOrder(c, s.subSecond)
 		}
 		a.aiSubMenuItems(c, "dy-sub", func() { a.subtitleOpen = false }, nil)
 		a.subtitleSizeRow(c, "subtitle-size")

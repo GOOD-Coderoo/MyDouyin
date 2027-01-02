@@ -398,6 +398,7 @@ type biliPlayer struct {
 	needLoginSubtitle bool
 	activeSubIdx      int
 	subCues           []bili.SubtitleCue
+	subSecond         *secondSub
 	subLoading        bool
 	subGen            int
 	chapters          []bili.Chapter
@@ -1126,7 +1127,7 @@ func (a *app) biliPlayPartFor(bp *biliPlayer, idx int) {
 	bp.subtitles = nil
 	bp.needLoginSubtitle = false
 	bp.activeSubIdx = -1
-	bp.subCues = nil
+	bp.subCues, bp.subSecond = nil, nil
 	bp.subGen++
 	bp.chapters = nil
 	bp.chaptersOpen = false

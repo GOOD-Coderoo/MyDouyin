@@ -83,6 +83,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -419,7 +420,8 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
     // A phone turns Douyin with 横屏 / 竖屏: the full-screen feed in its header, 推荐 with its own pill (#1021), as 刷剧 has (#2063).
     // Turned, 推荐 fills the screen. Back turns either upright before it leaves (#2068); a tablet that was not turned
     // by hand is only held that way.
-    val canTurn = !fullScreenButton && !LocalInMultiWindow.current && LocalActivity.current != null &&
+    val mayTurn = !fullScreenButton && !LocalInMultiWindow.current && LocalActivity.current != null
+    val canTurn = mayTurn &&
         ((session?.source ?: card?.source) == Mode.DOUYIN || host.embedded && session?.isShortDrama == true)
     val landscapeNow = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val turned = canTurn && landscapeNow &&
@@ -711,6 +713,9 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             if (douyinLandscape) landscapeControls = LandscapeControls.HIDDEN else hideControls(true)
         }
         val controlsOpacity = look.effectiveControlsAlpha()
+        // Upright, a drama's 横屏 is under its picture, as 红果's own app has it (#2104), not in the header; there it is
+        // still one of 显示顶部快捷按钮's (#1980).
+        val turnsUnderPicture = mayTurn && !landscapeNow && session?.isShortDrama == true && (host.embedded || look.topKeysShown)
         val guests = seatGuests(
             rememberLiveGuests(vm, session.takeUnless { livePreview }),
             layout.stageSize?.takeIf { orientation.isDefault && layout.mode != VideoScaleMode.DOUYIN_FILL }?.let { DpRect(DpOffset((maxWidth - it.width) / 2, pictureTop), it) },
@@ -807,9 +812,13 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             }
             ShortBottomChrome(
                 vm, session, card, mode, host,
-                turn = if (canTurn && (session.isDouyinShortVideo || session.isShortDrama) && (host.embedded || landscapeNow)) {
-                    TurnState(landscapeNow, pb.landscapeLocked, pill = host.embedded)
-                } else null,
+                turn = when {
+                    turnsUnderPicture -> TurnState(landscape = false, locked = false, pill = true)
+                    canTurn && (session.isDouyinShortVideo || session.isShortDrama) && (host.embedded || landscapeNow) ->
+                        TurnState(landscapeNow, pb.landscapeLocked, pill = host.embedded)
+                    else -> null
+                },
+                turnPlace = if (turnsUnderPicture) Modifier.underPicture(stageBounds, pictureTop + pictureHeight) else Modifier,
                 positionMs = positionMs,
                 durationMs = if (hasProgress) durationMs else 0L,
                 progressHidden = progressHidden,
@@ -866,6 +875,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                 onFullScreen = { setClean(true) },
                 turnsPicture = !listening && session?.photos.isNullOrEmpty(),
                 keysShown = look.topKeysShown,
+                turnKey = !turnsUnderPicture,
                 onPip = if (pip?.supported == true && session != null && !listening) ({ if (!pip.enter()) vm.showToast("当前设备暂不支持画中画") }) else null,
             ) { if (turned) turnUpright() else host.back?.invoke() }
         }
@@ -1122,6 +1132,8 @@ private fun ShortBottomChrome(
     mode: ShortCellMode,
     host: ShortFeedHost,
     turn: TurnState?,
+    /** Where a drama's [turn] goes from its place over the caption. */
+    turnPlace: Modifier,
     positionMs: Long,
     durationMs: Long,
     progressHidden: Boolean,
@@ -1207,7 +1219,7 @@ private fun ShortBottomChrome(
                         if (turn != null) TurnPills(turn, vm.playback)
                     }
                 } else if (turn != null) {
-                    Row(swipes.alpha(controlsOpacity), horizontalArrangement = Arrangement.spacedBy(8.dp)) { TurnPills(turn, vm.playback) }
+                    Row(turnPlace.then(swipes).alpha(controlsOpacity), horizontalArrangement = Arrangement.spacedBy(8.dp)) { TurnPills(turn, vm.playback) }
                 }
                 if (look.captionShown && drama) {
                     DramaCaption(vm, session, card, swipes, Modifier.testTag(SHORT_CAPTION_TAG).alpha(look.captionAlpha))
@@ -1557,6 +1569,20 @@ private enum class LandscapeControls { ALL, TURN_ONLY, HIDDEN }
 
 /** Whether the feed is turned to landscape, whether that holds across videos, and whether 横屏 / 竖屏 is a pill here. */
 private data class TurnState(val landscape: Boolean, val locked: Boolean, val pill: Boolean)
+
+/**
+ * Moves what is over the caption up to the middle of the band under the picture, which ends [pictureBottom] down the
+ * [stage] (#2104). Where the picture leaves no room there, as an upright one does, it stays over the caption.
+ */
+private fun Modifier.underPicture(stage: PlacedBounds, pictureBottom: Dp) = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout(placeable.width, placeable.height) {
+        val at = coordinates?.let { own -> stage.coords?.takeIf { it.isAttached }?.localPositionOf(own, Offset.Zero) }
+        val top = (pictureBottom + 12.dp).toPx()
+        if (at == null || top > at.y) placeable.place(0, 0)
+        else placeable.place(((stage.size.width - placeable.width) / 2f - at.x).roundToInt(), (top - at.y).roundToInt())
+    }
+}
 
 /** 横屏 / 竖屏 beside 弹, and in landscape 锁定横屏, which keeps the next videos in landscape too (#1021). */
 @Composable

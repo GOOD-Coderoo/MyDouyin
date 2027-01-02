@@ -406,6 +406,8 @@ internal fun TouchPlayerHeader(
     onPip: (() -> Unit)? = null,
     /** 显示顶部快捷按钮 (#1980): off, only the back key and the landscape clock are left. */
     keysShown: Boolean = true,
+    /** Whether 横屏 / 竖屏 is here: a drama upright has it under the picture (#2104). */
+    turnKey: Boolean = true,
     onBack: () -> Unit,
 ) {
     val activity = LocalActivity.current
@@ -478,7 +480,7 @@ internal fun TouchPlayerHeader(
         if (multiWindow) {
             // A floating window cannot turn: 全屏 fills it with the picture instead (#969).
             onFullScreen?.let { HeaderChip("全屏", it) }
-        } else if (activity != null) {
+        } else if (activity != null && turnKey) {
             HeaderChip(if (landscape) "竖屏" else "横屏") { pb.turnLandscape(!landscape) }
         }
     }

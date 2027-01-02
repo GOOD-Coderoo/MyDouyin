@@ -266,6 +266,9 @@ var enTextMedia = map[string]string{
 	// subtitles.go
 	"特大":       "Extra large",
 	"字幕大小：%s":  "Subtitle size: %s",
+	"副":        "2nd",
+	"副字幕：%s":   "Second subtitles: %s",
+	"副字幕在上":    "Second subtitles on top",
 	"翻译服务暂不可用": "Translation service unavailable",
 	"翻译失败：%s":  "Translation failed: %s",
 	"字幕关":      "Subtitles off",

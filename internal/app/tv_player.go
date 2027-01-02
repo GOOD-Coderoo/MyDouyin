@@ -138,6 +138,7 @@ type tvPlayer struct {
 
 	cues       []tvbox.SubtitleCue
 	cueIndex   tvbox.SubtitleIndex
+	subSecond  *secondSub
 	subIdx     int // -1 off
 	subLoading bool
 	subGen     int
@@ -1201,7 +1202,7 @@ func (a *app) tvPlayEpisodeCore(tp *tvPlayer, routeIdx, epIdx int, resume time.D
 	tp.epGroup = epIdx / tvEpisodeGroupSize
 	tp.wantRoute, tp.wantEp = tp.detail.Routes[routeIdx].Flag, epIdx
 	tp.res, tp.streamIdx = nil, 0
-	tp.cues, tp.subIdx, tp.subLoading = nil, -1, false
+	tp.cues, tp.subIdx, tp.subLoading, tp.subSecond = nil, -1, false, nil
 	tp.cueIndex = tvbox.SubtitleIndex{}
 	tp.subGen++
 	tp.resetContainerTracks()
@@ -1895,15 +1896,10 @@ func (a *app) tvLoadSubtitle(tp *tvPlayer, idx int) {
 		return
 	}
 	tp.subIdx, tp.subLoading, tp.embedSubAuto = idx, true, true
-	gen, svc, track, hdrs := tp.subGen, t.svc, tp.res.Subs[idx], tp.res.Headers
-	if tp.onlineSubs[track.URL] { // the stream's cookies and tokens stay with its host
-		hdrs = nil
-	}
+	gen, fetch := tp.subGen, t.subtitleFetcher(tp, tp.res.Subs[idx])
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), tvRequestTimeout)
-		cues, err := svc.FetchSubtitle(ctx, track, hdrs)
+		cues, err := fetch()
 		index := tvbox.IndexSubtitles(cues)
-		cancel()
 		a.postTab(t, func() {
 			if a.tv != t || tp.subGen != gen {
 				return
@@ -1916,6 +1912,26 @@ func (a *app) tvLoadSubtitle(tp *tvPlayer, idx int) {
 			tp.cues, tp.cueIndex = cues, index
 		})
 	}()
+}
+
+func (t *tvApp) subtitleFetcher(tp *tvPlayer, track tvbox.SubtitleTrack) func() ([]tvbox.SubtitleCue, error) {
+	svc, hdrs := t.svc, tp.res.Headers
+	if tp.onlineSubs[track.URL] { // the stream's cookies and tokens stay with its host
+		hdrs = nil
+	}
+	return func() ([]tvbox.SubtitleCue, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), tvRequestTimeout)
+		defer cancel()
+		return svc.FetchSubtitle(ctx, track, hdrs)
+	}
+}
+
+func (a *app) tvLoadSecondSub(tp *tvPlayer, track tvbox.SubtitleTrack) {
+	fetch := a.tv.subtitleFetcher(tp, track)
+	a.loadSecondSub(a.tv, &tp.subSecond, track.URL, func() (subtitleAt, error) {
+		cues, err := fetch()
+		return tvbox.IndexSubtitles(cues).Active, err
+	})
 }
 
 func tvSubtitleLabel(s tvbox.SubtitleTrack, idx int) string {
@@ -2335,16 +2351,23 @@ func (a *app) tvSubtitleOverlay(c *ui.Context, tp *tvPlayer, at time.Duration, b
 		return
 	}
 	tp.subPicture = subtitlePicture{}
-	text := tp.activeSubtitle(at)
-	if text == "" {
+	text, second := tp.activeSubtitle(at), ""
+	if tp.subIdx >= 0 || tp.embedSubNum != 0 {
+		second = tp.subSecond.text(at)
+	}
+	if text == "" && second == "" {
 		return
 	}
 	ui.Row(c.Key("tv-subtitle-layer")).Absolute().Left(48).Right(48).Bottom(bottom).
 		Justify(ui.Center).AlignItems(ui.End).PassThrough().ZIndex(6).Children(func() {
 		size := a.subtitleFont(stage.H)
-		ui.Box(c.Key("tv-subtitle-pill")).MaxWidth(size*44).Padding(size*0.36, size*0.82).Radius(10).
+		ui.Column(c.Key("tv-subtitle-pill")).MaxWidth(size*44).Padding(size*0.36, size*0.82).Gap(3).Radius(10).AlignItems(ui.Center).
 			Background(ui.RGBA(0, 0, 0, 0.62)).PassThrough().Children(func() {
-			ui.Text(c, tl(text)).FontSize(size).FontWeight(boldWeight(600)).TextColor(white).MaxLines(3).TextAlign(ui.Center).PassThrough()
+			a.subtitleLines(c, size, second, func() {
+				if text != "" {
+					ui.Text(c, tl(text)).FontSize(size).FontWeight(boldWeight(600)).TextColor(white).MaxLines(3).TextAlign(ui.Center).PassThrough()
+				}
+			})
 		})
 	})
 }
@@ -3063,7 +3086,9 @@ func (a *app) tvSubMenu(c *ui.Context, tp *tvPlayer) {
 			a.tvLoadSubtitle(tp, -1)
 			tp.embedSubNum = 0
 			tp.embedSubAuto = true
+			tp.subSecond = nil
 		}
+		offered := !a.aiSub.on && subOn && !isPictureTrack(tp.embedSubs, tp.embedSubNum)
 		var subs []tvbox.SubtitleTrack
 		if tp.res != nil {
 			subs = tp.res.Subs
@@ -3075,7 +3100,12 @@ func (a *app) tvSubMenu(c *ui.Context, tp *tvPlayer) {
 				n := embedLabels[title] + 1
 				embedLabels[title] = n
 				on := !a.aiSub.on && tp.embedSubNum == s.TrackNum
-				if tvEmbedSubChoice(c, s.TrackNum, title, n, on).Clicked() {
+				row := a.subTrackRow(c, subRow{
+					second: &tp.subSecond, key: embedSubKey(s.TrackNum), name: title,
+					offered: offered && !on && !s.Picture(),
+					load:    func() { tp.subSecond = embedSecondSub(tp.trackProvider, s.TrackNum) },
+				}, func() ui.Element { return tvEmbedSubChoice(c, s.TrackNum, title, n, on) })
+				if row.Clicked() {
 					tp.subMenuOpen = false
 					a.preferNativeSubtitles(key)
 					if tp.embedSubNum != s.TrackNum {
@@ -3088,7 +3118,13 @@ func (a *app) tvSubMenu(c *ui.Context, tp *tvPlayer) {
 				label := tvSubtitleLabel(s, i)
 				n := labels[label] + 1
 				labels[label] = n
-				if tvSubChoice(c, i, label, n, !a.aiSub.on && tp.embedSubNum == 0 && i == tp.subIdx).Clicked() {
+				on := !a.aiSub.on && tp.embedSubNum == 0 && i == tp.subIdx
+				row := a.subTrackRow(c, subRow{
+					second: &tp.subSecond, key: s.URL, name: label,
+					offered: offered && !on,
+					load:    func() { a.tvLoadSecondSub(tp, s) },
+				}, func() ui.Element { return tvSubChoice(c, i, label, n, on) })
+				if row.Clicked() {
 					tp.subMenuOpen = false
 					a.preferNativeSubtitles(key)
 					if i != tp.subIdx || tp.embedSubNum != 0 {
@@ -3097,6 +3133,7 @@ func (a *app) tvSubMenu(c *ui.Context, tp *tvPlayer) {
 				}
 			}
 		})
+		a.secondSubOrder(c, tp.subSecond)
 		if !tp.live && a.tv != nil && a.tv.extra() != nil {
 			if choice(c, onOff(tp.onlineSubLoading, "搜索中…", "在线搜索字幕"), false).Clicked() {
 				a.tvSearchOnlineSubs(tp)

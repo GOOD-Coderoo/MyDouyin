@@ -161,6 +161,7 @@ type settings struct {
 	Subtitles             *bool         `json:"subtitles,omitempty"`             // nil or true shows WebVTT subtitles on TikTok, a local video and in plugins
 	SubTranslate          *bool         `json:"subTranslate,omitempty"`          // nil or true translates TikTok's non-Chinese subtitles to Chinese
 	SubtitleSize          float32       `json:"subtitleSize,omitempty"`          // 字幕大小, a scale of subSizes; 0 for 标准
+	SubtitleSecondTop     bool          `json:"subtitleSecondTop,omitempty"`     // 副字幕在上 (#2103)
 	SeeThrough            float64       `json:"seeThrough,omitempty"`            // the main window's 透明度, 0 to maxSeeThrough
 	PipSeeThrough         *float64      `json:"pipSeeThrough,omitempty"`         // 小窗's (#1725); nil, as before it was its own, takes SeeThrough
 	PipShape              string        `json:"pipShape,omitempty"`              // 小窗方向: "" follows the picture, "portrait" or "landscape" (#371)
@@ -1220,6 +1221,7 @@ func (a *app) applySettings(s settings, load bool, file string) {
 	a.ttAutoTransSet = true
 	a.commentBilingual = s.CommentBilingual
 	a.subSize = s.SubtitleSize
+	a.subSecondTop = s.SubtitleSecondTop
 	a.seeThrough = min(maxSeeThrough, max(0, s.SeeThrough))
 	a.pipSeeThrough = min(maxSeeThrough, max(0, s.pipSeeThrough()))
 	if slices.ContainsFunc(pipShapes, func(p struct{ value, label string }) bool { return p.value == s.PipShape }) {
@@ -1586,6 +1588,7 @@ func (a *app) current() settings {
 		YTSubTranslate:        new(!a.ytSubTranslateOff),
 		YTSubTransOnly:        a.ytSubTransOnly,
 		SubtitleSize:          a.subSize,
+		SubtitleSecondTop:     a.subSecondTop,
 		SeeThrough:            a.seeThrough,
 		PipSeeThrough:         new(a.pipSeeThrough),
 		PipShape:              a.pipShape,

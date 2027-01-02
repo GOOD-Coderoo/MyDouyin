@@ -100,6 +100,7 @@ type slot struct {
 	subTranslating  bool
 	subTransFailed  bool
 	subLoadedURL    string
+	subSecond       *secondSub
 	descTrans       string
 	descTransTarget string
 	descShowTrans   bool
@@ -1086,6 +1087,7 @@ type app struct {
 	ttSnap               *platformSnapshot
 	subtitlesOff         bool
 	subSize              float32 // 字幕大小, a scale of subSizes; 0 for 标准
+	subSecondTop         bool    // 副字幕在上
 	subTranslateOff      bool
 	ytSubtitlesOff       bool // MyYouTube's own, apart from TikTok's above (#758)
 	ytSubTranslateOff    bool
