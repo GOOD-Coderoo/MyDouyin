@@ -2286,6 +2286,9 @@ class AppViewModel internal constructor(
                         refreshHongguoHistory()
                         detail?.card?.takeIf { it.source == Mode.HONGGUO && it.id == closing.id }?.let(::fetchDetail)
                     } else {
+                        if (closing.source == Mode.TVBOX) {
+                            detail?.takeIf { it.load.valueOrNull?.card?.id == closing.id }?.let { fetchDetail(it.card) }
+                        }
                         refreshHistory()
                     }
                 }

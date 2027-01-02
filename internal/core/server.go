@@ -995,7 +995,14 @@ func (c *Core) progress(r *http.Request) (any, error) {
 	if d, ok := loadedAdapter.(*dyMode); !private && (!ok || !d.isPhotos(p.ID)) {
 		c.env.hub.Record(it)
 	}
-	if loadedAdapter != nil {
+	// MyTV records locally and needs the route held by the still-open session.
+	if tv, ok := loadedAdapter.(*tvboxMode); ok {
+		err := tv.Report(r.Context(), p)
+		c.profileMu.RUnlock()
+		if err != nil {
+			return nil, err
+		}
+	} else if loadedAdapter != nil {
 		c.reportInOrder(loadedAdapter, p)
 	} else {
 		c.profileMu.RUnlock()

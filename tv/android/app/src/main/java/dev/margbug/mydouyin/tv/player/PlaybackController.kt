@@ -1814,7 +1814,9 @@ class PlaybackController(
         val id = sessionId?.takeIf { it.isNotBlank() } ?: return
         if (id == activeCoreSessionId) activeCoreSessionId = null
         val c = client() ?: return
+        val pending = lastReport.takeIf { session?.source == Mode.TVBOX }
         scope.launch {
+            pending?.join()
             runCatching { c.closePlay(id) }.onFailure { Log.w("Playback", "closePlay($id) failed: ${it.message}") }
         }
     }

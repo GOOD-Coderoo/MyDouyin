@@ -302,6 +302,8 @@ final class PlaybackEngine: NSObject {
     private(set) var isAtStart = false
     private var endedFired = false
     private var lastReport = Date.distantPast
+    private var tvboxReport: Task<Void, Never>?
+    static let tvboxProgressSaved = Notification.Name("MyDouyin.tvboxProgressSaved")
     private var observations: [NSKeyValueObservation] = []
     private var itemObservations: [NSKeyValueObservation] = []
     private nonisolated(unsafe) var timeObserver: Any?
@@ -1563,7 +1565,18 @@ final class PlaybackEngine: NSObject {
             session: session, origin: repository.wireCard(request.card), requestedEpisode: request.episodeIndex,
             positionSec: position, durationSec: duration, finished: finished, flush: flush
         )
-        Task { try? await client.reportProgress(report) }
+        if report.source == .tvbox {
+            let previous = tvboxReport
+            tvboxReport = Task { [store] in
+                await previous?.value
+                guard (try? await client.reportProgress(report)) != nil else { return }
+                if flush {
+                    NotificationCenter.default.post(name: Self.tvboxProgressSaved, object: store, userInfo: ["id": report.id])
+                }
+            }
+        } else {
+            Task { try? await client.reportProgress(report) }
+        }
     }
 
     /// The core's progress report: the card the user opened, refreshed from the session.
@@ -1609,7 +1622,11 @@ final class PlaybackEngine: NSObject {
         stallWatchTask = nil
         if flush, !endedFired { reportProgress(flush: true) }
         if let id = state.session?.sessionId, !id.isEmpty, let client = store.coreClient {
-            Task { try? await client.closePlay(sessionId: id) }
+            let pending = tvboxReport
+            Task {
+                await pending?.value
+                try? await client.closePlay(sessionId: id)
+            }
         }
         if pip?.isPictureInPictureActive == true { pip?.stopPictureInPicture() }
         player.pause()

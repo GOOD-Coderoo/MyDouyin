@@ -19,7 +19,7 @@ protocol AppRouting: AnyObject {
     func openDramaBinge(card: MediaCard, detail: MediaDetailData?, episodeIndex: Int?, from presenter: UIViewController)
     /// `episodeIndex` nil fetches the detail first and starts at its resume episode. `playlist` is what
     /// the card was opened from: a live room's grid and 频道列表 offer the rooms of it, and 自动连播 its videos.
-    func openLongPlayer(card: MediaCard, episodeIndex: Int?, multiLive: Bool, playlist: [MediaCard], from presenter: UIViewController)
+    func openLongPlayer(card: MediaCard, episodeIndex: Int?, multiLive: Bool, playlist: [MediaCard], routeId: String, from presenter: UIViewController)
     func openNovelReader(book: MediaCard, chapterIndex: Int, from presenter: UIViewController)
     func openComicReader(comic: MediaCard, chapterId: String?, detail: MediaDetailData?, from presenter: UIViewController)
     func openComicSources(mode: ModeID, from presenter: UIViewController)
@@ -51,8 +51,8 @@ protocol AppRouting: AnyObject {
 }
 
 extension AppRouting {
-    func openLongPlayer(card: MediaCard, episodeIndex: Int?, multiLive: Bool, from presenter: UIViewController) {
-        openLongPlayer(card: card, episodeIndex: episodeIndex, multiLive: multiLive, playlist: [], from: presenter)
+    func openLongPlayer(card: MediaCard, episodeIndex: Int?, multiLive: Bool, playlist: [MediaCard] = [], from presenter: UIViewController) {
+        openLongPlayer(card: card, episodeIndex: episodeIndex, multiLive: multiLive, playlist: playlist, routeId: "", from: presenter)
     }
 
     func openShortFeed(items: [MediaCard], startIndex: Int, from presenter: UIViewController) {
@@ -216,8 +216,8 @@ final class AppRouter: AppRouting {
         presenter.present(vc, animated: true)
     }
 
-    func openLongPlayer(card: MediaCard, episodeIndex: Int?, multiLive: Bool, playlist: [MediaCard], from presenter: UIViewController) {
-        let vc = LongPlayerViewController(card: card, episodeIndex: episodeIndex, multiLive: multiLive, playlist: playlist, store: store, router: self)
+    func openLongPlayer(card: MediaCard, episodeIndex: Int?, multiLive: Bool, playlist: [MediaCard], routeId: String, from presenter: UIViewController) {
+        let vc = LongPlayerViewController(card: card, episodeIndex: episodeIndex, multiLive: multiLive, playlist: playlist, store: store, router: self, initialRouteId: routeId)
         activeLongPlayer = vc
         vc.installSlideBackTransition()
         presenter.present(vc, animated: true)

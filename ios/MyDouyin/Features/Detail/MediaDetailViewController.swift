@@ -473,6 +473,9 @@ final class MediaDetailViewController: UIViewController {
             vc.updateHeroStageHeightForTraits()
         }
 
+        if card.source == .tvbox {
+            NotificationCenter.default.addObserver(self, selector: #selector(tvboxProgressSaved(_:)), name: PlaybackEngine.tvboxProgressSaved, object: store)
+        }
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleLibraryDidChange),
@@ -2414,6 +2417,11 @@ final class MediaDetailViewController: UIViewController {
             return
         }
         let targetCard = activeSeasonCard
+        if targetCard.source == .tvbox, let route = currentRoute {
+            store.recordHistory(targetCard)
+            router.openLongPlayer(card: targetCard, episodeIndex: index, multiLive: false, playlist: [targetCard] + detail.related, routeId: route.id, from: self)
+            return
+        }
         router.play(
             targetCard, episodeIndex: index, playlist: [targetCard] + detail.related,
             detail: isDetailLoaded ? activeSeasonDetail : nil, from: self
@@ -2520,6 +2528,8 @@ final class MediaDetailViewController: UIViewController {
         let startIndex: Int
         if card.source.isReaderMode {
             startIndex = max(0, card.episode - 1)
+        } else if card.source == .tvbox && currentRoute?.id != detail.resumeRouteId {
+            startIndex = 0
         } else if detail.seasons.isEmpty || selectedSeasonIndex == detail.activeSeasonIndex {
             startIndex = detail.resumeEpisodeIndex
         } else {
@@ -2665,6 +2675,10 @@ final class MediaDetailViewController: UIViewController {
         case .relatedCard(let relatedCard):
             router.openCard(relatedCard, playlist: detail.related, from: self)
         }
+    }
+
+    @objc private func tvboxProgressSaved(_ note: Notification) {
+        if note.userInfo?["id"] as? String == detail.card.id { loadDetail() }
     }
 
     @objc private func handleLibraryDidChange() {

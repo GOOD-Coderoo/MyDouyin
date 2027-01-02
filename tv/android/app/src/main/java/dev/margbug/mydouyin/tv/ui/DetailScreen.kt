@@ -280,6 +280,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.detailBody(
     val resumeEp = if (pluginBook) {
         val last = vm.lastReadChapter(card.id)
         episodes.firstOrNull { last.isNotEmpty() && it.extra["episodeId"]?.jsonPrimitive?.contentOrNull == last }
+    } else if (source == Mode.TVBOX && route?.id != det.resumeRouteId) {
+        null
     } else {
         episodes.firstOrNull { it.index == det.resumeEpisodeIndex }
     }

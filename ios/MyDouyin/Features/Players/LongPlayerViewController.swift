@@ -36,6 +36,7 @@ final class LongPlayerViewController: UIViewController {
     private var episodeIndex: Int
     /// Opened without an episode: the stream waits for the detail's resume episode.
     private let startsAtResume: Bool
+    private let initialRouteId: String
     private let store: AppStore
     private let router: AppRouting
     private var detail: MediaDetailData
@@ -453,7 +454,8 @@ final class LongPlayerViewController: UIViewController {
     // MARK: - Init
 
     /// `playlist` is the list the card was opened from: the rooms beside a live one, the videos after another (#1742).
-    init(card: MediaCard, episodeIndex: Int?, multiLive: Bool, playlist: [MediaCard] = [], store: AppStore, router: AppRouting, offlineDownload: CoreDownloadItem? = nil, initialTab: Int = 0) {
+    init(card: MediaCard, episodeIndex: Int?, multiLive: Bool, playlist: [MediaCard] = [], store: AppStore, router: AppRouting, offlineDownload: CoreDownloadItem? = nil, initialTab: Int = 0, initialRouteId: String = "") {
+        self.initialRouteId = initialRouteId
         self.card = card
         self.liveList = playlist.filter(\.isLiveRoomOnAir)
         self.queue = VideoQueue(playlist, playing: card)
@@ -588,7 +590,7 @@ final class LongPlayerViewController: UIViewController {
         if startsAtResume && shouldWaitForDetailBeforePlay(for: card) {
             loadDetail(thenPlay: true)
         } else {
-            startStream()
+            startStream(routeId: initialRouteId)
             if offlineDownload == nil { loadDetail(thenPlay: false) }
         }
         if isLiveMode { loadLiveRooms() }
@@ -4668,14 +4670,14 @@ final class LongPlayerViewController: UIViewController {
     }
 
     /// Opens the card on stage at `episodeIndex` (the core picks the route it left off on).
-    private func startStream(startAt: Int? = nil) {
+    private func startStream(startAt: Int? = nil, routeId: String = "") {
         if let offlineDownload {
             engine.openOffline(store.coreRepository?.offlineSession(offlineDownload), card: card, startAt: startAt)
             mount(engine.videoView, in: videoHost)
             return
         }
         let episode = currentEpisodes.first { $0.index == episodeIndex }
-        engine.open(PlaybackRequest(card: card, episodeIndex: episodeIndex, episodeId: episode?.id ?? "", keepLive: useGrid), startAt: startAt)
+        engine.open(PlaybackRequest(card: card, routeId: routeId, episodeIndex: episodeIndex, episodeId: episode?.id ?? "", keepLive: useGrid), startAt: startAt)
         if useGrid {
             syncLiveEngines()
         } else {

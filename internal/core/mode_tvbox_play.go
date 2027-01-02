@@ -56,8 +56,8 @@ func (t *tvboxMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) {
 	ri, ei, pos := tvbox.PickDefaultRoute(d.Routes, ""), 0, 0
 	if h, ok := t.store.LookupHistory(site.Key, vodID); ok {
 		ri = tvbox.PickDefaultRoute(d.Routes, h.RouteFlag)
-		if ri < len(d.Routes) && h.EpisodeIdx >= 0 && h.EpisodeIdx < len(d.Routes[ri].Episodes) {
-			ei, pos = h.EpisodeIdx, int(h.Position.Seconds())
+		if ri < len(d.Routes) {
+			ei, pos = tvboxResume(d.Routes[ri], h)
 		}
 	}
 	if ri < len(out.Routes) {
@@ -65,6 +65,24 @@ func (t *tvboxMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) {
 		out.Card.TotalEpisodes = len(out.Routes[ri].Episodes)
 	}
 	return out, nil
+}
+
+func tvboxResume(route tvbox.PlayRoute, h tvbox.HistoryEntry) (int, int) {
+	i := h.EpisodeIdx
+	if tvbox.NetdiskLine(route.Flag) || tvbox.NetdiskLine(h.RouteFlag) {
+		if route.Flag != h.RouteFlag {
+			return 0, 0
+		}
+		// A directory can be re-sorted between visits. Prefer the saved file at
+		// its original index, then look for it by name on the same line.
+		if h.EpisodeName != "" && (i < 0 || i >= len(route.Episodes) || route.Episodes[i].Name != h.EpisodeName) {
+			i = slices.IndexFunc(route.Episodes, func(ep tvbox.Episode) bool { return ep.Name == h.EpisodeName })
+		}
+	}
+	if i < 0 || i >= len(route.Episodes) {
+		return 0, 0
+	}
+	return i, int(h.Position.Seconds())
 }
 
 // vodDetail is site's detail of vodID, kept a while: play asks for it again.
@@ -331,8 +349,10 @@ func (t *tvboxMode) playVod(ctx context.Context, scope *PlayScope, site tvbox.Si
 	for i, r := range d.Routes {
 		s.Routes = append(s.Routes, RouteRef{ID: "route-" + strconv.Itoa(i), Name: tvFirst(r.Flag, fmt.Sprintf("线路 %d", i+1)), Active: i == ri})
 	}
-	if seen && hist.EpisodeIdx == ei && (hist.Duration == 0 || hist.Position < hist.Duration-15*time.Second) {
-		s.ResumePositionSec = int(hist.Position.Seconds())
+	if seen && (hist.Duration == 0 || hist.Position < hist.Duration-15*time.Second) {
+		if index, pos := tvboxResume(route, hist); index == ei {
+			s.ResumePositionSec = pos
+		}
 	}
 	rule := t.store.GetSkipRule(site.Key, vodID)
 	s.CanSetSkip, s.SkipIntroSec, s.SkipOutroSec = true, rule.IntroSec, rule.OutroSec

@@ -420,7 +420,8 @@ internal fun PhoneDetailScreen(
     val regularRoutes = activeDet?.routes.orEmpty().let { if (collectionRoute == null) it else it - collectionRoute }
     val route = regularRoutes.firstOrNull { it.id == ui.routeId } ?: regularRoutes.firstOrNull()
     val episodes = route?.episodes.orEmpty()
-    val resumeEp = activeDet?.let { d -> episodes.firstOrNull { it.index == d.resumeEpisodeIndex } }
+    val resumeEp = activeDet?.takeIf { source != Mode.TVBOX || route?.id == it.resumeRouteId }
+        ?.let { d -> episodes.firstOrNull { it.index == d.resumeEpisodeIndex } }
     val canResume = activeDet != null && resumeEp != null &&
         if (book) activeDet.resumeRouteId.isNotEmpty() || activeDet.resumeEpisodeIndex > 0 else activeDet.resumePositionSec > 0
     val upcoming = activeSeason?.upcoming == true
