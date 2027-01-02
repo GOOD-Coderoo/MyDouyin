@@ -8476,5 +8476,8 @@ var viText = map[string]string{
 	"，已改用内置播放器":        ", chuyển sang người chơi tích hợp",
 	"，更新至第%d集":         ", được cập nhật cho tập %d",
 	"，跳过 %d 张无法识别的图片":  ", bỏ qua %d hình ảnh không thể đọc được",
+	"副":                 "Phụ",
+	"副字幕在上":             "Phụ đề phụ ở trên",
+	"副字幕：%s":            "Phụ đề phụ: %s",
 	"：VP9 编码，原生硬解暂不支持": " (Codec VP9, không được hỗ trợ bởi cầu H.264/AV1 bản địa)",
 }
