@@ -2,6 +2,8 @@ package dev.margbug.mydouyin.tv.ui
 
 import android.content.ActivityNotFoundException
 import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
@@ -10,8 +12,63 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import dev.margbug.mydouyin.tv.AppActivity
+import dev.margbug.mydouyin.tv.player.VideoOrientationStore
 import java.io.ByteArrayOutputStream
+import org.json.JSONObject
+
+// Only preference namespaces. Bookmarks, reading positions, reservations, locks and login state stay local.
+private val preferenceFiles = listOf("browsing", "sleep", "reader", "phone_live_layout", "tv_live_danmaku_sidebar", "player_video_orientation")
+
+private fun portablePreference(file: String, key: String) = when (file) {
+    "browsing" -> key != PREF_THEME_MODE && key != "hongguoReservations"
+    "reader" -> !key.startsWith(READER_PREF_ANCHOR_PREFIX)
+    "sleep" -> key != "lastDate"
+    else -> true
+}
+
+internal fun Context.settingsDocument(core: String): String {
+    val local = JSONObject()
+    for (file in preferenceFiles) {
+        val values = getSharedPreferences(file, Context.MODE_PRIVATE).all.filterKeys { portablePreference(file, it) }
+        local.put(file, JSONObject(values))
+    }
+    return JSONObject(core).put("android", local).toString()
+}
+
+// JSON loses the distinction between Float, Int and Long. Restore the types the readers use.
+internal fun Context.preparePreferences(data: String): List<android.content.SharedPreferences.Editor> {
+    val local = JSONObject(data).optJSONObject("android") ?: return emptyList()
+    return preferenceFiles.mapNotNull { file ->
+        val values = local.optJSONObject(file) ?: return@mapNotNull null
+        val prefs = getSharedPreferences(file, Context.MODE_PRIVATE)
+        val edit = prefs.edit()
+        for (key in prefs.all.keys) if (portablePreference(file, key) && !values.has(key)) edit.remove(key)
+        for (key in values.keys()) {
+            if (!portablePreference(file, key)) continue
+            when (key) {
+                "audioToneId" -> edit.putLong(key, values.getLong(key))
+                "uiScale", "tvTextScale", "audioSpeed", "comic_night_dimmer", "portrait_stage_ratio", "landscape_sidebar_ratio",
+                "overlay.topAlpha", "overlay.railAlpha", "overlay.captionAlpha", "overlay.controlsAlpha" -> edit.putFloat(key, values.getDouble(key).toFloat())
+                "mobileDataMaxHeight", "tvSeekStepSec", "saveTitleMax", "minuteOfDay", "fontSp" -> edit.putInt(key, values.getInt(key))
+                "hongguoStart", "douyinGridAspect", "saveNameTemplate", "douyinCity", "douyinRecommendOrient",
+                "touchOrientation", "tvPlayerClock", "embeddedSubtitle", "tvLongVideoScale", "interfaceMode",
+                "groupModes", "tvUpDownKeyBehavior", "tabLayouts", "modeOrder", "overlay.topBar", "overlay.progressColor",
+                "paperTheme", "widthPreset", "readerMode", "lineHeight", "pageTransition", "autoScrollSpeed",
+                "comic_reading_mode", "rotation", "mirror" -> edit.putString(key, values.getString(key))
+                else -> if (key.startsWith("pluginVideoScale.") || key.startsWith("landscapeSwipe.") ||
+                    (key.startsWith("quadrant.") && key != "quadrant.enabled")) {
+                    edit.putString(key, values.getString(key))
+                } else {
+                    edit.putBoolean(key, values.getBoolean(key))
+                }
+            }
+        }
+        edit
+    }
+}
 
 internal fun ContentResolver.readBackup(uri: Uri, maxMiB: Int): String =
     readDocument(uri, maxMiB, "备份文件").decodeToString(throwOnInvalidSequence = true)
@@ -46,8 +103,13 @@ internal fun BackupButtons(
         if (uri != null) vm.backupDocument(uri, true, password)
         clearPassword()
     }
+    val context = LocalContext.current
     val open = rememberLauncherForActivityResult(OpenDocument()) { uri ->
-        if (uri != null) vm.backupDocument(uri, false, password)
+        if (uri != null) vm.backupDocument(uri, false, password) {
+            // A configuration change would retain the view model and its old preferences.
+            VideoOrientationStore.invalidate()
+            context.startActivity(Intent.makeRestartActivityTask(android.content.ComponentName(context, AppActivity::class.java)))
+        }
         clearPassword()
     }
     fun pick(export: Boolean) {

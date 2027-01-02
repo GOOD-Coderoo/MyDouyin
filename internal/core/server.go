@@ -1662,7 +1662,10 @@ func (c *Core) applySettings(patch []byte) (Settings, error) {
 			return Settings{}, errBadRequest(err.Error())
 		}
 	}
-	old, cur, err := c.env.settings.Patch(patch)
+	return c.settingsApplied(c.env.settings.Patch(patch))
+}
+
+func (c *Core) settingsApplied(old, cur Settings, err error) (Settings, error) {
 	if err != nil {
 		return cur, err
 	}

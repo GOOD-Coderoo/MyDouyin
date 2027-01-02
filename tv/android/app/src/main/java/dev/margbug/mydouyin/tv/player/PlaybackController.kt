@@ -1068,16 +1068,12 @@ class PlaybackController(
         return onLiveStall()
     }
 
-    /**
-     * Pure-audio Ximalaya uses no hardware video decoder, so it stays alive across onStop (#463);
-     * a video does too while [backgroundVideoAudio] is on: playing, or paused as well when the
-     * player's own switch turned it on.
-     */
+    /** A paused background queue still owns headset controls. The video track is disabled below. */
     internal fun shouldKeepAliveOnSuspend(): Boolean {
         val p = player ?: return false
         val s = session ?: return false
-        if (error != null || pausedForSleep) return false
-        return s.source == Mode.XIMALAYA || backgroundVideoOverride == true || (backgroundVideoAudio && p.playWhenReady)
+        if (error != null || pausedForSleep || endedFired) return false
+        return s.source == Mode.XIMALAYA || (backgroundVideoAudio && (!s.isLive || p.playWhenReady))
     }
 
     private fun applyPlaybackMode(p: ExoPlayer, s: PlaySession) {
@@ -1096,7 +1092,7 @@ class PlaybackController(
      * Activity onStop: free video decoders, keep pure-audio Ximalaya running in the background, or
      * hold an on-demand video paused for [backgroundHoldMs] when the caller allows it (#1067).
      */
-    fun suspend(backgroundHoldMs: Long = 0L) {
+    fun suspend(backgroundHoldMs: Long = 0L, audioLaneActive: Boolean = false) {
         if (backgroundHoldMs <= 0) dropParked()
         else if (parked != null) parkedExpiry = scope.launch(Dispatchers.Main) {
             delay(backgroundHoldMs)
@@ -1104,7 +1100,7 @@ class PlaybackController(
         }
         if (boosted) boost(false)
         val p = player
-        if (shouldKeepAliveOnSuspend()) {
+        if (!audioLaneActive && shouldKeepAliveOnSuspend()) {
             suspendedInBackground = true
             if (p != null) {
                 resumeAtMs = p.currentPosition
@@ -1367,6 +1363,7 @@ class PlaybackController(
         if (switching) return audioServiceRunning
         val p = player ?: return false
         if (endedFired) return false
+        if (s.source != Mode.XIMALAYA && backgroundVideoAudio) return true
         return isPlaying || (p.playWhenReady && p.playbackState != Player.STATE_ENDED && p.playbackState != Player.STATE_IDLE)
     }
 

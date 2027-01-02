@@ -33,11 +33,13 @@ extension Error {
 enum BackupFile: CaseIterable, Sendable {
     case liveFollows
     case hongguoTrack
+    case settings
 
     var title: String {
         switch self {
         case .liveFollows: return "直播订阅"
         case .hongguoTrack: return "红果追剧"
+        case .settings: return "设置"
         }
     }
 
@@ -46,6 +48,7 @@ enum BackupFile: CaseIterable, Sendable {
         switch self {
         case .liveFollows: return "MyLive-follows"
         case .hongguoTrack: return "MyHongguo-track"
+        case .settings: return "mydouyin-settings"
         }
     }
 
@@ -53,6 +56,7 @@ enum BackupFile: CaseIterable, Sendable {
         switch self {
         case .liveFollows: return ["live", "follows", "backup"]
         case .hongguoTrack: return ["hongguo", "backup"]
+        case .settings: return ["backup", "settings"]
         }
     }
 }
@@ -617,6 +621,15 @@ final class CoreClient: Sendable {
         )
         upload.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         return try decode(try await execute(upload))
+    }
+
+    func exportSettings(theme: String) async throws -> Data {
+        let json: String = try await send("POST", BackupFile.settings.path + ["export"], body: ["theme": theme])
+        return Data(json.utf8)
+    }
+
+    func importSettings(_ data: Data) async throws -> CoreSettings {
+        try await send("POST", BackupFile.settings.path + ["import"], body: ["data": String(decoding: data, as: UTF8.self)])
     }
 
     func exportBackup(_ file: BackupFile) async throws -> Data {

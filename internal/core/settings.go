@@ -378,6 +378,10 @@ func (st *settingsStore) Get() Settings {
 // Patch applies the fields patch names over the current settings, saves,
 // and returns the old and new.
 func (st *settingsStore) Patch(patch []byte) (old, cur Settings, err error) {
+	return st.patch(patch, false)
+}
+
+func (st *settingsStore) patch(patch []byte, replaceSponsorPolicy bool) (old, cur Settings, err error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	all := st.all
@@ -386,6 +390,10 @@ func (st *settingsStore) Patch(patch []byte) (old, cur Settings, err error) {
 	}
 	old = cloneSettings(st.s)
 	next := cloneSettings(st.s)
+	// Settings edits merge individual categories (#1716). A backup carries the entire policy.
+	if replaceSponsorPolicy {
+		next.BiliSponsorPolicy = nil
+	}
 	if err := json.Unmarshal(patch, &next); err != nil {
 		return old, old, errBadRequest("设置格式不对：" + err.Error())
 	}

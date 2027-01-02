@@ -371,11 +371,36 @@ class PhoneAudioSessionTest {
         core.await { core.requests.any { it.first.method == "POST" && it.second.contains("\"id\":\"d1\"") } }
     }
 
-    /**
-     * #1899: a listened feed left paused kept the foreground service, so the app stayed awake off screen for as long
-     * as it was left. Paused it keeps only its notification; playing, and between two tracks, it stays in the foreground.
-     */
-    @Test fun aPausedLaneLeavesTheForegroundAndPlayingTakesItBack() {
+    @Test fun pausedFeedKeepsHeadsetTransportPastFiveMinutes() {
+        val app = Shadows.shadowOf(compose.activity.application)
+        val lane = lane()
+        AudioPlaybackService.sessionPlayer = { lane.sessionPlayer }
+        val controller = Robolectric.buildService(AudioPlaybackService::class.java).create()
+        val service = controller.get()
+        fun deliver() {
+            generateSequence { app.nextStartedService }.forEach { service.onStartCommand(it, 0, 1) }
+        }
+        try {
+            lane.start(feedQueue(cards, 0, "douyin/recommend", { PlayRequest(it.source, it.id) }, { "" })!!)
+            poll { lane.session != null }
+            deliver()
+            val remote = checkNotNull(service.mediaSession).player
+            remote.pause()
+            deliver()
+            assertFalse(Shadows.shadowOf(service).isForegroundStopped)
+            ShadowLooper.idleMainLooper(6, TimeUnit.MINUTES)
+            assertFalse(remote.playWhenReady)
+            remote.play()
+            assertTrue(remote.playWhenReady)
+            remote.seekToNext()
+            poll { lane.queue?.index == 1 && lane.session != null }
+        } finally {
+            lane.stop()
+            controller.destroy()
+        }
+    }
+
+    @Test fun aPausedAlbumLeavesTheForegroundAndPlayingTakesItBack() {
         val app = Shadows.shadowOf(compose.activity.application)
         val manager = Shadows.shadowOf(compose.activity.getSystemService(NotificationManager::class.java))
         val fake = FakePlayer()
@@ -389,7 +414,7 @@ class PhoneAudioSessionTest {
         }
         try {
             generateSequence { app.nextStartedService }.toList()
-            lane.start(feedQueue(cards, 0, "douyin/recommend", { PlayRequest(it.source, it.id) }, { "" })!!)
+            lane.start(albumQueue(album, PlayRequest(Mode.XIMALAYA, "album-9"), null, ""))
             poll { fake.prepared }
             fake.emitPlaying(true)
             assertTrue(deliver())

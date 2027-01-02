@@ -1814,13 +1814,15 @@ class AppViewModel internal constructor(
             }
         },
         onPause = { if (readerAudioOn) readerAudio.pause() else playback.playWhenReady(false) },
+        onSkip = ::skipFromNotification,
     )
 
     /** A TV's remote sends its keys to the activity, so only a phone has the session. */
     private fun syncMediaKeys() = when {
         !touchRouting -> mediaKeys.update(null)
         readerAudioOn -> mediaKeys.update(!readerAudio.paused, reader?.book?.title.orEmpty())
-        else -> mediaKeys.update(playback.controllablePlaying, playback.session?.title.orEmpty())
+        audio.queue?.kind == AudioLaneKind.FEED -> mediaKeys.update(null)
+        else -> mediaKeys.update(playback.controllablePlaying, playback.session?.title.orEmpty(), canSkip = playbackQueue != null)
     }
 
     init {
@@ -5198,6 +5200,7 @@ class AppViewModel internal constructor(
         val position = playback.positionMs()
         playback.playWhenReady(false)
         audio.start(lane, position)
+        syncMediaKeys()
         showToast("$title：锁屏或切到后台也会继续播放，播完接着下一条")
     }
 
@@ -7397,20 +7400,27 @@ class AppViewModel internal constructor(
     }
 
     /** A password is only supplied for a separate encrypted session document. */
-    fun backupDocument(uri: Uri, export: Boolean, password: String?) {
+    fun backupDocument(uri: Uri, export: Boolean, password: String?, reload: () -> Unit = {}) {
         val c = client ?: return
         val resolver = getApplication<Application>().contentResolver
         viewModelScope.launch {
             runCatching {
                 if (export) {
                     withContext(Dispatchers.IO) {
-                        val data = if (password == null) c.exportSettings(themeMode.id) else c.exportSessions(password)
+                        val data = if (password == null) getApplication<Application>().settingsDocument(c.exportSettings(themeMode.id)) else c.exportSessions(password)
                         val out = resolver.openOutputStream(uri, "wt") ?: error("无法写入备份文件")
                         out.use { it.write(data.toByteArray()) }
                     }
                     if (password == null) "已导出设置" else "已导出加密登录会话"
                 } else if (password == null) {
-                    applyBackup(withContext(Dispatchers.IO) { c.importSettings(resolver.readBackup(uri, 4)) })
+                    val (saved, edits) = withContext(Dispatchers.IO) {
+                        val data = resolver.readBackup(uri, 4)
+                        val edits = getApplication<Application>().preparePreferences(data)
+                        c.importSettings(data) to edits
+                    }
+                    edits.forEach { it.apply() }
+                    applyBackup(saved)
+                    if (edits.isNotEmpty()) reload()
                     "已导入设置"
                 } else {
                     val count = withContext(Dispatchers.IO) { c.importSessions(resolver.readBackup(uri, 32), password) }
@@ -7747,7 +7757,10 @@ class AppViewModel internal constructor(
         started = false
         saveComicProgressNow() // the system may end the app while it is away
         leftAtMs = SystemClock.elapsedRealtime()
-        playback.suspend(backgroundHoldMs = if (holdsVideoInBackground) PlaybackController.BACKGROUND_HOLD_MS else 0L)
+        playback.suspend(
+            backgroundHoldMs = if (holdsVideoInBackground) PlaybackController.BACKGROUND_HOLD_MS else 0L,
+            audioLaneActive = audio.queue?.kind == AudioLaneKind.FEED || audio.isPlaying || readerAudioOn,
+        )
     }
 
     /**

@@ -620,21 +620,7 @@ func (c *Client) ShortFilter(ctx context.Context, genre string, selected map[str
 		query.Selections = map[string][]string{"genre": g}
 	}
 	query.Cursor = cursor
-	page, err := c.sdkClient().ShortFilter(withShortFilterPicks(ctx, picks), query)
-	if errors.Is(err, sdk.ErrContentUnavailable) {
-		return Page[Series]{}, nil // nothing matches
-	}
-	if err != nil {
-		return Page[Series]{}, err
-	}
-	if page == nil {
-		return Page[Series]{}, nil
-	}
-	return Page[Series]{
-		Items:   mapSeriesSummaries(page.Items),
-		Cursor:  page.Cursor,
-		HasMore: page.HasMore,
-	}, nil
+	return c.shortFilterPage(withShortFilterPicks(ctx, picks), query)
 }
 
 func (c *Client) NewReleases(ctx context.Context, date, cursor string) (NewReleasePage, error) {

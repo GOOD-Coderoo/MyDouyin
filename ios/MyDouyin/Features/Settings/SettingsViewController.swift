@@ -621,10 +621,10 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 for: indexPath
             ) as! SettingsValueCell
             cell.configure(
-                symbol: file == .liveFollows ? "dot.radiowaves.left.and.right" : compatSymbol("play.square.stack", fallback: "rectangle.stack.badge.play"),
+                symbol: file == .settings ? "gearshape" : file == .liveFollows ? "dot.radiowaves.left.and.right" : compatSymbol("play.square.stack", fallback: "rectangle.stack.badge.play"),
                 badgeColor: Theme.accent(for: file == .liveFollows ? .live : .hongguo),
                 title: "\(file.title)导入导出",
-                value: "与桌面端互通",
+                value: file == .settings ? "通用设置和本地偏好" : "与桌面端互通",
                 showsDisclosure: true
             )
             return cell

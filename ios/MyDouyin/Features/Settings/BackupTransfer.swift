@@ -21,7 +21,7 @@ final class BackupTransfer: NSObject, UIDocumentPickerDelegate {
     static func present(_ file: BackupFile, store: AppStore, from presenter: UIViewController, sourceView: UIView) {
         let sheet = UIAlertController(
             title: "\(file.title)备份",
-            message: "和桌面端用同一种文件，在电脑和手机之间互相导入导出",
+            message: file == .settings ? "包含通用设置和 iOS 本地偏好，不含登录信息" : "和桌面端用同一种文件，在电脑和手机之间互相导入导出",
             preferredStyle: .actionSheet
         )
         sheet.addAction(UIAlertAction(title: "导出\(file.title)", style: .default) { _ in
@@ -71,6 +71,7 @@ final class BackupTransfer: NSObject, UIDocumentPickerDelegate {
     /// What an import did, in a toast.
     static func summary(_ result: CoreBackupImportResult, file: BackupFile) -> String {
         switch file {
+        case .settings: return "已导入设置"
         case .liveFollows:
             return "已导入 \(result.added) 个直播间（跳过重复 \(result.skipped) 个）"
         case .hongguoTrack:

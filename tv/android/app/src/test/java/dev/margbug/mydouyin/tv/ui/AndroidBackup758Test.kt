@@ -35,8 +35,8 @@ class AndroidBackup758Test {
         core.start()
         core.route = { req, body ->
             when (req.requestUrl!!.encodedPath) {
-                "/api/v1/backup/settings/export" -> if (body.contains("light")) PhoneTestCore.json("\"backup\"") else null
-                "/api/v1/backup/settings/import" -> if (body.contains("backup")) PhoneTestCore.json("""{"theme":"dark","defaultSpeed":1.5}""") else null
+                "/api/v1/backup/settings/export" -> if (body.contains("light")) PhoneTestCore.json("\"{\\\"settings\\\":{}}\"") else null
+                "/api/v1/backup/settings/import" -> if (body.contains("android")) PhoneTestCore.json("""{"theme":"dark","defaultSpeed":1.5}""") else null
                 "/api/v1/webdav/settings/restore" -> PhoneTestCore.json("""{"theme":"system"}""")
                 else -> null
             }
@@ -58,11 +58,16 @@ class AndroidBackup758Test {
             assertEquals(action, picker.action)
             compose.runMain { activity.receiveResult(picker, Activity.RESULT_OK, Intent().setData(uri)) }
         }
+        vm.readerPrefs.edit().putLong("audioToneId", 80L).putFloat("audioSpeed", 2f).putString("anchor_1", "private").apply()
         select("导出设置", Intent.ACTION_CREATE_DOCUMENT)
-        core.await { out.toString() == "backup" }
+        core.await { out.toString().contains("audioToneId") }
+        assertEquals(false, out.toString().contains("private"))
+        vm.readerPrefs.edit().remove("audioToneId").remove("audioSpeed").apply()
         resolver.registerInputStream(uri, ByteArrayInputStream(out.toByteArray()))
         select("导入设置", Intent.ACTION_OPEN_DOCUMENT)
         core.await { vm.themeMode == AppThemeMode.DARK && vm.settings.defaultSpeed.toDouble() == 1.5 }
+        assertEquals(80L, vm.readerPrefs.getLong("audioToneId", 0))
+        assertEquals(2f, vm.readerPrefs.getFloat("audioSpeed", 0f))
         // Scroll past the actions so the floating bottom bar doesn't cover the tap target.
         compose.onNodeWithText("恢复账号与影视源").performScrollTo()
         compose.onNodeWithText("只上传设置").assertIsDisplayed().performClick()

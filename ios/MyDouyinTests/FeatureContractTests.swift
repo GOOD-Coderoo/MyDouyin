@@ -540,6 +540,28 @@ final class FeatureContractTests: XCTestCase {
         XCTAssertEqual(AppStore(repository: MockMediaRepository.shared, defaults: defaults).liveGridLayout, .quad, "a layout picked in the player is kept")
     }
 
+    @MainActor
+    func testLocalSettingsBackup() async throws {
+        let client = try makeClient()
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        MockURLProtocol.respond(200, Data("{}".utf8))
+        MockURLProtocol.route("/api/v1/backup/settings/export", 200, try JSONEncoder().encode(#"{"settings":{"theme":"light"}}"#))
+        MockURLProtocol.route("/api/v1/backup/settings/import", 200, Data(#"{"theme":"light"}"#.utf8))
+        let store = AppStore(repository: MockMediaRepository.shared, defaults: defaults)
+        store.attachCore(state: .stopped, client: client, repository: CoreMediaRepository(client: client))
+        store.settings.readerFontSize = 24
+        store.toggleHongguoLayout()
+        let data = try await store.exportBackup(.settings)
+        store.settings.readerFontSize = 16
+        store.toggleHongguoLayout()
+        _ = try await store.importBackup(.settings, data: data)
+        XCTAssertEqual(store.settings.readerFontSize, 24)
+        XCTAssertTrue(store.hongguoCompactList)
+        XCTAssertEqual(store.settings.appearance, .light)
+    }
+
     // MARK: - Backup files (#1110)
 
     @MainActor
