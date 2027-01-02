@@ -3,6 +3,7 @@ package media
 import (
 	"compress/gzip"
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net/http"
@@ -169,6 +170,10 @@ func (route *proxyRoute) serveEncryptedLiveSegment(ctx context.Context, w http.R
 	}
 	route.noteBytes(len(data))
 	dec, ok := decrypt(data)
+	if dec == nil {
+		http.Error(w, "live video segment processing failed", http.StatusBadGateway)
+		return
+	}
 	if ok {
 		data = dec
 	}
@@ -177,9 +182,8 @@ func (route *proxyRoute) serveEncryptedLiveSegment(ctx context.Context, w http.R
 }
 
 type h5eSpan struct {
-	pktOff int
-	pi     int
-	pl     int
+	pktOff      int
+	payloadSize int
 }
 
 type h5eNAL struct {
@@ -191,10 +195,10 @@ type h5eNAL struct {
 }
 
 type h5ePESPlan struct {
-	offsets []int
-	pesHdr  []byte
-	lead    []byte
-	nals    []h5eNAL
+	spans  []h5eSpan
+	pesHdr []byte
+	lead   []byte
+	nals   []h5eNAL
 }
 
 // h5eVideoPID finds the PID whose PES stream_id is a video stream (0xE0-0xEF).
@@ -233,8 +237,8 @@ func h5eVideoPID(data []byte) int {
 	return best
 }
 
-func h5eParsePES(pes []byte, spans []h5eSpan, offs []int) (h5ePESPlan, bool) {
-	plan := h5ePESPlan{offsets: offs}
+func h5eParsePES(pes []byte, spans []h5eSpan) (h5ePESPlan, bool) {
+	plan := h5ePESPlan{spans: spans}
 	baseSkip := 0
 	if len(pes) >= 9 && pes[0] == 0 && pes[1] == 0 && pes[2] == 1 {
 		baseSkip = 9 + int(pes[8])
@@ -349,8 +353,8 @@ func h5eNormalizeSPS(nal []byte) []byte {
 
 // decryptH5ELiveTS decrypts every H.264 slice NAL of a live TS segment in
 // place and rebuilds each PES with adaptation-field stuffing to absorb the
-// shorter payloads. It reports false when nothing could be decrypted, leaving
-// the caller to serve the original bytes.
+// shorter payloads. Unchanged streams return the original data and false.
+// A failed transformation returns nil to prevent serving broken video.
 func decryptH5ELiveTS(data []byte) ([]byte, bool) {
 	return decryptLiveTSKind(data, false)
 }
@@ -361,6 +365,93 @@ func decryptH5ELiveTS(data []byte) ([]byte, bool) {
 // (matching the official hls.cmg remuxer).
 func decryptCMGLiveTS(data []byte) ([]byte, bool) {
 	return decryptLiveTSKind(data, true)
+}
+
+const h5eTailWindow = 8192
+
+// h5eCountPrefixEPB counts 00 00 03 {00..03} occurrences whose 0x03 byte
+// lies strictly before limit.
+func h5eCountPrefixEPB(b []byte, limit int) int {
+	if limit <= 0 {
+		return 0
+	}
+	count := 0
+	for i := 0; i+2 < limit && i+4 <= len(b); {
+		if b[i] == 0 && b[i+1] == 0 && b[i+2] == 3 && b[i+3] <= 3 {
+			count++
+			i += 3
+			continue
+		}
+		i++
+	}
+	return count
+}
+
+// h5ePrepareSliceForModule works around a window mismatch in CNTV_jsdecLive8:
+// it counts every 00 00 03 {00..03} across [0, len) to compute the returned
+// length (and zeroes that many trailing bytes), but only removes the 0x03
+// emulation-prevention byte when its index satisfies pos+2 >= len-8192.
+// For slices longer than 8192 bytes, collapse each prefix 00 00 03 03 once to
+// 00 00 03 and append one trailing zero byte per remaining prefix
+// 00 00 03 {00..03} so the module trims padding instead of real slice data.
+func h5ePrepareSliceForModule(nal []byte) []byte {
+	if len(nal) <= h5eTailWindow {
+		return nal
+	}
+	origLimit := len(nal) - h5eTailWindow
+	if h5eCountPrefixEPB(nal, origLimit) == 0 {
+		return nal
+	}
+	mod := make([]byte, 0, len(nal))
+	stripped := map[int]bool{}
+	drops := 0
+	for i := 0; i < len(nal); {
+		if i+2 < origLimit && i+4 <= len(nal) && nal[i] == 0 && nal[i+1] == 0 && nal[i+2] == 3 && nal[i+3] == 3 {
+			stripped[len(mod)] = true
+			mod = append(mod, 0, 0, 3)
+			drops++
+			i += 4
+			continue
+		}
+		mod = append(mod, nal[i])
+		i++
+	}
+	for {
+		pad := drops
+		for {
+			next := h5eCountPrefixEPB(mod, len(mod)+pad-h5eTailWindow)
+			if next == pad {
+				break
+			}
+			pad = next
+		}
+		limit := len(mod) + pad - h5eTailWindow
+		collapsed := false
+		for i := 0; i+4 <= len(mod) && i+2 < limit; i++ {
+			if !stripped[i] && mod[i] == 0 && mod[i+1] == 0 && mod[i+2] == 3 && mod[i+3] == 3 {
+				mod = append(mod[:i+3], mod[i+4:]...)
+				nextStripped := make(map[int]bool, len(stripped)+1)
+				nextStripped[i] = true
+				for k := range stripped {
+					if k > i {
+						nextStripped[k-1] = true
+					} else {
+						nextStripped[k] = true
+					}
+				}
+				stripped = nextStripped
+				drops++
+				collapsed = true
+				break
+			}
+		}
+		if !collapsed {
+			if pad > 0 {
+				mod = append(mod, make([]byte, pad)...)
+			}
+			return mod
+		}
+	}
 }
 
 func decryptLiveTSKind(data []byte, cmg bool) ([]byte, bool) {
@@ -379,19 +470,17 @@ func decryptLiveTSKind(data []byte, cmg bool) ([]byte, bool) {
 	var plans []h5ePESPlan
 	var pes []byte
 	var spans []h5eSpan
-	var offs []int
 	flush := func() {
 		if len(pes) == 0 {
 			return
 		}
-		if plan, ok := h5eParsePES(pes, spans, offs); ok {
+		if plan, ok := h5eParsePES(pes, spans); ok {
 			plans = append(plans, plan)
 		}
 		pes = nil
 		spans = nil
-		offs = nil
 	}
-	for off := 0; off+188 <= len(out); off += 188 {
+	for off := 0; off+tsPacketSize <= len(out); off += tsPacketSize {
 		if out[off] != 0x47 {
 			continue
 		}
@@ -399,24 +488,15 @@ func decryptLiveTSKind(data []byte, cmg bool) ([]byte, bool) {
 		if pid != vpid {
 			continue
 		}
-		pusi := out[off+1]&0x40 != 0
-		afc := (out[off+3] & 0x30) >> 4
-		if afc == 0 || afc == 2 {
+		payload, ok := tsPayload(out[off : off+tsPacketSize])
+		if !ok {
 			continue
 		}
-		pi := 4
-		if afc != 1 {
-			pi = 5 + int(out[off+4])
-		}
-		if pi >= 188 {
-			continue
-		}
-		if pusi {
+		if out[off+1]&0x40 != 0 {
 			flush()
 		}
-		pes = append(pes, out[off+pi:off+188]...)
-		spans = append(spans, h5eSpan{pktOff: off, pi: pi, pl: 188 - pi})
-		offs = append(offs, off)
+		pes = append(pes, payload...)
+		spans = append(spans, h5eSpan{pktOff: off, payloadSize: len(payload)})
 	}
 	flush()
 	if cmg {
@@ -451,8 +531,13 @@ func decryptLiveTSKind(data []byte, cmg bool) ([]byte, bool) {
 	var all [][]byte
 	for i := range plans {
 		for j := range plans[i].nals {
-			if plans[i].nals[j].feed {
-				all = append(all, plans[i].nals[j].nal)
+			n := &plans[i].nals[j]
+			if n.feed {
+				if !cmg && n.slice {
+					all = append(all, h5ePrepareSliceForModule(n.nal))
+				} else {
+					all = append(all, n.nal)
+				}
 			}
 		}
 	}
@@ -466,7 +551,13 @@ func decryptLiveTSKind(data []byte, cmg bool) ([]byte, bool) {
 	}
 	if err != nil {
 		VideoDiagf("live slice decrypt failed (cmg=%v) nals=%d: %v", cmg, len(all), err)
-		return data, false
+		return nil, false
+	}
+	for _, nal := range dec {
+		if len(nal) == 0 {
+			VideoDiagf("live video segment has an empty NAL")
+			return nil, false
+		}
 	}
 	VideoDiagf("live slice decrypt (cmg=%v) nals=%d in %s", cmg, len(all), time.Since(started).Round(time.Millisecond))
 	k := 0
@@ -512,145 +603,83 @@ func decryptLiveTSKind(data []byte, cmg bool) ([]byte, bool) {
 		return data, false
 	}
 
-	for _, plan := range plans {
-		capacity := 0
-		for _, sp := range h5eSpansAt(out, plan.offsets) {
-			capacity += sp.pl
-		}
-		es := make([]byte, 0, capacity)
-		es = append(es, plan.lead...)
-		for _, n := range plan.nals {
-			es = append(es, n.sc...)
-			es = append(es, n.out...)
-		}
-		newPES := make([]byte, 0, len(plan.pesHdr)+len(es))
-		newPES = append(newPES, plan.pesHdr...)
-		newPES = append(newPES, es...)
-		if len(newPES) > capacity {
-			VideoDiagf("h5e pes kept encrypted: %d > %d", len(newPES), capacity)
-			continue
-		}
-		rem := newPES
-		for _, pktOff := range plan.offsets {
-			spans := h5eSpansAt(out, []int{pktOff})
-			if len(spans) == 0 {
-				continue
-			}
-			sp := spans[0]
-			capLen := sp.pl
-			take := min(capLen, len(rem))
-			if take < capLen {
-				h5eExpandAFSteal(out, pktOff, capLen-take)
-				spans = h5eSpansAt(out, []int{pktOff})
-				if len(spans) == 0 {
-					continue
-				}
-				sp = spans[0]
-			}
-			n := min(sp.pl, len(rem))
-			if n > 0 {
-				copy(out[pktOff+sp.pi:], rem[:n])
-				rem = rem[n:]
-			}
-			for j := sp.pi + n; j < 188; j++ {
-				out[pktOff+j] = 0xFF
-			}
+	for i := range plans {
+		if !plans[i].writePES(out) {
+			// Nothing has been published yet. Never return a partial segment.
+			return nil, false
 		}
 	}
 	return out, true
 }
 
-func h5eSpansAt(data []byte, offsets []int) []h5eSpan {
-	out := make([]h5eSpan, 0, len(offsets))
-	for _, off := range offsets {
-		if off+188 > len(data) || data[off] != 0x47 {
-			continue
-		}
-		afc := (data[off+3] & 0x30) >> 4
-		if afc == 0 || afc == 2 {
-			continue
-		}
-		pi := 4
-		if afc != 1 {
-			pi = 5 + int(data[off+4])
-		}
-		if pi >= 188 {
-			continue
-		}
-		out = append(out, h5eSpan{pktOff: off, pi: pi, pl: 188 - pi})
+// writePES repacks the finished Annex B video into the original TS packets.
+// Keep at least one payload byte per packet so the original continuity
+// counters remain valid, including across adjacent HLS segments.
+func (plan *h5ePESPlan) writePES(out []byte) bool {
+	capacity := 0
+	for _, sp := range plan.spans {
+		capacity += sp.payloadSize
 	}
-	return out
-}
-
-// h5eExpandAFSteal shifts `need` payload bytes of one TS packet into its
-// adaptation field, keeping the packet's 188-byte size.
-func h5eExpandAFSteal(data []byte, pktOff int, need int) int {
-	if need == 0 || pktOff+188 > len(data) {
-		return 0
+	pes := make([]byte, 0, capacity)
+	pes = append(pes, plan.pesHdr...)
+	pes = append(pes, plan.lead...)
+	for _, n := range plan.nals {
+		pes = append(pes, n.sc...)
+		pes = append(pes, n.out...)
 	}
-	afc := (data[pktOff+3] & 0x30) >> 4
-	if afc == 1 {
-		if need < 1 {
-			return 0
-		}
-		if need >= 184 {
-			// The whole packet becomes adaptation-field stuffing.
-			data[pktOff+3] = (data[pktOff+3] & 0xCF) | 0x20
-			data[pktOff+4] = 183
-			data[pktOff+5] = 0x00
-			for i := 6; i < 188; i++ {
-				data[pktOff+i] = 0xFF
+	if len(pes) > capacity {
+		// A growing sample can use a padding-only adaptation field. Leave
+		// packets carrying a PCR, a random-access indicator or other flags alone.
+		for i := len(plan.spans) - 1; i >= 0 && len(pes) > capacity; i-- {
+			sp := &plan.spans[i]
+			pkt := out[sp.pktOff : sp.pktOff+tsPacketSize]
+			if pkt[3]&0x20 == 0 || pkt[4] > 0 && pkt[5] != 0 {
+				continue
 			}
-			return 184
-		}
-		afLen := need - 1
-		steal := 1 + afLen
-		var old [184]byte
-		copy(old[:], data[pktOff+4:pktOff+188])
-		data[pktOff+3] = (data[pktOff+3] & 0xCF) | 0x30
-		data[pktOff+4] = byte(afLen)
-		if afLen > 0 {
-			data[pktOff+5] = 0x00
-			for i := 1; i < afLen; i++ {
-				data[pktOff+5+i] = 0xFF
+			padding := 1 + int(pkt[4])
+			grow := min(len(pes)-capacity, padding)
+			if grow == padding {
+				pkt[3] &^= 0x20
+			} else {
+				pkt[4] -= byte(grow)
 			}
+			sp.payloadSize += grow
+			capacity += grow
 		}
-		newPL := 184 - steal
-		copy(data[pktOff+5+afLen:], old[:newPL])
-		return steal
 	}
-	if afc == 2 || afc == 3 {
-		afLen := int(data[pktOff+4])
-		pi := 5 + afLen
-		if pi >= 188 {
-			return 0
+	if len(pes) > capacity || len(pes) < len(plan.spans) {
+		VideoDiagf("live video PES does not fit: %d bytes in %d packets with %d bytes capacity", len(pes), len(plan.spans), capacity)
+		return false
+	}
+	// PES_packet_length counts bytes after the first six. Video can also
+	// specify zero for unbounded length, including samples over 64 KiB.
+	if len(plan.pesHdr) >= 6 && binary.BigEndian.Uint16(pes[4:6]) != 0 {
+		size := len(pes) - 6
+		if size > 0xffff {
+			size = 0
 		}
-		oldPL := 188 - pi
-		add := min(need, oldPL)
-		if add == 0 {
-			return 0
-		}
-		if afLen+add > 183 {
-			add = 183 - afLen
-			if add == 0 {
-				return 0
+		binary.BigEndian.PutUint16(pes[4:6], uint16(size))
+	}
+	for i, sp := range plan.spans {
+		pkt := out[sp.pktOff : sp.pktOff+tsPacketSize]
+		remaining := len(plan.spans) - i - 1
+		take := min(sp.payloadSize, len(pes)-remaining)
+		start := tsPacketSize - take
+		if take < sp.payloadSize {
+			// Grow the adaptation field without overwriting PCR or flags.
+			// A previously empty field needs a new, zeroed flags byte.
+			oldStart := tsPacketSize - sp.payloadSize
+			pkt[3] |= 0x20
+			pkt[4] = byte(start - 5)
+			if oldStart <= 5 && start > 5 {
+				pkt[5] = 0
+			}
+			for j := max(oldStart, 6); j < start; j++ {
+				pkt[j] = 0xff
 			}
 		}
-		newAF := afLen + add
-		var old [184]byte
-		copy(old[:], data[pktOff+pi:pktOff+188])
-		for i := 0; i < add; i++ {
-			data[pktOff+5+afLen+i] = 0xFF
-		}
-		data[pktOff+4] = byte(newAF)
-		newPL := oldPL - add
-		copy(data[pktOff+5+newAF:], old[:newPL])
-		if newPL == 0 {
-			data[pktOff+3] = (data[pktOff+3] & 0xCF) | 0x20
-		} else {
-			data[pktOff+3] = (data[pktOff+3] & 0xCF) | 0x30
-		}
-		return add
+		copy(pkt[start:], pes[:take])
+		pes = pes[take:]
 	}
-	return 0
+	return true
 }
