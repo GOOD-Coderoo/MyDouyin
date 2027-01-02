@@ -3311,7 +3311,7 @@ final class LongPlayerViewController: UIViewController {
             title.textColor = Theme.textPrimary
 
             let countLabel = UILabel()
-            countLabel.text = "共 \(currentEpisodes.count) 集"
+            countLabel.text = offlineDownload == nil ? "共 \(currentEpisodes.count) 集" : "已下载 \(currentEpisodes.count) 集"
             countLabel.font = Theme.Font.tabularMeta(size: 12, weight: .regular)
             countLabel.textColor = Theme.textTertiary
 
@@ -5958,6 +5958,7 @@ final class LongPlayerViewController: UIViewController {
             selectedRouteIndex: playingRouteIndex,
             episodes: currentEpisodes,
             selectedEpisodeIndex: episodeIndex,
+            isOffline: offlineDownload != nil,
             accent: accentColor,
             interfaceStyle: store.settings.appearance.resolvedInterfaceStyle,
             onSelectQuality: { [weak self] index in
@@ -6624,6 +6625,7 @@ final class LongPlayerPickerSheetController: UIViewController {
     private var selectedRouteIndex: Int
     private let episodes: [EpisodeItem]
     private var selectedEpisodeIndex: Int
+    private let isOffline: Bool
     private let accent: UIColor
     private let interfaceStyle: UIUserInterfaceStyle
     var batchDownload: EpisodeBatchDownloadSheetController?
@@ -6653,6 +6655,7 @@ final class LongPlayerPickerSheetController: UIViewController {
         selectedRouteIndex: Int,
         episodes: [EpisodeItem],
         selectedEpisodeIndex: Int,
+        isOffline: Bool = false,
         accent: UIColor,
         interfaceStyle: UIUserInterfaceStyle = .unspecified,
         onSelectQuality: @escaping (Int) -> Void,
@@ -6677,6 +6680,7 @@ final class LongPlayerPickerSheetController: UIViewController {
         self.selectedRouteIndex = selectedRouteIndex
         self.episodes = episodes
         self.selectedEpisodeIndex = selectedEpisodeIndex
+        self.isOffline = isOffline
         self.accent = accent
         self.interfaceStyle = interfaceStyle
         self.onSelectQuality = onSelectQuality
@@ -6695,7 +6699,7 @@ final class LongPlayerPickerSheetController: UIViewController {
         overrideUserInterfaceStyle = interfaceStyle
         view.backgroundColor = Theme.canvas
 
-        headerTitleLabel.text = episodes.count > 1 && segmented.selectedSegmentIndex == 1 ? "选集 · 共 \(episodes.count) 集" : "播放设置"
+        headerTitleLabel.text = episodes.count > 1 && segmented.selectedSegmentIndex == 1 ? (isOffline ? "选集 · 已下载 \(episodes.count) 集" : "选集 · 共 \(episodes.count) 集") : "播放设置"
         headerTitleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
         headerTitleLabel.textColor = Theme.textPrimary
         headerTitleLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -6931,7 +6935,7 @@ final class LongPlayerPickerSheetController: UIViewController {
     }
 
     @objc private func didChangeSegment() {
-        headerTitleLabel.text = segmented.selectedSegmentIndex == 1 ? "选集 · 共 \(episodes.count) 集" : "播放设置"
+        headerTitleLabel.text = segmented.selectedSegmentIndex == 1 ? (isOffline ? "选集 · 已下载 \(episodes.count) 集" : "选集 · 共 \(episodes.count) 集") : "播放设置"
         rebuild()
         showCurrent()
     }
