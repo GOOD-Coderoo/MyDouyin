@@ -248,6 +248,9 @@ func (t relayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	out := req.Clone(req.Context())
 	out.URL, out.Host = u, ""
 	resp, err := t.next.RoundTrip(out)
+	if (err != nil && req.Context().Err() == nil) || (resp != nil && resp.StatusCode == http.StatusBadGateway) {
+		t.c.companion().relayFailed(req.URL.Port())
+	}
 	if resp != nil {
 		resp.Request = req
 	}
@@ -306,7 +309,7 @@ func (m *mediaRoundTripper) send(req *http.Request) (*http.Response, error) {
 	}
 	if isLoopbackHost(req.URL.Hostname()) {
 		// Streams proxied by the T3 engine keep it from idling out.
-		if release := m.c.companion().holdForMedia(req.URL.Host); release != nil {
+		if release := m.c.HoldForMedia(req.URL.Host); release != nil {
 			resp, err := m.c.directTr.RoundTrip(req)
 			if err != nil {
 				release()
@@ -1125,7 +1128,7 @@ func (c *Client) SearchSites(ctx context.Context, sites []Site, keyword string, 
 			select {
 			case sem <- struct{}{}:
 				timeout := defaultSiteTimeout
-				if s.Type == SiteSpider && android != nil && !android.online() {
+				if s.Type == SiteSpider && android != nil && DexSpider(s.API, s.Jar) {
 					timeout = androidSearchLimit
 				}
 				if s.Timeout > 0 {
@@ -1231,7 +1234,7 @@ func (c *Client) Play(ctx context.Context, site Site, flag, epURL string) (*Play
 		}
 		if site.Type == SiteSpider {
 			res.OnDevice = onDevice
-			c.companion().notePorts(res)
+			c.companion().notePorts(site, res)
 		}
 	case SiteCMSJSON, SiteCMSXML:
 		res = &PlayResult{URL: epURL, Headers: mergeHeaders(site.Headers, nil), PlayURL: site.PlayURL}
@@ -1252,7 +1255,7 @@ func (c *Client) Play(ctx context.Context, site Site, flag, epURL string) (*Play
 		var kept []PlayStream
 		var firstErr error
 		for _, st := range res.Streams {
-			u, hdrs, err := c.resolvePlayStreamURL(ctx, st.URL, res.Headers)
+			u, hdrs, err := c.resolvePlayStreamURL(ctx, st.URL, res.Headers, onDevice)
 			if err != nil {
 				if firstErr == nil {
 					firstErr = err
@@ -1274,7 +1277,7 @@ func (c *Client) Play(ctx context.Context, site Site, flag, epURL string) (*Play
 		res.Streams = kept
 		res.URL = kept[0].URL
 	} else {
-		u, hdrs, err := c.resolvePlayStreamURL(ctx, res.URL, res.Headers)
+		u, hdrs, err := c.resolvePlayStreamURL(ctx, res.URL, res.Headers, onDevice)
 		if err != nil {
 			return nil, err
 		}
@@ -1310,9 +1313,9 @@ func ucGuestHeaders(raw string, headers map[string]string) map[string]string {
 // the Go accelerator's 5266), resolves PG's type=dwnz control protocol into its
 // real direct media URL and headers, strips TVBox inline @Header= suffixes, and
 // percent-encodes unsafe path/query bytes.
-func (c *Client) resolvePlayStreamURL(ctx context.Context, rawURL string, baseHeaders map[string]string) (string, map[string]string, error) {
+func (c *Client) resolvePlayStreamURL(ctx context.Context, rawURL string, baseHeaders map[string]string, onDevice bool) (string, map[string]string, error) {
 	u := unwrapLocalProxyURL(strings.TrimSpace(rawURL))
-	if link, hdrs, ok := goProxyLink(u); ok && !c.companion().runsGoProxy() {
+	if link, hdrs, ok := goProxyLink(u); ok && !onDevice {
 		return safeMediaURL(link), hdrs, nil
 	}
 	u, inline := splitTVBoxImageURL(u)

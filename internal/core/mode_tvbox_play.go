@@ -281,11 +281,10 @@ func (t *tvboxMode) nameRoutes(s *PlaySession, asked string) {
 	}
 }
 
-// engineName tells which engine ran a type-3 site's play where either can: the
-// paired one goes first, and 本机解析 stands in for it (#2003).
+// engineName reports the engine that returned the final play URL.
 func (t *tvboxMode) engineName(site tvbox.Site, res *tvbox.PlayResult) string {
 	switch {
-	case site.Type != tvbox.SiteSpider || site.IsJSSpider() || !t.e.settings.Get().TVBoxLocalT3:
+	case site.Type != tvbox.SiteSpider || site.IsJSSpider():
 		return ""
 	case res.OnDevice:
 		return "本机解析"

@@ -336,6 +336,11 @@ class PlaybackController(
             if (!switching && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) fireEnded()
             syncAudioService()
         }
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (!switching && session?.source == Mode.TVBOX && reason == Player.DISCONTINUITY_REASON_SEEK) {
+                resumeAtMs = newPosition.positionMs
+            }
+        }
         override fun onPlaybackStateChanged(state: Int) {
             if (switching) return
             buffering = state == Player.STATE_BUFFERING
@@ -954,11 +959,16 @@ class PlaybackController(
         val now = clockMs()
         vodStreamRecoveries.removeAll { now - it >= VOD_STREAM_RECOVERY_WINDOW_MS }
         val nextLine = !vodStreamReady || vodStreamRecoveries.size >= budget
-        val positionMs = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val positionMs = recoveryPositionMs()
         if (!resolveVodAgain(positionMs, nextLine)) return false
         if (!nextLine) vodStreamRecoveries += now
         diagnostics.record("${if (nextLine) "line_switch" else "stream_recovery"} $reason @${positionMs}ms")
         return true
+    }
+
+    private fun recoveryPositionMs(): Long {
+        val position = player?.currentPosition ?: 0L
+        return if (position <= 0 && session?.source == Mode.TVBOX) resumeAtMs else position.coerceAtLeast(0L)
     }
 
     private fun resolveVodAgain(positionMs: Long, nextLine: Boolean = false): Boolean {
@@ -1263,7 +1273,7 @@ class PlaybackController(
         if (error != null && retryAtMs != null && resolveVodAgain(retryAtMs)) return
         if (error != null && playerFailed && s != null && !s.isLive) {
             if (s.source == Mode.TVBOX || p.playerError?.let(::recoverableVodStreamError) == true) {
-                val positionMs = p.currentPosition.coerceAtLeast(0L)
+                val positionMs = recoveryPositionMs()
                 diagnostics.record("manual_retry @${positionMs}ms")
                 if (resolveVodAgain(positionMs)) return
             }
@@ -1792,6 +1802,7 @@ class PlaybackController(
                 val p = player ?: continue
                 val s = session ?: continue
                 if (s.danmaku.mode == DanmakuMode.VOD && s.danmaku.supported) loadSegmentFor(p.currentPosition)
+                if (s.source == Mode.TVBOX && p.isPlaying) resumeAtMs = p.currentPosition
                 diagnostics.sample(p)
                 if (s.isLive && checkLiveStall(p.playbackState, p.playWhenReady)) {
                     diagnostics.record("live_stall_recovery")

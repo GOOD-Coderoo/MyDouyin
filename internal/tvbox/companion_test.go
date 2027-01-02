@@ -1080,7 +1080,7 @@ func TestCompanionHoldForEmbeddedProxyPorts(t *testing.T) {
 	}()
 
 	for _, host := range []string{"127.0.0.1:49510", "127.0.0.1:5001", "127.0.0.1:9979", "127.0.0.1:9978", "localhost:6677"} {
-		rel := c.companion().holdForMedia(host)
+		rel := c.HoldForMedia(host)
 		if rel == nil {
 			t.Fatalf("holdForMedia(%q) = nil, want non-nil release", host)
 		}
@@ -1092,7 +1092,7 @@ func TestCompanionHoldForEmbeddedProxyPorts(t *testing.T) {
 			t.Fatalf("after release(%q) inflight = %d, want 0", host, p.inflight)
 		}
 	}
-	if rel := c.companion().holdForMedia("127.0.0.1:5244"); rel != nil {
+	if rel := c.HoldForMedia("127.0.0.1:5244"); rel != nil {
 		rel()
 		t.Fatal("unrelated local port 5244 should not hold companion")
 	}
@@ -1334,7 +1334,7 @@ func TestSpiderErrorExplainsAndroidDexLoaders(t *testing.T) {
 
 // The paired JVM engine cannot run a spider that needs Android's class
 // loaders; with 本机解析 T3 on, the TV runs it itself (#1058).
-func TestPairedDexLoaderFailureFallsBackToTheTV(t *testing.T) {
+func TestLocalDexLoaderWithPairedEngine(t *testing.T) {
 	ctx := context.Background()
 	c := newCompanionClient(t, Config{})
 	paired := newFakeCompanion(t)
@@ -1373,10 +1373,10 @@ func TestPairedDexLoaderFailureFallsBackToTheTV(t *testing.T) {
 		t.Fatalf("TV failed too: %v", err)
 	}
 
-	// A paired engine's ordinary failures stay on the paired engine.
+	// Try each engine only once on ordinary failures.
 	broken := Site{Key: "broken", Name: "坏站", Type: SiteSpider, API: "csp_X", Jar: spiderSite.Jar}
 	before := calls
-	if _, err := c.Home(ctx, broken); err == nil || calls != before {
+	if _, err := c.Home(ctx, broken); err == nil || calls != before+1 {
 		t.Fatalf("ordinary failure: %v, TV calls %d", err, calls-before)
 	}
 }

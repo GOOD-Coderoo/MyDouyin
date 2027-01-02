@@ -75,7 +75,7 @@ internal fun LocalT3Setting(vm: AppViewModel) {
         valueColor = if (enabled) LocalAccent.current else TvColors.textDim,
     ) { vm.updateSettings { it.copy(tvboxLocalT3 = !it.tvboxLocalT3) } }
     Text(
-        "伴侣在线时优先由伴侣解析；电脑关机、未配对或伴侣运行不了某个片源时，才由这台设备下载并运行订阅代码。播放页副标题会写明是「伴侣解析」还是「本机解析」。本机只支持含 classes.dex 的 JAR，不支持 Python 或 JS 脚本，这些仅桌面伴侣可用。网盘源要登录时会弹出二维码。请仅使用可信订阅。",
+        "开启后优先在本机下载并运行订阅代码，解析失败时再尝试在线伴侣。播放页副标题会写明是「伴侣解析」还是「本机解析」。本机只支持含 classes.dex 的 JAR，不支持 Python 或 JS 脚本，这些仅桌面伴侣可用。网盘源要登录时会弹出二维码。请仅使用可信订阅。",
         style = MaterialTheme.typography.bodySmall,
         color = TvColors.textDim,
     )

@@ -636,7 +636,7 @@ internal fun LocalT3SwitchRow(vm: AppViewModel) {
         PhoneIcons.ShieldCheck,
         "本机 T3 DEX 引擎（实验）",
         on,
-        subtitle = if (on) "伴侣在线时优先用伴侣；本机仅支持含 classes.dex 的 JAR，请只用可信订阅；网盘源要登录时会弹出二维码" else "桌面伴侣未配对或断开时，由本机在独立进程运行 TVBox 的 JAR 源",
+        subtitle = if (on) "优先本机解析，失败时再尝试在线伴侣。本机仅支持含 classes.dex 的 JAR，请只用可信订阅。网盘源登录会弹出二维码" else "开启后优先由本机在独立进程运行 TVBox 的 JAR 源",
     ) { enabled -> vm.updateSettings { it.copy(tvboxLocalT3 = enabled) } }
 }
 

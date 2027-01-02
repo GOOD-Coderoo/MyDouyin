@@ -439,6 +439,27 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(syncs(), 2, "a new login syncs even inside the wait")
     }
 
+    @MainActor
+    func testTVBoxFailedLibraryCanSwitchToFirstSite() async throws {
+        let harness = try DouyinHarness()
+        let feed = "/api/v1/modes/tvbox/feed"
+        MockURLProtocol.route("/api/v1/modes/tvbox/channels", 200, Data(#"{"channels":[{"id":"library","title":"片库","kind":"grid"}]}"#.utf8))
+        MockURLProtocol.route(feed, 502, Data("""
+        {"error":{"code":"upstream","message":"站点不可用","action":"retry","filters":[
+          {"key":"site","label":"站点","options":[{"value":"a","label":"甲站"},{"value":"b","label":"乙站"}]}]}}
+        """.utf8))
+        harness.store.selectMode(.tvbox)
+        let browse = BrowseViewController(store: harness.store, router: harness.router)
+        let window = harness.show(browse)
+        defer { window.isHidden = true }
+        await waitFor("失败页保留站点", in: window) { browse.view.shows("甲站") && browse.view.shows("站点不可用") }
+        MockURLProtocol.route(feed, 200, Data(#"{"items":[{"source":"tvbox","id":"a::1","title":"甲站影片"}]}"#.utf8))
+        let site = try XCTUnwrap(browse.view.shown(UIControl.self).last { $0.shows("甲站") })
+        site.sendActions(for: .touchUpInside)
+        await waitFor("换到第一站", in: window) { browse.view.shows("甲站影片") }
+        XCTAssertEqual(BrowseViewController.updatedFilter(["type": "old"], selecting: "a", forKey: "site", mode: .tvbox), ["site": "a"])
+    }
+
     func testErrorEnvelopeBecomesServerError() async throws {
         let client = try makeClient()
         MockURLProtocol.respond(401, try fixtureData("errorBody"))

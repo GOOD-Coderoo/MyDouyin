@@ -1830,6 +1830,7 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         forKey key: String,
         mode: ModeID
     ) -> [String: String] {
+        if mode == .tvbox, key == "site" { return [key: value] }
         var next = current
         next[key] = value
         if mode == .fanqie, key == "gender" || key == "category" {
@@ -1852,9 +1853,17 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
         return next
     }
 
+    private func selectedValue(for group: FilterGroupItem) -> String {
+        if let chosen = selectedFilter[group.key], group.options.contains(where: { $0.value == chosen }) {
+            return chosen
+        }
+        // A failed default site need not be the first one in the subscription.
+        if group.key == "site", let key = currentFeedKey, key.mode == .tvbox, feedStates[key]?.error != nil { return "" }
+        return group.options.first?.value ?? ""
+    }
+
     private func selectFilter(_ value: String, for group: FilterGroupItem) {
-        let currentEffective = selectedFilter[group.key] ?? group.options.first?.value ?? ""
-        guard currentEffective != value else { return }
+        guard selectedValue(for: group) != value else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         selectedFilter = Self.updatedFilter(selectedFilter, selecting: value, forKey: group.key, mode: store.activeMode)
         if store.activeMode == .douyin, let id = activeChannel?.id { douyinFilters[id] = selectedFilter }
@@ -2107,11 +2116,18 @@ final class BrowseViewController: UIViewController, SystemNavigationBarHiding {
     }
 
     private func resolvedFilters(for key: FeedKey, state: FeedState) -> [FilterGroupItem] {
+        let previous = lastFiltersByChannel[ChannelFilterScope(mode: key.mode, channelId: key.channelId)] ?? []
+        if key.mode == .tvbox, key.channelId == "library", let error = state.error {
+            if case .server(_, let detail)? = error as? CoreClientError, !detail.filters.isEmpty {
+                return detail.filters.map(\.item)
+            }
+            return (state.filters.isEmpty ? previous : state.filters).filter { $0.key == "site" }
+        }
         if !state.filters.isEmpty {
             return state.filters
         }
         if state.isLoading || state.error != nil {
-            return lastFiltersByChannel[ChannelFilterScope(mode: key.mode, channelId: key.channelId)] ?? []
+            return previous
         }
         return []
     }
@@ -3323,16 +3339,7 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
                     self.reloadFeedContent(scrollToTop: false)
                 }
             }
-            let selectedValue: String
-            if let group {
-                if let chosen = selectedFilter[group.key], group.options.contains(where: { $0.value == chosen }) {
-                    selectedValue = chosen
-                } else {
-                    selectedValue = group.options.first?.value ?? ""
-                }
-            } else {
-                selectedValue = ""
-            }
+            let selectedValue = group.map { self.selectedValue(for: $0) } ?? ""
             if let group, store.activeMode == .tvbox, activeChannel?.id == "live" {
                 // One chip names the source on screen and opens the list of them (#1601).
                 let count = currentFeedKey.map { shownItems($0).count } ?? 0

@@ -68,12 +68,13 @@ func DexSpider(api, jar string) bool {
 
 func androidKey(s Site) [4]string { return [4]string{s.Jar, s.API, s.Key, s.Ext} }
 
-// SetAndroidSpider installs a fallback without changing the desktop endpoint.
+// SetAndroidSpider installs the preferred DEX engine without changing the desktop endpoint.
 // Removing it cancels active calls and drops the native class loader cache.
 func (c *Client) SetAndroidSpider(rpc NativeSpiderRPC, online func() bool) {
 	m := c.companion()
 	m.mu.Lock()
 	old := m.android
+	m.pairedSites, m.mediaPorts = nil, nil
 	m.android = nil
 	if rpc != nil {
 		m.android = &androidSpider{rpc: rpc, online: online, proxy: c.proxyFor, sites: make(map[[4]string]androidResult)}

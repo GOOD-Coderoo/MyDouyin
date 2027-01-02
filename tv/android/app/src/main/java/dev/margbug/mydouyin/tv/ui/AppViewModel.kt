@@ -2170,8 +2170,11 @@ class AppViewModel internal constructor(
         return apply(RemoteMachine.onKey(remote, input, upDown, tvSeekStepSec))
     }
 
-    /** Back inside a pane with its own depth (disk folders, the pairing pad, the T9 letter picker, single-mode search, 批量删除) steps back there first. */
+    internal var libraryBack: (() -> Boolean)? = null
+
+    /** Back inside a pane with its own depth steps back there first. */
     private fun backInsidePage(): Boolean = when {
+        page == Page.FEED && mode == Mode.TVBOX && channelId == "library" -> libraryBack?.invoke() == true
         page == Page.HISTORY && showingBookmarks -> { showBookmarks(false); true }
         page == Page.HISTORY && historyPicks != null -> { endHistoryPicks(); true }
         page == Page.COMPANION && pairing != null -> { cancelPairing(); true }

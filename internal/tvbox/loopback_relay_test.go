@@ -20,15 +20,28 @@ import (
 // relay, which serves it only once the engine has handed that port out.
 func TestLoopbackMediaGoesThroughTheDesktopRelay(t *testing.T) {
 	t.Parallel()
+	desktop := New(Config{}).companion()
+	p := &companionProc{idle: time.NewTimer(time.Hour)}
+	defer p.idle.Stop()
 	movie := bytes.Repeat([]byte("0123456789"), 100)
 	media := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/chunk" || r.URL.Query().Get("id") != "fd37" || r.Header.Get("Referer") != "https://site.example/" {
 			http.Error(w, "unexpected "+r.URL.String(), http.StatusTeapot)
 			return
 		}
+		desktop.mu.Lock()
+		held := p.inflight == 1
+		desktop.mu.Unlock()
+		if !held {
+			t.Error("remote range request did not hold the idle engine")
+		} else {
+			desktop.idleCheck(p)
+		}
 		http.ServeContent(w, r, "movie.mp4", time.Time{}, bytes.NewReader(movie))
 	}))
 	defer media.Close()
+	p.baseURL = media.URL
+	desktop.proc = p
 	chunkURL := media.URL + "/chunk?id=fd37&thread=16&chunk=1024"
 
 	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -38,7 +51,7 @@ func TestLoopbackMediaGoesThroughTheDesktopRelay(t *testing.T) {
 	}))
 	defer engine.Close()
 
-	c, engineURL := pairedTV(t, engine.URL)
+	c, engineURL := pairedTV(t, engine.URL, desktop.c.HoldForMedia)
 
 	get := func() *http.Response {
 		t.Helper()
@@ -70,6 +83,11 @@ func TestLoopbackMediaGoesThroughTheDesktopRelay(t *testing.T) {
 	if resp.StatusCode != http.StatusPartialContent || string(body) != string(movie[10:20]) {
 		t.Fatalf("relayed range = %d %q, want 206 %q", resp.StatusCode, body, movie[10:20])
 	}
+	waitFor(t, "release after range response", func() bool {
+		desktop.mu.Lock()
+		defer desktop.mu.Unlock()
+		return desktop.proc == p && p.inflight == 0 && !p.lastUse.IsZero()
+	})
 	if resp.Request.URL.String() != chunkURL {
 		t.Fatalf("response request = %s, want the engine's URL", resp.Request.URL)
 	}
@@ -90,10 +108,11 @@ func TestLoopbackMediaGoesThroughTheDesktopRelay(t *testing.T) {
 // serving engineURL as its engine, and the device's engine URL on that
 // desktop. The TV knows the desktop by its LAN name; this test's LAN is
 // loopback.
-func pairedTV(t *testing.T, engineURL string) (*Client, string) {
+func pairedTV(t *testing.T, engineURL string, hold func(string) func()) (*Client, string) {
 	t.Helper()
 	srv := paired.NewServer(paired.ServerConfig{StateDir: t.TempDir(), Name: "书房电脑"}, paired.Handlers{
 		EngineURL: func(context.Context) (string, error) { return engineURL, nil },
+		HoldMedia: hold,
 	})
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
@@ -146,7 +165,7 @@ func TestPairedTVPlaysASpiderProxyPathThroughTheRelay(t *testing.T) {
 	}))
 	defer engine.Close()
 
-	c, _ := pairedTV(t, engine.URL)
+	c, _ := pairedTV(t, engine.URL, nil)
 	site := Site{Key: "kuafu", Name: "夸父原", Type: SiteSpider, API: "csp_KuaFu"}
 	res, err := c.Play(context.Background(), site, "夸父原", "巴拿马文件")
 	if err != nil {

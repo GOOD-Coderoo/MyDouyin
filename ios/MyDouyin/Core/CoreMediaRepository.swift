@@ -80,6 +80,14 @@ extension AsyncMediaRepository {
     }
 }
 
+extension CoreFilterGroup {
+    var item: FilterGroupItem {
+        FilterGroupItem(key: key, label: label, options: options.map {
+            FilterOptionItem(value: $0.value, label: $0.label)
+        })
+    }
+}
+
 /// `AsyncMediaRepository` over `CoreClient`: wire DTOs in, domain models out.
 final class CoreMediaRepository: AsyncMediaRepository {
     let client: CoreClient
@@ -611,11 +619,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
     }
 
     func feedResult(_ page: CoreFeedPage, mode: ModeID, channelId: String) -> PagedFeedResult {
-        let filters = page.filters.map { group in
-            FilterGroupItem(key: group.key, label: group.label, options: group.options.map {
-                FilterOptionItem(value: $0.value, label: $0.label)
-            })
-        }
+        let filters = page.filters.map(\.item)
         let shelves = page.shelves.map { shelf in
             let items = shelf.items.map(card)
             return MediaShelf(

@@ -284,7 +284,7 @@ func (t *tvboxMode) vodConfig(ctx context.Context) (*tvbox.LoadedConfig, error) 
 		return cfg, nil
 	}
 	for _, s := range cfg.Sites {
-		if local, failed := t.svc.AndroidSite(s); local || failed {
+		if _, failed := t.svc.AndroidSite(s); failed {
 			if _, err := t.svc.StartCompanion(ctx); err == nil {
 				t.mu.Lock()
 				clear(t.homes)

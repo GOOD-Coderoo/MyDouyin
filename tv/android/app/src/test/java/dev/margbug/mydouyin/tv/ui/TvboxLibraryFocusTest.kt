@@ -23,6 +23,8 @@ import dev.margbug.mydouyin.tv.core.FilterGroup
 import dev.margbug.mydouyin.tv.core.FilterOption
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
+import dev.margbug.mydouyin.tv.remote.KeyInput
+import dev.margbug.mydouyin.tv.remote.RemoteKey
 import dev.margbug.mydouyin.tv.remote.RemoteState
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -189,5 +191,17 @@ class TvboxLibraryFocusTest {
         compose.idleMain()
         repeat(3) { press(Key.DirectionDown) }
         assertTrue(vm.focusedTarget is FocusedTarget.Card)
+
+        compose.runMain { vm.onKey(KeyInput(RemoteKey.BACK)) }
+        compose.idleMain()
+        assertTrue(focused().first.startsWith("筛选"))
+        press(Key.DirectionDown)
+        assertTrue(vm.focusedTarget is FocusedTarget.Card)
+        compose.runMain { vm.onKey(KeyInput(RemoteKey.BACK)) }
+        compose.idleMain()
+        assertEquals("剧集" to "分类", focused())
+        assertEquals(RemoteState.BrowseContent, vm.remote)
+        compose.runMain { vm.onKey(KeyInput(RemoteKey.BACK)) }
+        assertEquals(RemoteState.BrowseRail, vm.remote)
     }
 }

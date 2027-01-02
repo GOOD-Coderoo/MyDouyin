@@ -184,6 +184,7 @@ struct CoreErrorDetail: Codable, Sendable, Hashable {
     @Lenient var code: String = ""
     @Lenient var message: String = ""
     @Lenient var action: CoreErrorAction = .none
+    @Lenient var filters: [CoreFilterGroup] = []
     var verify: CoreVerifyChallenge? = nil
 }
 

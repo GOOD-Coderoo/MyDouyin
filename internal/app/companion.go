@@ -230,6 +230,14 @@ func (a *app) companionHandlers() companion.Handlers {
 		YTPrepare:     a.companionYT,
 		WebEval:       a.companionWebEval,
 		EngineURL:     a.companionEngine,
+		HoldMedia: func(host string) func() {
+			var client *tvbox.Client
+			a.call(func() { client, _ = a.ensureTV().svc.(*tvbox.Client) })
+			if client == nil {
+				return nil
+			}
+			return client.HoldForMedia(host)
+		},
 	}
 }
 

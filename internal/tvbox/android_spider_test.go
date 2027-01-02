@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func TestAndroidSpiderDesktopPriority(t *testing.T) {
+func TestAndroidSpiderLocalPriority(t *testing.T) {
 	ctx := context.Background()
 	c := newCompanionClient(t, Config{})
 	if _, err := c.Home(ctx, spiderSite); !errors.Is(err, ErrUnsupportedType3) {
@@ -31,6 +31,9 @@ func TestAndroidSpiderDesktopPriority(t *testing.T) {
 			t.Fatalf("call: %v", p)
 		}
 		calls++
+		if p["siteKey"] == "broken" {
+			return nil, errors.New("local failed")
+		}
 		return json.RawMessage(`{"code":0,"data":"{\"list\":[{\"vod_id\":\"local\",\"vod_name\":\"电影\"}]}"}`), nil
 	}, func() bool { return online })
 	search := func(want string) {
@@ -40,23 +43,23 @@ func TestAndroidSpiderDesktopPriority(t *testing.T) {
 			t.Fatalf("want %s: %v, %v", want, got, err)
 		}
 	}
-	search("s1")
+	search("local")
 	bad := spiderSite
 	bad.Key = "broken"
-	if _, err := c.Search(ctx, bad, "电影", 1); err == nil || calls != 0 {
+	if _, err := c.Search(ctx, bad, "电影", 1); err == nil || calls != 2 {
 		t.Fatalf("desktop error replayed: %v, calls %d", err, calls)
 	}
 	online = false
 	search("local")
 	online = true
-	search("s1")
+	search("local")
 	desktop.srv.Close()
 	search("local") // previously healthy desktop disappeared
 	missing := httptest.NewServer(http.NotFoundHandler())
 	defer missing.Close()
 	c.ConfigureCompanion("", "", missing.URL)
 	search("local")
-	if calls != 3 {
+	if calls != 6 {
 		t.Fatal(calls)
 	}
 }

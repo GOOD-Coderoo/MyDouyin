@@ -94,10 +94,10 @@ type companion struct {
 	repair      *unidbgRepair  // the last one started, nil once stopped
 	extHealthy  bool           // external server answered /health
 	extChecked  time.Time      // when it last did
-	android     *androidSpider // optional fallback over the TV's authenticated native bridge
+	android     *androidSpider // preferred DEX engine over the TV's authenticated native bridge
 
-	deviceSites map[[4]string]bool // sites whose last detail android gave
-	devicePorts map[string]bool    // loopback ports android's last play addresses are on
+	pairedSites map[[4]string]bool     // sites whose last detail came from the paired engine
+	mediaPorts  map[string]mediaOrigin // last play on each loopback port
 
 	idleTimeout  time.Duration
 	readyTimeout time.Duration
@@ -170,7 +170,7 @@ func (m *companion) relayURL(u *url.URL) *url.URL {
 		return nil
 	}
 	m.mu.Lock()
-	base, android, own := m.externalURL, m.android, m.devicePorts[port]
+	base, android, own := m.externalURL, m.android, m.mediaPorts[port].onDevice
 	m.mu.Unlock()
 	if android != nil && (own || !android.online() || u.Query().Has(androidProxyParam)) {
 		return nil
@@ -606,11 +606,12 @@ func (m *companion) release(p *companionProc) {
 	}
 }
 
-// holdForMedia counts a media request to the running engine's own RPC or
+// HoldForMedia counts a media request to the running engine's own RPC or
 // embedded spider proxy ports (e.g. spring.jar on 5001, FongMi proxy on
 // 9978/9979, auxiliary 6677) as in use until the returned release is called.
 // It returns nil for any other host.
-func (m *companion) holdForMedia(host string) func() {
+func (c *Client) HoldForMedia(host string) func() {
+	m := c.companion()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p := m.proc
@@ -1036,7 +1037,7 @@ func (c *Client) companionPost(ctx context.Context, target string, body []byte) 
 	if len(data) > maxAPIBytes {
 		return nil, fmt.Errorf("tvbox: T3 引擎响应超过 %d 字节", maxAPIBytes)
 	}
-	if resp.StatusCode >= 400 && !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
+	if resp.StatusCode == http.StatusBadGateway || (resp.StatusCode >= 400 && !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{"))) {
 		return nil, newStatusError(resp, req)
 	}
 	return data, nil
@@ -1059,9 +1060,8 @@ func (c *Client) spiderCall(ctx context.Context, site Site, method string, field
 }
 
 // spiderCallOn is spiderCall that also tells whether the device's own engine
-// answered. The paired engine goes first and the device's stands in for it,
-// but a film whose detail came from the device also plays from there: its
-// episode IDs and netdisk login are that engine's (#2003).
+// answered. Prefer local DEX, keeping a paired detail's episode IDs and login
+// on that engine while it is available (#2003).
 func (c *Client) spiderCallOn(ctx context.Context, site Site, method string, fields map[string]string) (_ []byte, onDevice bool, _ error) {
 	if site.IsJSSpider() {
 		data, err := c.jsSpiders().call(ctx, site, method, fields)
@@ -1074,9 +1074,17 @@ func (c *Client) spiderCallOn(ctx context.Context, site Site, method string, fie
 	m.mu.Lock()
 	android, external := m.android, m.externalURL
 	m.mu.Unlock()
+	if !DexSpider(site.API, site.Jar) {
+		android = nil
+	}
+	var localErr error
 	local := func() ([]byte, bool, error) {
+		if localErr != nil {
+			return nil, false, localErr
+		}
 		data, err := android.call(ctx, site, method, fields)
-		if err == nil && method == "detailContent" {
+		localErr = err
+		if err == nil && (method == "detailContent" || method == "playerContent") {
 			m.noteDetail(site, true)
 		}
 		return data, err == nil, err
@@ -1084,7 +1092,7 @@ func (c *Client) spiderCallOn(ctx context.Context, site Site, method string, fie
 	if android != nil && (external == "" || !android.online()) {
 		return local()
 	}
-	if android != nil && method == "playerContent" && m.detailOnDevice(site) {
+	if android != nil && (method != "playerContent" || !m.pairedDetail(site)) {
 		data, _, err := local()
 		var why *AndroidSpiderError
 		if err == nil || ctx.Err() != nil || errors.As(err, &why) && (why.Stage == "scan" || why.Stage == "dismissed") {
@@ -1169,7 +1177,7 @@ func (c *Client) spiderCallOn(ctx context.Context, site Site, method string, fie
 			return nil, false, fmt.Errorf("tvbox: %s 的 T3 引擎返回了无效 JSON：%w", site.Name, err)
 		}
 		if rep.Code.v == 0 {
-			if method == "detailContent" {
+			if android != nil && method == "detailContent" {
 				m.noteDetail(site, false)
 			}
 			data, err := rep.payload(site)
@@ -1195,7 +1203,7 @@ func (c *Client) spiderCallOn(ctx context.Context, site Site, method string, fie
 			if data, _, err := local(); err == nil || ctx.Err() != nil {
 				return data, err == nil, err
 			}
-			return nil, false, spiderError(site, method, rep, t3PairedThenTV, st.PackageVersion)
+			return nil, false, spiderError(site, method, rep, t3Both, st.PackageVersion)
 		}
 		failed := spiderError(site, method, rep, engine, st.PackageVersion)
 		if !notReady || attempt >= retries {
@@ -1225,43 +1233,55 @@ func (c *Client) spiderCallOn(ctx context.Context, site Site, method string, fie
 func (m *companion) noteDetail(site Site, onDevice bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !onDevice {
-		delete(m.deviceSites, androidKey(site))
+	if onDevice {
+		delete(m.pairedSites, androidKey(site))
 		return
 	}
-	if m.deviceSites == nil || len(m.deviceSites) >= 512 {
-		m.deviceSites = map[[4]string]bool{}
+	if m.pairedSites == nil || len(m.pairedSites) >= 512 {
+		m.pairedSites = map[[4]string]bool{}
 	}
-	m.deviceSites[androidKey(site)] = true
+	m.pairedSites[androidKey(site)] = true
 }
 
-func (m *companion) detailOnDevice(site Site) bool {
+func (m *companion) pairedDetail(site Site) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.deviceSites[androidKey(site)]
+	return m.pairedSites[androidKey(site)]
+}
+
+type mediaOrigin struct {
+	site     [4]string
+	onDevice bool
+}
+
+// The next playerContent after a broken relay should try local DEX again.
+func (m *companion) relayFailed(port string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.pairedSites, m.mediaPorts[port].site)
 }
 
 // notePorts keeps which machine the loopback addresses in res are on. A JAR's
 // own proxy has the same port on either, and nothing in the address tells.
-func (m *companion) notePorts(res *PlayResult) {
+func (m *companion) notePorts(site Site, res *PlayResult) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.android == nil {
+		return
+	}
 	note := func(raw string) {
 		u, err := url.Parse(raw)
 		if err != nil {
 			return
 		}
 		port, ok := loopbackPort(u)
-		switch {
-		case !ok || u.Query().Has(androidProxyParam):
-		case !res.OnDevice:
-			delete(m.devicePorts, port)
-		default:
-			if m.devicePorts == nil {
-				m.devicePorts = map[string]bool{}
-			}
-			m.devicePorts[port] = true
+		if !ok || u.Query().Has(androidProxyParam) {
+			return
 		}
+		if m.mediaPorts == nil {
+			m.mediaPorts = map[string]mediaOrigin{}
+		}
+		m.mediaPorts[port] = mediaOrigin{androidKey(site), res.OnDevice}
 	}
 	note(res.URL)
 	for _, st := range res.Streams {
@@ -1399,8 +1419,8 @@ const (
 	t3Paired t3Engine = iota
 	// t3Desktop is this computer's own engine.
 	t3Desktop
-	// t3PairedThenTV is a paired engine, and then the TV's own (local T3).
-	t3PairedThenTV
+	// t3Both means both the paired and local engines failed.
+	t3Both
 )
 
 // ErrNeedsAndroidDexLoader is a spider that loads a second dex through
@@ -1428,7 +1448,7 @@ func spiderError(site Site, method string, rep spiderReply, engine t3Engine, pkg
 		case t3Desktop:
 			why = "这个源是带壳的安卓源：爬虫要用 Android 的 dalvik.system.DexClassLoader 动态加载第二段（常为加密的）dex，" +
 				"电脑端的 JVM 安卓源引擎暂不支持这种加载。这通常不是引擎版本过旧，不必反复「更新引擎」：请在电视或手机上开启本机解析 T3 后观看，或换用常规 TVBox 源"
-		case t3PairedThenTV:
+		case t3Both:
 			why = "这个源是带壳的安卓源：爬虫要用 Android 的 dalvik.system.DexClassLoader 动态加载第二段（常为加密的）dex，" +
 				"伴侣端的 JVM 安卓源引擎运行不了，电视本机解析也没能运行它。请换用常规 TVBox 源"
 		default:
